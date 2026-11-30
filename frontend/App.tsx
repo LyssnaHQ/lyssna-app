@@ -9,9 +9,11 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { ignoredReviews } from "./review-ignore";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DJRequest } from "./DJRequest";
 import { createDJReminder } from "./djHint";
@@ -752,7 +754,12 @@ function App() {
   const reviewer = canReview(lyssnaRole);
   const [lyssnaTier, setLyssnaTier] = useState(0);
   const marksInstrumental = canMarkInstrumental(lyssnaRole, lyssnaTier);
-  const [reviewWaiting, setReviewWaiting] = useState(0);
+  const [waitingIds, setWaitingIds] = useState<string[]>([]);
+  const ignoredReview = useSyncExternalStore(
+    ignoredReviews.subscribe,
+    ignoredReviews.all,
+  );
+  const reviewWaiting = waitingIds.filter((id) => !ignoredReview[id]).length;
   const [reviewCheck, setReviewCheck] = useState(0);
   useEffect(() => {
     if (!reviewer && panel === "review") setPanel("now");
@@ -760,11 +767,22 @@ function App() {
   const reviewing = sidebar && panel === "review" && reviewer;
   const reviewingRef = useRef(reviewing);
   reviewingRef.current = reviewing;
+  // Closing review puts the right panel back as it was before review opened.
+  const beforeReview = useRef<{ open: boolean; panel: "now" | "queue" }>({
+    open: false,
+    panel: "now",
+  });
   const toggleReview = () =>
     animateLayout(
       () => {
-        if (reviewing) setPanel("now");
-        else {
+        if (reviewing) {
+          setPanel(beforeReview.current.panel);
+          if (!beforeReview.current.open) setSidebar(false);
+        } else {
+          beforeReview.current = {
+            open: sidebar,
+            panel: panel === "review" ? "now" : panel,
+          };
           setPanel("review");
           setSidebar(true);
         }
@@ -783,13 +801,16 @@ function App() {
           if (!live) return;
           setLyssnaRole(account?.role ?? null);
           setLyssnaTier(account?.tier ?? 0);
-          if (!canReview(account?.role)) return setReviewWaiting(0);
+          if (!canReview(account?.role)) return setWaitingIds([]);
           return Promise.all([
             reviewQueue("priority", 200),
             reviewQueue("backlog", 200),
           ]).then(
             ([priority, backlog]) =>
-              live && setReviewWaiting(priority.length + backlog.length),
+              live &&
+              setWaitingIds(
+                [...(priority ?? []), ...(backlog ?? [])].map((item) => item.id),
+              ),
           );
         })
         .catch(() => {});

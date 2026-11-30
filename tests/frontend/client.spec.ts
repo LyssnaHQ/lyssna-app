@@ -17546,12 +17546,77 @@ test("signing in to Lyssna as a moderator shows the Review button at once", asyn
     host.__clientTest.emit({ type: "lyssna_account" });
   });
   await expect(button).toBeVisible();
+  await button.click();
+  await expect(page.getByRole("region", { name: "Review" })).toBeVisible();
+  await button.click();
+  await expect(page.getByRole("region", { name: "Review" })).toHaveCount(0);
   await page.evaluate(() => {
     const host = window as any;
     host.__lyssnaAccount = null;
     host.__clientTest.emit({ type: "lyssna_account" });
   });
   await expect(button).toHaveCount(0);
+});
+
+test("reviewers ignore submissions for good with a reason", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { role: "reviewer" };
+    const submission = (id: string, title: string) => ({
+      id,
+      song_id: `song-${id}`,
+      song_title: title,
+      kind: "new",
+      head_revision_id: `revision-${id}`,
+      submitter_id: "u2",
+      submitter_name: "newcomer",
+      submitter_tier: 0,
+      status: "pending",
+      proposed_links: [],
+      major_rewrite: false,
+      light_review: false,
+      priority: true,
+      submitted_at: new Date(Date.now() - 3600_000).toISOString(),
+      head_score: 0,
+      head_votes: 0,
+    });
+    host.__lyssnaReview = (args: any) =>
+      args.path.includes("lane=priority")
+        ? [submission("a", "First Song"), submission("b", "Second Song")]
+        : [];
+  });
+  await startClient(page);
+  const button = page.getByRole("button", { name: /^Review submissions/ });
+  await expect(button).toHaveAccessibleName("Review submissions, 2 waiting");
+  await button.click();
+  const panel = page.getByRole("region", { name: "Review" });
+  await expect(panel.getByRole("listitem")).toHaveCount(2);
+  await panel
+    .getByRole("listitem")
+    .filter({ hasText: "First Song" })
+    .getByRole("button", { name: "More options" }).click();
+  await page
+    .getByRole("menu", { name: "Submission options" })
+    .getByRole("menuitem", { name: "Don't know the language" })
+    .click();
+  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  await expect(panel).not.toContainText("First Song");
+  await expect(button).toHaveAccessibleName("Review submissions, 1 waiting");
+  await page.reload();
+  await expect(button).toHaveAccessibleName("Review submissions, 1 waiting");
+  await button.click();
+  await panel.getByRole("button", { name: "Show 1 ignored" }).click();
+  await expect(panel).toContainText("Ignored: Don't know the language");
+  await panel
+    .getByRole("listitem")
+    .filter({ hasText: "First Song" })
+    .getByRole("button", { name: "More options" })
+    .click();
+  await page.getByRole("menuitem", { name: "Stop ignoring" }).click();
+  await expect(button).toHaveAccessibleName("Review submissions, 2 waiting");
+  await expect(panel).not.toContainText("Ignored");
 });
 
 test("reviewers see waiting submissions and decide them from the right sidebar", async ({

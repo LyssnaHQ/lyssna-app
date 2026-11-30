@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   CircleCheck,
   CircleX,
+  Ellipsis,
   MessageSquareWarning,
   Play,
   RefreshCw,
@@ -42,6 +43,12 @@ import {
   type ReviewSubmission,
 } from "./review-api";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
+import { createPortal } from "react-dom";
+import {
+  IGNORE_REASONS,
+  ignoredReviews,
+  type IgnoreReason,
+} from "./review-ignore";
 import { formatTime } from "./ttml-creator-model";
 import "./review-panel.css";
 
@@ -92,6 +99,25 @@ function ReviewQueue({
   const [opening, setOpening] = useState<string>();
   const [openError, setOpenError] = useState<string>();
   const request = useRef(0);
+  const ignored = useSyncExternalStore(
+    ignoredReviews.subscribe,
+    ignoredReviews.all,
+  );
+  const [showIgnored, setShowIgnored] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
+  const closeMenu = () => setMenu(undefined);
+  const ignore = (id: string, reason: IgnoreReason) => {
+    ignoredReviews.ignore(id, reason);
+    closeMenu();
+    onRefresh();
+  };
+  const restore = (id: string) => {
+    ignoredReviews.restore(id);
+    closeMenu();
+    onRefresh();
+  };
+  const hidden = items?.filter((item) => ignored[item.id]).length ?? 0;
+  const shown = items?.filter((item) => showIgnored || !ignored[item.id]);
   useEffect(() => {
     let live = true;
     setFailed(undefined);
@@ -177,29 +203,108 @@ function ReviewQueue({
           <p className="review-empty">{failed}</p>
         ) : items === null ? (
           <p className="review-empty">Loading…</p>
-        ) : !items.length ? (
-          <p className="review-empty">Nothing waiting here.</p>
+        ) : !shown?.length ? (
+          <p className="review-empty">
+            {hidden
+              ? "Nothing here you haven't ignored."
+              : "Nothing waiting here."}
+          </p>
         ) : (
           <ul className="review-list">
-            {items.map((item) => (
-              <li key={item.id}>
+            {shown.map((item) => (
+              <li
+                key={item.id}
+                className={ignored[item.id] ? "ignored" : undefined}
+              >
                 <button
                   disabled={!!opening}
                   aria-busy={opening === item.id}
                   onClick={() => void pick(item)}
                 >
-                  <ReviewSongRow submission={item} />
+                  <ReviewSongRow submission={item} ignored={ignored[item.id]} />
+                </button>
+                <button
+                  className="review-more"
+                  aria-label="More options"
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.id === item.id}
+                  onClick={(event) => {
+                    const box = event.currentTarget.getBoundingClientRect();
+                    setMenu(
+                      menu?.id === item.id
+                        ? undefined
+                        : { id: item.id, x: box.right, y: box.bottom + 4 },
+                    );
+                  }}
+                >
+                  <Ellipsis size={16} />
                 </button>
               </li>
             ))}
           </ul>
         )}
+        {hidden > 0 && (
+          <button
+            className="review-show-ignored"
+            onClick={() => setShowIgnored(!showIgnored)}
+          >
+            {showIgnored ? "Hide ignored" : `Show ${hidden} ignored`}
+          </button>
+        )}
       </div>
+      {menu &&
+        createPortal(
+          <>
+            <div className="popover-dismiss" onClick={closeMenu} />
+            <div
+              className="song-menu popover review-ignore-menu"
+              role="menu"
+              aria-label="Submission options"
+              style={{ left: menu.x, top: menu.y }}
+              ref={(element) => element?.querySelector("button")?.focus()}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") closeMenu();
+              }}
+            >
+              {ignored[menu.id] ? (
+                <button role="menuitem" onClick={() => restore(menu.id)}>
+                  Stop ignoring
+                </button>
+              ) : (
+                <>
+                  <button
+                    role="menuitem"
+                    onClick={() => ignore(menu.id, "Ignored")}
+                  >
+                    Ignore
+                  </button>
+                  <hr />
+                  {IGNORE_REASONS.map((reason) => (
+                    <button
+                      key={reason}
+                      role="menuitem"
+                      onClick={() => ignore(menu.id, reason)}
+                    >
+                      {reason}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          </>,
+          document.body,
+        )}
     </>
   );
 }
 
-function ReviewSongRow({ submission }: { submission: ReviewSubmission }) {
+function ReviewSongRow({
+  submission,
+  ignored,
+}: {
+  submission: ReviewSubmission;
+  ignored?: IgnoreReason;
+}) {
   const song = useReviewSong(submission);
   return (
     <>
@@ -222,6 +327,8 @@ function ReviewSongRow({ submission }: { submission: ReviewSubmission }) {
             : submission.light_review
               ? " · Light review"
               : ""}
+          {ignored &&
+            ` · ${ignored === "Ignored" ? "Ignored" : `Ignored: ${ignored}`}`}
         </small>
       </span>
     </>
