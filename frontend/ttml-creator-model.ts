@@ -1807,7 +1807,9 @@ export function timingCursor(
       if (unit.start !== undefined && unit.start <= time) last = index;
     });
     if (last < 0) continue;
-    if (units[last].end === undefined) return { line, unit: last };
+    // A word timed to end later than this tap is being retimed.
+    const end = units[last].end;
+    if (end === undefined || end > time) return { line, unit: last };
     const next = units.findIndex(
       (unit, index) => index > last && unit.start === undefined,
     );

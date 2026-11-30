@@ -305,6 +305,16 @@ describe("TTML Creator model", () => {
     ]);
   });
 
+  it("ends an earlier line's word that was timed to end too late", () => {
+    // "mine" (1400) ran past "closing" (1800); the retiming tap ends it.
+    const lines = markEnd(timeAll("of mine\nclosing the"), { line: 0, unit: 1 }, 2400)
+      .lines;
+    expect(timingCursor(lines, { line: 1, unit: 0 }, 1600)).toEqual({
+      line: 0,
+      unit: 1,
+    });
+  });
+
   it("puts every artist but the song's main one on the duet side", () => {
     const tagged = applySections(
       timeAll("First line\nSecond line\nThird line\nFourth line"),
