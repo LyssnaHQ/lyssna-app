@@ -12,6 +12,8 @@ import {
   CircleCheck,
   CircleX,
   Ellipsis,
+  Eye,
+  EyeOff,
   MessageSquareWarning,
   Play,
   RefreshCw,
@@ -258,6 +260,7 @@ function ReviewQueue({
             className="review-show-ignored"
             onClick={() => setShowIgnored(!showIgnored)}
           >
+            {showIgnored ? <EyeOff size={14} /> : <Eye size={14} />}
             {showIgnored ? "Hide ignored" : `Show ${hidden} ignored`}
           </button>
         )}
