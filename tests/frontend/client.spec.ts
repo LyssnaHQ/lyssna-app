@@ -17597,10 +17597,12 @@ test("reviewers ignore submissions for good with a reason", async ({
     .getByRole("listitem")
     .filter({ hasText: "First Song" })
     .getByRole("button", { name: "More options" }).click();
-  await page
-    .getByRole("menu", { name: "Submission options" })
-    .getByRole("menuitem", { name: "Don't know the language" })
-    .click();
+  const menu = page.getByRole("menu", { name: "Submission options" });
+  const box = await menu.boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
+  await menu.getByRole("menuitem", { name: "Don't know the language" }).click();
   await expect(panel.getByRole("listitem")).toHaveCount(1);
   await expect(panel).not.toContainText("First Song");
   await expect(button).toHaveAccessibleName("Review submissions, 1 waiting");

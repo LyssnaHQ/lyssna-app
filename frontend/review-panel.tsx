@@ -104,7 +104,12 @@ function ReviewQueue({
     ignoredReviews.all,
   );
   const [showIgnored, setShowIgnored] = useState(false);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
+  const [menu, setMenu] = useState<{
+    id: string;
+    right: number;
+    top: number;
+    above: number;
+  }>();
   const closeMenu = () => setMenu(undefined);
   const ignore = (id: string, reason: IgnoreReason) => {
     ignoredReviews.ignore(id, reason);
@@ -233,7 +238,12 @@ function ReviewQueue({
                     setMenu(
                       menu?.id === item.id
                         ? undefined
-                        : { id: item.id, x: box.right, y: box.bottom + 4 },
+                        : {
+                            id: item.id,
+                            right: window.innerWidth - box.right,
+                            top: box.bottom + 4,
+                            above: box.top - 4,
+                          },
                     );
                   }}
                 >
@@ -260,8 +270,15 @@ function ReviewQueue({
               className="song-menu popover review-ignore-menu"
               role="menu"
               aria-label="Submission options"
-              style={{ left: menu.x, top: menu.y }}
-              ref={(element) => element?.querySelector("button")?.focus()}
+              style={{ right: menu.right, top: menu.top }}
+              ref={(element) => {
+                if (!element) return;
+                // Opens upwards when there's no room below the row.
+                const { height } = element.getBoundingClientRect();
+                if (menu.top + height > window.innerHeight - 8)
+                  element.style.top = `${Math.max(8, menu.above - height)}px`;
+                element.querySelector("button")?.focus();
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Escape") closeMenu();
               }}
