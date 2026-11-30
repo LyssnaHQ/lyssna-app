@@ -3382,6 +3382,28 @@ export function setSectionSinger(
 }
 
 /** The voices the section around a line names; empty when it names fewer than two. */
+/**
+ * Duets by who sings: lines the song's main artist sings stay lead vocals,
+ * and every other artist's lines go to the duet side. A line's singer is
+ * the voice set on it, else its section's first.
+ */
+export function duetsFromSingers(
+  lines: CreatorLine[],
+  mainArtist: string,
+): CreatorLine[] {
+  const main = mainArtist.trim().toLowerCase();
+  if (!main) return lines;
+  let voices: string[] = [];
+  return lines.map((line) => {
+    if (line.part !== undefined)
+      voices = line.singer ? voicesOf(line.singer) : [];
+    const singer = line.sungBy ?? voices[0];
+    if (!singer) return line;
+    const opposite = singer.trim().toLowerCase() !== main;
+    return opposite === line.opposite ? line : { ...line, opposite };
+  });
+}
+
 export function sectionVoices(lines: CreatorLine[], index: number): string[] {
   for (let at = index; at >= 0; at--) {
     const line = lines[at];

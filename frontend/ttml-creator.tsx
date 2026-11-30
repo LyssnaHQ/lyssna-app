@@ -113,6 +113,7 @@ import {
   hasWordRoman,
   parseText,
   applySections,
+  duetsFromSingers,
   unknownSections,
   previousCursor,
   problems,
@@ -829,11 +830,15 @@ export function TtmlCreator({
       .then((found) => {
         if (geniusFor.current !== asked) return;
         if (kind === "sections") {
-          const tagged = applySections(lines, found);
-          if (!tagged) {
+          const sectioned = applySections(lines, found);
+          if (!sectioned) {
             notify("Genius has no sections that match these lines.", true);
             return;
           }
+          const tagged = duetsFromSingers(
+            sectioned,
+            track.artists[0]?.name ?? "",
+          );
           setLines(tagged);
           setReview({
             before: lines,

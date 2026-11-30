@@ -93,6 +93,7 @@ import {
   toggleJoin,
   sectionName,
   applySections,
+  duetsFromSingers,
   canSeed,
   romanPieces,
 } from "./ttml-creator-model";
@@ -302,6 +303,16 @@ describe("TTML Creator model", () => {
       "Konomi",
       "Konomi",
     ]);
+  });
+
+  it("puts every artist but the song's main one on the duet side", () => {
+    const tagged = applySections(
+      timeAll("First line\nSecond line\nThird line\nFourth line"),
+      "[Verse: Main Artist]\nFirst line\n[Chorus: Guest, Main Artist]\nSecond line\nThird line\n[Bridge: Guest]\nFourth line",
+    )!;
+    expect(
+      duetsFromSingers(tagged, "Main Artist").map((line) => line.opposite),
+    ).toEqual([false, true, false, true]);
   });
 
   it("moves what Genius brackets to a backing line, with its own voice", () => {
