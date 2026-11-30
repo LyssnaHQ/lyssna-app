@@ -6532,6 +6532,63 @@ test("Highlighter inks each floating word in Space Gravity", async ({
   await expect(word.locator(".highlighter-tip")).toBeHidden();
 });
 
+test("Space Gravity sets its word density and keeps the visualiser low", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "Effects");
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  const density = dialog.getByRole("slider", { name: "Word density" });
+  await expect(density).toHaveCount(0);
+  await page.getByLabel("Canvas in lyrics").uncheck();
+  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await expect(density).toHaveValue("100");
+  await page.keyboard.press("Escape");
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, space_gravity: true, lyrics_visualiser: true },
+      }),
+    emptyState.settings,
+  );
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.evaluate((uri) => {
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Imported TTML",
+        synced: true,
+        instrumental: false,
+        lines: [
+          {
+            text: "Float away",
+            start_ms: 0,
+            end_ms: 2000,
+            translation: "",
+            romanization: "",
+            background: false,
+            opposite: false,
+            words: [
+              { text: "Float", start_ms: 0, end_ms: 1000 },
+              { text: " away", start_ms: 1000, end_ms: 2000 },
+            ],
+          },
+        ],
+      },
+    });
+  }, track.uri);
+  await expect(page.locator(".gravity-word").first()).toBeVisible();
+  const share = () =>
+    page.evaluate(() => {
+      const bars = document.querySelector<HTMLElement>(".lyrics-visualiser")!;
+      return bars.offsetHeight / bars.parentElement!.clientHeight;
+    });
+  // Words bounce off the bars, so they sit lower than the usual 42%.
+  await expect.poll(share).toBeCloseTo(0.325, 2);
+});
+
 test("Highlighter joins sung words with marker lines in Space Gravity", async ({
   page,
 }) => {
@@ -6620,66 +6677,35 @@ test("Highlighter joins sung words with marker lines in Space Gravity", async ({
   await at(500);
   const links = page.locator(".gravity-links path");
   await expect(page.locator(".gravity-word").first()).toBeVisible();
-  // Nothing is joined until a word is sung.
+  // Nothing is joined until the next word is close.
   await expect(links).toHaveCount(0);
-  // Halfway through the pause after "One", its line is half drawn; it
-  // lands just before "two" starts.
-  await at(1450);
+  // The trail sets off from "One" ahead of "two" and joins it once sung.
+  await at(1950);
   await expect(links).toHaveCount(1);
-  const offset = () =>
-    links
-      .first()
-      .evaluate((path) =>
-        Number((path as SVGPathElement).style.strokeDashoffset),
-      );
-  await expect.poll(offset).toBeCloseTo(0.5, 2);
-  // Once "two" starts, the line reaches it and stays.
   await at(2500);
-  await expect.poll(offset).toBeCloseTo(0, 2);
-  await at(4500);
-  await expect(links).toHaveCount(2);
-  // The link into the next line draws across the pause before it, rather
-  // than appearing whole when that line starts.
-  await at(6450);
-  const into = page.locator('.gravity-links path[data-link="0:2>1:0"]');
+  await expect(
+    page.locator(".gravity-word[data-marker-connected]", { hasText: "two" }),
+  ).toHaveCount(1);
+  // Trails darken where they cross rather than stacking flat.
+  await expect(links.first()).toHaveCSS("mix-blend-mode", "multiply");
+  // Later, the trail pulls back from its oldest end instead of fading.
+  await at(3500);
   await expect
     .poll(() =>
-      into.evaluate((path) =>
-        Number((path as SVGPathElement).style.strokeDashoffset),
-      ),
+      links
+        .first()
+        .evaluate((path) =>
+          Number((path as SVGPathElement).style.strokeDashoffset),
+        ),
     )
-    .toBeCloseTo(0.5, 1);
-  // The line before the one being sung keeps its links...
+    .toBeLessThan(0);
+  // Once retracted, it is gone, and "One" no longer carries it.
   await at(7700);
-  const kept = page.locator(".gravity-links path:not(.leaving)");
-  // Two in the earlier line, one into the sung line, one within it.
-  await expect(kept).toHaveCount(4);
-  // A link from a dim word into the sung line is half dim, half bright,
-  // each half matching its word's ink so the line reads as one stroke.
-  const halves = () =>
-    page.evaluate(() => {
-      const path = document.querySelector<SVGPathElement>(
-        '.gravity-links path[data-link="0:2>1:0"]',
-      );
-      const stops = document.querySelectorAll(
-        `#${path?.dataset.gradient} stop`,
-      );
-      return [...stops].map((stop) =>
-        Number(stop.getAttribute("stop-opacity")),
-      );
-    });
-  await expect.poll(async () => (await halves())[0]).toBeCloseTo(0.22, 1);
-  await expect.poll(async () => (await halves())[3]).toBeCloseTo(1, 1);
-  await expect(into).toHaveCSS("opacity", "1");
-  // ...and older lines' links fade out rather than vanish.
-  await at(9600);
-  await expect(kept).toHaveCount(3);
-  await expect(page.locator(".gravity-links path.leaving")).not.toHaveCount(0);
-  // A fading link keeps following its drifting words rather than freezing.
-  const fading = page.locator(".gravity-links path.leaving").first();
-  const shape = await fading.getAttribute("d");
-  await expect.poll(() => fading.getAttribute("d")).not.toBe(shape);
-  // No link ever runs to the corner, where a word not yet placed sits.
+  await expect(
+    page.locator(".gravity-word[data-marker-connected]", { hasText: "One" }),
+  ).toHaveCount(0);
+  await expect.poll(() => links.count()).toBeGreaterThan(0);
+  // No trail ever runs to the corner, where a word not yet placed sits.
   const corners = await page.evaluate(
     () =>
       [...document.querySelectorAll(".gravity-links path")].filter((path) => {
@@ -6691,36 +6717,6 @@ test("Highlighter joins sung words with marker lines in Space Gravity", async ({
       }).length,
   );
   expect(corners).toBe(0);
-  await expect
-    .poll(() =>
-      page
-        .locator(".gravity-links path.leaving")
-        .first()
-        .evaluate((path) => getComputedStyle(path).transitionDuration),
-    )
-    .toBe("1.2s");
-  // Over a break with the waiting dots, the link into the next line shows
-  // brighter than its dim words, still half and half.
-  await at(12000);
-  const pause = () =>
-    page.evaluate(() => {
-      const path = document.querySelector<SVGPathElement>(
-        '.gravity-links path[data-link="2:1>3:0"]',
-      );
-      const stops = document.querySelectorAll(
-        `#${path?.dataset.gradient} stop`,
-      );
-      return [...stops].map((stop) =>
-        Number(stop.getAttribute("stop-opacity")),
-      );
-    });
-  await expect.poll(async () => (await pause())[0]).toBeGreaterThan(0.45);
-  await expect
-    .poll(async () => {
-      const stops = await pause();
-      return stops[3] - stops[0];
-    })
-    .toBeGreaterThan(0.15);
 });
 
 test("Space Gravity marker links leave each word once it is inked, at the Highlighter's width", async ({
@@ -6782,23 +6778,10 @@ test("Space Gravity marker links leave each word once it is inked, at the Highli
         Number((path as SVGPathElement).style.strokeDashoffset),
       ),
     );
-  // A link never leaves a word still being inked: "Quick" must finish
-  // first. Back to back, it still glides rather than snapping whole.
-  await expect(links).toHaveCount(0);
-  await at(100);
-  await expect(links).toHaveCount(1);
-  expect((await offsets())[0]).toBeGreaterThan(0.9);
-  await at(150);
-  await expect.poll(async () => (await offsets())[0]).toBeLessThan(0.95);
-  expect((await offsets())[0]).toBeGreaterThan(0.05);
-  await expect(links).toHaveCount(1);
-  // It lands as "quick" ends, when the second link sets off, so the two
-  // read as one line.
-  await at(200);
-  await expect.poll(async () => (await offsets())[0]).toBe(0);
-  await expect(links).toHaveCount(2);
+  // Back to back, the trail still runs through every word.
   await at(450);
-  await expect.poll(offsets).toEqual([0, 0]);
+  await expect.poll(() => links.count()).toBeGreaterThan(0);
+  await expect.poll(offsets).toEqual(Array(await links.count()).fill(0));
   // As broad as the Highlighter's band on the words.
   const width = await links
     .first()
@@ -6826,7 +6809,7 @@ test("Space Gravity marker links leave each word once it is inked, at the Highli
   await openSettings(page, "Effects");
   await page.getByRole("switch", { name: "Connecting lines" }).click();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".gravity-links path:not(.leaving)")).toHaveCount(
+  await expect(page.locator(".gravity-links path")).toHaveCount(
     0,
   );
   // Without the lines, words keep their pen tip.

@@ -175,6 +175,8 @@ export interface Settings {
   gravity_links?: boolean;
   /** Their width as a percentage of the Highlighter's band, 10 to 100. */
   gravity_link_width?: number;
+  /** How many words float around the current line, 50 to 150 percent. */
+  gravity_word_density?: number;
   lyrics_translations?: boolean;
   lyrics_animator?: AnimatorSettings;
   experimental_word_sync?: boolean;

@@ -173,6 +173,7 @@ export const emptyState: AppState = {
     lyrics_highlighter_color: "#d4b80f",
     gravity_links: true,
     gravity_link_width: 100,
+    gravity_word_density: 100,
     lyrics_translations: false,
     experimental_word_sync: false,
     lyrics_hide_artwork: false,

@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   lineBlur,
@@ -17,8 +18,10 @@ import {
 } from "./lyric-motion";
 import type { AnimatorSettings } from "./animator-tuning";
 import { LyricAnimator } from "./lyric-animator";
+import { presetOf } from "./animator-tuning";
 import { LyricWord } from "./lyric-word";
 import { LyricCountdown } from "./lyric-countdown";
+import { activeLines } from "./state";
 import {
   createBody,
   GRAVITY,
@@ -41,8 +44,14 @@ import {
 } from "./space-gravity";
 import { windowPosition } from "./window-activity";
 import type { Line, Lyrics } from "./types";
-import { HighlighterWords } from "./highlighter";
+import { HighlighterWords, highlighterAnchors, nextMarkerStarts, type InkAnchor } from "./highlighter";
 import { frameDue } from "./frame-cap";
+import { trackGravityStage } from "./gravity-frame";
+import { collideWithVisualiser, type VisualiserFrame } from "./visualiser-frame";
+import { cubicCommand, GravityLinkTrail, interpolatePoint } from "./gravity-link-trail";
+
+const LINK_LEAD_MS = 28;
+const MAX_LINK_TRAVEL_MS = 680;
 
 interface Entity {
   key: string;
@@ -52,6 +61,10 @@ interface Entity {
   words: AnimatedWord[];
   /** The word as a line of its own, for the Highlighter's pen. */
   ink: Line;
+  followingStart?: number;
+  previous?: Entity;
+  phraseStart: number;
+  phraseEnd: number;
   start: number;
   end: number;
   /** Lead line ordinal this word belongs to (backing vocals use their parent). */
@@ -87,7 +100,9 @@ function groupByLine(entities: Entity[]) {
 /** Splits lyrics into floating word entities grouped by lead line. */
 export function prepareGravity(lyrics: Lyrics) {
   const entities: Entity[] = [];
+  const following = nextMarkerStarts(lyrics.lines);
   const leads: LeadLine[] = [];
+  let previousLead: Entity | undefined;
   let total = 0;
   for (const [lineIndex, line] of lyrics.lines.entries()) {
     if (!line.words.length) continue;
@@ -99,12 +114,12 @@ export function prepareGravity(lyrics: Lyrics) {
         count: 0,
       });
     const lead = leads.length - 1;
-    const pieces = wordGroups(line.words).flatMap(gravityPieces);
+    const pieces = wordGroups(line.words).flatMap(gravityPieces).filter((piece) => piece.text);
     const speed = speedMultiplier(line.words.map((word) => word.start_ms));
+    let previousInPhrase: Entity | undefined;
     for (const [slot, piece] of pieces.entries()) {
       const { text } = piece;
-      if (!text) continue;
-      const background = line.background && lead >= 0;
+      const background = line.background;
       // A trailing space inside a rotated word's paint box draws a dotted
       // hairline past its last letter; floating words need no spacing.
       const words = piece.words.map((word, index, all) =>
@@ -112,7 +127,7 @@ export function prepareGravity(lyrics: Lyrics) {
           ? { ...word, text: word.text.trimEnd() }
           : word,
       );
-      entities.push({
+      const entity: Entity = {
         key: `${lineIndex}:${slot}`,
         text,
         line: lineIndex,
@@ -124,6 +139,10 @@ export function prepareGravity(lyrics: Lyrics) {
           text: words.map((word) => word.text).join(""),
           words,
         },
+        followingStart: pieces[slot + 1]?.start ?? (background ? undefined : following[lineIndex]),
+        previous: background ? previousInPhrase : previousLead,
+        phraseStart: line.start_ms,
+        phraseEnd: line.end_ms,
         start: piece.start,
         end: piece.end,
         lead,
@@ -134,8 +153,11 @@ export function prepareGravity(lyrics: Lyrics) {
         opposite: line.opposite,
         seed: hash(`${line.start_ms}:${line.end_ms}:${text}:${slot}`),
         speed,
-      });
+      };
+      entities.push(entity);
+      previousInPhrase = entity;
       if (!background) {
+        previousLead = entity;
         total += 1;
         leads[lead].count += 1;
       }
@@ -154,13 +176,13 @@ export function gravityRole(
   time: number,
   finalEnd: number,
 ): Role {
-  if (time >= finalEnd) return "previous";
   if (entity.background)
     return time < entity.start
       ? "next"
       : time < entity.end
         ? "current"
         : "previous";
+  if (time >= finalEnd) return "previous";
   if (time >= lead.start && time < lead.end) return "current";
   return time < lead.start ? "next" : "previous";
 }
@@ -204,7 +226,9 @@ export function visibleGravity(
       lines.add(entity.lead);
   return prepared.entities.filter(
     (entity) =>
-      (entity.background && lines.has(entity.lead)) ||
+      (entity.background &&
+        (lines.has(entity.lead) ||
+          (entity.phraseStart <= time + MAX_LINK_TRAVEL_MS + LINK_LEAD_MS && time < entity.phraseEnd))) ||
       entity.lead === anchor.line ||
       (!!range && entity.index >= range.first && entity.index <= range.last),
   );
@@ -247,10 +271,13 @@ const contains = (outer: Rect | undefined, inner: Rect | undefined) =>
  * page above the credits. Over Canvas only the song details and controls
  * block words; otherwise words also drift around the artwork, above it and
  * below the title. Lines start laid out in the lyrics column. */
-function measureField(stage: HTMLElement): Field {
+type GravityField = Field & { bars?: Rect };
+
+function measureField(stage: HTMLElement, visualiser?: HTMLCanvasElement): GravityField {
   const box = stage.getBoundingClientRect();
   const page = stage.closest(".lyrics-page");
   const bounds = { width: stage.clientWidth, height: stage.clientHeight };
+  const bars = relative(visualiser, box);
   const canvas =
     !!page?.matches(".canvas-lyrics:not(.narrow)") &&
     !page.matches(".no-artwork");
@@ -280,6 +307,10 @@ function measureField(stage: HTMLElement): Field {
       );
   return {
     bounds,
+    bars: bars && box.width && box.height ? {
+      left: bars.left * bounds.width / box.width, right: bars.right * bounds.width / box.width,
+      top: bars.top * bounds.height / box.height, bottom: bars.bottom * bounds.height / box.height,
+    } : undefined,
     area,
     layout: column && {
       ...column,
@@ -304,254 +335,204 @@ type GravityBody = Body & { spawned: boolean; entryFrame?: number };
 let kept: { signature: string; bodies: Map<string, GravityBody> } | undefined;
 
 const SVG = "http://www.w3.org/2000/svg";
-let linkCount = 0;
-
-/** A drawn link's elements and state, kept per sheet so frames never
- *  search the DOM for them. */
-interface Link {
-  path: SVGPathElement;
-  gradient: SVGLinearGradientElement;
-  stops: SVGStopElement[];
-  /** How far the pen has drawn, 0 to 1, and when it last moved. */
-  drawn: number;
-  at: number;
-  /** Each half's eased strength. */
-  strengths: [number, number];
-  leaving: boolean;
-  /** The two words it joins, and the seed that sets its swing. */
-  from: string;
-  to: string;
-  seed: number;
-}
-const sheets = new WeakMap<SVGSVGElement, Map<string, Link>>();
-
-/** How strongly a word shows, from its role, the way the stylesheet sets
- *  its opacity; read from classes, never computed style, so no frame
- *  forces a style recalculation. */
-function strengthOf(entity: Entity, elements: Map<string, HTMLElement>) {
-  const classes = elements.get(entity.key)?.classList;
-  if (!classes || classes.contains("exiting")) return 0;
-  return classes.contains("current")
-    ? 1
-    : classes.contains("next")
-      ? 0.34
-      : 0.22;
+interface TrailPose {
+  entry: { x: number; y: number };
+  exit: { x: number; y: number };
+  angle: number;
+  band: number;
 }
 
-/** Where a turned, scaled word's left or right edge meets its middle,
- *  drawn in by `inset` pixels. */
-function edge(body: Body, side: -1 | 1, inset = 0) {
-  const angle = (body.angle * Math.PI) / 180,
-    reach = side * Math.max(0, (body.width * body.scale) / 2 - inset);
+interface TrailLink {
+  from: Entity;
+  to: Entity;
+  begin: number;
+  finish: number;
+  wordAt: number;
+  trail?: GravityLinkTrail;
+  path?: SVGPathElement;
+  geometry?: string;
+  dash?: string;
+  offset?: string;
+}
+
+const sheets = new WeakMap<SVGSVGElement, {
+  links: Map<string, TrailLink>;
+  connected: Set<string>;
+}>();
+
+function wordPose(body: GravityBody, word: HTMLElement): TrailPose {
+  const angle = body.angle * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const ink = highlighterAnchors.get(word);
+  const reach = body.width / 2 - Math.min(body.width / 4, body.height * 0.2);
+  const project = (anchor: InkAnchor | undefined, side: -1 | 1) => {
+    const x = (anchor ? anchor.x - body.width / 2 : side * reach) * body.scale;
+    const y = anchor ? (anchor.y - body.height / 2) * body.scale : 0;
+    return { x: body.x + cos * x - sin * y, y: body.y + sin * x + cos * y };
+  };
   return {
-    x: body.x + Math.cos(angle) * reach,
-    y: body.y + Math.sin(angle) * reach,
+    entry: project(ink?.entry, -1),
+    exit: project(ink?.exit, 1),
+    angle,
+    band: body.height * body.scale * 0.84,
   };
 }
 
-/** How long before its word starts a link lands, so the word's ink sets
- *  off from the line. */
-const LANDS_EARLY_MS = 100;
-
-/** The shortest time a link takes to draw, so words sung back to back
- *  still pass the pen along instead of snapping. */
-const MIN_DRAW_MS = 160;
-
-/** The shortest pause between lines that shows the waiting dots. */
-const BREAK_MS = 2500;
-
-/** Eases in and out, so a link's pen starts and lands softly. */
-const ease = (t: number) =>
-  t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-
-/** Sets off at speed and lands softly, so a link hurried between words
- *  sung back to back covers most of the way at once. */
-const easeOut = (t: number) => 1 - (1 - t) ** 3;
-
-/** Lays a link along the edges of its two words as they drift. */
-function shapeLink(link: Link, a: Body, b: Body, width: number) {
-  const { path, gradient } = link;
-  // As broad as the Highlighter's band on the smaller of the two words.
-  const stroke =
-    Math.min(a.height * a.scale, b.height * b.scale) * 0.84 * width;
-  // Each end tucks under its word's ink, so line and words read as one
-  // unbroken stroke.
-  const start = edge(a, 1, stroke / 2),
-    end = edge(b, -1, stroke / 2);
-  const length = Math.hypot(end.x - start.x, end.y - start.y) || 1;
-  // Leave and arrive along each word's slant, with a seeded lift so
-  // links swing their own way.
-  const reach = Math.min(160, length * 0.45);
-  const lift = ((link.seed % 200) / 100 - 1) * 0.5;
-  const out = ((a.angle + lift * 30) * Math.PI) / 180,
-    into = ((b.angle - lift * 30) * Math.PI) / 180;
-  const c1 = {
-      x: start.x + Math.cos(out) * reach,
-      y: start.y + Math.sin(out) * reach,
-    },
-    c2 = {
-      x: end.x - Math.cos(into) * reach,
-      y: end.y - Math.sin(into) * reach,
-    };
-  const point = (p: { x: number; y: number }) =>
-    `${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
-  path.setAttribute(
-    "d",
-    `M${point(start)}C${point(c1)} ${point(c2)} ${point(end)}`,
-  );
-  path.style.strokeWidth = `${stroke.toFixed(1)}px`;
-  gradient.setAttribute("x1", start.x.toFixed(1));
-  gradient.setAttribute("y1", start.y.toFixed(1));
-  gradient.setAttribute("x2", end.x.toFixed(1));
-  gradient.setAttribute("y2", end.y.toFixed(1));
+function timeLink(from: Entity, to: Entity, a: TrailPose, b: TrailPose): TrailLink {
+  const distance = Math.hypot(b.entry.x - a.exit.x, b.entry.y - a.exit.y);
+  const travel = Math.min(MAX_LINK_TRAVEL_MS, Math.max(135, 90 + distance * 1.1));
+  const finish = Math.max(from.start + 16, to.start - LINK_LEAD_MS);
+  const depart = Math.min(from.start + Math.min(90, (from.end - from.start) * 0.28),
+    Math.max(from.start, finish - 70));
+  const wordLength = Math.hypot(b.exit.x - b.entry.x, b.exit.y - b.entry.y);
+  const curveLength = Math.max(1, distance * 1.2);
+  return {
+    from, to, finish,
+    begin: Math.max(depart, finish - travel),
+    wordAt: Math.min(0.9, Math.max(0.45, curveLength / (curveLength + wordLength))),
+  };
 }
 
-/** With the Highlighter on, a marker line runs from each sung word to the
- *  next one in the line being sung, drawn across the pause between them
- *  like brainstorm notes. It leaves each word along its own slant, so the
- *  curve flows between them, and follows both as they drift. The line
- *  before keeps its links, joined into the sung line; older ones fade
- *  away. */
+const coordinates = (point: { x: number; y: number }) =>
+  `${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+
+function trailCurve(link: TrailLink, a: TrailPose, b: TrailPose, fraction: number, dt?: number) {
+  const start = a.exit, end = b.entry;
+  const reach = Math.min(160, Math.hypot(end.x - start.x, end.y - start.y) * 0.45);
+  const swing = ((link.from.seed % 200) / 100 - 1) * Math.PI / 12;
+  const out = a.angle, into = b.angle;
+  const first = { x: start.x + Math.cos(out + swing) * reach, y: start.y + Math.sin(out + swing) * reach };
+  const second = { x: end.x - Math.cos(into - swing) * reach, y: end.y - Math.sin(into - swing) * reach };
+  if (dt === undefined) {
+    link.trail = undefined;
+    return cubicCommand(start, first, second, end, fraction);
+  }
+  const trail = link.trail ??= new GravityLinkTrail();
+  return trail.draw(start, first, second, end, out, into, dt, fraction);
+}
+
+const TRAIL_DELAY_MS = 2280;
+const MAX_TRAIL_WORDS = 10;
+
+function linkReveal(link: TrailLink, time: number) {
+  const progress = Math.min(1, Math.max(0, (time - link.begin) / (link.finish - link.begin)));
+  return progress * progress * (3 - 2 * progress);
+}
+
+function tailTrim(link: TrailLink, time: number) {
+  const begin = Math.max(link.finish, link.from.start + TRAIL_DELAY_MS);
+  const end = Math.max(link.finish, link.to.start) + TRAIL_DELAY_MS;
+  const progress = Math.max(0, Math.min(1, (time - begin) / Math.max(1, end - begin)));
+  return progress * progress * (3 - 2 * progress);
+}
+
+/** Split adjacent passes at the same point and tangent under the word.
+ *  Separate passes can multiply at crossings without doubling at the joins. */
+function paintPass(sheet: SVGSVGElement, link: TrailLink, geometry: string, width: number, trim: number) {
+  let path = link.path;
+  if (!path) {
+    path = sheet.ownerDocument.createElementNS(SVG, "path");
+    path.setAttribute("pathLength", "1");
+    sheet.append(path);
+    link.path = path;
+  }
+  if (link.geometry !== geometry) {
+    link.geometry = geometry;
+    path.setAttribute("d", geometry);
+  }
+  const size = `${width.toFixed(1)}px`;
+  const dash = trim > 0 ? `${(1 - trim).toFixed(4)} 2` : "none";
+  const offset = trim > 0 ? (-trim).toFixed(4) : "0";
+  if (path.style.strokeWidth !== size) path.style.strokeWidth = size;
+  if (link.dash !== dash || link.offset !== offset) {
+    path.style.strokeDasharray = link.dash = dash;
+    path.style.strokeDashoffset = link.offset = offset;
+  }
+}
+
 function drawLinks(
   sheet: SVGSVGElement,
-  entities: Entity[],
+  entities: ReadonlyMap<string, Entity>,
   bodies: Map<string, GravityBody>,
   elements: Map<string, HTMLElement>,
   time: number,
   width: number,
+  dt?: number,
 ) {
-  // Words fading out still carry their links, which fade with them.
-  const lead = entities.filter(
-    (entity) => entity.index >= 0 && elements.has(entity.key),
-  );
-  // A link sets off only once the word before is fully inked, and lands
-  // just before its word is sung, so that word's ink starts from the line.
-  // Words sung back to back still give it a short glide, ending by the
-  // time its word ends, when the next link sets off, so links never overlap.
-  const setsOff = (from: Entity) => from.end;
-  const lands = (from: Entity, to: Entity) =>
-    Math.max(
-      to.start - LANDS_EARLY_MS,
-      from.end + Math.min(MIN_DRAW_MS, Math.max(0, to.end - from.end)),
-    );
-  // The latest line under way, counting the link drawing into it, and the
-  // line before it keep their links.
-  let current = -1;
-  lead.forEach((entity, index) => {
-    const before = lead[index - 1];
-    if (
-      entity.start <= time ||
-      (before && before.index + 1 === entity.index && setsOff(before) <= time)
-    )
-      current = Math.max(current, entity.lead);
-  });
-  const now = performance.now();
-  const wanted = new Set<string>();
-  let drawn = sheets.get(sheet);
-  if (!drawn) sheets.set(sheet, (drawn = new Map()));
-  for (let index = 1; index < lead.length; index++) {
-    const from = lead[index - 1],
-      to = lead[index];
-    const finish = lands(from, to),
-      begin = setsOff(from);
-    // Links within the sung line and the one before, and the link from
-    // that earlier line into the sung one.
-    const within =
-      from.lead === to.lead && (to.lead === current || to.lead === current - 1);
-    const across = from.lead === current - 1 && to.lead === current;
-    if (!(within || across) || to.index !== from.index + 1 || time < begin)
-      continue;
-    const a = bodies.get(from.key),
-      b = bodies.get(to.key);
-    if (!a?.spawned || !b?.spawned) continue;
-    const key = `${from.key}>${to.key}`;
-    wanted.add(key);
-    let link = drawn.get(key);
-    if (!link) {
-      const path = document.createElementNS(SVG, "path");
-      path.dataset.link = key;
-      path.setAttribute("pathLength", "1");
-      // Each link's own gradient carries its two words' strengths.
-      const id = `gravity-link-${(linkCount += 1)}`;
-      const gradient = document.createElementNS(SVG, "linearGradient");
-      gradient.id = id;
-      gradient.setAttribute("gradientUnits", "userSpaceOnUse");
-      // The two halves blend across the middle third.
-      const stops = ["0", "0.33", "0.67", "1"].map((offset) => {
-        const stop = document.createElementNS(SVG, "stop");
-        stop.setAttribute("offset", offset);
-        gradient.append(stop);
-        return stop;
-      });
-      path.dataset.gradient = id;
-      path.style.stroke = `url(#${id})`;
-      sheet.append(gradient, path);
-      link = {
-        path,
-        gradient,
-        stops,
-        drawn: 0,
-        at: now,
-        strengths: [strengthOf(from, elements), strengthOf(to, elements)],
-        leaving: false,
-        from: from.key,
-        to: to.key,
-        seed: from.seed,
-      };
-      drawn.set(key, link);
+  let state = sheets.get(sheet);
+  if (!state) sheets.set(sheet, state = { links: new Map(), connected: new Set() });
+  const poses = new Map<string, TrailPose>();
+  const pose = (key: string) => {
+    const cached = poses.get(key);
+    if (cached) return cached;
+    const body = bodies.get(key), word = elements.get(key);
+    if (!body?.spawned || !word) return;
+    const next = wordPose(body, word);
+    poses.set(key, next);
+    return next;
+  };
+
+  const next = new Map<string, TrailLink>();
+  const incoming = new Set<string>();
+  if (width > 0) {
+    for (const word of elements.keys()) {
+      const to = entities.get(word), from = to?.previous;
+      if (!to || !from || to.start - time > MAX_LINK_TRAVEL_MS + LINK_LEAD_MS) continue;
+      if (time >= Math.max(to.start, from.start + 16) + TRAIL_DELAY_MS) continue;
+      const a = pose(from.key), b = pose(to.key);
+      if (!a || !b) continue;
+      const link = state.links.get(from.key) ?? timeLink(from, to, a, b);
+      if (time < link.begin || tailTrim(link, time) >= 1) continue;
+      next.set(from.key, link);
+      incoming.add(to.key);
     }
-    if (link.leaving) {
-      link.leaving = false;
-      link.path.classList.remove("leaving");
+  }
+
+  const drawn = new Map<string, TrailLink>();
+  const connected = new Set<string>();
+  for (const [head, first] of next) {
+    if (incoming.has(head)) continue;
+    const run: { link: TrailLink; reveal: number }[] = [];
+    for (let link: TrailLink | undefined = first; link; link = next.get(link.to.key)) {
+      const reveal = linkReveal(link, time);
+      run.push({ link, reveal });
+      if (reveal < 1) break;
     }
-    shapeLink(link, a, b, width);
-    const elapsed = Math.min(100, now - link.at);
-    link.at = now;
-    // The link dims with its words: each half eases toward its own word's
-    // strength, matching that word's ink, so a link from a dim word to the
-    // sung one is half and half.
-    // Across a break long enough for the waiting dots, both words are dim,
-    // so the link drawing over it shows brighter, still split in two.
-    const pause = across && time < finish && to.start - from.end >= BREAK_MS;
-    const settle = 1 - Math.exp(-elapsed / 120);
-    [from, to].forEach((entity, side) => {
-      const strength = strengthOf(entity, elements);
-      const goal = pause ? Math.min(1, strength * 2.5) : strength;
-      const opacity = (link.strengths[side] +=
-        (goal - link.strengths[side]) * settle).toFixed(2);
-      for (const stop of link.stops.slice(side * 2, side * 2 + 2)) {
-        if (stop.getAttribute("stop-opacity") !== opacity)
-          stop.setAttribute("stop-opacity", opacity);
+    for (const [index, { link, reveal }] of run.entries()) {
+      // Retract the oldest link as the tip approaches the eleventh word.
+      const replacement = run[index + MAX_TRAIL_WORDS - 1];
+      const countTrim = replacement ? Math.min(1, replacement.reveal / replacement.link.wordAt) : 0;
+      const trim = Math.max(tailTrim(link, time), countTrim);
+      if (trim >= 1) continue;
+      const a = pose(link.from.key)!;
+      const b = pose(link.to.key)!;
+      const midpoint = interpolatePoint(a.entry, a.exit, 0.5);
+      let geometry = `M${coordinates(midpoint)}L${coordinates(a.exit)}`;
+      geometry += trailCurve(link, a, b, Math.min(1, reveal / link.wordAt), dt);
+      if (reveal >= link.wordAt) {
+        const throughWord = (reveal - link.wordAt) / (1 - link.wordAt);
+        const joinsNext = index + 1 < run.length;
+        const tip = interpolatePoint(b.entry, b.exit, joinsNext ? 0.5 : throughWord);
+        geometry += `L${coordinates(tip)}`;
+        connected.add(link.to.key);
       }
-    });
-    // The pen follows song time softly, so coarse time updates don't step,
-    // but it is always whole once it should have landed.
-    const target =
-      time >= finish
-        ? 1
-        : (finish - begin <= MIN_DRAW_MS ? easeOut : ease)(
-            Math.max(0, (time - begin) / Math.max(1, finish - begin)),
-          );
-    link.drawn += (target - link.drawn) * (1 - Math.exp(-elapsed / 20));
-    if (target === 1 && link.drawn > 0.995) link.drawn = 1;
-    link.path.style.strokeDashoffset = `${(1 - link.drawn).toFixed(3)}`;
+      paintPass(sheet, link, geometry, Math.min(a.band, b.band) * width, trim);
+      drawn.set(link.from.key, link);
+    }
   }
-  for (const [key, link] of drawn) {
-    if (wanted.has(key)) continue;
-    // A fading link keeps following its words while they drift.
-    const a = bodies.get(link.from),
-      b = bodies.get(link.to);
-    if (a?.spawned && b?.spawned) shapeLink(link, a, b, width);
-    if (link.leaving) continue;
-    link.leaving = true;
-    link.path.classList.add("leaving");
-    setTimeout(() => {
-      if (!link.leaving) return;
-      link.gradient.remove();
-      link.path.remove();
-      drawn.delete(key);
-    }, 1300);
+
+  for (const [key, link] of state.links) {
+    if (!drawn.has(key)) link.path?.remove();
   }
+  state.links = drawn;
+  for (const key of state.connected) {
+    if (!connected.has(key)) elements.get(key)?.removeAttribute("data-marker-connected");
+  }
+  for (const key of connected) {
+    const word = elements.get(key);
+    if (word && !word.hasAttribute("data-marker-connected")) word.setAttribute("data-marker-connected", "");
+  }
+  state.connected = connected;
 }
 
 /** One floating word. Memoised: while a song plays only the words whose
@@ -583,7 +564,7 @@ const GravityWord = memo(function GravityWord({
       tabIndex={exiting ? -1 : 0}
     >
       {highlighter ? (
-        <HighlighterWords line={entity.ink} time={inkTime} />
+        <HighlighterWords line={entity.ink} time={inkTime} followingStart={entity.followingStart} />
       ) : (
         <LyricWord words={entity.words} />
       )}
@@ -600,17 +581,23 @@ export function SpaceGravityLyrics({
   onSeek,
   credits,
   highlighter,
+  wordDensity,
+  showTranslations,
   linkWidth = 1,
+  visualiser,
 }: {
   lyrics: Lyrics;
   time: number;
   reduceMotion: boolean;
+  wordDensity: number;
+  showTranslations?: boolean;
   /** The Highlighter's ink colour: each word gets its pen instead of the
    *  usual sweep. */
   highlighter?: string;
   /** Connecting lines' width as a share of the Highlighter's band; 0
    *  turns them off. */
   linkWidth?: number;
+  visualiser?: RefObject<VisualiserFrame | null>;
   tuning?: AnimatorSettings;
   onSeek: (position: number) => void;
   credits: ReactNode;
@@ -627,39 +614,58 @@ export function SpaceGravityLyrics({
   const waitKey = gap ? `wait:${gap.start}:${gap.end}` : "";
   const stage = useRef<HTMLDivElement>(null);
   // Lead words that fit the free play area; measured by the frame loop.
-  const [count, setCount] = useState<number>(GRAVITY.minVisibleWords);
+  const [baselineCount, setBaselineCount] = useState<number>(GRAVITY.minVisibleWords);
+  const count = Math.round(baselineCount * wordDensity / 100);
   const visible = visibleGravity(prepared, time, count);
   const visibleKeys = visible.map((entity) => entity.key).join("|");
-  // Words that just left stay a moment to fade out.
-  const [leaving, setLeaving] = useState<Entity[]>([]);
-  const previous = useRef<Entity[]>([]);
+  // Each departing batch keeps its own fade, even when more words leave.
+  const [leaving, setLeaving] = useState(() => new Map<Entity, number>());
+  const fadeTimers = useRef(new Set<number>());
+  const previous = useRef<{ prepared: typeof prepared; visible: Entity[] }>(undefined);
   useEffect(() => {
-    const now = new Set(visible.map((entity) => entity.key));
-    const gone = previous.current.filter((entity) => !now.has(entity.key));
-    previous.current = visible;
+    const timers = fadeTimers.current;
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, [prepared]);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { prepared, visible };
+    if (before?.prepared !== prepared) {
+      setLeaving((current) => current.size ? new Map() : current);
+      return;
+    }
+    const now = new Set(visible);
+    const gone = before.visible.filter((entity) => !now.has(entity));
     if (!gone.length) return;
-    setLeaving((current) => [
-      ...current.filter((entity) => !now.has(entity.key)),
-      ...gone,
-    ]);
-    const timer = setTimeout(
-      () =>
-        setLeaving((current) =>
-          current.filter((entity) => !gone.includes(entity)),
-        ),
-      GRAVITY.presenceFadeMs + 40,
-    );
-    return () => clearTimeout(timer);
+    const timer = window.setTimeout(() => {
+      fadeTimers.current.delete(timer);
+      setLeaving((current) => {
+        // A word that leaves again after a seek belongs to its newer batch.
+        const expired = gone.filter((entity) => current.get(entity) === timer);
+        if (!expired.length) return current;
+        const remaining = new Map(current);
+        for (const entity of expired) remaining.delete(entity);
+        return remaining;
+      });
+    }, GRAVITY.presenceFadeMs + 40);
+    fadeTimers.current.add(timer);
+    setLeaving((current) => {
+      const fading = new Map(current);
+      for (const entity of gone) fading.set(entity, timer);
+      return fading;
+    });
     // visibleKeys captures every change to the visible set.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleKeys]);
+  }, [prepared, visibleKeys]);
   const anchorLine = gravityAnchor(prepared, time).line;
-  const shown = [
-    ...visible,
-    ...leaving.filter((entity) => !visible.includes(entity)),
-  ];
+  const shown = previous.current?.prepared === prepared
+    ? [...visible, ...Array.from(leaving.keys()).filter((entity) => !visible.includes(entity))]
+    : visible;
 
   const elements = useRef(new Map<string, HTMLElement>());
+  const stageView = useRef<ReturnType<typeof trackGravityStage>>(undefined);
   // Words keep their places when the view remounts for the same lyrics,
   // as when a song briefly loses and regains its lyrics.
   const [restored] = useState(() => {
@@ -675,8 +681,8 @@ export function SpaceGravityLyrics({
     reduceMotion,
     waitKey,
     time,
-    highlighter,
     linkWidth,
+    visualiser,
   });
   live.current = {
     visible,
@@ -684,10 +690,13 @@ export function SpaceGravityLyrics({
     reduceMotion,
     waitKey,
     time,
-    highlighter,
     linkWidth,
+    visualiser,
   };
   const links = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    for (const word of elements.current.values()) word.removeAttribute("data-marker-connected");
+  }, [highlighter, signature]);
   // A stable seek handler, so floating words skip re-rendering.
   const seekTo = useRef(onSeek);
   seekTo.current = onSeek;
@@ -713,8 +722,13 @@ export function SpaceGravityLyrics({
     let callback = refs.current.get(key);
     if (!callback) {
       callback = (element) => {
-        if (element) elements.current.set(key, element);
-        else elements.current.delete(key);
+        const previous = elements.current.get(key);
+        if (previous === element) return;
+        if (previous) stageView.current?.remove(previous);
+        if (element) {
+          elements.current.set(key, element);
+          stageView.current?.add(element);
+        } else elements.current.delete(key);
       };
       refs.current.set(key, callback);
     }
@@ -724,33 +738,48 @@ export function SpaceGravityLyrics({
   useEffect(() => {
     const element = stage.current;
     if (!element) return;
+    const frameWindow = element.ownerDocument.defaultView ?? window;
+    const view = stageView.current = trackGravityStage(element);
+    for (const node of elements.current.values()) view.add(node);
     let frame = 0,
       renderFrame = 0,
-      last = performance.now(),
+      last = frameWindow.performance.now(),
       fieldAt = 0,
-      field: Field | undefined,
-      staticKey = "";
+      field: GravityField | undefined,
+      lastCanvas: HTMLCanvasElement | undefined,
+      staticKey = "",
+      indexed: typeof prepared | undefined,
+      byKey = new Map<string, Entity>();
     const motion: WindowMotion = { vx: 0, vy: 0 };
     const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
+      frame = frameWindow.requestAnimationFrame(tick);
       if (!frameDue(last, now)) return;
       renderFrame += 1;
       const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
-      if (element.clientWidth < 1 || element.clientHeight < 1) return;
       let measured = false;
-      if (!field || now - fieldAt > 250) {
+      const visualiser = live.current.visualiser?.current;
+      const canvas = visualiser?.canvas;
+      if (view.takeStageResize() || !field || canvas !== lastCanvas || now - fieldAt > 250) {
         fieldAt = now;
         measured = true;
-        field = measureField(element);
+        lastCanvas = canvas;
+        field = measureField(element, canvas);
         const next = visibleWordCount(field);
-        setCount((current) => (current === next ? current : next));
+        setBaselineCount(next);
       }
+      if (field.bounds.width < 1 || field.bounds.height < 1) return;
       const { visible, prepared, reduceMotion, waitKey } = live.current;
-      const byKey = new Map(prepared.entities.map((item) => [item.key, item]));
+      if (indexed !== prepared) {
+        indexed = prepared;
+        byKey = new Map(prepared.entities.map((item) => [item.key, item]));
+      }
       const shownKeys = new Set(visible.map((entity) => entity.key));
       if (waitKey) shownKeys.add(waitKey);
+      let wordResized = false;
       for (const [key, node] of elements.current) {
+        const size = view.size(node);
+        if (!size?.width || !size.height) continue;
         const entity = byKey.get(key);
         let body = bodies.current.get(key);
         if (!body) {
@@ -765,8 +794,10 @@ export function SpaceGravityLyrics({
           };
           bodies.current.set(key, body);
         }
-        if (node.offsetWidth)
-          measure(body, node.offsetWidth, node.offsetHeight);
+        if (body.width !== size.width || body.height !== size.height) {
+          measure(body, size.width, size.height);
+          wordResized = true;
+        }
       }
       // Each new word starts near its place in its line, laid out across
       // the play area and centred in it, then drifts from there.
@@ -776,7 +807,8 @@ export function SpaceGravityLyrics({
       const area = spread ? field.area! : (field.layout ?? field.area!);
       const lines = new Map<string, string[]>();
       for (const key of shownKeys) {
-        if (!elements.current.has(key)) continue;
+        const node = elements.current.get(key);
+        if (!node || !view.size(node)?.width || !bodies.current.has(key)) continue;
         const line = key === waitKey ? key : String(byKey.get(key)?.line);
         lines.set(line, [...(lines.get(line) ?? []), key]);
       }
@@ -835,7 +867,7 @@ export function SpaceGravityLyrics({
       }
       if (reduceMotion) {
         const key = [...lines.values()].flat().join("|");
-        if (key !== staticKey || measured) {
+        if (key !== staticKey || measured || wordResized) {
           staticKey = key;
           staticLayout(
             [...lines.values()].map((keys) =>
@@ -847,10 +879,15 @@ export function SpaceGravityLyrics({
       } else {
         trackWindow(
           motion,
-          windowPosition() ?? { x: window.screenX, y: window.screenY },
+          (frameWindow === window ? windowPosition() : undefined) ?? { x: frameWindow.screenX, y: frameWindow.screenY },
           dt,
         );
         step(active, dt, field, motion, exiting);
+        if (visualiser && field.bars) {
+          for (const body of active) {
+            if (body.entryFrame !== renderFrame) collideWithVisualiser(body, visualiser, field.bars);
+          }
+        }
       }
       // Words that left the screen start fresh when they return.
       for (const key of bodies.current.keys())
@@ -858,18 +895,17 @@ export function SpaceGravityLyrics({
       for (const [key, node] of elements.current) {
         const body = bodies.current.get(key);
         if (!body?.spawned) continue;
-        node.style.transform = `translate3d(${body.x - body.width / 2}px, ${body.y - body.height / 2}px, 0) rotate(${body.angle}deg) scale(${body.scale})`;
+        view.move(node, `translate3d(${body.x - body.width / 2}px, ${body.y - body.height / 2}px, 0) rotate(${body.angle}deg) scale(${body.scale})`);
       }
       if (links.current)
         drawLinks(
           links.current,
-          live.current.highlighter && live.current.linkWidth > 0
-            ? prepared.entities
-            : [],
+          byKey,
           bodies.current,
           elements.current,
           live.current.time,
           live.current.linkWidth,
+          reduceMotion ? undefined : dt,
         );
       for (const [key, node] of elements.current) {
         const body = bodies.current.get(key);
@@ -882,12 +918,15 @@ export function SpaceGravityLyrics({
           node.setAttribute("data-spawned", "");
       }
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    frame = frameWindow.requestAnimationFrame(tick);
+    return () => {
+      frameWindow.cancelAnimationFrame(frame);
+      view.dispose();
+      stageView.current = undefined;
+    };
   }, []);
 
-  // The normal lyrics animator drives the syllables, exactly as in the
-  // regular lyrics view.
+  // Let the sung syllables stand out against the words' floating motion.
   const animator = useRef<LyricAnimator>(undefined);
   const tuningKey = JSON.stringify(tuning ?? {});
   useLayoutEffect(() => {
@@ -909,11 +948,12 @@ export function SpaceGravityLyrics({
     if (Math.abs(time - lastTime.current) > 1500) animator.current?.reset();
     lastTime.current = time;
     animator.current?.update(time);
-  }, [time, lyrics]);
+  }, [time, lyrics, reduceMotion, tuningKey]);
 
   return (
     <div
-      className={`gravity-lyrics ${highlighter ? "highlighter" : ""} ${highlighter && linkWidth > 0 ? "linked" : ""}`}
+      data-animator={presetOf(tuning)}
+      className={`gravity-lyrics space-gravity ${highlighter ? "highlighter" : ""} ${highlighter && linkWidth > 0 ? "linked" : ""}`}
       style={
         highlighter
           ? ({ "--highlighter-ink": highlighter } as CSSProperties)
@@ -926,7 +966,7 @@ export function SpaceGravityLyrics({
         aria-label="Space Gravity lyrics"
       >
         {highlighter && (
-          <svg className="gravity-links" ref={links} aria-hidden="true" />
+          <svg key={signature} className="gravity-links" ref={links} aria-hidden="true" />
         )}
         {groupByLine(shown).map(([index, entities]) => {
           const line = lyrics.lines[index];
@@ -990,6 +1030,10 @@ export function SpaceGravityLyrics({
         )}
       </div>
       <div className="gravity-credits">
+        {showTranslations && activeLines(lyrics.lines, time).map(index => {
+          const translation = lyrics.lines[index].translation;
+          return translation && <div key={index} className="lyric-translation gravity-translation">{translation}</div>;
+        })}
         {credits}
       </div>
     </div>

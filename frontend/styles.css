@@ -7477,6 +7477,11 @@ button.contributor-avatar {
   pointer-events: none;
   color: color-mix(in srgb, var(--lyrics-cover-color, #fff) 55%, #fff);
 }
+/* Space Gravity's words bounce off the bars, so they stay lower to leave
+   the words room. */
+.lyrics-page.space-gravity > .lyrics-visualiser {
+  height: 32.5%;
+}
 
 /* Highlighter lyrics player (highlighter.tsx lays out the strokes): one
    slanted, rounded band of ink behind each row of text, its strength set
@@ -7716,33 +7721,30 @@ button.contributor-avatar {
 /* Space Gravity with the Highlighter: marker lines joining sung words. */
 .gravity-links {
   position: absolute;
+  z-index: -1;
   inset: 0;
   width: 100%;
   height: 100%;
   overflow: visible;
   pointer-events: none;
+  isolation: isolate;
+  opacity: 0.64;
 }
 .gravity-links path {
   fill: none;
-  stroke: var(--highlighter-ink);
-  /* The same ink as the words' bands; its width is set per link. */
+  /* Multiplied, so trails darken where they cross. */
+  stroke: color-mix(in srgb, var(--highlighter-ink) 95%, #000);
   stroke-width: 11px;
-  stroke-linecap: round;
+  stroke-linecap: butt;
   stroke-linejoin: round;
-  stroke-dasharray: 1 1;
-  transition: opacity 1.2s ease-out;
+  mix-blend-mode: multiply;
 }
-.gravity-links path.leaving {
-  opacity: 0;
+/* The shared trail paints the connected words. The timed layer stays on top. */
+.gravity-lyrics.linked .gravity-word[data-marker-connected] {
+  --sync-layer-opacity: 0.72;
 }
-.gravity-links stop {
-  stop-color: var(--highlighter-ink);
-}
-/* In Space Gravity the connecting lines carry the pen on from each word,
-   so lead words drop the pen tip; backing vocals, which have no lines,
-   keep it, as do all words with the lines turned off. */
-.gravity-lyrics.linked .gravity-word:not(.background) .highlighter-tip {
-  display: none;
+.gravity-lyrics.linked .gravity-word[data-marker-connected] .highlighter-ink {
+  visibility: hidden;
 }
 
 /* Lyrics popout window, after Spicy Lyrics' popup lyrics: lyrics over the

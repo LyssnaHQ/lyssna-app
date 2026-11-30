@@ -1480,6 +1480,16 @@ export function SettingsWindow({
           "Words float in zero gravity, drift as they're sung and react when you move the window.",
           "gravity float",
         ),
+        range(
+          "gravity_word_density",
+          "Word density",
+          "How many words float around the current line.",
+          "space gravity float words density fewer more",
+          [50, 150, 5],
+          100,
+          "%",
+          !settings.space_gravity,
+        ),
         pinnable(
           "lyrics_highlighter",
           "A marker pen sweeps behind each line as it's sung, row by row, and over each floating word in Space Gravity.",

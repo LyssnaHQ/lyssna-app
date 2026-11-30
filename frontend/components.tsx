@@ -248,6 +248,7 @@ export function Cover({
 }
 import { Ambience } from "./ambience";
 import { LyricsVisualiser } from "./lyrics-visualiser";
+import type { VisualiserFrame } from "./visualiser-frame";
 export { Ambience };
 
 // Plays only while on screen and the window is visible, and stays hidden
@@ -2220,6 +2221,7 @@ function SongLyricsPage({
     if (track) onSave(track);
   }, [onSave, track]);
   const backdrop = useRef<HTMLCanvasElement>(null);
+  const visualiserFrame = useRef<VisualiserFrame | null>(null);
   const [page, measuredNarrow] = useNarrowLyrics();
   // The toolbar shows while the pointer moves over the lyrics and fades a
   // second after it stops. Kept as a data attribute so frequent re-renders
@@ -2498,6 +2500,7 @@ function SongLyricsPage({
         <LyricsVisualiser
           playing={state.playback.is_playing}
           opacity={state.settings.lyrics_visualiser_opacity ?? 40}
+          motion={visualiserFrame}
         />
       )}
       {track ? (
@@ -2592,6 +2595,8 @@ function SongLyricsPage({
                 lyrics={lyrics}
                 time={current}
                 reduceMotion={!motionAllowed}
+                wordDensity={state.settings.gravity_word_density ?? 100}
+                visualiser={visualiserFrame}
                 tuning={state.settings.lyrics_animator}
                 highlighter={
                   state.settings.lyrics_highlighter && lyrics.synced
