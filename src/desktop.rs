@@ -5235,7 +5235,13 @@ fn create_playlist(
 /// driver reset during a game causes, Chromium falls back to software
 /// rendering until restart, dropping lyrics to a few dozen frames a
 /// second. Without the limit it brings hardware rendering back each time.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu-process-crash-limit";
+///
+/// `--no-proxy-server`: otherwise WebView2 waits on Windows proxy
+/// auto-detection before its first request, which held song pages blank for
+/// about 40 seconds on some networks. The app's own requests don't
+/// auto-detect proxies either. Keep in step with `tauri.conf.json`: webviews
+/// sharing a profile must use the same arguments.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu-process-crash-limit --no-proxy-server";
 
 /// Runs in creator profile windows, which show the full `/{name}` profile
 /// page now that the site retires its `/embed/` pages. Hides scrollbars;
