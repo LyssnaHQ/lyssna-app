@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useLayoutEffect,
   useMemo,
@@ -12,9 +13,8 @@ import type { Line } from "./types";
  * view. Each row gets one band of ink behind the text, a slanted rounded
  * stroke, with a brighter rounded pen tip at its end. Like a felt tip, the
  * band drifts a little across the row, its edges waver and carry a darker
- * line, the ink has a fine grain, and it starts a touch heavier. Ink is laid in place
- * and revealed as the pen passes, so what is drawn never moves or
- * stretches. Like a real pen, ink darkens where the pen lingers: a slow
+ * line, the ink has a fine grain, and it starts a touch heavier. The live
+ * end of the stroke follows the word's spring. Ink darkens where the pen lingers: a slow
  * word deepens while it is drawn, and where the singing pauses mid-line
  * the resting tip soaks in a darker mark. The pen glides after the song instead of snapping, and
  * sung lines keep their ink. Timed syllables set the pace; a line without
@@ -45,13 +45,32 @@ export interface Piece {
   text: string;
   start_ms: number;
   end_ms: number;
+  sungEnd?: number;
+}
+
+function finishBeforeNext(piece: Piece, next?: number) {
+  if (next === undefined || next <= piece.start_ms || piece.end_ms - next > 85 || next - piece.end_ms > 45) return piece;
+  const end = Math.min(piece.end_ms, next);
+  const handoff = end - Math.min(42, (end - piece.start_ms) * 0.2);
+  return handoff < piece.end_ms ? { ...piece, end_ms: handoff, sungEnd: piece.end_ms } : piece;
+}
+
+export function nextMarkerStarts(lines: readonly Line[]) {
+  let lead: number | undefined;
+  let backing: number | undefined;
+  return [...lines].reverse().map((line) => {
+    const start = line.words[0]?.start_ms ?? line.start_ms;
+    const next = line.background ? backing : lead;
+    if (line.background) backing = start;
+    else lead = start;
+    return next;
+  }).reverse();
 }
 
 /** The stretches of a line the marker covers one after another. */
-export function highlighterPieces(line: Line): Piece[] {
+export function highlighterPieces(line: Line, followingStart?: number): Piece[] {
   if (line.words.length) {
-    // A space before a word belongs to the word before it, so a row never
-    // starts with a blank inside the ink.
+    // Store spaces after words so they mark where a word group can wrap.
     const pieces = line.words.map(({ text, start_ms, end_ms }) => ({
       text,
       start_ms,
@@ -63,7 +82,7 @@ export function highlighterPieces(line: Line): Piece[] {
       if (index) pieces[index - 1].text += space;
       piece.text = piece.text.slice(space.length);
     });
-    return pieces;
+    return pieces.map((piece, index) => finishBeforeNext(piece, pieces[index + 1]?.start_ms ?? followingStart));
   }
   const words = line.text.match(/\S+\s*/g) ?? [];
   const weights = words.map(
@@ -75,15 +94,15 @@ export function highlighterPieces(line: Line): Piece[] {
   return words.map((text, index) => {
     const start_ms = at;
     at += (span * weights[index]) / total;
-    return { text, start_ms, end_ms: at };
+    return finishBeforeNext({ text, start_ms, end_ms: at }, index < words.length - 1 ? at : followingStart);
   });
 }
 
 /** How much of a piece the marker covers at `time`, 0 to 1. */
-export function inkAt(piece: Piece, time: number) {
+export function inkAt(piece: Piece, time: number, end = piece.end_ms) {
   if (time <= piece.start_ms) return 0;
-  if (time >= piece.end_ms) return 1;
-  return (time - piece.start_ms) / Math.max(1, piece.end_ms - piece.start_ms);
+  if (time >= end) return 1;
+  return (time - piece.start_ms) / Math.max(1, end - piece.start_ms);
 }
 
 /** Ink strength (its opacity) for a stretch drawn `widthEm` wide in
@@ -136,69 +155,22 @@ interface Layout {
   length: number;
   em: number;
   spans: HTMLElement[];
+  inkOrigin?: { x: number; y: number };
 }
 
-/** Converts screen positions to the line's own pixels, so strokes line up
- *  even while the line is scaled or, in Space Gravity, turned. Every
- *  transform above the line folds into one linear map around its centre,
- *  which a transform keeps at the centre of its screen box. */
-function localFrame(root: HTMLElement) {
-  const box = root.getBoundingClientRect();
-  let a = 1,
-    b = 0,
-    c = 0,
-    d = 1;
-  for (
-    let node: Element | null = root;
-    node && node !== document.documentElement;
-    node = node.parentElement
-  ) {
-    const transform = getComputedStyle(node).transform;
-    if (!transform || transform === "none") continue;
-    const m = new DOMMatrixReadOnly(transform);
-    [a, b, c, d] = [
-      m.a * a + m.c * b,
-      m.b * a + m.d * b,
-      m.a * c + m.c * d,
-      m.b * c + m.d * d,
-    ];
-  }
-  const det = a * d - b * c || 1,
-    middleX = (box.left + box.right) / 2,
-    middleY = (box.top + box.bottom) / 2,
-    halfWidth = root.offsetWidth / 2,
-    halfHeight = root.offsetHeight / 2;
-  return (x: number, y: number) => {
-    const dx = x - middleX,
-      dy = y - middleY;
-    return {
-      x: (d * dx - c * dy) / det + halfWidth,
-      y: (a * dy - b * dx) / det + halfHeight,
-    };
-  };
-}
-
-/** A screen box's centre in the line's own pixels. */
-function centreOf(frame: ReturnType<typeof localFrame>, box: DOMRect) {
-  return frame((box.left + box.right) / 2, (box.top + box.bottom) / 2);
-}
-
-/** Measures the rows and pieces. Strokes are revealed over this fixed
- *  layout, so ink already laid never moves or stretches. */
-function measure(root: HTMLElement, pieces: Piece[]): Layout {
+/** Measures the unanimated rows and pieces once per layout. The ink can
+ *  follow syllable transforms without measuring the text again. */
+function measure(root: HTMLElement, pieces: Piece[], floating: boolean): Layout {
   const spans = [...root.querySelectorAll<HTMLElement>(".highlighter-piece")];
-  const frame = localFrame(root);
   const em = parseFloat(getComputedStyle(root).fontSize) || 16;
   const stretches: Stretch[] = spans.map((span, index) => {
-    const middle = centreOf(frame, span.getBoundingClientRect());
-    const left = middle.x - span.offsetWidth / 2,
-      right = middle.x + span.offsetWidth / 2;
+    const left = span.offsetLeft, right = left + span.offsetWidth;
     return {
       index,
       left,
       right,
-      top: middle.y - span.offsetHeight / 2,
-      bottom: middle.y + span.offsetHeight / 2,
+      top: span.offsetTop,
+      bottom: span.offsetTop + span.offsetHeight,
       alpha: inkAlpha(
         (right - left) / em,
         pieces[index].end_ms - pieces[index].start_ms,
@@ -226,68 +198,34 @@ function measure(root: HTMLElement, pieces: Piece[]): Layout {
     lane.start = length;
     length += lane.right - lane.left;
   }
-  return { lanes, length, em, spans };
+  const inkOrigin = floating ? { x: root.offsetLeft, y: root.offsetTop } : undefined;
+  return { lanes, length, em, spans, inkOrigin };
 }
 
 /** How far along the pen's path the tip is at `time`. */
-function pathAt(
-  root: HTMLElement,
-  layout: Layout,
-  pieces: Piece[],
-  time: number,
-) {
+function pathAt(layout: Layout, pieces: Piece[], time: number) {
   if (time === -Infinity) return 0;
-  const current = pieces.findIndex((piece) => time < piece.end_ms);
-  if (current === -1) return layout.length;
-  const span = layout.spans[current],
-    text = span?.firstChild;
-  if (!span || !text) return 0;
-  // Ink is paced over the letters; the space after a word is crossed as
-  // the word ends, so a word never looks finished early.
-  const ink = inkAt(pieces[current], time),
-    all = text.textContent?.length ?? 0;
-  const letters =
-    ink >= 1 ? all : ink * (text.textContent?.trimEnd().length ?? 0);
-  const frame = localFrame(root);
-  const stretch = layout.lanes
-    .flatMap((lane) => lane.stretches)
-    .find((stretch) => stretch.index === current);
-  if (!stretch) return 0;
-  // The tip glides through each letter rather than jumping letter by
-  // letter: it sits between the ends of the letters on either side. A
-  // run of letters starts at the piece's left edge, so its far end is
-  // found from its centre, which survives turning.
-  const range = document.createRange();
-  const after = (count: number) => {
-    if (!count)
-      return {
-        x: stretch.left,
-        y:
-          stretch.top +
-          Math.min(stretch.bottom - stretch.top, layout.em * 1.4) / 2,
-      };
-    range.setStart(text, 0);
-    range.setEnd(text, Math.min(count, text.textContent?.length ?? 0));
-    const boxes = range.getClientRects(),
-      end = boxes[boxes.length - 1];
-    if (!end) return null;
-    const middle = centreOf(frame, end);
-    return { x: 2 * middle.x - stretch.left, y: middle.y };
-  };
-  const whole = Math.floor(letters);
-  let tip = after(whole);
-  const next = letters > whole ? after(whole + 1) : null;
-  if (tip && next && Math.abs(next.y - tip.y) < 2)
-    tip = { x: tip.x + (next.x - tip.x) * (letters - whole), y: tip.y };
-  if (!tip) return 0;
-  const lane = layout.lanes.find(
-    (lane) => tip.y >= lane.top - 1 && tip.y <= lane.bottom + 1,
-  );
-  if (!lane) return 0;
-  return (
-    lane.start +
-    Math.min(lane.right - lane.left, Math.max(0, tip.x - lane.left))
-  );
+  let reached = 0;
+  for (const lane of layout.lanes) {
+    let previous: Stretch | undefined;
+    for (const piece of lane.stretches) {
+      const timing = pieces[piece.index];
+      const start = lane.start + piece.left - lane.left;
+      if (time < timing.start_ms) {
+        if (!previous || start <= reached) return reached;
+        const gap = start - reached;
+        const depart = Math.max(pieces[previous.index].end_ms, timing.start_ms - Math.min(110, 20 + gap * 2));
+        const progress = Math.max(0, (time - depart) / Math.max(1, timing.start_ms - depart));
+        return reached + gap * progress * progress * (3 - 2 * progress);
+      }
+      if (time < timing.end_ms) {
+        return start + (piece.right - piece.left) * inkAt(timing, time);
+      }
+      reached = lane.start + piece.right - lane.left;
+      previous = piece;
+    }
+  }
+  return layout.length;
 }
 
 /** The ink along one row, as a mask in that row's own pixels: each
@@ -379,10 +317,134 @@ function wobble(seed: number) {
   return value - Math.floor(value) - 0.5;
 }
 
-/** Shows the ink revealed up to `path` along the pen's path. Each row has
- *  one band laid over the whole row and clipped at the tip, plus the
- *  brighter pen tip, shown once per line: on the row the pen is on, or
- *  where it finished. */
+export type InkAnchor = { x: number; y: number };
+export const highlighterAnchors = new WeakMap<HTMLElement, { entry: InkAnchor; exit: InkAnchor }>();
+const INK_SKEW = -8;
+const INK_SKEW_TANGENT = Math.tan(INK_SKEW * Math.PI / 180);
+const INK_LEAD_EM = 0.16;
+const INK_TAIL_EM = 0.1;
+
+const laneTilt = (seed: number) => (wobble(seed) * 0.6).toFixed(2);
+
+function stretchMotion(layout: Layout, stretch: Stretch) {
+  const { style } = layout.spans[stretch.index];
+  const scale = Number(style.scale) || 1;
+  const lift = (parseFloat(style.translate.split(" ").at(-1) ?? "") || 0) * layout.em;
+  if (Math.abs(lift) <= 0.2 && Math.abs(scale - 1) <= 0.004) return;
+  const pivotX = (stretch.left + stretch.right) / 2;
+  const pivotY = stretch.top * 0.25 + stretch.bottom * 0.75;
+  return { scale, x: pivotX * (1 - scale), y: lift + pivotY * (1 - scale) };
+}
+
+/** Links attach to the full word, so the sync highlight can sweep over it
+ *  without pulling either end of the trail across the text. */
+function fullInkAnchor(layout: Layout, lane: Lane, seed: number, entry: boolean): InkAnchor {
+  const { em, inkOrigin } = layout;
+  const left = lane.left - INK_LEAD_EM * em;
+  const width = lane.right - left + INK_TAIL_EM * em;
+  const overlap = Math.min(0.24 * em, width / 2);
+  const height = (lane.bottom - lane.top) * 0.84;
+  const y = height / 2;
+  const x = (entry ? overlap : width - overlap) + INK_SKEW_TANGENT * y;
+  const angle = Number(laneTilt(seed)) * Math.PI / 180;
+  const motion = stretchMotion(layout, entry ? lane.stretches[0] : lane.stretches.at(-1)!);
+  const scale = motion?.scale ?? 1;
+  return {
+    x: (inkOrigin?.x ?? 0) + (left + Math.cos(angle) * x - Math.sin(angle) * y) * scale + (motion?.x ?? 0),
+    y: (inkOrigin?.y ?? 0) + (lane.top + (lane.bottom - lane.top) * 0.09 + Math.sin(angle) * x + Math.cos(angle) * y) * scale + (motion?.y ?? 0),
+  };
+}
+
+function setFloatingAnchors(word: HTMLElement, layout: Layout, seed: number) {
+  const last = layout.lanes.length - 1;
+  if (last < 0) highlighterAnchors.delete(word);
+  else highlighterAnchors.set(word, {
+    entry: fullInkAnchor(layout, layout.lanes[0], seed, true),
+    exit: fullInkAnchor(layout, layout.lanes[last], seed + last, false),
+  });
+}
+
+type InkSection = {
+  from: number;
+  to: number;
+  motion: ReturnType<typeof stretchMotion>;
+};
+
+type InkEdge = { x: number; top: number; bottom: number };
+
+/** Draw one outline through the painted sections. At a join the band bends
+ *  from one syllable's height to the next without drawing overlapping caps. */
+function movingOutline(sections: InkSection[], left: number, top: number, tall: number,
+  full: number, end: number, angle: number, em: number) {
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const bands = sections.map(({ from, to, motion }) => {
+    const scale = motion?.scale ?? 1;
+    // Express the syllable's transform in the rotated and skewed row's space.
+    const x = (motion?.x ?? 0) + left * (scale - 1);
+    const y = (motion?.y ?? 0) + top * (scale - 1);
+    const dy = -sin * x + cos * y;
+    const dx = cos * x + sin * y - INK_SKEW_TANGENT * dy;
+    return { from, to, dx, scale, top: dy, bottom: dy + tall * scale };
+  });
+  const edge = ({ dx, scale, top, bottom }: typeof bands[number], at: number): InkEdge =>
+    ({ x: at * scale + dx, top, bottom });
+  const first = edge(bands[0], bands[0].from);
+  const edges = [first];
+  const add = (edge: InkEdge) => {
+    const last = edges.at(-1)!;
+    const x = Math.max(last.x, edge.x);
+    if (x > last.x || edge.top !== last.top || edge.bottom !== last.bottom) {
+      edges.push({ ...edge, x });
+    }
+  };
+  let tipInJoin = false;
+  for (let index = 1; index < bands.length; index++) {
+    const before = bands[index - 1], after = bands[index];
+    if (before.top === after.top && before.bottom === after.bottom && before.dx === after.dx) continue;
+    const cut = after.from;
+    const spread = Math.min(0.32 * em, (cut - before.from) * 0.4, (after.to - cut) * 0.4);
+    if (end <= cut - spread) break;
+    const a = edge(before, cut - spread);
+    const b = edge(after, cut + spread);
+    add(a);
+    const blend = (t: number) => {
+      const eased = t * t * (3 - 2 * t);
+      add({
+        x: a.x + (Math.max(a.x, b.x) - a.x) * t,
+        top: a.top + (b.top - a.top) * eased,
+        bottom: a.bottom + (b.bottom - a.bottom) * eased,
+      });
+    };
+    const progress = Math.min(1, (end - cut + spread) / (2 * spread));
+    for (let step = 0.25; step < progress; step += 0.25) blend(step);
+    blend(progress);
+    if (progress < 1) {
+      tipInJoin = true;
+      break;
+    }
+  }
+  if (!tipInJoin) add(edge([...bands].reverse().find((band) => band.from < end)!, end));
+  const tip = edges.at(-1)!;
+
+  const x = Math.min(0, first.x);
+  const y = Math.min(0, ...edges.map((edge) => edge.top));
+  const width = Math.max(full, tip.x) - x;
+  const height = Math.max(tall, ...edges.map((edge) => edge.bottom)) - y;
+  const point = (px: number, py: number) => `${(px - x).toFixed(2)} ${(py - y).toFixed(2)}`;
+  const startRadius = Math.min(0.14 * em, ((edges[1] ?? tip).x - first.x) / 2, (first.bottom - first.top) / 2);
+  const endRadius = Math.min(0.14 * em, (tip.x - (edges.at(-2) ?? first).x) / 2, (tip.bottom - tip.top) / 2);
+  const middle = edges.slice(1, -1);
+  const upper = middle.map(({ x, top }) => `L${point(x, top)}`).join("");
+  const lower = middle.reverse().map(({ x, bottom }) => `L${point(x, bottom)}`).join("");
+  const open = `M${point(first.x + startRadius, first.top)}`;
+  const turn = `L${point(tip.x - endRadius, tip.top)}Q${point(tip.x, tip.top)} ${point(tip.x, tip.top + endRadius)}`
+    + `L${point(tip.x, tip.bottom - endRadius)}Q${point(tip.x, tip.bottom)} ${point(tip.x - endRadius, tip.bottom)}`;
+  const close = `L${point(first.x + startRadius, first.bottom)}Q${point(first.x, first.bottom)} ${point(first.x, first.bottom - startRadius)}`
+    + `L${point(first.x, first.top + startRadius)}Q${point(first.x, first.top)} ${point(first.x + startRadius, first.top)}Z`;
+  return { x, y, width, height, tip, clip: `path("${open}${upper}${turn}${lower}${close}")` };
+}
+
+/** Shows the ink revealed up to `path`, bending the band under moving words. */
 function paint(
   ink: HTMLElement,
   layout: Layout,
@@ -392,20 +454,21 @@ function paint(
   seed: number,
 ) {
   const { em } = layout;
-  const lead = 0.16 * em,
-    tail = 0.1 * em,
+  const lead = INK_LEAD_EM * em,
+    tail = INK_TAIL_EM * em,
     nib = 0.42 * em;
   const shown = layout.lanes.filter((lane) => path > lane.start + 0.5);
-  while (ink.children.length > shown.length * 2) ink.lastChild!.remove();
+  while (ink.children.length > shown.length) ink.lastChild!.remove();
   shown.forEach((lane, index) => {
-    const band =
-      (ink.children[index * 2] as HTMLElement | undefined) ??
+    const row =
+      (ink.children[index] as HTMLElement | undefined) ??
       ink.appendChild(document.createElement("span"));
     const tip =
-      (ink.children[index * 2 + 1] as HTMLElement | undefined) ??
-      ink.appendChild(document.createElement("span"));
-    band.className = "highlighter-stroke";
+      (row.firstElementChild as HTMLElement | null) ??
+      row.appendChild(document.createElement("span"));
     tip.className = "highlighter-tip";
+    const band = (row.children[1] as HTMLElement | undefined) ?? row.appendChild(document.createElement("span"));
+    band.className = "highlighter-stroke";
     const width = lane.right - lane.left,
       height = lane.bottom - lane.top;
     const reveal = Math.max(0, Math.min(width, path - lane.start));
@@ -421,26 +484,43 @@ function paint(
       closing = tail * Math.max(0, Math.min(1, (reveal - width + ramp) / ramp));
     const end = lead + reveal + closing;
     // A hand drifts a little across a row.
-    const tilt = wobble(seed + index) * 0.6,
-      drift = Math.tan((tilt * Math.PI) / 180);
-    band.style.transform = `translate(${left}px, ${top}px) rotate(${tilt.toFixed(2)}deg) skewX(-8deg)`;
-    band.style.width = `${full}px`;
-    band.style.height = `${tall}px`;
-    band.style.clipPath = `inset(0 ${Math.max(0, full - end).toFixed(1)}px 0 ${(lead - opening).toFixed(1)}px round ${(0.14 * em).toFixed(1)}px)`;
-    band.style.setProperty("--shade", laneShade(lane, left, pieces, em, time));
-    const mask = `${laneMask(lane, left, pieces, em, time)}, ${WAVER}`;
+    const tilt = laneTilt(seed + index),
+      angle = Number(tilt) * Math.PI / 180;
+    const stroke = `translate(${left}px, ${top}px) rotate(${tilt}deg) skewX(${INK_SKEW}deg)`;
+    const start = lead - opening;
+    const sections: InkSection[] = [];
+    for (const [slot, stretch] of lane.stretches.entries()) {
+      const previous = lane.stretches[slot - 1], next = lane.stretches[slot + 1];
+      const from = previous ? (previous.right + stretch.left) / 2 - left : start;
+      if (from >= end + 0.32 * em) break;
+      const to = next ? (stretch.right + next.left) / 2 - left : full;
+      if (to > from) sections.push({ from, to, motion: stretchMotion(layout, stretch) });
+    }
+    const outline = sections.some((section) => section.motion)
+      ? movingOutline(sections, left, top, tall, full, end, angle, em)
+      : undefined;
+    const origin = left + (outline?.x ?? 0);
+    const shade = laneShade(lane, origin, pieces, em, time);
+    const mask = `${laneMask(lane, origin, pieces, em, time)}, ${WAVER}`;
     const size = `100% 100%, ${(2.8 * em).toFixed(1)}px 100%`;
     const place = `0 0, ${((wobble(seed - index) + 0.5) * 2.8 * em).toFixed(1)}px 0`;
+    band.style.transform = outline ? `${stroke} translate(${outline.x}px, ${outline.y}px)` : stroke;
+    band.style.width = `${outline?.width ?? full}px`;
+    band.style.height = `${outline?.height ?? tall}px`;
+    band.style.clipPath = outline?.clip
+      ?? `inset(0 ${Math.max(0, full - end).toFixed(1)}px 0 ${start.toFixed(1)}px round ${(0.14 * em).toFixed(1)}px)`;
+    band.style.setProperty("--shade", shade);
     band.style.maskImage = band.style.webkitMaskImage = mask;
     band.style.maskSize = band.style.webkitMaskSize = size;
     band.style.maskPosition = band.style.webkitMaskPosition = place;
     // The tip rides just past the ink's edge, so a finished word ends with
     // the tip after its last letter rather than on it.
-    const nibWidth = nib;
-    const along = end - 0.12 * em;
-    tip.style.transform = `translate(${left + along}px, ${top + along * drift}px) rotate(${tilt.toFixed(2)}deg) skewX(-8deg)`;
+    const tipHeight = outline ? outline.tip.bottom - outline.tip.top : tall;
+    const nibWidth = nib * (tipHeight / tall);
+    const along = (outline?.tip.x ?? end) - nibWidth * (0.12 / 0.42);
+    tip.style.transform = `${stroke} translate(${along}px, ${outline?.tip.top ?? 0}px)`;
     tip.style.width = `${nibWidth}px`;
-    tip.style.height = `${tall}px`;
+    tip.style.height = `${tipHeight}px`;
     tip.style.setProperty(
       "--tip-opacity",
       `${Math.min(1, (opening + reveal) / nibWidth)}`,
@@ -458,7 +538,8 @@ const queued = new Map<object, () => () => void>();
 let flushing = 0;
 function batched(key: object, read: () => () => void) {
   queued.set(key, read);
-  flushing ||= requestAnimationFrame(() => {
+  if (flushing) return;
+  flushing = requestAnimationFrame(() => {
     flushing = 0;
     const jobs = [...queued.values()];
     queued.clear();
@@ -468,7 +549,7 @@ function batched(key: object, read: () => () => void) {
 
 function cancelBatched(key: object) {
   queued.delete(key);
-  if (!queued.size) {
+  if (flushing && !queued.size) {
     cancelAnimationFrame(flushing);
     flushing = 0;
   }
@@ -480,11 +561,13 @@ function cancelBatched(key: object) {
 export const HighlighterWords = memo(function HighlighterWords({
   line,
   time,
+  followingStart,
 }: {
   line: Line;
   time: number;
+  followingStart?: number;
 }) {
-  const pieces = useMemo(() => highlighterPieces(line), [line]);
+  const pieces = useMemo(() => highlighterPieces(line, followingStart), [line, followingStart]);
   // Syllables of one word stay together, so rows break only between
   // words.
   const words = useMemo(() => {
@@ -501,6 +584,7 @@ export const HighlighterWords = memo(function HighlighterWords({
     // The pen glides after the song's position instead of snapping to it.
     pen = useRef({ path: 0, at: 0, drawn: false }),
     redraw = useRef<() => void>(() => {}),
+    resetInk = useRef<() => void>(() => {}),
     latest = useRef(time);
   latest.current = time;
   const seed = line.start_ms % 997;
@@ -508,25 +592,27 @@ export const HighlighterWords = memo(function HighlighterWords({
     const element = root.current,
       sheet = ink.current;
     if (!element || !sheet) return;
+    const floating = element.closest<HTMLElement>(".gravity-word");
     const state = pen.current;
     const read = () => {
       const now = performance.now();
       const resized = !layout.current;
-      const current = (layout.current ??= measure(element, pieces));
-      const target = pathAt(element, current, pieces, latest.current);
+      const current = (layout.current ??= measure(element, pieces, !!floating));
+      if (latest.current === -Infinity && floating) {
+        return () => setFloatingAnchors(floating, current, seed);
+      }
+      const target = pathAt(current, pieces, latest.current);
       const elapsed = state.at ? Math.min(100, now - state.at) : 1000 / 60;
       state.at = now;
-      // The pen follows the song exactly, so ink stays in sync. Only a
-      // jump forward (a quick word, or a line ending) eases, so the pen
-      // slides there instead of snapping. A new layout, a first drawing
-      // or a seek back lands at once.
+      // A small easing window bridges consecutive words without delaying
+      // held words. Seeking or replacing a layout still lands immediately.
       const finishing = latest.current === Infinity;
       const jump = target - state.path;
       state.path =
-        !state.drawn || resized || jump < -1 || jump <= 0.45 * current.em
+        !state.drawn || resized || jump < -1 || jump > current.em * 9
           ? target
           : state.path +
-            jump * (1 - Math.exp(-elapsed / (finishing ? 70 : 40)));
+            jump * (1 - Math.exp(-elapsed / (finishing ? 32 : 18)));
       state.drawn = true;
       const moving = Math.abs(target - state.path) > 0.3;
       if (!moving) {
@@ -534,56 +620,72 @@ export const HighlighterWords = memo(function HighlighterWords({
         state.at = 0;
       }
       return () => {
+        if (floating) setFloatingAnchors(floating, current, seed);
         paint(sheet, current, pieces, state.path, latest.current, seed);
         if (moving) step();
       };
     };
     const step = () => batched(element, read);
     redraw.current = step;
-    // Lines not yet sung have no ink and need no measuring.
-    if (time === -Infinity) {
-      sheet.replaceChildren();
+    resetInk.current = () => {
+      cancelBatched(element);
+      if (floating) highlighterAnchors.delete(floating);
+      if (sheet.hasChildNodes()) sheet.replaceChildren();
       state.path = 0;
       state.at = 0;
       state.drawn = false;
-    } else if (Number.isFinite(time)) {
-      // The line being sung draws now, not a frame later.
-      cancelBatched(element);
-      read()();
-    } else step();
-    return () => cancelBatched(element);
-  }, [pieces, time, seed]);
-  // Rows move when the window or text size changes.
-  useLayoutEffect(() => {
-    const element = root.current;
-    if (!element) return;
+      if (floating) step();
+    };
+    // Rows move when the window or text size changes.
     const observer = new ResizeObserver(() => {
       layout.current = undefined;
-      if (latest.current !== -Infinity) redraw.current();
+      if (floating || latest.current !== -Infinity) step();
     });
     observer.observe(element);
+    const moving = new MutationObserver(() => {
+      if (latest.current !== -Infinity) step();
+    });
+    for (const piece of element.querySelectorAll(".highlighter-piece")) {
+      moving.observe(piece, { attributes: true, attributeFilter: ["style"] });
+    }
     return () => {
       observer.disconnect();
+      moving.disconnect();
+      if (floating) highlighterAnchors.delete(floating);
       cancelBatched(element);
       layout.current = undefined;
     };
   }, [pieces, seed]);
+  useLayoutEffect(() => {
+    // Upcoming floating words need an anchor before the pen arrives.
+    if (time === -Infinity) resetInk.current();
+    else redraw.current();
+  }, [pieces, time, seed]);
   return (
     <span className="highlighter-words" ref={root}>
       <span className="highlighter-ink" aria-hidden="true" ref={ink} />
-      {words.map((word) => (
-        <span key={word[0]} className="highlighter-word">
-          {word.map((index) => (
-            <span
-              key={index}
-              className="highlighter-piece"
-              style={{ "--ink": inkAt(pieces[index], time) } as CSSProperties}
-            >
-              {pieces[index].text}
+      {words.map((word) => {
+        const last = word.at(-1)!;
+        const trailing = /\s$/u.test(pieces[last].text);
+        const early = word.some((index) => pieces[index].sungEnd !== undefined);
+        return (
+          <Fragment key={word[0]}>
+            <span className="highlighter-word">
+              {word.map((index) => {
+                const piece = pieces[index];
+                const sungEnd = piece.sungEnd ?? piece.end_ms;
+                const sung = inkAt(piece, time, sungEnd);
+                return <span key={index} className="highlighter-piece lyric-syllable"
+                  data-start={piece.start_ms} data-end={sungEnd} data-sync-layer={early || undefined}
+                  style={{ "--ink": sung, "--sync-ink": `${(sung * 100).toFixed(2)}%` } as CSSProperties}>
+                  {index === last ? piece.text.trimEnd() : piece.text}
+                </span>;
+              })}
             </span>
-          ))}
-        </span>
-      ))}
+            {trailing ? " " : null}
+          </Fragment>
+        );
+      })}
     </span>
   );
 });

@@ -29,7 +29,10 @@ describe("highlighter", () => {
       ]),
     );
     expect(pieces.map((piece) => piece.text)).toEqual(["Hel", "lo "]);
-    expect(inkAt(pieces[0], 100)).toBeCloseTo(0.5);
+    // The pen leaves a syllable a little early to glide into the next.
+    expect(pieces[0].end_ms).toBe(160);
+    expect(pieces[0].sungEnd).toBe(200);
+    expect(inkAt(pieces[0], 80)).toBeCloseTo(0.5);
     expect(inkAt(pieces[1], 100)).toBe(0);
     expect(inkAt(pieces[1], 900)).toBe(1);
   });
@@ -52,7 +55,8 @@ describe("highlighter", () => {
   it("shares an untimed line over its words by letters", () => {
     const pieces = highlighterPieces(line([], "a bbb"));
     expect(pieces.map((piece) => piece.text)).toEqual(["a ", "bbb"]);
-    expect(pieces[0].end_ms).toBeCloseTo(250);
+    expect(pieces[0].sungEnd ?? pieces[0].end_ms).toBeCloseTo(250);
+    expect(pieces[0].end_ms).toBeLessThan(250);
     expect(pieces[1].end_ms).toBeCloseTo(1000);
   });
 

@@ -7503,6 +7503,19 @@ button.contributor-avatar {
   overflow-wrap: anywhere;
   -webkit-text-fill-color: rgb(255 255 255 / var(--unsung-alpha));
 }
+/* An early handoff leaves a softer trail. This pass fills at the word's
+   actual timing and inherits its spring transform. */
+:is(.highlighter-piece[data-sync-layer], .gravity-lyrics.linked .gravity-word[data-marker-connected] .highlighter-piece)::before {
+  position: absolute;
+  inset: 9% 0;
+  z-index: -1;
+  border-radius: 0.08em;
+  background: color-mix(in srgb, var(--highlighter-ink) 76%, #fff 24%);
+  clip-path: inset(0 calc(100% - var(--sync-ink, 0%)) 0 0);
+  opacity: var(--sync-layer-opacity, 0.32);
+  pointer-events: none;
+  content: "";
+}
 .lyric-line.active .highlighter-piece {
   -webkit-text-fill-color: light-dark(#000, #fff);
 }
@@ -7521,6 +7534,7 @@ button.contributor-avatar {
 }
 .highlighter-stroke,
 .highlighter-tip {
+  z-index: 1;
   position: absolute;
   top: 0;
   left: 0;
