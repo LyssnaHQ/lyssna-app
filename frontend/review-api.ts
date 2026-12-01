@@ -1,4 +1,5 @@
 import { rpc } from "./bridge";
+import type { ReviewLock } from "./review-lock";
 import type { Line, Lyrics, Track } from "./types";
 
 export type ReviewLane = "priority" | "backlog";
@@ -45,6 +46,8 @@ export interface ReviewSubmission {
   decision_note?: string;
   head_score: number;
   head_votes: number;
+  /** The reviewer working on it right now. */
+  review_lock?: ReviewLock;
 }
 
 export interface ReviewComment {

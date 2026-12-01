@@ -532,6 +532,8 @@ export type AppEvent =
   | { type: "narration"; active: boolean }
   /** Signed in or out of Lyssna, possibly from another window. */
   | { type: "lyssna_account" }
+  /** An event of a review lock stream the Review tab follows. */
+  | { type: "review_event"; stream: string; event: string; data: unknown }
   | { type: "dj_context"; active: boolean }
   /** Spotify changed the Jam this account is in. */
   | { type: "jam_changed"; following: boolean; jam?: Jam | null }

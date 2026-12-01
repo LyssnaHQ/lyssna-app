@@ -4,9 +4,10 @@
 //! verifier for an access and refresh token pair kept in the credential store.
 
 use std::{
+    io::{BufRead, BufReader},
     net::TcpListener,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -760,6 +761,7 @@ pub fn backfill_isrc(
 pub enum ReviewMethod {
     Get,
     Post,
+    Delete,
 }
 
 const REVIEW_LANES: [&str; 2] = ["priority", "backlog"];
@@ -800,6 +802,9 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Get, ["v1", "submissions", id, "comments"]) => plain && is_id(id),
         (ReviewMethod::Get, ["v1", "revisions", id, "ttml"]) => plain && is_id(id),
         (ReviewMethod::Post, ["v1", "submissions", id, "comments"]) => plain && is_id(id),
+        (ReviewMethod::Post | ReviewMethod::Delete, ["v1", "submissions", id, "review-lock"]) => {
+            plain && is_id(id)
+        }
         (ReviewMethod::Post, ["v1", "submissions", id, action]) => {
             plain && is_id(id) && REVIEW_ACTIONS.contains(action)
         }
@@ -826,6 +831,7 @@ pub fn review(
         ReviewMethod::Post => client
             .post(url)
             .json(&body.unwrap_or_else(|| serde_json::json!({}))),
+        ReviewMethod::Delete => client.delete(url),
     };
     let response = keyed(request)
         .bearer_auth(token)
@@ -841,7 +847,150 @@ pub fn review(
     if ttml {
         return Ok(serde_json::Value::String(response.text()?));
     }
+    if response.status() == StatusCode::NO_CONTENT {
+        return Ok(serde_json::Value::Null);
+    }
     Ok(response.json()?)
+}
+
+/// Checks a review event stream against the two the Review tab follows: every
+/// review lock for the queue, and one submission's lock while it is open.
+fn review_stream(path: &str) -> Result<Url> {
+    let url = Url::parse(&format!("{API}{path}")).context("Invalid review stream")?;
+    ensure!(
+        url.origin() == Url::parse(API)?.origin()
+            && url.fragment().is_none()
+            && url.query().is_none(),
+        "Invalid review stream"
+    );
+    let parts: Vec<&str> = url.path().trim_start_matches('/').split('/').collect();
+    let allowed = match parts.as_slice() {
+        ["v1", "queue", "events"] => true,
+        ["v1", "submissions", id, "review-lock", "events"] => is_id(id),
+        _ => false,
+    };
+    ensure!(allowed, "Invalid review stream");
+    Ok(url)
+}
+
+static REVIEW_WATCHES: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+/// Follows a review event stream on a thread of its own, passing each event's
+/// name and data on, and reconnecting when the stream ends. Watching under a
+/// name already in use replaces that watch. An open stream of a submission
+/// keeps the reviewer's lock on it alive.
+pub fn watch_review(
+    name: String,
+    path: &str,
+    mut emit: impl FnMut(&str, serde_json::Value) + Send + 'static,
+) -> Result<()> {
+    let url = review_stream(path)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut watches = REVIEW_WATCHES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        watches.retain(|(watched, flag)| {
+            let same = *watched == name;
+            if same {
+                flag.store(true, Ordering::Relaxed);
+            }
+            !same
+        });
+        watches.push((name, stop.clone()));
+    }
+    thread::spawn(move || {
+        // no overall timeout: the stream stays open for up to an hour
+        let Ok(stream_client) = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(None)
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("Lyssna/0.1.0")
+            .build()
+        else {
+            return;
+        };
+        while !stop.load(Ordering::Relaxed) {
+            match read_review_stream(&stream_client, &url, &stop, &mut emit) {
+                Ok(false) => break,
+                Ok(true) => {}
+                Err(error) => log::debug!("review stream {url}: {error:#}"),
+            }
+            for _ in 0..30 {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Stops following a review event stream.
+pub fn unwatch_review(name: &str) {
+    let mut watches = REVIEW_WATCHES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    watches.retain(|(watched, flag)| {
+        let same = watched == name;
+        if same {
+            flag.store(true, Ordering::Relaxed);
+        }
+        !same
+    });
+}
+
+/// Reads one connection of an event stream. `Ok(false)` means trying again
+/// would not help: signed out, or not a reviewer.
+fn read_review_stream(
+    client: &Client,
+    url: &Url,
+    stop: &AtomicBool,
+    emit: &mut impl FnMut(&str, serde_json::Value),
+) -> Result<bool> {
+    let Some(token) = access_token(&crate::auth::http_client()?)? else {
+        return Ok(false);
+    };
+    let response = keyed(client.get(url.clone()))
+        .bearer_auth(token)
+        .header(reqwest::header::ACCEPT, "text/event-stream")
+        .send()
+        .context("Cannot reach Lyssna")?;
+    let status = response.status();
+    if matches!(
+        status,
+        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED
+    ) {
+        return Ok(false);
+    }
+    ensure!(status.is_success(), "Lyssna answered {status}");
+    let mut event = String::new();
+    let mut data = String::new();
+    for line in BufReader::new(response).lines() {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let line = line?;
+        if line.is_empty() {
+            if !event.is_empty() {
+                emit(
+                    &event,
+                    serde_json::from_str(&data).unwrap_or(serde_json::Value::Null),
+                );
+            }
+            event.clear();
+            data.clear();
+        } else if let Some(name) = line.strip_prefix("event:") {
+            event = name.trim().to_owned();
+        } else if let Some(text) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(text.trim_start());
+        }
+    }
+    Ok(true)
 }
 
 /// A reviewer's decision that a song's recordings are instrumental (`true`),
@@ -1017,6 +1166,18 @@ mod tests {
             ReviewMethod::Post,
             &format!("/v1/submissions/{id}/comments")
         ));
+        assert!(ok(
+            ReviewMethod::Post,
+            &format!("/v1/submissions/{id}/review-lock")
+        ));
+        assert!(ok(
+            ReviewMethod::Delete,
+            &format!("/v1/submissions/{id}/review-lock")
+        ));
+        assert!(!ok(
+            ReviewMethod::Delete,
+            &format!("/v1/submissions/{id}/comments")
+        ));
         assert!(!ok(ReviewMethod::Get, "/v1/queue?lane=links"));
         assert!(!ok(ReviewMethod::Get, "/v1/queue?limit=5000"));
         assert!(!ok(ReviewMethod::Get, "/v1/me"));
@@ -1029,6 +1190,17 @@ mod tests {
         assert!(!ok(ReviewMethod::Get, &format!("/v1/submissions/{id}?x=1")));
         assert!(!ok(ReviewMethod::Get, "//evil.example/v1/queue"));
         assert!(!ok(ReviewMethod::Get, "@evil.example/v1/queue"));
+    }
+
+    #[test]
+    fn review_streams_are_the_lock_streams_only() {
+        let id = "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
+        assert!(review_stream("/v1/queue/events").is_ok());
+        assert!(review_stream(&format!("/v1/submissions/{id}/review-lock/events")).is_ok());
+        assert!(review_stream("/v1/queue/events?x=1").is_err());
+        assert!(review_stream("/v1/imports/x/events").is_err());
+        assert!(review_stream("/v1/submissions/nope/review-lock/events").is_err());
+        assert!(review_stream("//evil.example/v1/queue/events").is_err());
     }
 
     #[test]

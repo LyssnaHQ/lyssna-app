@@ -52,6 +52,14 @@ import {
   type IgnoreReason,
 } from "./review-ignore";
 import { formatTime } from "./ttml-creator-model";
+import {
+  holderName,
+  useQueueLocks,
+  useReviewLock,
+  type LockHolder,
+  type ReviewLock,
+  type ReviewLockView,
+} from "./review-lock";
 import "./review-panel.css";
 
 // Switching the sidebar to Now Playing or the queue keeps the open review.
@@ -123,6 +131,12 @@ function ReviewQueue({
     closeMenu();
     onRefresh();
   };
+  const locks = useQueueLocks((id) =>
+    setItems((list) => list?.filter((item) => item.id !== id) ?? list),
+  );
+  // the stream's locks once it has sent them, the queue's own until then
+  const lockOf = (item: ReviewSubmission) =>
+    locks ? locks[item.id] : item.review_lock;
   const hidden = items?.filter((item) => ignored[item.id]).length ?? 0;
   const shown = items?.filter((item) => showIgnored || !ignored[item.id]);
   useEffect(() => {
@@ -228,7 +242,11 @@ function ReviewQueue({
                   aria-busy={opening === item.id}
                   onClick={() => void pick(item)}
                 >
-                  <ReviewSongRow submission={item} ignored={ignored[item.id]} />
+                  <ReviewSongRow
+                    submission={item}
+                    ignored={ignored[item.id]}
+                    lock={lockOf(item)}
+                  />
                 </button>
                 <button
                   className="review-more"
@@ -318,12 +336,27 @@ function ReviewQueue({
   );
 }
 
+function HolderFace({ holder }: { holder: LockHolder }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <span className="review-holder-face" aria-hidden="true">
+      {holder.avatar_url && !broken ? (
+        <img src={holder.avatar_url} alt="" onError={() => setBroken(true)} />
+      ) : (
+        (holder.username || "?").charAt(0).toUpperCase()
+      )}
+    </span>
+  );
+}
+
 function ReviewSongRow({
   submission,
   ignored,
+  lock,
 }: {
   submission: ReviewSubmission;
   ignored?: IgnoreReason;
+  lock?: ReviewLock;
 }) {
   const song = useReviewSong(submission);
   return (
@@ -350,6 +383,12 @@ function ReviewSongRow({
           {ignored &&
             ` · ${ignored === "Ignored" ? "Ignored" : `Ignored: ${ignored}`}`}
         </small>
+        {lock && (
+          <small className="review-holder">
+            <HolderFace holder={lock.user} />
+            {holderName(lock.user)} is reviewing
+          </small>
+        )}
       </span>
     </>
   );
@@ -448,6 +487,63 @@ export function ReviewPanel({
   );
 }
 
+/** Who is reviewing an open submission, with the button to take it,
+ *  take it over or let it go. */
+function ReviewLockBar({ view }: { view: ReviewLockView }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [armed]);
+  const { lock } = view;
+  const state = !lock ? "free" : view.ours ? "ours" : "theirs";
+  return (
+    <div className="review-lock" data-state={state}>
+      {lock && <HolderFace holder={lock.user} />}
+      <p>
+        {!lock
+          ? "Nobody is reviewing this right now."
+          : view.ours
+            ? "You're reviewing this. Other reviewers see it until you go back to the queue or release it."
+            : `${holderName(lock.user)} started reviewing this ${ago(lock.taken_at)}.${
+                view.canTakeOver
+                  ? ""
+                  : " An admin has barred your account from taking over reviews."
+              }`}
+      </p>
+      {!lock ? (
+        <button disabled={view.busy} onClick={view.take}>
+          Review this
+        </button>
+      ) : view.ours ? (
+        <button disabled={view.busy} onClick={view.release}>
+          Release
+        </button>
+      ) : (
+        view.canTakeOver && (
+          <button
+            disabled={view.busy}
+            onClick={() => {
+              // two clicks, so a takeover is never an accident
+              if (!armed) return setArmed(true);
+              setArmed(false);
+              view.takeOver();
+            }}
+          >
+            {armed ? "Click again to take over" : "Take over"}
+          </button>
+        )
+      )}
+      {(view.lost || view.error) && (
+        <p className="review-lock-notice" role="alert">
+          {view.lost ?? view.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ReviewDetail({
   submission,
   playing,
@@ -496,6 +592,19 @@ function ReviewDetail({
   const [outcome, setOutcome] = useState<ReviewAction>("approve");
   const id = submission.id;
   const instrumental = !!submission.instrumental;
+  // Our own decision closes the submission too; only someone else's is news.
+  const deciding = useRef(false);
+  const lock = useReviewLock(
+    id,
+    submission.submitter_id,
+    submission.status === "pending",
+    () => {
+      if (deciding.current) return;
+      notify("Someone else decided this submission, or it was withdrawn.");
+      onChanged();
+      onBack();
+    },
+  );
   // Callers pass fresh callbacks each render; the fetches below run once.
   const parse = useRef(onParse);
   parse.current = onParse;
@@ -561,7 +670,7 @@ function ReviewDetail({
   }, [ttml, submission]);
 
   const playingIt = !!uri && playing?.uri === uri;
-  const canDecide = instrumental || !!ttml;
+  const canDecide = (instrumental || !!ttml) && lock.free;
   const submitFix = async () => {
     try {
       await editing!.submit();
@@ -578,6 +687,7 @@ function ReviewDetail({
     if (busy || submission.status !== "pending" || !canDecide) return;
     if (withEdits && !editing?.changed) return;
     setBusy(true);
+    deciding.current = true;
     setDecisionError("");
     try {
       const latest = await reviewSubmission(id);
@@ -610,6 +720,7 @@ function ReviewDetail({
             : `Asked for changes to ${submission.song_title}.`,
       );
     } catch (error) {
+      deciding.current = false;
       setDecisionError(String(error));
       notify(String(error), true);
     } finally {
@@ -698,6 +809,9 @@ function ReviewDetail({
         by {who(submission)} · Tier {submission.submitter_tier} ·{" "}
         {ago(submission.submitted_at)}
       </p>
+      {submission.status === "pending" && !fixPending && (
+        <ReviewLockBar view={lock} />
+      )}
       <div className="review-buttons">
         <button
           disabled={
@@ -982,6 +1096,9 @@ function ReviewDetail({
                 <button
                   className="review-confirm"
                   disabled={busy || !canDecide}
+                  title={
+                    lock.free ? undefined : "Take over the review to decide"
+                  }
                   onClick={() => void decide("approve")}
                 >
                   <CircleCheck size={14} />{" "}
@@ -989,7 +1106,7 @@ function ReviewDetail({
                 </button>
                 {!instrumental && (
                   <button
-                    disabled={busy || !ttml || !editing?.changed}
+                    disabled={busy || !canDecide || !editing?.changed}
                     title={
                       editing?.changed
                         ? "Approve, then submit your corrections as an edit credited to you"

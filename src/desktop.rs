@@ -3533,6 +3533,27 @@ async fn lyssna_review(
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
     .map_err(error)
 }
+/// Follows a review event stream, passing its events to the window as
+/// `review_event`s under the given name.
+#[tauri::command]
+fn lyssna_review_watch(
+    app: tauri::AppHandle,
+    stream: String,
+    path: String,
+) -> std::result::Result<(), String> {
+    let name = stream.clone();
+    crate::lyssna_account::watch_review(stream, &path, move |event, data| {
+        let _ = app.emit(
+            "lyssna",
+            json!({"type":"review_event","stream":name,"event":event,"data":data}),
+        );
+    })
+    .map_err(error)
+}
+#[tauri::command]
+fn lyssna_review_unwatch(stream: String) {
+    crate::lyssna_account::unwatch_review(&stream);
+}
 #[tauri::command]
 async fn lyssna_submit(
     ttml: Option<String>,
@@ -7183,6 +7204,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_act_as_clear,
             lyssna_submit,
             lyssna_review,
+            lyssna_review_watch,
+            lyssna_review_unwatch,
             lyssna_mark_instrumental,
             lyssna_request_lyrics,
             lyssna_published,
