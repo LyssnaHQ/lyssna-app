@@ -13723,6 +13723,9 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   await panel.getByRole("button", { name: /Bling-Bang-Bang-Born/ }).click();
   await expect(panel).toContainText("Line two starts early at");
   await expect(panel.getByRole("button", { name: "Reviewer" })).toBeVisible();
+  await page.screenshot({
+    path: "target/diagnostics/sync-feedback.png",
+  });
   await expect(
     panel.getByRole("button", { name: "Open in editor" }),
   ).toBeEnabled();

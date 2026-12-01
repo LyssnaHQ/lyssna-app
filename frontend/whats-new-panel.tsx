@@ -410,8 +410,12 @@ function SyncFeedback({
   resetScroll,
   onPlay,
   onEdit,
+  onOpen,
+  onMenu,
 }: {
   active: boolean;
+  onOpen: (route: string) => void;
+  onMenu: ReleaseMenu;
   entries: readonly LyssnaNotification[];
   resetScroll: () => void;
   onPlay: (uri: string, ms?: number) => void;
@@ -648,15 +652,54 @@ function SyncFeedback({
           )}
           {detail && submission && (
             <>
-              <div className="whats-new-feedback-song">
-                <span className="review-cover">
+              <div
+                className="whats-new-feedback-song"
+                onContextMenu={(event) => {
+                  if (!track) return;
+                  event.preventDefault();
+                  onMenu({ track }, event.clientX, event.clientY);
+                }}
+              >
+                <button
+                  type="button"
+                  className="review-cover whats-new-cover"
+                  aria-label={`Open ${track?.album.name ?? submission.song_title}`}
+                  disabled={!track?.album.id}
+                  onClick={() =>
+                    track?.album.id && onOpen(`album:${track.album.id}`)
+                  }
+                >
                   {track && <Cover images={track.album.images} />}
-                </span>
+                </button>
                 <div className="review-song">
-                  <strong>{submission.song_title}</strong>
+                  <button
+                    type="button"
+                    className="whats-new-title"
+                    disabled={!track?.album.id}
+                    onClick={() =>
+                      track?.album.id && onOpen(`album:${track.album.id}`)
+                    }
+                  >
+                    {submission.song_title}
+                  </button>
                   {track && (
                     <span>
-                      {track.artists.map((artist) => artist.name).join(", ")}
+                      {track.artists.map((artist, index) => (
+                        <span key={artist.id ?? index}>
+                          {index > 0 && ", "}
+                          {artist.id ? (
+                            <button
+                              type="button"
+                              className="whats-new-artist"
+                              onClick={() => onOpen(`artist:${artist.id}`)}
+                            >
+                              {artist.name}
+                            </button>
+                          ) : (
+                            artist.name
+                          )}
+                        </span>
+                      ))}
                     </span>
                   )}
                   <small>
@@ -722,7 +765,21 @@ function SyncFeedback({
                 {detail.comments.map((comment) => (
                   <article key={comment.id}>
                     <h4>
-                      {comment.author_name ?? "Lyssna user"}{" "}
+                      {comment.author_name ? (
+                        <button
+                          type="button"
+                          className="whats-new-artist"
+                          onClick={() =>
+                            openSite(
+                              `https://lyssna.org/u/${encodeURIComponent(comment.author_name!)}`,
+                            )
+                          }
+                        >
+                          {comment.author_name}
+                        </button>
+                      ) : (
+                        "Lyssna user"
+                      )}{" "}
                       <small>{newsDate(comment.created_at)}</small>
                     </h4>
                     <FeedbackText body={comment.body} seek={play} />
@@ -898,6 +955,8 @@ export function WhatsNewPanel({
         resetScroll={resetScroll}
         onPlay={onPlaySong}
         onEdit={onEdit}
+        onOpen={onOpen}
+        onMenu={onMenu}
       />
     </aside>
   );
