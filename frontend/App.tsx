@@ -769,7 +769,8 @@ function App() {
   }, [reviewer, panel]);
   const reviewing = sidebar && panel === "review" && reviewer;
   const reviewingRef = useRef(reviewing);
-  reviewingRef.current = reviewing;
+  // Review and What's New both stay beside the TTML Creator.
+  reviewingRef.current = reviewing || (sidebar && panel === "whats-new");
   // Closing review puts the right panel back as it was before review opened.
   const beforeReview = useRef<{ open: boolean; panel: "now" | "queue" }>({
     open: false,
@@ -5930,6 +5931,12 @@ function App() {
                         y,
                       });
                     }
+                  }}
+                  onEdit={(open) => {
+                    reviewEditor.open(open);
+                    if (!state.settings.ttml_creator)
+                      updateSettings({ ttml_creator: true });
+                    setCenter("ttml");
                   }}
                   onClose={() => toggleSide("whats-new")}
                 />

@@ -2505,8 +2505,11 @@ export function TtmlCreator({
         setText(toText(loaded));
         setCursor({ line: 0, unit: 0 });
         setReviewEdit({ id: open.submission.id, uri: open.uri });
+        if (open.positionMs !== undefined) seek(open.positionMs);
         notify(
-          `Opened ${open.submission.song_title} for review. Ctrl+Z goes back to your draft.`,
+          open.own
+            ? `Opened your ${open.submission.song_title} submission. Ctrl+Z goes back to your draft.`
+            : `Opened ${open.submission.song_title} for review. Ctrl+Z goes back to your draft.`,
         );
       })
       .catch((error) =>

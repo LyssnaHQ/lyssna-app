@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ArrowLeft,
   CircleCheck,
@@ -8,6 +14,7 @@ import {
   MessageSquare,
   Play,
   RefreshCw,
+  SquarePen,
   UserRound,
   X,
 } from "lucide-react";
@@ -19,7 +26,8 @@ import {
   useNotifications,
   type LyssnaNotification,
 } from "./lyssna-notifications";
-import { reviewSong } from "./review-api";
+import { revisionTtml, reviewSong } from "./review-api";
+import { reviewEditor, type ReviewOpen } from "./review-editor";
 import {
   decisionLabel,
   listFeedback,
@@ -400,12 +408,16 @@ function SyncFeedback({
   entries,
   resetScroll,
   onPlay,
+  onEdit,
 }: {
   active: boolean;
   entries: readonly LyssnaNotification[];
   resetScroll: () => void;
   onPlay: (uri: string, ms?: number) => void;
+  onEdit: (open: ReviewOpen) => void;
 }) {
+  const editing = useSyncExternalStore(reviewEditor.subscribe, reviewEditor.draft);
+  const [opening, setOpening] = useState(false);
   const [account, setAccount] = useState<string | null>();
   const [list, setList] = useState<FeedbackList>();
   const [listError, setListError] = useState("");
@@ -581,8 +593,28 @@ function SyncFeedback({
   };
 
   const submission = detail?.submission;
+  const editable =
+    !!track?.uri && !!submission?.head_revision_id && !submission.instrumental;
+  const inEditor = !!submission && editing?.id === submission.id;
+  // Times in the feedback jump the TTML Creator there, opening the
+  // submission in it first when it isn't already.
+  const openEditor = async (positionMs?: number) => {
+    if (!track?.uri || !submission?.head_revision_id || opening) return;
+    setOpening(true);
+    try {
+      const ttml = await revisionTtml(submission.head_revision_id);
+      onEdit({ submission, uri: track.uri, ttml, own: true, positionMs });
+    } catch (error) {
+      setDetailError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpening(false);
+    }
+  };
   const play = track?.uri
-    ? (ms?: number) => onPlay(track.uri, ms)
+    ? (ms?: number) =>
+        ms !== undefined && editable && !inEditor
+          ? void openEditor(ms)
+          : onPlay(track.uri, ms)
     : undefined;
 
   return (
@@ -637,6 +669,20 @@ function SyncFeedback({
                 {play && (
                   <button type="button" onClick={() => play()}>
                     <Play size={15} /> Play song
+                  </button>
+                )}
+                {editable && (
+                  <button
+                    type="button"
+                    disabled={opening || inEditor}
+                    onClick={() => void openEditor()}
+                  >
+                    <SquarePen size={15} />{" "}
+                    {opening
+                      ? "Opening…"
+                      : inEditor
+                        ? "Opened in editor"
+                        : "Open in editor"}
                   </button>
                 )}
                 <button
@@ -763,9 +809,11 @@ export function WhatsNewPanel({
   onPlaySong,
   onSave,
   onMenu,
+  onEdit,
   onClose,
 }: {
   onMenu: ReleaseMenu;
+  onEdit: (open: ReviewOpen) => void;
   account?: string;
   ready: boolean;
   saved: Record<string, boolean>;
@@ -843,6 +891,7 @@ export function WhatsNewPanel({
         entries={entries}
         resetScroll={resetScroll}
         onPlay={onPlaySong}
+        onEdit={onEdit}
       />
     </aside>
   );

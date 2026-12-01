@@ -4,6 +4,10 @@ export interface ReviewOpen {
   submission: ReviewSubmission;
   uri: string;
   ttml: string;
+  /** Your own submission, opened to make a reviewer's requested changes. */
+  own?: boolean;
+  /** Where to start once it loads, such as a time a reviewer pointed at. */
+  positionMs?: number;
 }
 
 /** The submission loaded in the TTML Creator, as the review sidebar sees it. */

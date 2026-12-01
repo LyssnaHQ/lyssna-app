@@ -13669,7 +13669,10 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
       decided_by: "rev",
       decided_at: "2026-11-30T10:00:00Z",
       submitted_at: "2026-11-29T10:00:00Z",
-      proposed_links: [],
+      head_revision_id: "rev1",
+      proposed_links: [
+        { platform: "spotify", external_id: "0123456789abcdefghijkl" },
+      ],
       major_rewrite: false,
       light_review: false,
       priority: false,
@@ -13694,6 +13697,8 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
       }
       if (path === `/v1/submissions/${submission.id}`) return submission;
       if (path === `/v1/submissions/${submission.id}/comments`) return [];
+      if (path === "/v1/revisions/rev1/ttml")
+        return '<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="0:01.000" end="0:02.000">Line</p></div></body></tt>';
       if (path === "/v1/users/rev")
         return { username: "Reviewer", avatar_url: null };
       return null;
@@ -13718,6 +13723,23 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   await panel.getByRole("button", { name: /Bling-Bang-Bang-Born/ }).click();
   await expect(panel).toContainText("Line two starts early at");
   await expect(panel.getByRole("button", { name: "Reviewer" })).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Open in editor" }),
+  ).toBeEnabled();
+  await playLyricTrack(page);
+  await panel.getByRole("button", { name: "0:42", exact: true }).click();
+  await expect(page.getByRole("region", { name: "TTML Creator" })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__clientTest.commands.some(
+          (entry: any) =>
+            entry.command === "parse_lyric_file" &&
+            entry.args.filename === "review.ttml",
+        ),
+      ),
+    )
+    .toBe(true);
   await panel.getByRole("button", { name: "All feedback" }).click();
   await panel.getByRole("button", { name: "Close What's New" }).click();
   await expect(panel).toHaveCount(0);
