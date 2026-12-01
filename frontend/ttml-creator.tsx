@@ -542,6 +542,41 @@ export function TtmlCreator({
     return () => window.removeEventListener("pagehide", leave);
   }, [snapshot]);
 
+  // Discord shows what's being synced, if the listener turned it on.
+  const presence = !!state.settings.ttml_discord_presence;
+  const presenceSince = useRef<{ uri: string; at: number }>(undefined);
+  const leads = lines.filter((line) => !line.background && line.units.length);
+  const timedLines = leads.filter((line) =>
+    line.units.some((unit) => unit.start !== undefined),
+  ).length;
+  useEffect(() => {
+    if (!presence || !track) {
+      void rpc("ttml_presence", { presence: null }).catch(() => {});
+      return;
+    }
+    if (presenceSince.current?.uri !== track.uri)
+      presenceSince.current = { uri: track.uri, at: Date.now() };
+    const since = presenceSince.current.at;
+    // Discord takes a few updates a minute; timing fast shouldn't flood it.
+    const timer = window.setTimeout(() => {
+      void rpc("ttml_presence", {
+        presence: {
+          song: track.name,
+          artists: track.artists.map((artist) => artist.name).join(", "),
+          cover: track.album.images[0]?.url,
+          timed: timedLines,
+          total: leads.length,
+          startedMs: since,
+        },
+      }).catch(() => {});
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [presence, track, timedLines, leads.length]);
+  useEffect(
+    () => () => void rpc("ttml_presence", { presence: null }).catch(() => {}),
+    [],
+  );
+
   const editedFor = useRef<string | undefined>(undefined);
   // Apple Music's lyrics carry no sections, so a draft seeded from them
   // asks Genius for its sections once, without a word to the user either

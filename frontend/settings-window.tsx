@@ -282,6 +282,17 @@ export function SettingsWindow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [query, setQuery] = useState("");
+  // Discord status is for accounts that sign in to Lyssna with Discord.
+  const [discordLinked, setDiscordLinked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void onCall<{ discord?: boolean } | null>("lyssna_account")
+      .then((account) => active && setDiscordLinked(!!account?.discord))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [onCall, tab]);
   const scroll = useRef<HTMLDivElement>(null);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   // The highlight slides under the selected tab; hidden while searching.
@@ -1930,6 +1941,15 @@ export function SettingsWindow({
           "TTML Creator",
           "Add a button beside Lyrics in the playback bar that turns the lyrics page into a word-by-word TTML maker for the playing song. No download needed, and it can slow the song down while you time it.",
           "ttml creator maker editor sync timing word by word karaoke amll make lyrics",
+        ),
+        flag(
+          "ttml_discord_presence",
+          "Show syncing on Discord",
+          "While the TTML Creator is open, your Discord status shows the song you're syncing and how far along you are. Uses the Discord app on this computer.",
+          "discord rich presence rpc status activity ttml creator syncing",
+          discordLinked
+            ? undefined
+            : "Sign in to Lyssna with Discord to use this.",
         ),
       ],
     ],

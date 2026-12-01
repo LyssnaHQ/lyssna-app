@@ -1,0 +1,160 @@
+//! Discord Rich Presence while the TTML Creator is open, through the Discord
+//! app running on this computer. Off unless the listener turns it on.
+use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, Timestamps};
+use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
+use serde::Deserialize;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock};
+
+/// Lyssna's Discord application; its ID is public, and its name is what
+/// Discord shows as the activity.
+const APPLICATION_ID: &str = "1572519448529862686";
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Presence {
+    pub song: String,
+    pub artists: String,
+    #[serde(default)]
+    pub cover: Option<String>,
+    pub timed: u32,
+    pub total: u32,
+    /// When the creator opened on this song, in Unix milliseconds.
+    pub started_ms: i64,
+}
+
+fn sender() -> &'static Mutex<Sender<Option<Presence>>> {
+    static SENDER: OnceLock<Mutex<Sender<Option<Presence>>>> = OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (send, receive) = channel();
+        std::thread::Builder::new()
+            .name("discord-presence".into())
+            .spawn(move || run(receive))
+            .expect("Discord presence thread");
+        Mutex::new(send)
+    })
+}
+
+/// Shows the presence, or clears it with None. Never blocks on Discord.
+pub fn set(presence: Option<Presence>) {
+    if let Ok(send) = sender().lock() {
+        let _ = send.send(presence);
+    }
+}
+
+fn clip(text: &str) -> String {
+    // Discord refuses fields under 2 or over 128 characters.
+    let mut clipped: String = text.trim().chars().take(128).collect();
+    while clipped.chars().count() < 2 {
+        clipped.push(' ');
+    }
+    clipped
+}
+
+/// Only Spotify's own artwork goes to Discord, never an arbitrary URL.
+fn cover(url: Option<&str>) -> Option<&str> {
+    url.filter(|url| url.starts_with("https://i.scdn.co/image/") && url.len() <= 256)
+}
+
+fn details(presence: &Presence) -> (String, String) {
+    let progress = if presence.total > 0 {
+        format!(
+            " · {} of {} lines timed",
+            presence.timed.min(presence.total),
+            presence.total
+        )
+    } else {
+        String::new()
+    };
+    (
+        clip(&format!("Syncing {}", presence.song)),
+        clip(&format!("by {}{progress}", presence.artists)),
+    )
+}
+
+fn show(client: &mut DiscordIpcClient, presence: &Presence) -> bool {
+    let (details, state) = details(presence);
+    let mut assets = Assets::new().large_text("Lyssna TTML Creator");
+    if let Some(url) = cover(presence.cover.as_deref()) {
+        assets = assets.large_image(url);
+    }
+    let activity = Activity::new()
+        .activity_type(ActivityType::Playing)
+        .details(&details)
+        .state(&state)
+        .assets(assets)
+        .timestamps(Timestamps::new().start(presence.started_ms))
+        .buttons(vec![Button::new("Get Lyssna", "https://lyssna.org")]);
+    client.set_activity(activity).is_ok()
+}
+
+fn run(receive: Receiver<Option<Presence>>) {
+    let mut client: Option<DiscordIpcClient> = None;
+    while let Ok(mut next) = receive.recv() {
+        // Only the latest update matters.
+        while let Ok(newer) = receive.try_recv() {
+            next = newer;
+        }
+        let Some(presence) = next else {
+            if let Some(mut open) = client.take() {
+                let _ = open.clear_activity();
+                let _ = open.close();
+            }
+            continue;
+        };
+        if client.is_none() {
+            let mut fresh = DiscordIpcClient::new(APPLICATION_ID);
+            // Discord isn't running, or this user doesn't use it.
+            if fresh.connect().is_err() {
+                continue;
+            }
+            client = Some(fresh);
+        }
+        if let Some(open) = client.as_mut()
+            && !show(open, &presence)
+        {
+            // Discord restarted; the next update connects again.
+            let _ = open.close();
+            client = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presence_reads_as_syncing_with_progress_and_stays_in_bounds() {
+        let presence = Presence {
+            song: "Bling-Bang-Bang-Born".into(),
+            artists: "Creepy Nuts".into(),
+            cover: None,
+            timed: 50,
+            total: 40,
+            started_ms: 0,
+        };
+        assert_eq!(
+            details(&presence),
+            (
+                "Syncing Bling-Bang-Bang-Born".into(),
+                "by Creepy Nuts · 40 of 40 lines timed".into()
+            )
+        );
+        let long = Presence {
+            song: "a".repeat(400),
+            total: 0,
+            ..presence
+        };
+        assert_eq!(details(&long).0.chars().count(), 128);
+        assert_eq!(clip(""), "  ");
+    }
+
+    #[test]
+    fn only_spotify_artwork_reaches_discord() {
+        assert!(cover(Some("https://i.scdn.co/image/ab67616d0000b273")).is_some());
+        assert!(cover(Some("https://example.com/i.png")).is_none());
+        assert!(cover(Some("http://i.scdn.co/image/x")).is_none());
+        assert!(cover(None).is_none());
+    }
+}

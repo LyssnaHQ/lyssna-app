@@ -107,6 +107,9 @@ pub struct Account {
     #[serde(default)]
     pub tier: i64,
     pub email_verified: bool,
+    /// The account signs in with Discord.
+    #[serde(default)]
+    pub discord: bool,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +126,8 @@ struct MeUser {
     #[serde(default)]
     tier: i64,
     email_verified: bool,
+    #[serde(default)]
+    identities: Vec<String>,
 }
 #[derive(Deserialize)]
 struct MeTier {
@@ -421,6 +426,11 @@ pub fn account(client: &Client) -> Result<Option<Account>> {
         tier_name: me.tier.name,
         tier: me.user.tier,
         email_verified: me.user.email_verified,
+        discord: me
+            .user
+            .identities
+            .iter()
+            .any(|identity| identity == "discord"),
     }))
 }
 
@@ -1276,10 +1286,11 @@ mod tests {
     fn me_reads_the_username() {
         let me: MeResponse = serde_json::from_str(
             r#"{"user":{"id":"u1","username":"Arashii","role":"admin","reputation":5,
-                "email_verified":true,"avatar_source":"discord"},"tier":{"level":0,"name":"New"}}"#,
+                "email_verified":true,"avatar_source":"discord","identities":["discord"]},"tier":{"level":0,"name":"New"}}"#,
         )
         .unwrap();
         assert_eq!(me.user.username, "Arashii");
+        assert_eq!(me.user.identities, ["discord"]);
         assert_eq!(me.tier.name, "New");
     }
 

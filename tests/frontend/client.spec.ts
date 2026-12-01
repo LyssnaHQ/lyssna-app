@@ -22638,3 +22638,48 @@ test("TTML Creator keeps Genius's sections when it starts from nothing", async (
   await creator.getByRole("button", { name: "Done" }).click();
   await expect(creator.locator(".ttml-part")).toHaveText(["Verse", "Chorus"]);
 });
+
+test("Discord status for the TTML Creator needs a Discord-linked Lyssna account and the switch", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Sources");
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  await dialog.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  const discord = dialog.getByRole("switch", { name: "Show syncing on Discord" });
+  await expect(dialog).toContainText("Sign in to Lyssna with Discord to use this.");
+  await dialog.getByRole("button", { name: "Close settings" }).click();
+  await page.evaluate(() => {
+    (window as any).__lyssnaAccount = { id: "me", role: "user", discord: true };
+  });
+  await openSettings(page, "Sources");
+  await expect(dialog).not.toContainText("Sign in to Lyssna with Discord");
+  await discord.check();
+  await dialog.getByRole("button", { name: "Close settings" }).click();
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            (window as any).__clientTest.commands
+              .filter((entry: any) => entry.command === "ttml_presence")
+              .at(-1)?.args.presence?.song,
+        ),
+      { timeout: 10_000 },
+    )
+    .toBe("Come & Go (with Marshmello)");
+  await page.getByRole("region", { name: "TTML Creator" }).waitFor();
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "ttml_presence")
+            .at(-1)?.args.presence,
+      ),
+    )
+    .toBeNull();
+});

@@ -67,6 +67,7 @@ pub mod soloist_link;
 pub mod spotify;
 mod time_stretch;
 pub mod track_facts;
+pub mod ttml_presence;
 #[cfg(feature = "legacy-ui")]
 pub mod ui;
 pub mod updater;

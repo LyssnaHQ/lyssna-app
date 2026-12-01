@@ -32,6 +32,7 @@ lyric-romanize = { path = "crates/lyric-romanize" }
 anyhow = "1"
 base64 = "0.22"
 directories = "6"
+discord-rich-presence = "1.1"
 dotenvy = "0.15"
 ed25519-dalek = "2.2"
 flate2 = "1"

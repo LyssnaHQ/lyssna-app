@@ -3303,6 +3303,20 @@ async fn track_waveform(
     .map_err(|_| "Waveform worker unavailable".to_owned())?
     .map_err(error)
 }
+/// Discord Rich Presence for the TTML Creator; None clears it. Nothing
+/// reaches Discord unless the setting is on.
+#[tauri::command]
+fn ttml_presence(
+    presence: Option<crate::ttml_presence::Presence>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let enabled = lock(&state.0.snapshot)
+        .map_err(error)?
+        .settings
+        .ttml_discord_presence;
+    crate::ttml_presence::set(presence.filter(|_| enabled));
+    Ok(())
+}
 #[tauri::command]
 async fn discord_username(
     id: String,
@@ -7183,6 +7197,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             bulk_lyrics,
             attach_lyrics,
             discord_username,
+            ttml_presence,
             track_spectrogram,
             play_clip,
             stop_clip,
