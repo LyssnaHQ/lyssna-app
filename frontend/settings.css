@@ -812,12 +812,14 @@
 }
 .credit-person {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 12px;
   border-radius: 12px;
   background: light-dark(#0000000a, #ffffff0a);
-  text-align: left;
+  text-align: center;
   transition: background 0.15s;
 }
 .credit-person:hover,
@@ -827,8 +829,8 @@
   background: light-dark(#00000014, #ffffff14);
 }
 .credit-person img {
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   flex-shrink: 0;
   border-radius: 50%;
   background: light-dark(#d7d7d7, #282828);
@@ -836,8 +838,13 @@
 .credit-person span {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 2px;
   min-width: 0;
+  max-width: 100%;
+}
+.credit-person strong {
+  overflow-wrap: anywhere;
 }
 .credit-person strong {
   font-size: 14px;
