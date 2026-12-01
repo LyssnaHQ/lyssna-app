@@ -193,6 +193,7 @@ export interface Settings {
   lyrics_simple?: boolean;
   lyrics_minimal?: boolean;
   lyrics_visualiser?: boolean;
+  lyrics_snowfall?: boolean;
   lyrics_visualiser_opacity?: number;
   lyrics_keep_overlaps?: boolean;
   lyrics_word_filter?: import("./word-filter").WordFilter;
@@ -313,6 +314,13 @@ export interface Lyrics {
   source_credit?: { text: string; url: string };
   /** Apple Music's own sync these lyrics are, so an edit of it uploads as one. */
   apple_original?: AppleOriginal;
+  /** Lyssna counts the song as a winter song; snow falls in this window. */
+  winter?: Season;
+}
+/** Local wall-clock times, YYYY-MM-DDTHH:MM:SS with no zone. */
+export interface Season {
+  starts: string;
+  ends: string;
 }
 /** A deleted account has no user_id, username or avatar_url. */
 export interface AppleOriginal {

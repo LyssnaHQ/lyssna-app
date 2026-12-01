@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use reqwest::{StatusCode, blocking::Client};
 use serde::{Deserialize, de::DeserializeOwned};
 
-use crate::lyrics::{Credit, Lyrics, SourceCredit, parse_ttml};
+use crate::lyrics::{Credit, Lyrics, Season, SourceCredit, parse_ttml};
 use crate::model::Track;
 
 #[derive(Deserialize)]
@@ -22,6 +22,8 @@ struct LyricsView {
     #[serde(default)]
     contributors: Vec<Credit>,
     ttml: String,
+    #[serde(default)]
+    gimmicks: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +47,8 @@ struct InstrumentalView {
     instrumental: bool,
     #[serde(default)]
     credit: Option<SourceCredit>,
+    #[serde(default)]
+    gimmicks: Option<serde_json::Value>,
 }
 
 /// Apple Music's lyrics as Lyssna serves them: no song, revision or
@@ -58,6 +62,8 @@ struct AppleView {
     ttml: String,
     #[serde(default)]
     credit: Option<SourceCredit>,
+    #[serde(default)]
+    gimmicks: Option<serde_json::Value>,
 }
 
 /// A lookup Lyssna answered with an error status.
@@ -213,6 +219,7 @@ pub fn fetch(
             synced: true,
             source: "lyssna".into(),
             source_credit: view.credit.filter(|credit| !credit.text.trim().is_empty()),
+            winter: Season::winter(view.gimmicks.as_ref()),
             ..Lyrics::default()
         }),
         Some(LyssnaAnswer::Instrumental(_)) => bail!("No Lyssna lyrics for this song"),
@@ -284,6 +291,7 @@ fn read_view(view: LyricsView, duration_ms: u64) -> Result<Lyrics> {
     lyrics.source = "lyssna".into();
     lyrics.credits = view.contributors;
     lyrics.song_id = Some(view.song.id);
+    lyrics.winter = Season::winter(view.gimmicks.as_ref());
     Ok(lyrics)
 }
 
@@ -377,6 +385,7 @@ pub fn fetch_apple(
     lyrics.source = "apple_music".into();
     lyrics.source_credit = view.credit.filter(|credit| !credit.text.trim().is_empty());
     lyrics.apple_original = apple_original(view.apple_id, &view.ttml);
+    lyrics.winter = Season::winter(view.gimmicks.as_ref());
     Ok(lyrics)
 }
 
@@ -705,6 +714,36 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_a_fitting_well_formed_winter_season_snows() {
+        let season = |value| Season::winter(Some(&value));
+        assert_eq!(
+            season(serde_json::json!({"winter": {"fits": true,
+                "starts": "2026-12-01T00:00:00", "ends": "2026-12-27T00:00:00"}})),
+            Some(Season {
+                starts: "2026-12-01T00:00:00".into(),
+                ends: "2026-12-27T00:00:00".into(),
+            })
+        );
+        assert!(
+            season(serde_json::json!({"winter": {"fits": false,
+            "starts": "2026-12-01T00:00:00", "ends": "2026-12-27T00:00:00"}}))
+            .is_none()
+        );
+        assert!(
+            season(serde_json::json!({"winter": {"fits": true,
+            "starts": "2026-12-01T00:00:00Z", "ends": "2026-12-27T00:00:00"}}))
+            .is_none()
+        );
+        assert!(
+            season(serde_json::json!({"winter": {"fits": true,
+            "starts": "2026-12-27T00:00:00", "ends": "2026-12-01T00:00:00"}}))
+            .is_none()
+        );
+        assert!(season(serde_json::json!({"new_year": {"fits": true}})).is_none());
+        assert!(Season::winter(None).is_none());
+    }
 
     #[test]
     fn reads_the_lyrics_view_and_applies_the_offset() {

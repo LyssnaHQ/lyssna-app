@@ -1468,6 +1468,12 @@ export function SettingsWindow({
           "visualiser visualizer bars spectrum equalizer audio",
           soloistPlays,
         ),
+        flag(
+          "lyrics_snowfall",
+          "Winter snowfall",
+          "Snow drifts behind the lyrics of winter songs while Lyssna's winter season runs.",
+          "snow snowfall christmas winter seasonal festive holiday effect",
+        ),
         settings.lyrics_visualiser && !soloistPlays
           ? range(
               "lyrics_visualiser_opacity",

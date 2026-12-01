@@ -22528,3 +22528,59 @@ test("Spotify Free caps quality at High and turns crossfade off, keeping the cho
   await expect(quality.locator('option[value="lossless"]')).toHaveCount(1);
   await expect(crossfade).not.toHaveClass(/unavailable/);
 });
+
+test("snow falls behind a winter song's lyrics only in its season", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const snow = page.locator(".lyrics-page .lyrics-snowfall");
+  const season = (startsInDays: number, endsInDays: number) =>
+    page.evaluate(
+      ([starts, ends]) => {
+        const local = (days: number) => {
+          const date = new Date(Date.now() + days * 86_400_000);
+          const pad = (value: number) => String(value).padStart(2, "0");
+          return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+        };
+        const host = (window as any).__clientTest;
+        host.emit({
+          type: "lyrics",
+          uri: "spotify:track:0123456789abcdefghijkl",
+          lyrics: {
+            source: "lyssna",
+            synced: true,
+            instrumental: false,
+            lines: [
+              {
+                text: "Snow is falling",
+                start_ms: 1000,
+                end_ms: 3000,
+                background: false,
+                opposite: false,
+                words: [],
+              },
+            ],
+            winter: { starts: local(starts), ends: local(ends) },
+          },
+        });
+      },
+      [startsInDays, endsInDays],
+    );
+  await season(-1, 1);
+  await expect(snow).toHaveCount(1);
+  await season(1, 2);
+  await expect(snow).toHaveCount(0);
+  await season(-1, 1);
+  await expect(snow).toHaveCount(1);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_snowfall: false },
+      }),
+    emptyState.settings,
+  );
+  await expect(snow).toHaveCount(0);
+});

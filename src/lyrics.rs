@@ -29,6 +29,44 @@ pub struct Lyrics {
     /// Apple Music's own sync, named so an edit of it can be uploaded as one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apple_original: Option<AppleOriginal>,
+    /// Lyssna's winter season for this song: snow falls behind its lyrics
+    /// while the season runs, if the song fits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winter: Option<Season>,
+}
+
+/// A seasonal effect's window, in the listener's local time
+/// (YYYY-MM-DDTHH:MM:SS, no zone).
+#[derive(Clone, Default, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Season {
+    pub starts: String,
+    pub ends: String,
+}
+
+impl Season {
+    /// The song's winter season from a lyrics answer's gimmicks, when the
+    /// song fits it. Malformed gimmicks never cost the lyrics.
+    pub fn winter(gimmicks: Option<&serde_json::Value>) -> Option<Self> {
+        let winter = gimmicks?.get("winter")?;
+        if winter.get("fits")?.as_bool()? {
+            let local = |key: &str| {
+                let value = winter.get(key)?.as_str()?;
+                let bytes = value.as_bytes();
+                (bytes.len() == 19
+                    && bytes.iter().enumerate().all(|(index, byte)| match index {
+                        4 | 7 => *byte == b'-',
+                        10 => *byte == b'T',
+                        13 | 16 => *byte == b':',
+                        _ => byte.is_ascii_digit(),
+                    }))
+                .then(|| value.to_owned())
+            };
+            let (starts, ends) = (local("starts")?, local("ends")?);
+            (ends > starts).then_some(Self { starts, ends })
+        } else {
+            None
+        }
+    }
 }
 
 /// Which Apple Music sync lyrics came from: its ID and the SHA-256 of the TTML as Lyssna served it.

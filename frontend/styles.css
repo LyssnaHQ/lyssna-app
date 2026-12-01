@@ -7468,6 +7468,15 @@ button.contributor-avatar {
 
 /* Visualiser bars: drawn after the ambience, picture and Canvas backdrop,
    so over them but under the lyrics and artwork; tinted by the cover. */
+.lyrics-snowfall {
+  color: light-dark(#6f9cc2, #e9f5ff);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 .lyrics-visualiser {
   position: absolute;
   inset: auto 0 0;

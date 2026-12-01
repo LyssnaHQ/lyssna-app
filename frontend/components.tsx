@@ -248,6 +248,7 @@ export function Cover({
 }
 import { Ambience } from "./ambience";
 import { LyricsVisualiser } from "./lyrics-visualiser";
+import { LyricsSnowfall } from "./lyrics-snowfall";
 import type { VisualiserFrame } from "./visualiser-frame";
 export { Ambience };
 
@@ -2497,6 +2498,15 @@ function SongLyricsPage({
           aria-hidden="true"
         />
       )}
+      {state.settings.lyrics_snowfall !== false &&
+        !state.settings.reduce_motion &&
+        state.lyrics?.winter && (
+          <LyricsSnowfall
+            key={state.playback.item?.uri}
+            season={state.lyrics.winter}
+            playing={state.playback.is_playing}
+          />
+        )}
       {state.settings.lyrics_visualiser && (
         <LyricsVisualiser
           playing={state.playback.is_playing}
