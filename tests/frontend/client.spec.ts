@@ -6075,6 +6075,14 @@ test("Spotify+ copy actions, folder choice and contributor credits", async ({
       .locator(".lyrics-settings-section", { hasText: "Your Library" })
       .getByText("Add to playlist folders"),
   ).toBeVisible();
+  // Advanced has a Credits row that opens them, as in Lyssna Lyrics.
+  await page.getByRole("tab", { name: "Advanced", exact: true }).click();
+  await page
+    .locator(".lyrics-settings-section", { hasText: "Credits" })
+    .getByRole("button", { name: "View" })
+    .click();
+  await expect(page.locator(".lyrics-settings .credit-person")).toHaveCount(4);
+  await page.getByRole("tab", { name: "General", exact: true }).click();
   // Credits list the creator first, with GitHub avatars.
   await page.locator(".settings-build-trigger").click();
   await page.getByRole("button", { name: /About and credits/ }).click();

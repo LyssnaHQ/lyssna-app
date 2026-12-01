@@ -1943,6 +1943,22 @@ export function SettingsWindow({
     ],
     [
       "Advanced",
+      "About",
+      [
+        <SettingRow
+          key="credits-view"
+          label="Credits"
+          help="The people behind Lyssna, the projects it builds on and their licences."
+          keywords="about credits licence license people contributors"
+        >
+          <button className="pill outline" onClick={() => select("About")}>
+            View
+          </button>
+        </SettingRow>,
+      ],
+    ],
+    [
+      "Advanced",
       "Builds",
       [
         <SettingRow
