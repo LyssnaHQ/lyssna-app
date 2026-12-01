@@ -8478,7 +8478,7 @@ button.contributor-avatar {
   display: none;
 }
 .lyrics-page.instrumental.canvas-lyrics:not(.narrow) {
-  --canvas-width: 40%;
+  --canvas-width: 62%;
 }
 .lyrics-page.instrumental.canvas-lyrics:not(.narrow) .lyrics-canvas-cover {
   left: calc(50% - var(--canvas-width) / 2);
@@ -8486,19 +8486,21 @@ button.contributor-avatar {
   mask-image: linear-gradient(
     to right,
     transparent 0%,
-    #0007 7%,
-    #000e 18%,
-    #000 28%,
-    #000 72%,
-    #000e 82%,
-    #0007 93%,
+    #0002 8%,
+    #0006 18%,
+    #000b 28%,
+    #000 38%,
+    #000 62%,
+    #000b 72%,
+    #0006 82%,
+    #0002 92%,
     transparent 100%
   );
 }
 .lyrics-page.instrumental.canvas-lyrics:not(.narrow) :is(.lyrics-title, .lyrics-artists, .lyrics-instrumental-note) {
-  left: calc(50% - var(--canvas-width) * 0.4);
+  left: calc(50% - var(--canvas-width) * 0.3);
   right: auto;
-  width: calc(var(--canvas-width) * 0.8);
+  width: calc(var(--canvas-width) * 0.6);
   max-width: none;
   text-align: center;
   justify-content: center;
