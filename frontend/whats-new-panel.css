@@ -1,0 +1,278 @@
+.whats-new-panel > .review-lanes {
+  margin-inline: 16px;
+}
+.whats-new-panel .review-lanes button {
+  padding-inline: 10px;
+}
+.whats-new-panel .review-lanes button:hover:not(:disabled) {
+  color: inherit;
+  background: transparent;
+}
+.whats-new-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 10px 20px;
+}
+.whats-new-pane[hidden] {
+  display: none;
+}
+.whats-new-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 4px;
+}
+.whats-new-controls .review-choice {
+  gap: 6px;
+}
+.whats-new-panel .whats-new-controls .review-choice button {
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+/* The chosen filter reads in the accent rather than turning solid white. */
+.whats-new-panel .whats-new-controls .review-choice button.active {
+  color: var(--review-accent);
+  background: light-dark(#1ed7601f, #1ed76026);
+}
+.whats-new-panel .review-icon,
+.whats-new-panel .review-list .review-icon {
+  flex: 0 0 32px;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--review-muted);
+  background: transparent;
+}
+.whats-new-panel .review-icon:hover:not(:disabled),
+.whats-new-panel .review-list .review-icon:hover:not(:disabled) {
+  color: inherit;
+  background: var(--review-hover);
+}
+.whats-new-panel .review-list .review-icon.saved {
+  color: var(--review-accent);
+}
+/* The review list's full-width row buttons don't fit these rows. */
+.whats-new-panel .review-list button {
+  gap: 6px;
+  width: auto;
+  padding: 0;
+}
+.whats-new-pane :is(h4, p) {
+  margin: 0;
+}
+.whats-new-group h4,
+.whats-new-controls h4 {
+  margin: 0 4px 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.whats-new-controls h4 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--review-muted);
+  font-weight: 600;
+}
+.review-list > .whats-new-release {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 68px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  border-radius: 8px;
+}
+.review-list > .whats-new-release:hover {
+  background: var(--review-fill);
+}
+/* Save sits in the first slot and play always in the second, so both line
+   up down the list however long the title is. */
+.whats-new-release-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 32px);
+  justify-content: end;
+  gap: 4px;
+}
+.whats-new-release-play {
+  grid-column: 2;
+}
+.whats-new-panel .review-list .whats-new-release-play {
+  color: inherit;
+}
+.whats-new-panel .review-list .whats-new-cover {
+  width: 56px;
+  height: 56px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--review-fill);
+}
+.whats-new-cover > * {
+  width: 100%;
+  height: 100%;
+}
+.whats-new-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.whats-new-release-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  color: var(--review-muted);
+  font-size: 13px;
+}
+.whats-new-release-text > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.whats-new-release-text small {
+  font-size: 12px;
+}
+.whats-new-panel .review-list :is(.whats-new-title, .whats-new-artist) {
+  display: inline;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 0;
+  color: inherit;
+  background: transparent;
+  font-size: inherit;
+  text-align: start;
+}
+.whats-new-panel .review-list .whats-new-title {
+  display: block;
+  overflow: hidden;
+  color: var(--text, inherit);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.whats-new-panel .review-list :is(.whats-new-title, .whats-new-artist):hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+.whats-new-pane .review-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  color: var(--review-muted);
+}
+.whats-new-feedback-notes {
+  display: grid;
+  gap: 10px;
+}
+.whats-new-panel .review-list .whats-new-feedback-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 10px 8px;
+  background: transparent;
+  text-align: start;
+}
+.whats-new-panel .review-list .whats-new-feedback-row:hover:not(:disabled) {
+  background: var(--review-fill);
+}
+.whats-new-feedback-row > svg {
+  color: var(--review-muted);
+}
+.review-list > .whats-new-notification-row {
+  gap: 6px;
+  padding: 4px;
+}
+.whats-new-notification-row > :is(.whats-new-notification-title, .review-song) {
+  flex: 1;
+  min-width: 0;
+}
+.whats-new-panel .review-list .whats-new-notification-title {
+  display: block;
+  padding: 6px;
+  background: transparent;
+  text-align: start;
+}
+.whats-new-panel .review-list .whats-new-notification-row > button:last-child {
+  flex: none;
+  width: auto;
+  padding: 6px 12px;
+  background: light-dark(#0000000d, #ffffff14);
+}
+.whats-new-feedback-song {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 4px;
+}
+.whats-new-feedback-notes > :is(div, article) {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--review-fill);
+}
+.whats-new-feedback-notes h4 {
+  font-size: 13px;
+}
+.whats-new-feedback-notes h4 small {
+  margin-inline-start: 4px;
+  color: var(--review-muted);
+  font-weight: 400;
+}
+.whats-new-reviewer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.whats-new-panel .whats-new-reviewer-profile {
+  min-height: 0;
+  padding: 2px 8px 2px 2px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: transparent;
+}
+.whats-new-reviewer-avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--review-hover);
+}
+.whats-new-reviewer-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.whats-new-feedback-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.whats-new-panel .whats-new-feedback-text button {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border-radius: 2px;
+  color: var(--review-accent);
+  background: transparent;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+}

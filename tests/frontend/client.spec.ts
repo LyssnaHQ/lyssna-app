@@ -13437,18 +13437,31 @@ test("the bell opens What's New with new and earlier releases", async ({
     ];
   });
   await page.getByRole("button", { name: "What's New" }).click();
-  const feed = page.locator(".whats-new-page");
+  const feed = page.locator(".review-sidebar .whats-new-panel");
   await expect(feed.getByRole("heading", { name: "What’s New" })).toBeVisible();
   await expect(feed.locator("section").first()).toContainText("New");
   await expect(feed.locator("section").first()).toContainText("Fresh");
-  await expect(feed.locator("section").first()).toContainText(
-    /Single\s*·\s*4 days ago/,
-  );
+  await expect(feed.locator("section").first()).toContainText(/Single\s*·/);
   await expect(feed.locator("section").nth(1)).toContainText("Earlier");
-  await expect(feed.locator("section").nth(1)).toContainText(
-    /Single\s*·\s*1 week ago/,
-  );
+  await expect(feed.locator("section").nth(1)).toContainText("Older");
+  const plays = await feed
+    .getByRole("button", { name: /^Play / })
+    .evaluateAll((buttons) =>
+      buttons.map((button) => Math.round(button.getBoundingClientRect().right)),
+    );
+  expect(new Set(plays).size).toBe(1);
   await page.screenshot({ path: "target/diagnostics/whats-new.png" });
+  await page.evaluate((song) => {
+    (window as any).__discography = {
+      tracks: { Freshxxxxxxxxxxxxxxxxx: [[song], {}] },
+    };
+  }, track);
+  await feed.getByText("Fresh", { exact: true }).click({ button: "right" });
+  await expect(page.locator(".song-menu:not(.entity-menu)")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await feed.getByText("Older", { exact: true }).click({ button: "right" });
+  await expect(page.locator(".entity-menu")).toBeVisible();
+  await page.keyboard.press("Escape");
   await feed
     .getByRole("button", { name: "Save to Your Library" })
     .first()
@@ -13636,6 +13649,80 @@ test("Your Library lists saved albums and followed artists", async ({
     .toBe(true);
 });
 
+test("Sync feedback lists reviewer decisions and acknowledges them", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "user" };
+    host.__acknowledged = [];
+    const submission = {
+      id: "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      song_id: "song",
+      song_title: "Bling-Bang-Bang-Born",
+      kind: "new",
+      submitter_id: "me",
+      submitter_tier: 1,
+      status: "changes_requested",
+      decision_note: "Line two starts early at 0:42.",
+      decided_by: "rev",
+      decided_at: "2026-11-30T10:00:00Z",
+      submitted_at: "2026-11-29T10:00:00Z",
+      proposed_links: [],
+      major_rewrite: false,
+      light_review: false,
+      priority: false,
+      head_score: 0,
+      head_votes: 0,
+    };
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (path === "/v1/me/submissions?limit=200") return [submission];
+      if (path === "/v1/me/notifications?limit=200")
+        return [
+          {
+            id: "n1",
+            kind: "submission.comment",
+            payload: { submission_id: "other", song: "Otonoke" },
+            read: host.__acknowledged.includes("n1"),
+            created_at: "2026-12-01T10:00:00Z",
+          },
+        ];
+      if (method === "post" && path === "/v1/me/notifications/read") {
+        host.__acknowledged.push(...body.ids);
+        return null;
+      }
+      if (path === `/v1/submissions/${submission.id}`) return submission;
+      if (path === `/v1/submissions/${submission.id}/comments`) return [];
+      if (path === "/v1/users/rev")
+        return { username: "Reviewer", avatar_url: null };
+      return null;
+    };
+    host.__clientTest.whatsNew = [];
+  });
+  await page.getByRole("button", { name: "What's New" }).click();
+  const panel = page.locator(".whats-new-panel");
+  const tab = panel.getByRole("button", { name: /Sync feedback/ });
+  await expect(tab).toHaveText("Sync feedback (1)");
+  await tab.click();
+  await expect(
+    panel.getByRole("region", { name: "Changes requested" }),
+  ).toContainText("Bling-Bang-Bang-Born");
+  await panel
+    .getByRole("button", { name: /Acknowledge reviewer comment/ })
+    .click();
+  await expect(tab).toHaveText("Sync feedback");
+  expect(await page.evaluate(() => (window as any).__acknowledged)).toEqual([
+    "n1",
+  ]);
+  await panel.getByRole("button", { name: /Bling-Bang-Bang-Born/ }).click();
+  await expect(panel).toContainText("Line two starts early at");
+  await expect(panel.getByRole("button", { name: "Reviewer" })).toBeVisible();
+  await panel.getByRole("button", { name: "All feedback" }).click();
+  await panel.getByRole("button", { name: "Close What's New" }).click();
+  await expect(panel).toHaveCount(0);
+});
+
 test("What's New waits for the session when the app opens on it", async ({
   page,
 }) => {
@@ -13657,7 +13744,7 @@ test("What's New waits for the session when the app opens on it", async ({
     ];
   });
   await page.getByRole("button", { name: "What's New" }).click();
-  const feed = page.locator(".whats-new-page");
+  const feed = page.locator(".whats-new-panel");
   await expect(feed).toContainText("Loading");
   expect(
     await page.evaluate(() =>

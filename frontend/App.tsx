@@ -227,7 +227,8 @@ import {
 } from "./player-icons";
 import { GlassRefractionFilter } from "./glass-refraction";
 import { RecentsPage } from "./recents-page";
-import { WhatsNewPage } from "./whats-new-page";
+import { WhatsNewPanel } from "./whats-new-panel";
+import { startNotifications } from "./lyssna-notifications";
 import { DiscographyPage } from "./discography-page";
 import {
   addedLabel,
@@ -433,7 +434,9 @@ function App() {
   const setSidebar = (open: boolean) =>
     updateSettings({ now_playing_open: open });
   // The right panel shows Now playing, the queue or, for reviewers, review.
-  const [panel, setPanel] = useState<"now" | "queue" | "review">("now");
+  const [panel, setPanel] = useState<
+    "now" | "queue" | "review" | "whats-new"
+  >("now");
   // The Spotify Jam this computer is in, shown above the queue.
   const [jam, setJam] = useState<Jam | null>(null);
   const [jamInvite, setJamInvite] = useState(false);
@@ -772,18 +775,21 @@ function App() {
     open: false,
     panel: "now",
   });
-  const toggleReview = () =>
+  const whatsNewOpen = sidebar && panel === "whats-new";
+  useEffect(() => startNotifications(), []);
+  const toggleSide = (kind: "review" | "whats-new") =>
     animateLayout(
       () => {
-        if (reviewing) {
+        if (kind === "review" ? reviewing : whatsNewOpen) {
           setPanel(beforeReview.current.panel);
           if (!beforeReview.current.open) setSidebar(false);
         } else {
-          beforeReview.current = {
-            open: sidebar,
-            panel: panel === "review" ? "now" : panel,
-          };
-          setPanel("review");
+          if (!sidebar || panel === "now" || panel === "queue")
+            beforeReview.current = {
+              open: sidebar,
+              panel: sidebar && panel === "queue" ? "queue" : "now",
+            };
+          setPanel(kind);
           setSidebar(true);
         }
       },
@@ -4012,7 +4018,7 @@ function App() {
                   : "Review submissions"
               }
               aria-pressed={reviewing}
-              onClick={toggleReview}
+              onClick={() => toggleSide("review")}
             >
               <ClipboardCheck size={20} />
               {reviewWaiting > 0 && (
@@ -4023,10 +4029,11 @@ function App() {
             </button>
           )}
           <button
-            className={`icon-button whats-new-button ${state.route === "whats-new" && center === "browse" ? "active" : ""}`}
+            className={`icon-button whats-new-button ${whatsNewOpen ? "active" : ""}`}
             title="What's New"
             aria-label="What's New"
-            onClick={() => navigate("whats-new")}
+            aria-pressed={whatsNewOpen}
+            onClick={() => toggleSide("whats-new")}
           >
             <Bell size={20} />
           </button>
@@ -4332,7 +4339,7 @@ function App() {
               marksInstrumental={!!lyssnaRole}
               unmarksInstrumental={marksInstrumental}
               onReview={() => {
-                if (!reviewing) toggleReview();
+                if (!reviewing) toggleSide("review");
               }}
               renderPreview={(lyrics, live) => (
                 <LyricsPage
@@ -4631,20 +4638,6 @@ function App() {
                 onPlay={(context, uri) =>
                   play({ command: "play_home", context, uri })
                 }
-              />
-            </div>
-          ) : state.route === "whats-new" ? (
-            <div className="browse-scroll" ref={mainScroll}>
-              <WhatsNewPage
-                account={state.profile?.id}
-                ready={state.native_ready}
-                saved={state.saved}
-                onOpen={(route) => navigate(route)}
-                onPlay={(uri) => play({ command: "play_home", context: uri })}
-                onSave={(uri, saved) => {
-                  dispatch({ type: "saved", uri, saved });
-                  void call("save_item", { uri, saved });
-                }}
               />
             </div>
           ) : state.route === "browse" || state.route.startsWith("browse:") ? (
@@ -5902,7 +5895,43 @@ function App() {
                   }
                   onDecided={() => setReviewCheck((count) => count + 1)}
                   notify={notify}
-                  onClose={toggleReview}
+                  onClose={() => toggleSide("review")}
+                />
+              </aside>
+            ) : panel === "whats-new" ? (
+              <aside className="now-playing review-sidebar">
+                <WhatsNewPanel
+                  account={state.profile?.id}
+                  ready={state.native_ready}
+                  saved={state.saved}
+                  onOpen={(route) => navigate(route)}
+                  onPlay={(uri) => play({ command: "play_home", context: uri })}
+                  onPlaySong={(uri, positionMs) =>
+                    positionMs !== undefined &&
+                    state.playback.item?.uri === uri
+                      ? play({ command: "seek", positionMs })
+                      : play({ command: "play", uri })
+                  }
+                  onSave={(uri, saved) => {
+                    dispatch({ type: "saved", uri, saved });
+                    void call("save_item", { uri, saved });
+                  }}
+                  onMenu={(target, x, y) => {
+                    if ("track" in target) {
+                      setEntityMenu(null);
+                      setSongMenu({ track: target.track, x, y });
+                    } else {
+                      setSongMenu(null);
+                      setEntityMenu({
+                        kind: "album",
+                        id: target.album,
+                        name: target.name,
+                        x,
+                        y,
+                      });
+                    }
+                  }}
+                  onClose={() => toggleSide("whats-new")}
                 />
               </aside>
             ) : panel === "queue" ? (

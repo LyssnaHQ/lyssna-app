@@ -775,8 +775,8 @@ fn is_id(text: &str) -> bool {
         })
 }
 
-/// Checks a review request against the few the Review tab needs, so the
-/// command can't be steered at the rest of the account's API.
+/// Checks a request against the few the Review tab and What's New's Sync
+/// feedback need, so the command can't be steered at the rest of the API.
 fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
     let url = Url::parse(&format!("{API}{path}")).context("Invalid review request")?;
     ensure!(
@@ -799,7 +799,19 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Get, ["v1", "submissions" | "songs" | "revisions", id]) => {
             plain && is_id(id)
         }
-        (ReviewMethod::Get, ["v1", "submissions", id, "comments"]) => plain && is_id(id),
+        (ReviewMethod::Get, ["v1", "me", "submissions" | "notifications"]) => {
+            query.iter().all(|(key, value)| {
+                key == "limit"
+                    && value
+                        .parse::<u16>()
+                        .is_ok_and(|limit| (1..=200).contains(&limit))
+            })
+        }
+        (ReviewMethod::Post, ["v1", "me", "notifications", "read"]) => plain,
+        (ReviewMethod::Get, ["v1", "users", id]) => plain && is_id(id),
+        (ReviewMethod::Get, ["v1", "submissions", id, "comments" | "timeline"]) => {
+            plain && is_id(id)
+        }
         (ReviewMethod::Get, ["v1", "revisions", id, "ttml"]) => plain && is_id(id),
         (ReviewMethod::Post, ["v1", "submissions", id, "comments"]) => plain && is_id(id),
         (ReviewMethod::Post | ReviewMethod::Delete, ["v1", "submissions", id, "review-lock"]) => {
@@ -823,7 +835,7 @@ pub fn review(
 ) -> Result<serde_json::Value> {
     let url = review_request(method, path)?;
     let Some(token) = access_token(client)? else {
-        bail!("Sign in to Lyssna in Settings to review lyrics");
+        bail!("Sign in to Lyssna in Settings first");
     };
     let ttml = url.path().ends_with("/ttml");
     let request = match method {
@@ -1181,6 +1193,19 @@ mod tests {
         assert!(!ok(ReviewMethod::Get, "/v1/queue?lane=links"));
         assert!(!ok(ReviewMethod::Get, "/v1/queue?limit=5000"));
         assert!(!ok(ReviewMethod::Get, "/v1/me"));
+        assert!(ok(ReviewMethod::Get, "/v1/me/submissions?limit=200"));
+        assert!(ok(ReviewMethod::Get, "/v1/me/notifications?limit=200"));
+        assert!(ok(ReviewMethod::Post, "/v1/me/notifications/read"));
+        assert!(ok(ReviewMethod::Get, &format!("/v1/users/{id}")));
+        assert!(ok(
+            ReviewMethod::Get,
+            &format!("/v1/submissions/{id}/timeline")
+        ));
+        assert!(!ok(ReviewMethod::Get, "/v1/me/submissions?status=all"));
+        assert!(!ok(ReviewMethod::Get, "/v1/me/notifications?limit=999"));
+        assert!(!ok(ReviewMethod::Post, "/v1/me/notifications"));
+        assert!(!ok(ReviewMethod::Get, "/v1/users/someone"));
+        assert!(!ok(ReviewMethod::Get, "/v1/me/sessions"));
         assert!(!ok(
             ReviewMethod::Post,
             &format!("/v1/submissions/{id}/withdraw")

@@ -1,0 +1,849 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  CircleCheck,
+  CirclePlus,
+  Disc3,
+  ExternalLink,
+  MessageSquare,
+  Play,
+  RefreshCw,
+  UserRound,
+  X,
+} from "lucide-react";
+import { rpc } from "./bridge";
+import { Cover } from "./components";
+import {
+  acknowledgeNotifications,
+  refreshNotifications,
+  useNotifications,
+  type LyssnaNotification,
+} from "./lyssna-notifications";
+import { reviewSong } from "./review-api";
+import {
+  decisionLabel,
+  listFeedback,
+  mergeNotifications,
+  notificationLabel,
+  notificationSection,
+  readFeedback,
+  readReviewer,
+  type FeedbackItem,
+  type FeedbackList,
+  type FeedbackReviewer,
+} from "./submission-feedback";
+import type { Artist, Artwork, Track } from "./types";
+import "./review-panel.css";
+import "./whats-new-panel.css";
+
+export interface Release {
+  id: string;
+  uri: string;
+  name: string;
+  album_type: string;
+  artists: Artist[];
+  images: Artwork[];
+  released: string;
+  new: boolean;
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+export function newsDate(date?: string) {
+  const ms = Date.parse(date ?? "");
+  return Number.isFinite(ms) ? dateFormat.format(ms) : undefined;
+}
+
+const DAY = 86_400_000;
+const KINDS: Record<string, string> = {
+  SINGLE: "Single",
+  ALBUM: "Album",
+  EP: "EP",
+  COMPILATION: "Compilation",
+  EPISODE: "Episode",
+};
+type Filter = "all" | "music" | "podcasts";
+const FILTERS: [Filter, string][] = [
+  ["all", "All"],
+  ["music", "Music"],
+  ["podcasts", "Podcasts & Shows"],
+];
+
+const singles = new Map<string, Promise<Track | undefined>>();
+/** A single's one song, so right-clicking it gives the song menu. */
+function singleSong(id: string) {
+  let song = singles.get(id);
+  if (!song) {
+    song = rpc<[Track[], unknown]>("release_tracks", { id })
+      .then(([tracks]) => (tracks.length === 1 ? tracks[0] : undefined))
+      .catch(() => undefined);
+    singles.set(id, song);
+  }
+  return song;
+}
+export type ReleaseMenu = (
+  target: { track: Track } | { album: string; name: string },
+  x: number,
+  y: number,
+) => void;
+
+const openSite = (url: string) =>
+  void rpc("open_link", { url }).catch(() => {});
+
+function Releases({
+  active,
+  account,
+  ready,
+  saved,
+  onOpen,
+  onPlay,
+  onSave,
+  onMenu,
+}: {
+  active: boolean;
+  onMenu: ReleaseMenu;
+  account?: string;
+  ready: boolean;
+  saved: Record<string, boolean>;
+  onOpen: (route: string) => void;
+  onPlay: (uri: string) => void;
+  onSave: (uri: string, saved: boolean) => void;
+}) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const [releases, setReleases] = useState<Release[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fetchedAt = useRef(0);
+  const request = useRef(0);
+  const load = useCallback(() => {
+    if (!account || !ready) return;
+    const id = ++request.current;
+    setBusy(true);
+    setError("");
+    rpc<Release[]>("whats_new")
+      .then((items) => {
+        if (id !== request.current) return;
+        fetchedAt.current = Date.now();
+        setReleases(items ?? []);
+        const uris = (items ?? [])
+          .filter((item) => item.album_type !== "EPISODE")
+          .map((item) => item.uri);
+        if (uris.length) void rpc("saved_status", { uris }).catch(() => {});
+      })
+      .catch(
+        (reason) => id === request.current && setError(String(reason)),
+      )
+      .finally(() => id === request.current && setBusy(false));
+  }, [account, ready]);
+  useEffect(() => {
+    if (active && Date.now() - fetchedAt.current >= 5 * 60_000) load();
+  }, [active, load]);
+
+  // Spotify marks items seen once any client shows them, so a week's
+  // releases also count as new, as in Spotify's own New section.
+  const isFresh = (item: Release) =>
+    item.new || Date.now() - Date.parse(item.released) < 7 * DAY;
+  const shown = (releases ?? []).filter((item) =>
+    filter === "all"
+      ? true
+      : filter === "podcasts"
+        ? item.album_type === "EPISODE"
+        : item.album_type !== "EPISODE",
+  );
+  const row = (release: Release) => {
+    const [, type, id] = release.uri.split(":");
+    const open = () =>
+      type === "album" && id ? onOpen(`album:${id}`) : onPlay(release.uri);
+    const isSaved = saved[release.uri];
+    const date = newsDate(release.released);
+    const action = isSaved ? "Remove from Your Library" : "Save to Your Library";
+    return (
+      <li
+        key={release.id || release.uri}
+        className="whats-new-release"
+        data-context-route={type === "album" && id ? `album:${id}` : undefined}
+        data-context-name={release.name}
+        onContextMenu={(event) => {
+          if (type !== "album" || !id || release.album_type !== "SINGLE")
+            return;
+          event.preventDefault();
+          const { clientX: x, clientY: y } = event;
+          void singleSong(id).then((track) =>
+            onMenu(track ? { track } : { album: id, name: release.name }, x, y),
+          );
+        }}
+      >
+        <button
+          type="button"
+          className="whats-new-cover"
+          aria-label={`Open ${release.name}`}
+          onClick={open}
+        >
+          <Cover images={release.images} />
+        </button>
+        <div className="whats-new-release-text">
+          <button type="button" className="whats-new-title" onClick={open}>
+            {release.name}
+          </button>
+          <span>
+            {release.artists.map((artist, index) => (
+              <span key={artist.uri || index}>
+                {index > 0 && ", "}
+                {artist.id ? (
+                  <button
+                    type="button"
+                    className="whats-new-artist"
+                    onClick={() => onOpen(`artist:${artist.id}`)}
+                  >
+                    {artist.name}
+                  </button>
+                ) : (
+                  artist.name
+                )}
+              </span>
+            ))}
+          </span>
+          <small>
+            {KINDS[release.album_type] ?? "Release"}
+            {date && ` · ${date}`}
+          </small>
+        </div>
+        <div className="whats-new-release-actions">
+          {release.album_type !== "EPISODE" && (
+            <button
+              type="button"
+              className={`review-icon${isSaved ? " saved" : ""}`}
+              aria-label={`${action} · ${release.name}`}
+              aria-pressed={!!isSaved}
+              title={action}
+              onClick={() => onSave(release.uri, !isSaved)}
+            >
+              {isSaved ? <CircleCheck size={17} /> : <CirclePlus size={17} />}
+            </button>
+          )}
+          <button
+            type="button"
+            className="review-icon whats-new-release-play"
+            aria-label={`Play ${release.name}`}
+            title="Play"
+            onClick={() => onPlay(release.uri)}
+          >
+            <Play size={16} fill="currentColor" />
+          </button>
+        </div>
+      </li>
+    );
+  };
+  const group = (title: string, items: Release[]) =>
+    items.length > 0 && (
+      <section className="whats-new-group">
+        <h4>{title}</h4>
+        <ul className="review-list">{items.map(row)}</ul>
+      </section>
+    );
+  return (
+    <div className="whats-new-pane" hidden={!active}>
+      <div className="whats-new-controls">
+        <div className="review-choice" role="group" aria-label="Release type">
+          {FILTERS.map(([id, name]) => (
+            <button
+              key={id}
+              type="button"
+              className={filter === id ? "active" : ""}
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="review-icon"
+          aria-label="Refresh releases"
+          title="Refresh releases"
+          disabled={busy}
+          onClick={load}
+        >
+          <RefreshCw size={15} />
+        </button>
+      </div>
+      {group("New", shown.filter(isFresh))}
+      {group(
+        "Earlier",
+        shown.filter((item) => !isFresh(item)),
+      )}
+      {error ? (
+        <p className="review-empty" role="alert">
+          {error}
+        </p>
+      ) : releases === null ? (
+        <p className="review-empty" role="status">
+          Loading releases…
+        </p>
+      ) : (
+        !shown.length && (
+          <p className="review-empty">
+            <Disc3 size={14} /> No releases here yet.
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+const STAMP = /(?<![\d:])(?:\d{1,3}:)?\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?(?![\d:])/g;
+/** Times in a note, like 1:23, jump the song there. */
+function FeedbackText({
+  body,
+  seek,
+}: {
+  body: string;
+  seek?: (ms: number) => void;
+}) {
+  if (!seek) return <p className="whats-new-feedback-text">{body}</p>;
+  const parts = [];
+  let end = 0;
+  for (const match of body.matchAll(STAMP)) {
+    const start = match.index;
+    const stamp = match[0];
+    const seconds = stamp
+      .replace(",", ".")
+      .split(":")
+      .reduce((total, value) => total * 60 + Number(value), 0);
+    parts.push(
+      body.slice(end, start),
+      <button
+        type="button"
+        key={start}
+        title={`Jump to ${stamp}`}
+        onClick={() => seek(Math.round(seconds * 1000))}
+      >
+        {stamp}
+      </button>,
+    );
+    end = start + stamp.length;
+  }
+  return (
+    <p className="whats-new-feedback-text">
+      {parts}
+      {body.slice(end)}
+    </p>
+  );
+}
+
+function ReviewerNote({
+  body,
+  reviewerId,
+  known,
+  seek,
+}: {
+  body: string;
+  reviewerId?: string;
+  known?: FeedbackReviewer;
+  seek?: (ms: number) => void;
+}) {
+  const [profile, setProfile] = useState<FeedbackReviewer>();
+  useEffect(() => {
+    if (known || !reviewerId) return;
+    let live = true;
+    void readReviewer(reviewerId).then((value) => live && setProfile(value));
+    return () => {
+      live = false;
+    };
+  }, [known, reviewerId]);
+  const reviewer = known ?? profile;
+  return (
+    <div>
+      <div className="whats-new-reviewer-heading">
+        <h4>Reviewer note</h4>
+        {reviewer && (
+          <button
+            type="button"
+            className="whats-new-reviewer-profile"
+            onClick={() =>
+              openSite(
+                `https://lyssna.org/u/${encodeURIComponent(reviewer.username)}`,
+              )
+            }
+          >
+            <span className="whats-new-reviewer-avatar" aria-hidden="true">
+              <UserRound size={14} />
+              {reviewer.avatar && (
+                <img
+                  src={reviewer.avatar}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={(event) => {
+                    event.currentTarget.hidden = true;
+                  }}
+                />
+              )}
+            </span>
+            <span>{reviewer.username}</span>
+          </button>
+        )}
+      </div>
+      <FeedbackText body={body} seek={seek} />
+    </div>
+  );
+}
+
+const SECTIONS = [
+  ["changes_requested", "Changes requested"],
+  ["other", "Other feedback"],
+  ["approved", "Approved"],
+] as const;
+type Detail = Awaited<ReturnType<typeof readFeedback>>;
+
+function SyncFeedback({
+  active,
+  entries,
+  resetScroll,
+  onPlay,
+}: {
+  active: boolean;
+  entries: readonly LyssnaNotification[];
+  resetScroll: () => void;
+  onPlay: (uri: string, ms?: number) => void;
+}) {
+  const [account, setAccount] = useState<string | null>();
+  const [list, setList] = useState<FeedbackList>();
+  const [listError, setListError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [detailId, setDetailId] = useState<string>();
+  const [detail, setDetail] = useState<Detail>();
+  const [track, setTrack] = useState<Track>();
+  const [detailError, setDetailError] = useState("");
+  const [acknowledging, setAcknowledging] = useState(false);
+  const listRequest = useRef(0);
+  const detailRequest = useRef(0);
+  const loadedAt = useRef(0);
+
+  const refresh = useCallback(async (force = false) => {
+    const request = ++listRequest.current;
+    setLoading(true);
+    setListError("");
+    try {
+      const signedIn = await rpc<{ id: string } | null>("lyssna_account");
+      if (request !== listRequest.current) return;
+      setAccount(signedIn?.id ?? null);
+      if (!signedIn) return;
+      const [next] = await Promise.all([
+        listFeedback(),
+        refreshNotifications(force).catch(() => {}),
+      ]);
+      if (request !== listRequest.current) return;
+      loadedAt.current = Date.now();
+      setList(next);
+    } catch (error) {
+      if (request === listRequest.current)
+        setListError(
+          error instanceof Error ? error.message : String(error),
+        );
+    } finally {
+      if (request === listRequest.current) setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (active && Date.now() - loadedAt.current >= 30_000) void refresh();
+  }, [active, refresh]);
+
+  const openDetail = useCallback(
+    async (id: string) => {
+      const request = ++detailRequest.current;
+      setDetailId(id);
+      setDetail(undefined);
+      setTrack(undefined);
+      setDetailError("");
+      resetScroll();
+      try {
+        if (!account) throw new Error("Sign in to Lyssna in Settings first.");
+        const next = await readFeedback(id, account);
+        if (request !== detailRequest.current) return;
+        setDetail(next);
+        const song = await reviewSong(next.submission);
+        if (request === detailRequest.current) setTrack(song);
+      } catch (error) {
+        if (request === detailRequest.current)
+          setDetailError(
+            error instanceof Error ? error.message : String(error),
+          );
+      }
+    },
+    [account, resetScroll],
+  );
+  const back = () => {
+    detailRequest.current++;
+    setDetailId(undefined);
+    resetScroll();
+  };
+
+  const acknowledge = async (ids: string[]) => {
+    if (acknowledging || !ids.length) return;
+    setAcknowledging(true);
+    try {
+      await acknowledgeNotifications(ids);
+    } catch (error) {
+      setListError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAcknowledging(false);
+    }
+  };
+
+  const unread = entries.filter((entry) => !entry.read);
+  const detailUnread = detailId
+    ? unread
+        .filter((entry) => entry.payload?.submission_id === detailId)
+        .map((entry) => entry.id)
+    : [];
+  const unreadSubmissions = new Set(
+    unread
+      .filter((entry) => entry.kind !== "submission.reply")
+      .map((entry) => entry.payload?.submission_id),
+  );
+  const items = list
+    ? mergeNotifications(list, entries).filter(
+        (item) => !unreadSubmissions.has(item.id),
+      )
+    : [];
+
+  const feedbackRow = (item: FeedbackItem) => {
+    const date = newsDate(item.date);
+    return (
+      <li key={item.id}>
+        <button
+          type="button"
+          className="whats-new-feedback-row"
+          onClick={() => void openDetail(item.id)}
+        >
+          <MessageSquare size={18} aria-hidden="true" />
+          <span className="review-song">
+            <strong>{item.title}</strong>
+            <small>
+              {item.label}
+              {date && ` · ${date}`}
+            </small>
+          </span>
+        </button>
+      </li>
+    );
+  };
+  const notificationRow = (entry: LyssnaNotification) => {
+    const label = notificationLabel(entry);
+    const { submission_id: submission, song_id: song } = entry.payload ?? {};
+    const title = entry.payload?.song || entry.payload?.name || label;
+    const date = newsDate(entry.created_at);
+    const content = (
+      <span className="review-song">
+        <strong>{title}</strong>
+        <small>
+          {title !== label && `${label} · `}
+          {date}
+        </small>
+      </span>
+    );
+    const site = submission
+      ? `https://lyssna.org/submission?id=${encodeURIComponent(submission)}`
+      : song
+        ? `https://lyssna.org/song/${encodeURIComponent(song)}`
+        : undefined;
+    return (
+      <li key={entry.id} className="whats-new-notification-row">
+        {submission && entry.kind !== "submission.reply" ? (
+          <button
+            type="button"
+            className="whats-new-notification-title"
+            onClick={() => void openDetail(submission)}
+          >
+            {content}
+          </button>
+        ) : site ? (
+          <button
+            type="button"
+            className="whats-new-notification-title"
+            onClick={() => openSite(site)}
+          >
+            {content}
+          </button>
+        ) : (
+          content
+        )}
+        <button
+          type="button"
+          disabled={acknowledging}
+          onClick={() => void acknowledge([entry.id])}
+          aria-label={`Acknowledge ${label.toLowerCase()} for ${title}`}
+        >
+          Acknowledge
+        </button>
+      </li>
+    );
+  };
+
+  const submission = detail?.submission;
+  const play = track?.uri
+    ? (ms?: number) => onPlay(track.uri, ms)
+    : undefined;
+
+  return (
+    <div className="whats-new-pane" hidden={!active}>
+      {account === null ? (
+        <p className="review-empty">
+          Sign in to Lyssna in Settings to see feedback on your syncs.
+        </p>
+      ) : detailId ? (
+        <>
+          <div className="whats-new-controls">
+            <button type="button" onClick={back}>
+              <ArrowLeft size={15} /> All feedback
+            </button>
+            <button
+              type="button"
+              className="review-icon"
+              aria-label="Refresh submission"
+              title="Refresh submission"
+              onClick={() => void openDetail(detailId)}
+            >
+              <RefreshCw size={15} />
+            </button>
+          </div>
+          {!detail && !detailError && (
+            <p className="review-empty" role="status">
+              Loading submission…
+            </p>
+          )}
+          {detail && submission && (
+            <>
+              <div className="whats-new-feedback-song">
+                <span className="review-cover">
+                  {track && <Cover images={track.album.images} />}
+                </span>
+                <div className="review-song">
+                  <strong>{submission.song_title}</strong>
+                  {track && (
+                    <span>
+                      {track.artists.map((artist) => artist.name).join(", ")}
+                    </span>
+                  )}
+                  <small>
+                    {decisionLabel(submission.status) ??
+                      (submission.status === "pending"
+                        ? "Waiting for review"
+                        : submission.status)}
+                  </small>
+                </div>
+              </div>
+              <div className="review-buttons">
+                {play && (
+                  <button type="button" onClick={() => play()}>
+                    <Play size={15} /> Play song
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSite(
+                      `https://lyssna.org/submission?id=${encodeURIComponent(detailId)}`,
+                    )
+                  }
+                >
+                  <ExternalLink size={15} /> Open on site
+                </button>
+                {!!detailUnread.length && (
+                  <button
+                    type="button"
+                    disabled={acknowledging}
+                    onClick={() => void acknowledge(detailUnread)}
+                  >
+                    Acknowledge
+                  </button>
+                )}
+              </div>
+              <section
+                className="whats-new-feedback-notes"
+                aria-label="Reviewer feedback"
+              >
+                {submission.decision_note?.trim() && (
+                  <ReviewerNote
+                    body={submission.decision_note}
+                    reviewerId={detail.reviewerId}
+                    known={detail.reviewer}
+                    seek={play}
+                  />
+                )}
+                {detail.comments.map((comment) => (
+                  <article key={comment.id}>
+                    <h4>
+                      {comment.author_name ?? "Lyssna user"}{" "}
+                      <small>{newsDate(comment.created_at)}</small>
+                    </h4>
+                    <FeedbackText body={comment.body} seek={play} />
+                  </article>
+                ))}
+                {!submission.decision_note?.trim() &&
+                  !detail.comments.length && (
+                    <p className="review-empty">
+                      No comments on this submission yet.
+                    </p>
+                  )}
+              </section>
+            </>
+          )}
+          {detailError && (
+            <p className="review-notice" role="alert">
+              {detailError}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="whats-new-controls">
+            <h4>Feedback on your submissions</h4>
+            <button
+              type="button"
+              className="review-icon"
+              aria-label="Refresh feedback"
+              title="Refresh feedback"
+              disabled={loading}
+              onClick={() => void refresh(true)}
+            >
+              <RefreshCw size={15} />
+            </button>
+          </div>
+          {SECTIONS.map(([section, label]) => {
+            const pending = unread.filter(
+              (entry) => notificationSection(entry, list) === section,
+            );
+            const submissions = items.filter(
+              (item) => item.section === section,
+            );
+            if (!pending.length && !submissions.length) return null;
+            return (
+              <section
+                key={section}
+                className="whats-new-group"
+                aria-label={label}
+              >
+                <h4>{label}</h4>
+                <ul className="review-list">
+                  {pending.map(notificationRow)}
+                  {submissions.map(feedbackRow)}
+                </ul>
+              </section>
+            );
+          })}
+          {listError ? (
+            <p className="review-empty" role="alert">
+              {listError}
+            </p>
+          ) : loading || !list ? (
+            <p className="review-empty" role="status">
+              Loading feedback…
+            </p>
+          ) : (
+            !items.length &&
+            !unread.length && (
+              <p className="review-empty">No feedback on your syncs yet.</p>
+            )
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Spotify's What's New and Lyssna's feedback on your syncs, docked in the
+ *  right sidebar in place of Now playing. */
+export function WhatsNewPanel({
+  account,
+  ready,
+  saved,
+  onOpen,
+  onPlay,
+  onPlaySong,
+  onSave,
+  onMenu,
+  onClose,
+}: {
+  onMenu: ReleaseMenu;
+  account?: string;
+  ready: boolean;
+  saved: Record<string, boolean>;
+  onOpen: (route: string) => void;
+  onPlay: (uri: string) => void;
+  onPlaySong: (uri: string, ms?: number) => void;
+  onSave: (uri: string, saved: boolean) => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<"releases" | "feedback">("releases");
+  const entries = useNotifications();
+  useEffect(() => {
+    void refreshNotifications().catch(() => {});
+  }, []);
+  const unread = entries.filter((entry) => !entry.read).length;
+  const scroll = useRef<HTMLElement>(null);
+  const resetScroll = useCallback(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, []);
+  return (
+    <aside
+      className="review-panel whats-new-panel"
+      ref={scroll}
+      aria-label="What's New"
+    >
+      <header className="review-head">
+        <h3>What&rsquo;s New</h3>
+        <button
+          type="button"
+          className="review-icon"
+          aria-label="Close What's New"
+          title="Close"
+          onClick={onClose}
+        >
+          <X size={17} />
+        </button>
+      </header>
+      <div className="review-lanes" role="group" aria-label="What's New sections">
+        <button
+          type="button"
+          className={tab === "releases" ? "active" : ""}
+          aria-pressed={tab === "releases"}
+          onClick={() => {
+            setTab("releases");
+            resetScroll();
+          }}
+        >
+          Spotify releases
+        </button>
+        <button
+          type="button"
+          className={tab === "feedback" ? "active" : ""}
+          aria-pressed={tab === "feedback"}
+          onClick={() => {
+            setTab("feedback");
+            resetScroll();
+          }}
+        >
+          Sync feedback
+          {unread > 0 && ` (${unread > 99 ? "99+" : unread})`}
+        </button>
+      </div>
+      <Releases
+        active={tab === "releases"}
+        account={account}
+        ready={ready}
+        saved={saved}
+        onOpen={onOpen}
+        onPlay={onPlay}
+        onSave={onSave}
+        onMenu={onMenu}
+      />
+      <SyncFeedback
+        active={tab === "feedback"}
+        entries={entries}
+        resetScroll={resetScroll}
+        onPlay={onPlaySong}
+      />
+    </aside>
+  );
+}

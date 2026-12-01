@@ -44,6 +44,8 @@ export interface ReviewSubmission {
   priority: boolean;
   submitted_at: string;
   decision_note?: string;
+  decided_by?: string;
+  decided_at?: string;
   head_score: number;
   head_votes: number;
   /** The reviewer working on it right now. */
