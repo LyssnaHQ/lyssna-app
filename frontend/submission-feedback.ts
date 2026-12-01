@@ -1,6 +1,6 @@
 import { rpc } from "./bridge";
 import type { LyssnaNotification } from "./lyssna-notifications";
-import type { ReviewComment, ReviewSubmission } from "./review-api";
+import { decisionLabel, type ReviewComment, type ReviewSubmission } from "./review-api";
 
 type Section = "changes_requested" | "approved" | "other";
 export interface FeedbackItem {
@@ -30,14 +30,6 @@ interface FeedbackEvent {
 
 const get = <T>(path: string) =>
   rpc<T>("lyssna_review", { method: "get", path });
-
-const DECISIONS = new Map([
-  ["approved", "Approved"],
-  ["rejected", "Rejected"],
-  ["changes_requested", "Changes requested"],
-  ["reverted", "Reverted"],
-]);
-export const decisionLabel = (status: string) => DECISIONS.get(status);
 
 const selfApproved = (submission: ReviewSubmission) =>
   submission.status === "approved" &&

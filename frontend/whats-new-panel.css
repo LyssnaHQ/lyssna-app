@@ -267,18 +267,6 @@
   overflow-wrap: anywhere;
   line-height: 1.55;
 }
-.whats-new-panel .whats-new-feedback-text button {
-  display: inline;
-  min-height: 0;
-  padding: 0;
-  border-radius: 2px;
-  color: var(--review-accent);
-  background: transparent;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  text-decoration: underline;
-}
-
 .whats-new-feedback-song .review-song {
   justify-items: start;
 }

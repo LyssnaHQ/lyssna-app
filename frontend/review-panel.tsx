@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
   type DragEvent,
+  type RefObject,
 } from "react";
 import {
   ArrowLeft,
@@ -26,10 +27,12 @@ import {
   GRADES,
   REJECT_REASONS,
   addReviewComment,
+  decisionLabel,
   decideReview,
   diffLines,
   editKinds,
   reviewComments,
+  reviewHistory,
   reviewPublished,
   reviewQueue,
   reviewSong,
@@ -52,6 +55,7 @@ import {
   type IgnoreReason,
 } from "./review-ignore";
 import { formatTime } from "./ttml-creator-model";
+import { TimestampText } from "./review-timestamps";
 import {
   holderName,
   useQueueLocks,
@@ -63,8 +67,14 @@ import {
 import "./review-panel.css";
 
 // Switching the sidebar to Now Playing or the queue keeps the open review.
-const remembered: { picked?: ReviewSubmission; lane: ReviewLane } = {
-  lane: "priority",
+type ReviewTab = ReviewLane | "history";
+const REVIEW_TABS: [ReviewTab, string][] = [
+  ["priority", "Priority"],
+  ["backlog", "Backlog"],
+  ["history", "History"],
+];
+const remembered: { picked?: ReviewSubmission; tab: ReviewTab } = {
+  tab: "priority",
 };
 
 const ago = (iso: string) => {
@@ -78,27 +88,49 @@ const who = (submission: ReviewSubmission) =>
 const QUOTE_TYPE = "application/x-lyssna-review-quote";
 const NOTE_LIMIT = 2000;
 
-function useReviewSong(submission: ReviewSubmission) {
+function useReviewSong(
+  submission: ReviewSubmission,
+  whenVisible?: RefObject<HTMLSpanElement | null>,
+) {
   const [song, setSong] = useState<Track | null>();
   useEffect(() => {
     let live = true;
-    void reviewSong(submission).then((found) => live && setSong(found ?? null));
+    const load = () =>
+      void reviewSong(submission).then(
+        (found) => live && setSong(found ?? null),
+      );
+    const target = whenVisible?.current;
+    const observer =
+      target &&
+      new IntersectionObserver(
+        ([entry]) => {
+          if (!entry.isIntersecting) return;
+          observer?.disconnect();
+          load();
+        },
+        { root: target.closest(".review-panel") },
+      );
+    if (target && observer) observer.observe(target);
+    else load();
     return () => {
       live = false;
+      observer?.disconnect();
     };
-  }, [submission]);
+  }, [submission, whenVisible]);
   return song;
 }
 
 function ReviewQueue({
-  lane,
-  onLane,
+  tab,
+  active,
+  onTab,
   onPick,
   onClose,
   onRefresh,
 }: {
-  lane: ReviewLane;
-  onLane: (lane: ReviewLane) => void;
+  tab: ReviewTab;
+  active: boolean;
+  onTab: (tab: ReviewTab) => void;
   onPick: (submission: ReviewSubmission) => void;
   onClose: () => void;
   onRefresh: () => void;
@@ -109,6 +141,12 @@ function ReviewQueue({
   const [opening, setOpening] = useState<string>();
   const [openError, setOpenError] = useState<string>();
   const request = useRef(0);
+  const history = tab === "history";
+  const [offset, setOffset] = useState(0);
+  const [nextOffset, setNextOffset] = useState<number>();
+  const historyEnd = useRef<HTMLDivElement>(null);
+  const [ignoreInstrumentals, setIgnoreInstrumentals] = useState(true);
+  const [ignoreSelfApproved, setIgnoreSelfApproved] = useState(true);
   const ignored = useSyncExternalStore(
     ignoredReviews.subscribe,
     ignoredReviews.all,
@@ -131,27 +169,86 @@ function ReviewQueue({
     closeMenu();
     onRefresh();
   };
-  const locks = useQueueLocks((id) =>
-    setItems((list) => list?.filter((item) => item.id !== id) ?? list),
+  const locks = useQueueLocks(
+    (id) => setItems((list) => list?.filter((item) => item.id !== id) ?? list),
+    active && !history,
   );
   // the stream's locks once it has sent them, the queue's own until then
   const lockOf = (item: ReviewSubmission) =>
     locks ? locks[item.id] : item.review_lock;
-  const hidden = items?.filter((item) => ignored[item.id]).length ?? 0;
-  const shown = items?.filter((item) => showIgnored || !ignored[item.id]);
-  useEffect(() => {
-    let live = true;
+  const hidden = history
+    ? 0
+    : (items?.filter((item) => ignored[item.id]).length ?? 0);
+  const shown = items?.filter((item) =>
+    history
+      ? (!ignoreInstrumentals || !item.instrumental) &&
+        (!ignoreSelfApproved ||
+          item.status !== "approved" ||
+          item.decided_by !== item.submitter_id)
+      : showIgnored || !ignored[item.id],
+  );
+  const resetList = () => {
+    closeMenu();
+    setOpenError(undefined);
     setFailed(undefined);
     setItems(null);
-    reviewQueue(lane).then(
-      (list) => live && setItems(list ?? []),
+    setOffset(0);
+    setNextOffset(undefined);
+  };
+  useEffect(() => {
+    let live = true;
+    const load =
+      tab === "history"
+        ? reviewHistory(offset)
+        : reviewQueue(tab).then((items) => ({ items, nextOffset: undefined }));
+    load.then(
+      ({ items, nextOffset }) => {
+        if (!live) return;
+        setItems((previous) => {
+          if (!offset || !previous) return items ?? [];
+          const ids = new Set(previous.map((item) => item.id));
+          return [...previous, ...items.filter((item) => !ids.has(item.id))];
+        });
+        setNextOffset(nextOffset);
+      },
       (error) => live && setFailed(String(error)),
     );
     return () => {
       live = false;
-      request.current++;
     };
-  }, [lane, refresh]);
+  }, [tab, refresh, offset]);
+  useEffect(
+    () => () => {
+      request.current++;
+    },
+    [],
+  );
+  useEffect(() => {
+    const end = historyEnd.current;
+    if (
+      !active ||
+      !end ||
+      opening ||
+      failed ||
+      nextOffset === undefined ||
+      nextOffset === offset
+    )
+      return;
+    let timer: number | undefined;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        window.clearTimeout(timer);
+        if (entry.isIntersecting)
+          timer = window.setTimeout(() => setOffset(nextOffset), 650);
+      },
+      { root: end.closest(".review-panel"), rootMargin: "160px 0px" },
+    );
+    observer.observe(end);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [active, failed, nextOffset, offset, opening]);
   // The queue can be minutes old, so a pick opens the latest revision.
   const pick = async (item: ReviewSubmission) => {
     if (opening) return;
@@ -175,12 +272,12 @@ function ReviewQueue({
           className="review-icon"
           disabled={!!opening}
           onClick={() => {
-            setOpenError(undefined);
+            resetList();
             setRefresh((count) => count + 1);
             onRefresh();
           }}
           title="Refresh"
-          aria-label="Refresh queue"
+          aria-label={history ? "Refresh review history" : "Refresh queue"}
         >
           <RefreshCw size={15} />
         </button>
@@ -193,85 +290,130 @@ function ReviewQueue({
         </button>
       </header>
       <div className="review-queue">
-        <div className="review-lanes" role="tablist" aria-label="Review queues">
-          {(
-            [
-              ["priority", "Priority"],
-              ["backlog", "Backlog"],
-            ] as const
-          ).map(([value, label]) => (
+        <div className="review-lanes" role="tablist" aria-label="Review">
+          {REVIEW_TABS.map(([value, label]) => (
             <button
               key={value}
               role="tab"
-              aria-selected={lane === value}
+              aria-selected={tab === value}
               disabled={!!opening}
-              className={lane === value ? "active" : ""}
+              className={tab === value ? "active" : ""}
               onClick={() => {
-                setOpenError(undefined);
-                onLane(value);
+                if (tab === value) return;
+                resetList();
+                onTab(value);
               }}
             >
               {label}
             </button>
           ))}
         </div>
+        {history && (
+          <div
+            className="review-history-filters"
+            role="group"
+            aria-label="History filters"
+          >
+            <label>
+              <input
+                type="checkbox"
+                checked={ignoreInstrumentals}
+                onChange={(event) =>
+                  setIgnoreInstrumentals(event.currentTarget.checked)
+                }
+              />
+              Ignore instrumentals
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={ignoreSelfApproved}
+                onChange={(event) =>
+                  setIgnoreSelfApproved(event.currentTarget.checked)
+                }
+              />
+              Ignore self-approved
+            </label>
+          </div>
+        )}
         {openError && (
           <p className="review-empty" role="alert">
             {openError}
           </p>
         )}
-        {failed ? (
-          <p className="review-empty">{failed}</p>
-        ) : items === null ? (
+        {failed && (
+          <p className="review-empty" role="alert">
+            {failed}
+          </p>
+        )}
+        {!failed && items === null ? (
           <p className="review-empty">Loading…</p>
-        ) : !shown?.length ? (
+        ) : !failed && !shown?.length && nextOffset === undefined ? (
           <p className="review-empty">
-            {hidden
-              ? "Nothing here you haven't ignored."
-              : "Nothing waiting here."}
+            {history
+              ? ignoreInstrumentals || ignoreSelfApproved
+                ? "No matching submissions."
+                : "No reviewed submissions."
+              : hidden
+                ? "Nothing here you haven't ignored."
+                : "Nothing waiting here."}
           </p>
         ) : (
-          <ul className="review-list">
-            {shown.map((item) => (
-              <li
-                key={item.id}
-                className={ignored[item.id] ? "ignored" : undefined}
-              >
-                <button
-                  disabled={!!opening}
-                  aria-busy={opening === item.id}
-                  onClick={() => void pick(item)}
+          !!shown?.length && (
+            <ul
+              className={history ? "review-list review-history" : "review-list"}
+            >
+              {shown.map((item) => (
+                <li
+                  key={item.id}
+                  className={
+                    !history && ignored[item.id] ? "ignored" : undefined
+                  }
                 >
-                  <ReviewSongRow
-                    submission={item}
-                    ignored={ignored[item.id]}
-                    lock={lockOf(item)}
-                  />
-                </button>
-                <button
-                  className="review-more"
-                  aria-label="More options"
-                  aria-haspopup="menu"
-                  aria-expanded={menu?.id === item.id}
-                  onClick={(event) => {
-                    const box = event.currentTarget.getBoundingClientRect();
-                    setMenu(
-                      menu?.id === item.id
-                        ? undefined
-                        : {
-                            id: item.id,
-                            right: window.innerWidth - box.right,
-                            top: box.bottom + 4,
-                            above: box.top - 4,
-                          },
-                    );
-                  }}
-                >
-                  <Ellipsis size={16} />
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <button
+                    disabled={!!opening}
+                    aria-busy={opening === item.id}
+                    onClick={() => void pick(item)}
+                  >
+                    <ReviewSongRow
+                      submission={item}
+                      ignored={history ? undefined : ignored[item.id]}
+                      lock={history ? undefined : lockOf(item)}
+                      showDecision={history}
+                    />
+                  </button>
+                  {!history && (
+                    <button
+                      className="review-more"
+                      aria-label="More options"
+                      aria-haspopup="menu"
+                      aria-expanded={menu?.id === item.id}
+                      onClick={(event) => {
+                        const box = event.currentTarget.getBoundingClientRect();
+                        setMenu(
+                          menu?.id === item.id
+                            ? undefined
+                            : {
+                                id: item.id,
+                                right: window.innerWidth - box.right,
+                                top: box.bottom + 4,
+                                above: box.top - 4,
+                              },
+                        );
+                      }}
+                    >
+                      <Ellipsis size={16} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )
+        )}
+        {history && nextOffset !== undefined && !failed && (
+          <div ref={historyEnd} className="review-empty" role="status">
+            Loading more…
+          </div>
         )}
         {hidden > 0 && (
           <button
@@ -353,17 +495,25 @@ function ReviewSongRow({
   submission,
   ignored,
   lock,
+  showDecision,
 }: {
   submission: ReviewSubmission;
   ignored?: IgnoreReason;
   lock?: ReviewLock;
+  showDecision: boolean;
 }) {
-  const song = useReviewSong(submission);
+  const row = useRef<HTMLSpanElement>(null);
+  const song = useReviewSong(submission, showDecision ? row : undefined);
+  const decision = showDecision && decisionLabel(submission.status);
   return (
     <>
       <Cover images={song?.album.images ?? []} className="review-cover" />
-      <span className="review-song">
-        <strong>{song?.name ?? submission.song_title}</strong>
+      <span className="review-song" ref={row}>
+        <strong>
+          {showDecision
+            ? submission.song_title
+            : (song?.name ?? submission.song_title)}
+        </strong>
         {song && (
           <span>{song.artists.map((artist) => artist.name).join(", ")}</span>
         )}
@@ -383,6 +533,12 @@ function ReviewSongRow({
           {ignored &&
             ` · ${ignored === "Ignored" ? "Ignored" : `Ignored: ${ignored}`}`}
         </small>
+        {decision && (
+          <small className="review-history-decision">
+            {decision}
+            {submission.decided_at && ` · ${ago(submission.decided_at)}`}
+          </small>
+        )}
         {lock && (
           <small className="review-holder">
             <HolderFace holder={lock.user} />
@@ -406,7 +562,7 @@ export function ReviewPanel({
   onClose,
 }: {
   playing?: Track;
-  onPlay: (uri: string) => void;
+  onPlay: (uri: string, positionMs?: number) => void;
   /** Loads a submission into the TTML Creator. */
   onOpen: (open: ReviewOpen) => void;
   onParse: (ttml: string, durationMs: number) => Promise<Lyrics>;
@@ -416,7 +572,8 @@ export function ReviewPanel({
   onClose: () => void;
 }) {
   const [picked, setPicked] = useState(remembered.picked);
-  const [lane, setLane] = useState(remembered.lane);
+  const pickedRef = useRef(picked);
+  const [tab, setTab] = useState(remembered.tab);
   const [notice, setNotice] = useState("");
   const editing = useSyncExternalStore(
     reviewEditor.subscribe,
@@ -427,16 +584,26 @@ export function ReviewPanel({
     reviewEditor.request,
   );
   useEffect(() => {
-    remembered.picked = picked;
-    remembered.lane = lane;
-  }, [picked, lane]);
+    remembered.tab = tab;
+  }, [tab]);
   const panel = useRef<HTMLDivElement>(null);
+  const historyScroll = useRef(0);
   useLayoutEffect(() => panel.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    if (panel.current)
+      panel.current.scrollTop =
+        !picked && tab === "history" ? historyScroll.current : 0;
+  }, [picked, tab]);
+  const pick = (submission?: ReviewSubmission) => {
+    pickedRef.current = submission;
+    remembered.picked = submission;
+    setPicked(submission);
+  };
   const back = () => {
     const request = reviewEditor.request();
     if (request && request.submission.id === picked?.id)
       reviewEditor.cancel(request);
-    setPicked(undefined);
+    pick(undefined);
   };
   return (
     <div
@@ -446,7 +613,27 @@ export function ReviewPanel({
       ref={panel}
       tabIndex={-1}
     >
-      {picked ? (
+      {(!picked || tab === "history") && (
+        <div hidden={!!picked}>
+          <ReviewQueue
+            tab={tab}
+            active={!picked}
+            onTab={(next) => {
+              historyScroll.current = 0;
+              setTab(next);
+            }}
+            onPick={(submission) => {
+              if (tab === "history")
+                historyScroll.current = panel.current?.scrollTop ?? 0;
+              setNotice("");
+              pick(submission);
+            }}
+            onClose={onClose}
+            onRefresh={onDecided}
+          />
+        </div>
+      )}
+      {picked && (
         <ReviewDetail
           key={picked.id}
           submission={picked}
@@ -460,22 +647,19 @@ export function ReviewPanel({
           onBack={back}
           onClose={onClose}
           onChanged={onDecided}
-          onDecided={(message) => {
-            setNotice(message);
-            setPicked(undefined);
+          onDecided={(message, approved) => {
             onDecided();
+            if (approved) notify(message);
+            if (!panel.current) {
+              if (remembered.picked?.id === picked.id)
+                remembered.picked = undefined;
+              return;
+            }
+            if (pickedRef.current?.id !== picked.id) return;
+            back();
+            if (approved) onClose();
+            else setNotice(message);
           }}
-        />
-      ) : (
-        <ReviewQueue
-          lane={lane}
-          onLane={setLane}
-          onPick={(submission) => {
-            setNotice("");
-            setPicked(submission);
-          }}
-          onClose={onClose}
-          onRefresh={onDecided}
         />
       )}
       {notice && (
@@ -562,14 +746,14 @@ function ReviewDetail({
   playing?: Track;
   editing?: { changed: boolean; submit(): Promise<void> };
   opening: boolean;
-  onPlay: (uri: string) => void;
+  onPlay: (uri: string, positionMs?: number) => void;
   onOpen: (open: ReviewOpen) => void;
   onParse: (ttml: string, durationMs: number) => Promise<Lyrics>;
   notify: (message: string, error?: boolean) => void;
   onBack: () => void;
   onClose: () => void;
   onChanged: () => void;
-  onDecided: (message: string) => void;
+  onDecided: (message: string, approved?: boolean) => void;
 }) {
   const song = useReviewSong(submission);
   const [uri, setUri] = useState<string | null>();
@@ -670,12 +854,16 @@ function ReviewDetail({
   }, [ttml, submission]);
 
   const playingIt = !!uri && playing?.uri === uri;
+  const seek = uri
+    ? (positionMs: number) => onPlay(uri, positionMs)
+    : undefined;
   const canDecide = (instrumental || !!ttml) && lock.free;
   const submitFix = async () => {
     try {
       await editing!.submit();
       onDecided(
         `Approved ${submission.song_title}. Your edit was submitted too.`,
+        true,
       );
     } catch (error) {
       setFixPending(true);
@@ -718,6 +906,7 @@ function ReviewDetail({
           : action === "reject"
             ? `Rejected ${submission.song_title}.`
             : `Asked for changes to ${submission.song_title}.`,
+        action === "approve",
       );
     } catch (error) {
       deciding.current = false;
@@ -970,7 +1159,9 @@ function ReviewDetail({
                     ? `@${comment.author_name}`
                     : "Deleted user"}
                 </strong>
-                <p>{comment.body}</p>
+                <p>
+                  <TimestampText body={comment.body} seek={seek} />
+                </p>
               </li>
             ))}
           </ul>
@@ -1007,9 +1198,14 @@ function ReviewDetail({
           </div>
         </section>
       ) : submission.status !== "pending" ? (
-        <p className="review-empty">
-          This submission is no longer waiting for review.
-        </p>
+        <section className="review-section">
+          <h4>{decisionLabel(submission.status) ?? "Review closed"}</h4>
+          {submission.decision_note && (
+            <p className="review-decision-note">
+              <TimestampText body={submission.decision_note} seek={seek} />
+            </p>
+          )}
+        </section>
       ) : (
         <section
           className="review-section review-decide"

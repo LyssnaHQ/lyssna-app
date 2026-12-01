@@ -716,12 +716,10 @@ export function LyricsDisplay({
   const [following, setFollowing] = useState(true);
   const [atEnd, setAtEnd] = useState(false);
   const [returnDirection, setReturnDirection] = useState<"up" | "down">("down");
-  const footerMode = compact ? "off" : (settings.lyrics_pinned_footer ?? "off");
-  const writerCredits = (
-    <WriterCredits
-      names={lyrics.songwriters?.length ? lyrics.songwriters : writers}
-    />
-  );
+  const pinnedFooter = settings.lyrics_pinned_footer ?? "off";
+  const footerMode = compact && pinnedFooter === "off" ? "no_writers" : pinnedFooter;
+  const writerNames = lyrics.songwriters?.length ? lyrics.songwriters : writers;
+  const writerCredits = <WriterCredits names={writerNames} />;
   // As in Spicy Lyrics, browsing ends on its own once the user stops
   // scrolling with the current lyric still on screen; scrolled away from
   // it, browsing stays until they return or select a lyric.
@@ -1202,7 +1200,7 @@ export function LyricsDisplay({
             </Fragment>
           );
         })}
-        {footerMode !== "full" && (
+        {footerMode !== "full" && (!compact || writerNames.length > 0) && (
           <div className="lyric-end-credits">
             {writerCredits}
             {footerMode === "off" && (

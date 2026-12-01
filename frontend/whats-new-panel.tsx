@@ -26,10 +26,10 @@ import {
   useNotifications,
   type LyssnaNotification,
 } from "./lyssna-notifications";
-import { revisionTtml, reviewSong } from "./review-api";
+import { decisionLabel, revisionTtml, reviewSong } from "./review-api";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
+import { TimestampText } from "./review-timestamps";
 import {
-  decisionLabel,
   listFeedback,
   mergeNotifications,
   notificationLabel,
@@ -299,9 +299,6 @@ function Releases({
   );
 }
 
-const STAMP =
-  /(?<![\d:])(?:\d{1,3}:)?\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?(?![\d:])/g;
-/** Times in a note, like 1:23, jump the song there. */
 function FeedbackText({
   body,
   seek,
@@ -309,33 +306,9 @@ function FeedbackText({
   body: string;
   seek?: (ms: number) => void;
 }) {
-  if (!seek) return <p className="whats-new-feedback-text">{body}</p>;
-  const parts = [];
-  let end = 0;
-  for (const match of body.matchAll(STAMP)) {
-    const start = match.index;
-    const stamp = match[0];
-    const seconds = stamp
-      .replace(",", ".")
-      .split(":")
-      .reduce((total, value) => total * 60 + Number(value), 0);
-    parts.push(
-      body.slice(end, start),
-      <button
-        type="button"
-        key={start}
-        title={`Jump to ${stamp}`}
-        onClick={() => seek(Math.round(seconds * 1000))}
-      >
-        {stamp}
-      </button>,
-    );
-    end = start + stamp.length;
-  }
   return (
     <p className="whats-new-feedback-text">
-      {parts}
-      {body.slice(end)}
+      <TimestampText body={body} seek={seek} />
     </p>
   );
 }

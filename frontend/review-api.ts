@@ -60,6 +60,14 @@ export interface ReviewComment {
   created_at: string;
 }
 
+const DECISIONS = new Map([
+  ["approved", "Approved"],
+  ["rejected", "Rejected"],
+  ["changes_requested", "Changes requested"],
+  ["reverted", "Reverted"],
+]);
+export const decisionLabel = (status: string) => DECISIONS.get(status);
+
 interface ReviewSong {
   id: string;
   title: string;
@@ -74,6 +82,21 @@ const post = <T>(path: string, body: object = {}) =>
 
 export const reviewQueue = (lane: ReviewLane, limit = 50) =>
   get<ReviewSubmission[]>(`/v1/queue?lane=${lane}&limit=${limit}`);
+
+export async function reviewHistory(offset: number) {
+  const limit = 100;
+  const maxOffset = 100_000;
+  const submissions = (await get<ReviewSubmission[]>(
+    `/v1/submissions?status=all&limit=${limit}&offset=${offset}`,
+  )) ?? [];
+  return {
+    items: submissions.filter((item) => decisionLabel(item.status)),
+    nextOffset:
+      submissions.length === limit && offset < maxOffset
+        ? offset + limit
+        : undefined,
+  };
+}
 export const reviewSubmission = (id: string) =>
   get<ReviewSubmission>(`/v1/submissions/${id}`);
 export const reviewComments = (id: string) =>

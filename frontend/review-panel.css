@@ -127,6 +127,24 @@
   border-bottom-color: var(--review-accent);
   color: inherit;
 }
+.review-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-inline: 10px;
+  color: var(--review-muted);
+  font-size: 12px;
+}
+.review-history-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.review-history-filters input {
+  margin: 0;
+  accent-color: var(--review-accent);
+}
 .review-panel .review-choice button.active {
   color: light-dark(#fff, #000);
   background: light-dark(#161616, #f3f3f3);
@@ -194,6 +212,16 @@
   padding: 8px 44px 8px 10px;
   background: transparent;
   text-align: left;
+}
+.review-panel .review-history button {
+  padding: 12px 10px;
+}
+.review-history .review-song {
+  gap: 4px;
+}
+.review-history .review-history-decision {
+  color: inherit;
+  font-weight: 700;
 }
 .review-panel .review-list button:hover:not(:disabled),
 .review-panel .review-list button[aria-busy="true"] {
@@ -322,10 +350,22 @@
 .review-lyrics li {
   border-color: var(--review-edge);
 }
-.review-comments p {
+.review-comments p,
+.review-decision-note {
   margin: 2px 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.review-panel button.review-timestamp {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border-radius: 2px;
+  color: var(--review-accent);
+  background: transparent;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
 }
 .review-reply {
   display: flex;

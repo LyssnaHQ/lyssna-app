@@ -4245,7 +4245,7 @@ small {
   font-size: 11px;
   background: transparent;
 }
-.compact .lyric-end-credits {
+.compact .lyric-scroll > .lyric-end-credits {
   /* Bottom room lets the credits scroll clear of the follow button. */
   padding: 12px 0 72px;
   font-size: 14px;
@@ -4614,7 +4614,9 @@ small {
   }
 }
 .lyric-preview {
-  height: 328px;
+  --lyric-preview-height: 328px;
+  --lyric-preview-header-height: 52px;
+  height: var(--lyric-preview-height);
   container-type: inline-size;
   position: relative;
   display: flex;
@@ -4710,6 +4712,26 @@ small {
   flex: 1;
   min-height: 0;
   padding: 0 8px;
+}
+.lyric-preview:not(.expanded):has(> .has-pinned-footer),
+.lyric-preview:not(.expanded) > .has-pinned-footer {
+  height: auto;
+}
+.lyric-preview:not(.expanded) > .has-pinned-footer {
+  grid-template-rows:
+    calc(var(--lyric-preview-height) - var(--lyric-preview-header-height))
+    auto;
+}
+.compact.has-pinned-footer > .lyric-scroll {
+  padding-bottom: 0;
+}
+.compact > .lyric-pinned-footer {
+  padding: 8px 10px 14px;
+}
+.compact > .lyric-pinned-footer .lyric-source {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
 }
 /* The card's lyrics start just under its header, so the top fade grows
    with scrolling: the first line is never faded while nothing is above.

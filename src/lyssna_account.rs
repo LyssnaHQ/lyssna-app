@@ -796,6 +796,12 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
     let parts: Vec<&str> = url.path().trim_start_matches('/').split('/').collect();
     let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
     let plain = query.is_empty();
+    let parameter = |name: &str| {
+        query
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
     let allowed = match (method, parts.as_slice()) {
         (ReviewMethod::Get, ["v1", "queue"]) => {
             query.iter().all(|(key, value)| match key.as_str() {
@@ -808,6 +814,16 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         }
         (ReviewMethod::Get, ["v1", "submissions" | "songs" | "revisions", id]) => {
             plain && is_id(id)
+        }
+        (ReviewMethod::Get, ["v1", "submissions"]) => {
+            query.len() == 3
+                && parameter("status") == Some("all")
+                && parameter("limit")
+                    .and_then(|value| value.parse::<u16>().ok())
+                    .is_some_and(|limit| (1..=200).contains(&limit))
+                && parameter("offset")
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .is_some_and(|offset| offset <= 100_000)
         }
         (ReviewMethod::Get, ["v1", "me", "submissions" | "notifications"]) => {
             query.iter().all(|(key, value)| {
@@ -1174,6 +1190,18 @@ mod tests {
         let id = "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
         let ok = |method, path: &str| review_request(method, path).is_ok();
         assert!(ok(ReviewMethod::Get, "/v1/queue?lane=priority&limit=50"));
+        assert!(ok(
+            ReviewMethod::Get,
+            "/v1/submissions?status=all&limit=100&offset=100000"
+        ));
+        for query in [
+            "status=pending&limit=100&offset=0",
+            "status=all&limit=201&offset=0",
+            "status=all&limit=100&offset=100001",
+            "status=all&status=pending&limit=100&offset=0",
+        ] {
+            assert!(!ok(ReviewMethod::Get, &format!("/v1/submissions?{query}")));
+        }
         assert!(ok(ReviewMethod::Get, &format!("/v1/submissions/{id}")));
         assert!(ok(ReviewMethod::Get, &format!("/v1/revisions/{id}/ttml")));
         assert!(ok(

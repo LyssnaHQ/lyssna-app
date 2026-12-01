@@ -3573,6 +3573,14 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
   }, track.uri);
   const credits = page.locator(".lyrics-page .lyric-source.expanded");
   await expect(credits).toContainText("Lyrics provided by: Lyssna");
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const preview = page.locator(".now-playing .lyric-preview");
+  const previewFooter = preview.getByRole("region", { name: "Pinned lyrics footer" });
+  await expect(previewFooter).toContainText("Lyrics provided by: Lyssna");
+  await expect(previewFooter).toContainText("Contributors:");
+  await expect(previewFooter.getByRole("button", { name: "Arashii" }).first()).toBeVisible();
+  await expect(preview.locator(".lyric-scroll .lyric-source")).toHaveCount(0);
+  await page.getByTitle("Lyrics", { exact: true }).click();
   const contributors = credits.locator(".lyssna-contributors");
   await expect(contributors).toContainText("Contributors:");
   // Both avatars show, largest share first; only the top contributor is
@@ -17818,8 +17826,11 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
         return args.path.includes("priority") && !host.__decided
           ? [submission]
           : [];
-      if (args.method === "post" && !args.path.endsWith("/comments"))
+      if (args.path.endsWith("/approve"))
         host.__decided = true;
+      if (args.path.endsWith("/review-lock")) return { lock: null };
+      if (args.method === "post" && args.path.endsWith("/comments"))
+        return { id: "new-comment", author_name: "reviewer", body: args.body.body };
       if (args.path.endsWith("/comments")) return [];
       if (args.path.endsWith("/ttml")) return "<tt></tt>";
       if (args.method === "get" && args.path.startsWith("/v1/submissions/"))
@@ -17842,6 +17853,16 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await expect(panel).toContainText("Juice WRLD, Marshmello");
   await expect(panel).toContainText("New · @newcomer · Tier 1 · 3h ago");
   await panel.getByRole("button", { name: /Come & Go/ }).click();
+  await panel.getByRole("textbox", { name: "Comment", exact: true }).fill(
+    "Check 0:12.345 and 1:02,5.",
+  );
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await panel.getByRole("button", { name: "0:12.345", exact: true }).click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as any).__clientTest.commands
+      .filter((entry: any) => entry.command === "player").at(-1)?.args.request,
+  )).toMatchObject({ command: "seek", positionMs: 12345 });
+  await expect(panel.getByRole("button", { name: "1:02,5", exact: true })).toBeVisible();
   await panel.getByRole("radio", { name: "Changes" }).click();
   await expect(
     panel.getByRole("button", { name: "Ask for changes" }),
@@ -17884,8 +17905,11 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await note.fill("");
   await panel.getByRole("radio", { name: "Minor fixes" }).click();
   await panel.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(panel).toContainText("Approved Come & Go.");
-  await expect(panel).toContainText("Nothing waiting here.");
+  await expect(page.getByText("Approved Come & Go.", { exact: true })).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /^Review submissions/ }),
+  ).toHaveAttribute("aria-pressed", "false");
   const approved = await page.evaluate(() =>
     (window as any).__reviewCalls.find((call: any) =>
       call.path.endsWith("/approve"),
@@ -17896,8 +17920,71 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
     path: "/v1/submissions/0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44/approve",
     body: { grade: 2 },
   });
-  await panel.getByRole("button", { name: "Close review" }).click();
-  await expect(panel).toHaveCount(0);
+  await page.getByRole("button", { name: /^Review submissions/ }).click();
+  await expect(panel).toContainText("Nothing waiting here.");
+});
+
+test("review history filters decisions and opens older comments at their timestamps", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { role: "reviewer" };
+    const item = {
+      id: "history-song",
+      song_id: "history-lyrics",
+      song_title: "Older song",
+      kind: "new",
+      status: "changes_requested",
+      submitted_at: new Date(Date.now() - 7200_000).toISOString(),
+      decided_at: new Date(Date.now() - 3600_000).toISOString(),
+      submitter_id: "u2",
+      submitter_name: "singer",
+      submitter_tier: 1,
+      decided_by: "u1",
+      proposed_links: [{ platform: "spotify", external_id: "1234567890abcdefghijkl" }],
+    };
+    host.__lyssnaReview = ({ path }: { path: string }) => {
+      if (path.startsWith("/v1/queue")) return [];
+      if (path.endsWith("&offset=0")) return [
+        { ...item, id: "self-approved", song_title: "Self approved", status: "approved", decided_by: "u2" },
+        { ...item, id: "instrumental", song_title: "Instrumental song", status: "approved", instrumental: true },
+        ...Array.from({ length: 98 }, (_, index) => ({ ...item, id: `pending-${index}`, status: "pending" })),
+      ];
+      if (path.endsWith("&offset=100")) return [item];
+      if (path.endsWith("/comments")) return [
+        { id: "older-comment", author_name: "reviewer", body: "Check 1:02.003 here." },
+      ];
+      if (path.endsWith("/history-song")) return item;
+      return null;
+    };
+  });
+  await startClient(page);
+  await page.getByRole("button", { name: /^Review submissions/ }).click();
+  const panel = page.getByRole("region", { name: "Review" });
+  await expect(panel.getByRole("tab")).toHaveText(["Priority", "Backlog", "History"]);
+  await panel.getByRole("tab", { name: "History" }).click();
+  const older = panel.getByRole("button", { name: /Changes requested · 1h ago/ });
+  await expect(older).toBeVisible();
+  await expect(panel.getByText("Self approved", { exact: true })).toHaveCount(0);
+  await expect(panel.getByText("Instrumental song", { exact: true })).toHaveCount(0);
+  await panel.getByRole("checkbox", { name: "Ignore self-approved" }).uncheck();
+  await panel.getByRole("checkbox", { name: "Ignore instrumentals" }).uncheck();
+  await expect(panel.getByText("Self approved", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Instrumental song", { exact: true })).toBeVisible();
+  await older.click();
+  await panel.getByRole("button", { name: "1:02.003", exact: true }).click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as any).__clientTest.commands
+      .filter((entry: any) => entry.command === "player").at(-1)?.args.request,
+  )).toMatchObject({
+    command: "play",
+    uri: "spotify:track:1234567890abcdefghijkl",
+    positionMs: 62003,
+  });
+  await panel.getByRole("button", { name: "Back to the queue" }).click();
+  await expect(panel.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+  await expect(older).toBeVisible();
 });
 
 test("instrumental submissions review without lyrics and long titles stay in the panel", async ({

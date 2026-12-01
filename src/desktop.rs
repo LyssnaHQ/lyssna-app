@@ -2651,7 +2651,14 @@ struct PlayerRequest {
 impl PlayerRequest {
     fn action(&self) -> Result<PlayerAction> {
         Ok(match self.command.as_str() {
-            "play" => PlayerAction::Play(self.uri.clone()),
+            "play" => match (&self.uri, self.position_ms) {
+                (Some(uri), Some(position)) => {
+                    ensure!(uri.starts_with("spotify:track:"), "Invalid Spotify track");
+                    native::queue_uri(uri)?;
+                    crate::resume::restore_action(uri, &[], position)
+                }
+                _ => PlayerAction::Play(self.uri.clone()),
+            },
             "dj" => PlayerAction::PlayContext {
                 context: crate::home::DJ_URI.into(),
                 offset: None,
@@ -2752,6 +2759,7 @@ fn player(
             && matches!(
                 action,
                 PlayerAction::Play(Some(_))
+                    | PlayerAction::Resume { .. }
                     | PlayerAction::PlayContext { .. }
                     | PlayerAction::PlayUris { .. }
                     | PlayerAction::Next
@@ -7782,6 +7790,18 @@ mod tests {
         assert!(!valid_route("https://example.com"));
         assert!(!valid_route("album:../secrets"));
         assert!(!valid_route("search:"));
+    }
+    #[test]
+    fn playing_a_track_at_a_timestamp_loads_it_at_that_position() {
+        let uri = "spotify:track:0123456789abcdefghijkl";
+        let request: PlayerRequest =
+            serde_json::from_value(json!({"command":"play", "uri":uri, "positionMs":62003}))
+                .unwrap();
+        assert!(matches!(
+            request.action().unwrap(),
+            PlayerAction::Resume { uris, offset: 0, position_ms: 62003, .. }
+                if uris == [uri]
+        ));
     }
     #[test]
     fn invalid_player_commands_never_reach_the_audio_worker() {

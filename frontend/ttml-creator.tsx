@@ -720,7 +720,7 @@ export function TtmlCreator({
               mine.pause();
               return false;
             }
-            mine.play(request.uri ? 0 : undefined);
+            mine.play(request.positionMs ?? (request.uri ? 0 : undefined));
             return true;
           case "next":
             mine.pause();

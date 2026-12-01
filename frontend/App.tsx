@@ -2860,6 +2860,12 @@ function App() {
   // list, so what it lists is what works.
   const seekBy = (ms: number) =>
     play({ command: "seek", positionMs: Math.max(0, songPosition() + ms) });
+  const playReviewSong = (uri: string, positionMs?: number) =>
+    play(
+      positionMs !== undefined && stateRef.current.playback.item?.uri === uri
+        ? { command: "seek", positionMs }
+        : { command: "play", uri, positionMs },
+    );
   const libraryChip = (key: string) => () => {
     if (state.settings.compact_library)
       updateSettings({ compact_library: false });
@@ -5891,7 +5897,7 @@ function App() {
               <aside className="now-playing review-sidebar">
                 <ReviewPanel
                   playing={state.playback.item ?? undefined}
-                  onPlay={(uri) => play({ command: "play", uri })}
+                  onPlay={playReviewSong}
                   onOpen={(open) => {
                     reviewEditor.open(open);
                     if (!state.settings.ttml_creator)
@@ -5918,12 +5924,7 @@ function App() {
                   saved={state.saved}
                   onOpen={(route) => navigate(route)}
                   onPlay={(uri) => play({ command: "play_home", context: uri })}
-                  onPlaySong={(uri, positionMs) =>
-                    positionMs !== undefined &&
-                    state.playback.item?.uri === uri
-                      ? play({ command: "seek", positionMs })
-                      : play({ command: "play", uri })
-                  }
+                  onPlaySong={playReviewSong}
                   onSave={(uri, saved) => {
                     dispatch({ type: "saved", uri, saved });
                     void call("save_item", { uri, saved });

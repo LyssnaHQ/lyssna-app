@@ -81,33 +81,35 @@ export const holderName = (holder: LockHolder) =>
 
 /** Every review lock, kept current, for the queue. Closed submissions are
  *  reported so the queue can drop them. */
-export function useQueueLocks(onClosed: (id: string) => void) {
+export function useQueueLocks(onClosed: (id: string) => void, active: boolean) {
   // null until the stream has said which locks there are
   const [locks, setLocks] = useState<Record<string, ReviewLock> | null>(null);
   const closed = useRef(onClosed);
   closed.current = onClosed;
-  useEffect(
-    () =>
-      watch("/v1/queue/events", (event, data) => {
-        if (event === "locks") {
-          const all = (data as { locks: ReviewLock[] }).locks ?? [];
-          setLocks(
-            Object.fromEntries(all.map((lock) => [lock.submission_id, lock])),
-          );
-          return;
-        }
-        const change = data as LockEvent;
-        setLocks((current) => {
-          if (!current) return current;
-          const next = { ...current };
-          if (change.lock) next[change.submission_id] = change.lock;
-          else delete next[change.submission_id];
-          return next;
-        });
-        if (event === "closed") closed.current(change.submission_id);
-      }),
-    [],
-  );
+  useEffect(() => {
+    if (!active) {
+      setLocks(null);
+      return;
+    }
+    return watch("/v1/queue/events", (event, data) => {
+      if (event === "locks") {
+        const all = (data as { locks: ReviewLock[] }).locks ?? [];
+        setLocks(
+          Object.fromEntries(all.map((lock) => [lock.submission_id, lock])),
+        );
+        return;
+      }
+      const change = data as LockEvent;
+      setLocks((current) => {
+        if (!current) return current;
+        const next = { ...current };
+        if (change.lock) next[change.submission_id] = change.lock;
+        else delete next[change.submission_id];
+        return next;
+      });
+      if (event === "closed") closed.current(change.submission_id);
+    });
+  }, [active]);
   return locks;
 }
 
