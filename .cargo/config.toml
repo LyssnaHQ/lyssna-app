@@ -1,2 +1,13 @@
 [env]
 GGML_NATIVE = "OFF"
+# Not -march=native, so releases run elsewhere, but AVX2/FMA (x86 CPUs since 2013):
+# baseline SSE made a spoken DJ request take tens of seconds to transcribe.
+# Ignored on ARM. local_speech checks the CPU before loading the model.
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+# cmake-rs leaves the Release configuration without an optimisation flag under MSVC,
+# which compiled the speech engine unoptimised. -O2 is understood by MSVC and clang.
+CMAKE_C_FLAGS_RELEASE = "-O2 -DNDEBUG"
+CMAKE_CXX_FLAGS_RELEASE = "-O2 -DNDEBUG"

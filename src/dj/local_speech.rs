@@ -162,11 +162,30 @@ pub(super) fn release(dialog: &str) {
     drop(old);
 }
 
+// The speech engine is built for AVX2 and FMA (.cargo/config.toml); without them it
+// would crash the app with an illegal instruction rather than fail.
+fn cpu_supported() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+            && std::arch::is_x86_feature_detected!("f16c")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        true
+    }
+}
+
 pub(super) fn prepare_for_dialog(
     cancelled: &AtomicBool,
     dialog: &str,
     report: &mut impl FnMut(Progress),
 ) -> Result<Arc<WhisperContext>> {
+    ensure!(
+        cpu_supported(),
+        "Voice requests need a processor with AVX2. Type your request instead"
+    );
     whisper_rs::install_logging_hooks();
     let mut cache = MODEL
         .get_or_init(Default::default)
@@ -221,15 +240,14 @@ pub(super) fn decode_with_vocabulary(
         stage: Stage::Transcribing,
         ..Default::default()
     });
-    let mut parameters = FullParams::new(SamplingStrategy::BeamSearch {
-        beam_size: 5,
-        patience: -1.0,
-    });
+    // Requests are a few words; beam search took several times longer for the same text.
+    let mut parameters = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     parameters.set_n_threads(
         std::thread::available_parallelism()
-            .map(|n| n.get().clamp(1, 6) as i32)
+            .map(|n| n.get().clamp(1, 8) as i32)
             .unwrap_or(2),
     );
+    parameters.set_single_segment(true);
     parameters.set_language(Some("en"));
     parameters.set_no_context(true);
     if !vocabulary.is_empty() {
