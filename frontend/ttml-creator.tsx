@@ -114,6 +114,7 @@ import {
   parseText,
   applySections,
   duetsFromSingers,
+  linesFromGenius,
   unknownSections,
   previousCursor,
   problems,
@@ -542,6 +543,30 @@ export function TtmlCreator({
   }, [snapshot]);
 
   const editedFor = useRef<string | undefined>(undefined);
+  // Apple Music's lyrics carry no sections, so a draft seeded from them
+  // asks Genius for its sections once, without a word to the user either
+  // way, and only lands while the draft is still untouched.
+  const quietSections = useRef(new Set<string>());
+  const linesNow = useRef(lines);
+  linesNow.current = lines;
+  const sectionQuietly = (song: Track, seeded: CreatorLine[], again = false) => {
+    if (quietSections.current.has(song.uri) && !again) return;
+    quietSections.current.add(song.uri);
+    const start = joinHyphenated(seeded);
+    const untouched = () =>
+      current.current.uri === song.uri &&
+      toText(linesNow.current) === toText(start);
+    void rpc<string>("genius_lyrics", { track: song, styled: true })
+      .then((found) => {
+        if (!untouched()) return;
+        const sectioned = applySections(linesNow.current, found);
+        if (!sectioned) return;
+        const tagged = duetsFromSingers(sectioned, song.artists[0]?.name ?? "");
+        setLinesRaw(tagged);
+        setText(toText(tagged));
+      })
+      .catch(() => {});
+  };
   useEffect(() => {
     const lyrics = state.lyrics;
     if (
@@ -562,6 +587,8 @@ export function TtmlCreator({
     setCursor(cursorAt(seeded, read()));
     setText(toText(seeded));
     saved.current.content = contentOf(seeded, toText(seeded), metadata);
+    if (lyrics.source === "apple_music" || lyrics.apple_original)
+      sectionQuietly(track, seeded);
   }, [
     track,
     here,
@@ -808,13 +835,18 @@ export function TtmlCreator({
   const fromGenius = () => {
     if (!track || fetching) return;
     const asked = track.uri;
+    // Starting from nothing, Genius's sections and singers come along.
+    const fresh = !lines.length && !text.trim();
     setFetching(true);
-    rpc<string>("genius_lyrics", { track })
+    rpc<string>("genius_lyrics", { track, styled: fresh })
       .then((found) => {
         if (geniusFor.current !== asked) return;
         // Lands in the text editor, so nothing is replaced until Done.
         editedFor.current = asked;
-        setText(geniusBackgrounds(found));
+        const drafted = fresh
+          ? linesFromGenius(found, track.artists[0]?.name ?? "")
+          : [];
+        setText(drafted.length ? toText(drafted) : geniusBackgrounds(found));
         setTextMode(true);
       })
       .catch((error) =>
@@ -1833,6 +1865,8 @@ export function TtmlCreator({
     setLines(seeded);
     setText(toText(seeded));
     setCursor({ line: 0, unit: 0 });
+    if (track && (state.lyrics.source === "apple_music" || state.lyrics.apple_original))
+      sectionQuietly(track, seeded, true);
   };
 
   const tap = useCallback(

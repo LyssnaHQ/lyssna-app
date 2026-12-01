@@ -3466,3 +3466,16 @@ export function setUnitVoice(
     };
   });
 }
+
+/** A draft from Genius's styled lyrics, with its sections and the duets
+ *  its singer credits imply, for a creator that had nothing yet. */
+export function linesFromGenius(
+  styled: string,
+  mainArtist: string,
+): CreatorLine[] {
+  const parsed = parseText(geniusBackgrounds(unmark(styled)));
+  return duetsFromSingers(
+    applySections(parsed, styled) ?? parsed,
+    mainArtist,
+  );
+}

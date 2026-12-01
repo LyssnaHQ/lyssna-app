@@ -18275,6 +18275,9 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
+  await page.evaluate(
+    () => ((window as any).__geniusText = "[Verse 1]\nTest line one\n[Chorus]\nSecond line here"),
+  );
   await page.evaluate(() => {
     const word = (text: string, start_ms: number) => ({
       text,
@@ -18297,7 +18300,17 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
             end_ms: 2200,
             background: false,
             opposite: false,
-            words: [word("Test ", 1000), word("line ", 1400), word("one", 1800)],
+            words: [word("Test", 1000), word(" line", 1400), word(" one", 1800)],
+            translation: "",
+            romanization: "",
+          },
+          {
+            text: "Second line here",
+            start_ms: 2400,
+            end_ms: 3600,
+            background: false,
+            opposite: false,
+            words: [word("Second", 2400), word(" line", 2800), word(" here", 3200)],
             translation: "",
             romanization: "",
           },
@@ -18315,6 +18328,11 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
   const creator = page.getByRole("region", { name: "TTML Creator" });
   await expect(creator.locator(".ttml-line").first()).toBeVisible();
   await creator.getByRole("button", { name: "Start from current lyrics" }).click();
+  // Apple Music has no sections; Genius's arrive without a word.
+  await expect(creator.locator(".ttml-part")).toHaveText(["Verse", "Chorus"]);
+  await expect(
+    page.getByRole("dialog", { name: "Sections from Genius" }),
+  ).toHaveCount(0);
   await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
   await expect
     .poll(() =>
@@ -22584,4 +22602,39 @@ test("snow falls behind a winter song's lyrics only in its season", async ({
     emptyState.settings,
   );
   await expect(snow).toHaveCount(0);
+});
+
+test("TTML Creator keeps Genius's sections when it starts from nothing", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "Sources");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page.evaluate(() => {
+    (window as any).__geniusText =
+      "[Verse 1]\nFrom Genius one\n[Chorus]\nFrom Genius two";
+  });
+  await playLyricTrack(page, false);
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri: "spotify:track:0123456789abcdefghijkl",
+      lyrics: { source: "none", synced: false, instrumental: false, lines: [] },
+    }),
+  );
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await creator.getByRole("button", { name: "Genius", exact: true }).click();
+  await creator
+    .getByRole("menuitem", { name: "Lyrics from Genius", exact: true })
+    .click();
+  await expect(creator.getByLabel("Lyrics text")).toHaveValue(
+    "[Verse]\nFrom Genius one\n[Chorus]\nFrom Genius two",
+  );
+  await creator.getByRole("button", { name: "Done" }).click();
+  await expect(creator.locator(".ttml-part")).toHaveText(["Verse", "Chorus"]);
 });
