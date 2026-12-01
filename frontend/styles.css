@@ -8478,7 +8478,9 @@ button.contributor-avatar {
   display: none;
 }
 .lyrics-page.instrumental.canvas-lyrics:not(.narrow) {
-  --canvas-width: 62%;
+  /* Capped by the window's height too: a portrait Canvas stretched across
+     a wide page would crop to a sliver of its middle. */
+  --canvas-width: min(62%, 92vh);
 }
 .lyrics-page.instrumental.canvas-lyrics:not(.narrow) .lyrics-canvas-cover {
   left: calc(50% - var(--canvas-width) / 2);
