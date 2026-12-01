@@ -8500,6 +8500,8 @@ button.contributor-avatar {
   );
 }
 .lyrics-page.instrumental.canvas-lyrics:not(.narrow) :is(.lyrics-title, .lyrics-artists, .lyrics-instrumental-note) {
+  /* A bright Canvas can sit right behind the text. */
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.45), 0 2px 14px rgb(0 0 0 / 0.35);
   left: calc(50% - var(--canvas-width) * 0.3);
   right: auto;
   width: calc(var(--canvas-width) * 0.6);
