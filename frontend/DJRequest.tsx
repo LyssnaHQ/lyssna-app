@@ -40,9 +40,14 @@ export function DJRequest({
   };
   useEffect(() => {
     live.current = true;
-    void rpc("dj_prepare", { account }).catch(() => {});
+    const prepare = () => void rpc("dj_prepare", { account }).catch(() => {});
+    prepare();
+    // The prepared DJ session goes stale after 45 s, and a stale one costs a
+    // request two extra Spotify round trips. Checking is free while it's fresh.
+    const renew = window.setInterval(prepare, 10_000);
     const previous = document.activeElement as HTMLElement | null;
     return () => {
+      window.clearInterval(renew);
       live.current = false;
       const id = active.current;
       active.current = null;
