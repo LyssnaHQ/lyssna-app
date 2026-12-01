@@ -4592,6 +4592,15 @@ small {
 ::view-transition-old(now-playing):only-child {
   animation: now-playing-out 0.28s cubic-bezier(0.5, 0, 0.8, 0.4) forwards;
 }
+/* Swapping what the right panel shows (Now playing, queue, review, What's
+   New) keeps it in place: crossfading the two showed the old header
+   through the new panel's glass. */
+::view-transition-old(now-playing):not(:only-child) {
+  display: none;
+}
+::view-transition-new(now-playing):not(:only-child) {
+  animation: none;
+}
 /* Now playing slides fully in and out over the centre, which already
    shows its new width, so nothing shows through a half-faded panel. */
 @keyframes now-playing-in {
