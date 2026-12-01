@@ -94,7 +94,7 @@ import { LyricAnimator } from "./lyric-animator";
 import { HighlighterWords, markerColour } from "./highlighter";
 import { LyricWord } from "./lyric-word";
 import { LyricCountdown } from "./lyric-countdown";
-import { useDiscordUsername } from "./discord";
+import { DISCORD_INVITE, useDiscordUsername } from "./discord";
 import { lyricOffset } from "./lyric-offset";
 
 /** Artwork is HTTPS, a local JPEG preview of a cover being saved, or a
@@ -2746,8 +2746,6 @@ function SongLyricsPage({
 
 /** The backend's answer when every source had no lyrics (not a failure). */
 export const NO_LYRICS = "No lyrics found for this song";
-/** Lyssna's community Discord, where people ask for and sync lyrics. */
-const DISCORD_INVITE = "https://discord.gg/qfYAsFQawp";
 /** Ragged placeholder widths, fixed so the lines never reshuffle. */
 const SKELETON_WIDTHS = [71, 56, 87, 48, 76, 63, 90, 52, 69, 81, 59, 74];
 /** Placeholder lines where the lyrics will land, while they are fetched. */

@@ -6076,6 +6076,7 @@ test("Spotify+ copy actions, folder choice and contributor credits", async ({
       .getByText("Add to playlist folders"),
   ).toBeVisible();
   // Credits list the creator first, with GitHub avatars.
+  await page.locator(".settings-build-trigger").click();
   await page.getByRole("button", { name: /About and credits/ }).click();
   const people = page.locator(".lyrics-settings .credit-person");
   await expect(people).toHaveCount(2);
@@ -7312,10 +7313,11 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await toolbar.getByTitle("Lyssna settings", { exact: true }).click();
-  // About opens from the footer card and lists the credits.
-  await expect(dialog.locator(".lyrics-settings-wordmark")).toHaveCount(1);
+  // About opens from the footer's build menu and lists the credits.
   await expect(dialog.getByRole("tab", { name: "About" })).toHaveCount(0);
+  await dialog.locator(".settings-build-trigger").click();
   await dialog.getByRole("button", { name: /About and credits/ }).click();
+  await expect(dialog.locator(".settings-build-menu")).toHaveCount(0);
   await expect(dialog.locator(".credit-person")).toHaveCount(2);
   // Same order as README.md's Credits.
   await expect(dialog.locator(".credit-row").first()).toContainText(
@@ -7335,7 +7337,7 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
       ),
     )
     .toBe("https://github.com/librespot-org/librespot");
-  await dialog.getByRole("button", { name: /Back to settings/ }).click();
+  await dialog.locator(".lyrics-settings-back").click();
   await expect(dialog.locator(".credit-person")).toHaveCount(0);
   // Credits remain searchable after moving About out of the tab bar.
   await dialog.getByLabel("Search settings").fill("iPixelGalaxy");
@@ -14859,6 +14861,43 @@ test("every settings tab keeps its icon and label", async ({ page }) => {
       expect(tab.clipped, `${tab.label} label at ${width}px`).toBeLessThan(1);
     }
   }
+});
+
+test("the Settings footer links to Discord and Ko-fi and shows the build", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "General");
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  const footer = dialog.locator(".lyrics-settings-footer");
+  const opened = () =>
+    page.evaluate(
+      () =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === "open_link")
+          .at(-1)?.args.url,
+    );
+  await footer.getByRole("link", { name: "Discord" }).click();
+  await expect.poll(opened).toBe("https://discord.gg/qfYAsFQawp");
+  await footer.getByRole("link", { name: "Support us on Ko-fi" }).click();
+  await expect.poll(opened).toBe("https://ko-fi.com/lyssna");
+  // The footer stays put while the rows scroll under it.
+  const top = await footer.boundingBox();
+  await dialog.locator(".lyrics-settings-scroll").evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  expect((await footer.boundingBox())?.y).toBe(top?.y);
+  const trigger = footer.locator(".settings-build-trigger");
+  await expect(trigger).toContainText(/(Stable|Nightly|Development) · v\d+\.\d+/);
+  await trigger.click();
+  const menu = page.getByRole("dialog", { name: "Builds" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByText("Stable", { exact: true })).toBeVisible();
+  await expect(menu.getByText("Nightly", { exact: true })).toBeVisible();
+  // Escape closes the menu before Settings.
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(dialog).toBeVisible();
 });
 
 test("settings slider values stay inside their rows", async ({ page }) => {

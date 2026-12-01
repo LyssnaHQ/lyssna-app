@@ -6496,8 +6496,9 @@ fn allowed_link(url: &url::Url) -> bool {
             Some("github.com") => {
                 CREDITED.contains(&url.path()) && url.query().is_none() && url.fragment().is_none()
             }
-            // Lyssna's community server invite, from the no lyrics notice.
+            // Lyssna's community server invite and Ko-fi page.
             Some("discord.gg") => url.path() == "/qfYAsFQawp" && url.query().is_none(),
+            Some("ko-fi.com") => url.path() == "/lyssna" && url.query().is_none(),
             _ => false,
         }
 }
@@ -7736,6 +7737,8 @@ mod tests {
         assert!(allowed("https://lrc.red/"));
         assert!(allowed("https://discord.gg/qfYAsFQawp"));
         assert!(!allowed("https://discord.gg/another"));
+        assert!(allowed("https://ko-fi.com/lyssna"));
+        assert!(!allowed("https://ko-fi.com/someone"));
         assert!(!allowed("https://github.com/someone/else"));
         assert!(!allowed(
             "https://github.com/iPixelGalaxy/spotify-plus/releases"

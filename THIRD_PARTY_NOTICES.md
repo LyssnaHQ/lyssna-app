@@ -466,3 +466,7 @@ above as far as the program is concerned.
 ## Simple Icons
 
 The Apple, Android, Linux and PlayStation marks on device icons in `frontend/device-logos.ts` are path data from [Simple Icons](https://github.com/simple-icons/simple-icons) 13.21.0, released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The marks remain trademarks of their owners and only identify which kind of device is listed.
+
+## Discord and Ko-fi marks
+
+The Settings footer uses the official [Discord symbol](https://discord.com/branding) and [Ko-fi cup](https://more.ko-fi.com/brand-assets) as link icons, with custom outlines for their idle states, in `frontend/footer-logos`. The marks belong to their respective owners.

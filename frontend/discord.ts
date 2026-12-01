@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { rpc } from "./bridge";
 
+export const DISCORD_INVITE = "https://discord.gg/qfYAsFQawp";
+
 // Discord IDs pass as strings: they exceed what a JavaScript number holds.
 const DISCORD_ID = /^\d{15,20}$/;
 

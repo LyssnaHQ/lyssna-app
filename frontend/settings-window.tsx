@@ -14,6 +14,7 @@ import {
   FlaskConical,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ArrowUp,
   ArrowDown,
   ExternalLink,
@@ -74,6 +75,7 @@ import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
 import { popPin } from "./pin-pop";
+import { DISCORD_INVITE } from "./discord";
 
 /** Default source order; LRCLIB and Netease start off. */
 export const DEFAULT_SOURCES = [
@@ -187,6 +189,23 @@ function writePlace(tab: Tab, scroll: number) {
 export const lastSettingsTab = (remember = true): Tab =>
   remember ? readPlace().tab : "General";
 
+const footerLogo = (name: string) =>
+  new URL(`./footer-logos/${name}`, import.meta.url).href;
+const FOOTER_LINKS = [
+  {
+    label: "Discord",
+    href: DISCORD_INVITE,
+    logo: footerLogo("discord-symbol.svg"),
+    outline: footerLogo("discord-outline.svg"),
+  },
+  {
+    label: "Support us on Ko-fi",
+    href: "https://ko-fi.com/lyssna",
+    logo: footerLogo("kofi-cup.png"),
+    outline: footerLogo("kofi-outline.svg"),
+  },
+];
+
 /** Downloads and Music read as Spotify names them; other folders by path. */
 function localSourceName(path: string) {
   const last = path.split(/[\\/]/).filter(Boolean).pop();
@@ -203,9 +222,8 @@ type Amount = {
   [K in keyof Settings]-?: Settings[K] extends number | undefined ? K : never;
 }[keyof Settings];
 
-/** Every Lyssna setting in one window, laid out like Spicy Lyrics'
- *  settings panel: category tabs, search across all of them, then rows
- *  grouped into cards. */
+/** Every Lyssna setting in one window: category tabs, search across all
+ *  of them, rows grouped into cards and a footer with links and the build. */
 export function SettingsWindow({
   state,
   initialTab = "General",
@@ -320,6 +338,16 @@ export function SettingsWindow({
       if (!started) setNightlyStarting(false);
     });
   };
+  const chooseChannel = (next: "stable" | "nightly") => {
+    if (next === "nightly") setNightlyOpen(true);
+    else {
+      if (nightlyBuilding) {
+        setNightlyStarting(false);
+        void onCall("nightly_cancel");
+      }
+      onSettings({ update_channel: "stable" });
+    }
+  };
   // Read from Windows each time Settings opens: Task Manager can change it.
   const [launch, setLaunch] = useState<"off" | "open" | "minimized" | null>(
     null,
@@ -374,23 +402,47 @@ export function SettingsWindow({
   const setPlus = (change: Partial<SpotifyPlus>) =>
     onSettings({ spotify_plus: { ...plus, ...change } });
   const chosenFolders = new Set(plus.playlist_folders ?? []);
+  const [buildMenu, setBuildMenu] = useState(false);
+  const buildMenuOpen = useRef(false);
+  buildMenuOpen.current = buildMenu;
+  const footer = useRef<HTMLElement>(null);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      if (buildMenuOpen.current) setBuildMenu(false);
+      else onClose();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
+  useEffect(() => {
+    if (!buildMenu) return;
+    const away = (event: PointerEvent) => {
+      if (!footer.current?.contains(event.target as Node)) setBuildMenu(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [buildMenu]);
   useLayoutEffect(() => {
     const index = TABS.findIndex(([label]) => label === tab);
+    const button = tabs.current[index];
+    const list = button?.parentElement;
     const measure = () => {
-      const button = tabs.current[index];
       if (button)
         setMarker({ left: button.offsetLeft, width: button.offsetWidth });
     };
     measure();
+    if (button && list) {
+      if (button.offsetLeft < list.scrollLeft)
+        list.scrollLeft = button.offsetLeft;
+      else if (
+        button.offsetLeft + button.offsetWidth >
+        list.scrollLeft + list.clientWidth
+      )
+        list.scrollLeft =
+          button.offsetLeft + button.offsetWidth - list.clientWidth;
+    }
     const observer = new ResizeObserver(measure);
-    const list = tabs.current[index]?.parentElement;
     if (list) observer.observe(list);
     return () => observer.disconnect();
   }, [tab]);
@@ -1907,16 +1959,9 @@ export function SettingsWindow({
             className="settings-select"
             aria-label="Version"
             value={nightlyChosen ? "nightly" : "stable"}
-            onChange={(event) => {
-              if (event.target.value === "nightly") setNightlyOpen(true);
-              else {
-                if (nightlyBuilding) {
-                  setNightlyStarting(false);
-                  void onCall("nightly_cancel");
-                }
-                onSettings({ update_channel: "stable" });
-              }
-            }}
+            onChange={(event) =>
+              chooseChannel(event.target.value as "stable" | "nightly")
+            }
           >
             <option value="stable">Stable</option>
             <option value="nightly">Nightly</option>
@@ -2106,6 +2151,23 @@ export function SettingsWindow({
           state.update_status === "Ready to install"
         ? ["outdated", "Update available"]
         : undefined;
+  const commit = import.meta.env.DEV ? null : nightlyStatus?.commit;
+  const build = `${import.meta.env.DEV ? "Development" : commit ? "Nightly" : "Stable"} · v${__APP_VERSION__}${commit ? `-${commit.slice(0, 7)}` : ""}`;
+  const toggleGrid = (rows: React.ReactNode[]) => {
+    const shown = rows.filter(Boolean);
+    return (
+      shown.length > 1 &&
+      shown.every((row) => {
+        if (!isValidElement(row) || row.type !== SettingRow) return false;
+        const props = row.props as { stacked?: boolean; children?: unknown };
+        return (
+          !props.stacked &&
+          isValidElement(props.children) &&
+          props.children.type === Toggle
+        );
+      })
+    );
+  };
   return (
     <div className="modal-backdrop lyrics-settings-backdrop" onClick={onClose}>
       <section
@@ -2219,9 +2281,15 @@ export function SettingsWindow({
                           const Icon = SECTION_ICONS[title];
                           return Icon && <Icon size={14} aria-hidden="true" />;
                         })()}
-                        {title}
+                        {searching && key !== title
+                          ? `${key} › ${title}`
+                          : title}
                       </h3>
-                      <div className="lyrics-settings-group">{rows}</div>
+                      <div
+                        className={`lyrics-settings-group${toggleGrid(rows) ? " settings-toggle-grid" : ""}`}
+                      >
+                        {rows}
+                      </div>
                     </section>
                   ))}
                   <p className="lyrics-settings-empty">No settings match.</p>
@@ -2229,35 +2297,112 @@ export function SettingsWindow({
               )}
             </SettingsQuery.Provider>
           </HiddenSettings.Provider>
-          <footer className="lyrics-settings-footer">
-            <button
-              className="lyrics-settings-about-link"
-              aria-pressed={about}
-              onClick={() => select(about ? "General" : "About")}
+        </div>
+        <footer className="lyrics-settings-footer" ref={footer}>
+          <nav className="settings-footer-links" aria-label="Lyssna links">
+            {FOOTER_LINKS.map(({ label, href, logo, outline }) => (
+              <a
+                key={href}
+                className="settings-footer-action"
+                href={href}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onOpen(href);
+                }}
+              >
+                <span
+                  className="settings-footer-logo"
+                  style={
+                    {
+                      "--footer-logo-outline": `url("${outline}")`,
+                    } as CSSProperties
+                  }
+                >
+                  <img src={logo} alt="" width={35} height={24} />
+                </span>
+                {label}
+              </a>
+            ))}
+          </nav>
+          <button
+            type="button"
+            className="settings-footer-action settings-build-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={buildMenu}
+            title={status ? `${build} · ${status[1]}` : build}
+            onClick={() => setBuildMenu((open) => !open)}
+          >
+            {status?.[0] === "outdated" && (
+              <span className="settings-build-dot" aria-hidden="true" />
+            )}
+            <span>{build}</span>
+            <ChevronUp size={13} aria-hidden="true" />
+          </button>
+          {buildMenu && (
+            <div
+              className="settings-build-menu"
+              role="dialog"
+              aria-label="Builds"
             >
-              <span className="lyrics-settings-wordmark">Lyssna</span>
-              <span className="lyrics-settings-version">
-                v{__APP_VERSION__}
+              <div className="lyrics-settings-group">
+                {(["stable", "nightly"] as const).map((channel) => {
+                  const current =
+                    channel === (nightlyChosen ? "nightly" : "stable");
+                  const building = channel === "nightly" && nightlyBuilding;
+                  return (
+                    <SettingRow
+                      key={channel}
+                      label={channel === "stable" ? "Stable" : "Nightly"}
+                      help={
+                        channel === "stable"
+                          ? "Tested releases that update automatically."
+                          : building
+                            ? `Building · ${nightlyReport ? Math.round(nightlyProgress(nightlyReport) * 100) : 0}%`
+                            : "The newest changes, built on this computer."
+                      }
+                    >
+                      <button
+                        className="pill outline"
+                        disabled={current && !building}
+                        onClick={() =>
+                          building
+                            ? setNightlyOpen(true)
+                            : chooseChannel(channel)
+                        }
+                      >
+                        {building
+                          ? "Show progress"
+                          : current
+                            ? "Current"
+                            : "Switch"}
+                      </button>
+                    </SettingRow>
+                  );
+                })}
+              </div>
+              <p className="settings-build-status">
+                {state.update_version
+                  ? `${state.update_status} · v${state.update_version}`
+                  : state.update_status}
                 {status && (
                   <span className={`lyrics-settings-status ${status[0]}`}>
                     {status[1]}
                   </span>
                 )}
-              </span>
-              <span className="lyrics-settings-about-hint">
+              </p>
+              <button
+                className="settings-footer-action settings-build-about"
+                onClick={() => {
+                  setBuildMenu(false);
+                  select(about ? "General" : "About");
+                }}
+              >
                 {about ? "Back to settings" : "About and credits"}
-                <ChevronRight size={14} />
-              </span>
-            </button>
-            <span className="lyrics-settings-build">
-              {import.meta.env.DEV
-                ? "Development build"
-                : nightlyStatus?.commit
-                  ? `Nightly build · ${nightlyStatus.commit.slice(0, 7)}`
-                  : "Release build"}
-            </span>
-          </footer>
-        </div>
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </footer>
       </section>
       {nightlyOpen && (
         <NightlyDialog
