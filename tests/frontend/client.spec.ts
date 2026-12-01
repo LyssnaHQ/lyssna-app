@@ -13439,6 +13439,7 @@ test("the bell opens What's New with new and earlier releases", async ({
   await page.getByRole("button", { name: "What's New" }).click();
   const feed = page.locator(".review-sidebar .whats-new-panel");
   await expect(feed.getByRole("heading", { name: "What’s New" })).toBeVisible();
+  await expect(feed).toHaveClass(/overlay-scrolled/);
   await expect(feed.locator("section").first()).toContainText("New");
   await expect(feed.locator("section").first()).toContainText("Fresh");
   await expect(feed.locator("section").first()).toContainText(/Single\s*·/);

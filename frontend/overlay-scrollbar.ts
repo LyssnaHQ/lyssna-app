@@ -4,7 +4,7 @@
  * the panel's edge, shown while the pointer is over the panel.
  */
 const SCROLLERS =
-  ".library-list, .browse-scroll, .now-playing-scroll, .artist-about-dialog";
+  ".library-list, .browse-scroll, .now-playing-scroll, .artist-about-dialog, .review-panel";
 const MIN_THUMB = 32;
 // Gap between the thumb and the panel's top, bottom and right edges.
 const INSET = 4;
