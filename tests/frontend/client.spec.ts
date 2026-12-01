@@ -2885,7 +2885,7 @@ test("album cover opens large over a grey app and closes", async ({ page }) => {
   await expect(viewer).toHaveCount(0);
 });
 
-test("an instrumental song keeps its Canvas in Now playing and its artwork on the lyrics page", async ({
+test("an instrumental song plays its Canvas centred on the lyrics page, labelled Instrumental", async ({
   page,
 }) => {
   await startClient(page);
@@ -2898,13 +2898,29 @@ test("an instrumental song keeps its Canvas in Now playing and its artwork on th
       lyrics: { source: "lyssna", synced: true, instrumental: true, lines: [] },
     });
   }, track.uri);
-  await expect(page.locator(".lyrics-page")).toHaveClass(/\binstrumental\b/);
+  const lyricsPage = page.locator(".lyrics-page");
+  await expect(lyricsPage).toHaveClass(/\binstrumental\b/);
+  // No lyrics to lay over it, so the Canvas takes the artwork's place,
+  // centred, rather than filling the page.
   await expect(page.locator(".lyrics-canvas-cover")).toHaveCount(0);
-  await expect(page.locator(".lyrics-page .lyrics-album .cover")).toBeVisible();
+  const video = lyricsPage.locator(
+    ".lyrics-media video.lyrics-instrumental-canvas",
+  );
+  await expect(video).toBeVisible();
+  const box = (await video.boundingBox())!;
+  const area = (await lyricsPage.boundingBox())!;
+  expect(
+    Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)),
+  ).toBeLessThan(4);
+  await expect(lyricsPage.locator(".lyrics-instrumental-note")).toHaveText(
+    "Instrumental",
+  );
+  // Now playing goes back to the artwork rather than playing it twice.
   await expect(
     page.locator(".now-playing video[data-canvas-video]"),
-  ).toHaveCount(1);
+  ).toHaveCount(0);
 });
+
 
 test("Now playing ambience follows its own Canvas, not the lyrics page's", async ({
   page,
@@ -3472,7 +3488,7 @@ test("playlist toolbar stays above the track table", async ({ page }) => {
   expect(toolbar!.y + toolbar!.height).toBeLessThanOrEqual(rows!.y);
 });
 
-test("instrumental songs show only the artwork, with no message or credit", async ({
+test("instrumental songs show only the artwork, labelled Instrumental, with no credit", async ({
   page,
 }) => {
   await startClient(page);
@@ -3496,7 +3512,9 @@ test("instrumental songs show only the artwork, with no message or credit", asyn
   const lyricsPage = page.locator(".lyrics-page");
   await expect(lyricsPage).toHaveClass(/\binstrumental\b/);
   await expect(lyricsPage.locator(".lyrics-album .cover")).toBeVisible();
-  await expect(lyricsPage.getByText("Instrumental")).toHaveCount(0);
+  await expect(lyricsPage.locator(".lyrics-instrumental-note")).toHaveText(
+    "Instrumental",
+  );
   await expect(lyricsPage.locator(".lyric-source")).toHaveCount(0);
 });
 

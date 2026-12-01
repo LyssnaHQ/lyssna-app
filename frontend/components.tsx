@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { artworkFor, isLocalCover } from "./artwork";
-import { LyricsCanvas } from "./canvas-lyrics";
+import { InstrumentalCanvas, LyricsCanvas } from "./canvas-lyrics";
 import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
@@ -2247,8 +2247,8 @@ function SongLyricsPage({
   const motionAllowed =
     !state.settings.reduce_motion &&
     !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // An instrumental song shows its artwork here, so the Canvas plays in Now
-  // playing instead.
+  // An instrumental song has no lyrics to lay over the Canvas, so it plays
+  // centred in place of the artwork instead.
   const canvas = !!(
     track &&
     state.canvas_url &&
@@ -2256,8 +2256,21 @@ function SongLyricsPage({
     motionAllowed &&
     !state.lyrics?.instrumental
   );
+  const [instrumentalFailed, setInstrumentalFailed] = useState(false);
+  useEffect(() => setInstrumentalFailed(false), [state.canvas_url]);
+  const instrumentalCanvas = !!(
+    track &&
+    state.canvas_url &&
+    state.settings.canvas_lyrics &&
+    motionAllowed &&
+    state.lyrics?.instrumental &&
+    !narrow &&
+    !state.settings.lyrics_hide_artwork &&
+    !instrumentalFailed
+  );
   const visibleCanvas =
-    canvas && canvasShown && !state.settings.lyrics_hide_artwork;
+    (canvas && canvasShown && !state.settings.lyrics_hide_artwork) ||
+    instrumentalCanvas;
   const details = useRef<HTMLDivElement>(null);
   useShortestFirst(
     details,
@@ -2524,12 +2537,22 @@ function SongLyricsPage({
               />
             ) : (
               <div className="lyrics-media">
-                <Cover
-                  images={track.album.images}
-                  fade={coverFade(state.settings)}
-                  motion={motion}
-                  onClick={() => onAlbum(track.album)}
-                />
+                {instrumentalCanvas ? (
+                  <InstrumentalCanvas
+                    key={state.canvas_url}
+                    url={state.canvas_url!}
+                    poster={imageOf(track.album.images)}
+                    playing={state.playback.is_playing}
+                    onFailed={() => setInstrumentalFailed(true)}
+                  />
+                ) : (
+                  <Cover
+                    images={track.album.images}
+                    fade={coverFade(state.settings)}
+                    motion={motion}
+                    onClick={() => onAlbum(track.album)}
+                  />
+                )}
                 {immersive &&
                   !narrow &&
                   !state.settings.lyrics_hide_artwork &&
@@ -2580,6 +2603,9 @@ function SongLyricsPage({
                   </span>
                 )}
               </div>
+              {lyrics?.instrumental && !narrow && (
+                <p className="lyrics-instrumental-note">Instrumental</p>
+              )}
             </div>
             {transportOutside && (
               <div className="lyrics-fullscreen-controls lyrics-outside-controls outside-transport">
