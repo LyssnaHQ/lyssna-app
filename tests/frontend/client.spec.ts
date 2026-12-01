@@ -6079,7 +6079,7 @@ test("Spotify+ copy actions, folder choice and contributor credits", async ({
   await page.locator(".settings-build-trigger").click();
   await page.getByRole("button", { name: /About and credits/ }).click();
   const people = page.locator(".lyrics-settings .credit-person");
-  await expect(people).toHaveCount(2);
+  await expect(people).toHaveCount(4);
   await expect(people.first()).toContainText("Arashii");
   await expect(people.first().locator("img")).toHaveAttribute(
     "src",
@@ -7318,7 +7318,7 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   await dialog.locator(".settings-build-trigger").click();
   await dialog.getByRole("button", { name: /About and credits/ }).click();
   await expect(dialog.locator(".settings-build-menu")).toHaveCount(0);
-  await expect(dialog.locator(".credit-person")).toHaveCount(2);
+  await expect(dialog.locator(".credit-person")).toHaveCount(4);
   // Same order as README.md's Credits.
   await expect(dialog.locator(".credit-row").first()).toContainText(
     "librespot",
@@ -7341,7 +7341,7 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   await expect(dialog.locator(".credit-person")).toHaveCount(0);
   // Credits remain searchable after moving About out of the tab bar.
   await dialog.getByLabel("Search settings").fill("iPixelGalaxy");
-  await expect(dialog.locator(".credit-person")).toHaveCount(2);
+  await expect(dialog.locator(".credit-person")).toHaveCount(4);
   await dialog.getByLabel("Search settings").fill("");
   await expect(dialog.locator(".credit-person")).toHaveCount(0);
   await dialog.getByRole("tab", { name: "Playback" }).click();

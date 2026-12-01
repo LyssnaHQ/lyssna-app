@@ -167,6 +167,16 @@ At the time of writing, 234 Rust tests, 185 frontend unit tests and 183 browser 
       <b>iPixelGalaxy</b><br>
       <sub>Lyssna Lyrics</sub>
     </td>
+    <td align="center" valign="top" width="200">
+      <a href="https://github.com/Arimodu"><img src="https://images.weserv.nl/?url=github.com/Arimodu.png&w=200&h=200&fit=cover&mask=circle&output=png" width="96" alt="Arimodu"></a><br>
+      <b>Arimodu</b><br>
+      <sub>Lyssna API</sub>
+    </td>
+    <td align="center" valign="top" width="200">
+      <a href="https://github.com/DemonQueenIshino"><img src="https://images.weserv.nl/?url=github.com/DemonQueenIshino.png&w=200&h=200&fit=cover&mask=circle&output=png" width="96" alt="DemonQueenIshino"></a><br>
+      <b>DemonQueenIshino</b><br>
+      <sub>Volume and normalisation</sub>
+    </td>
   </tr>
 </table>
 </div>

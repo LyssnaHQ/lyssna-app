@@ -9,6 +9,12 @@ export const PEOPLE = [
     name: "iPixelGalaxy",
     role: "Lyssna Lyrics",
   },
+  { login: "Arimodu", name: "Arimodu", role: "Lyssna API" },
+  {
+    login: "DemonQueenIshino",
+    name: "DemonQueenIshino",
+    role: "Volume and normalisation",
+  },
 ] as const;
 
 /** Who Lyssna builds on, and under which licence. Shown in Settings and
