@@ -86,9 +86,10 @@ export const reviewQueue = (lane: ReviewLane, limit = 50) =>
 export async function reviewHistory(offset: number) {
   const limit = 100;
   const maxOffset = 100_000;
-  const submissions = (await get<ReviewSubmission[]>(
-    `/v1/submissions?status=all&limit=${limit}&offset=${offset}`,
-  )) ?? [];
+  const submissions =
+    (await get<ReviewSubmission[]>(
+      `/v1/submissions?status=all&limit=${limit}&offset=${offset}`,
+    )) ?? [];
   return {
     items: submissions.filter((item) => decisionLabel(item.status)),
     nextOffset:

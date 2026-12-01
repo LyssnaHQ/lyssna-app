@@ -717,7 +717,8 @@ export function LyricsDisplay({
   const [atEnd, setAtEnd] = useState(false);
   const [returnDirection, setReturnDirection] = useState<"up" | "down">("down");
   const pinnedFooter = settings.lyrics_pinned_footer ?? "off";
-  const footerMode = compact && pinnedFooter === "off" ? "no_writers" : pinnedFooter;
+  const footerMode =
+    compact && pinnedFooter === "off" ? "no_writers" : pinnedFooter;
   const writerNames = lyrics.songwriters?.length ? lyrics.songwriters : writers;
   const writerCredits = <WriterCredits names={writerNames} />;
   // As in Spicy Lyrics, browsing ends on its own once the user stops

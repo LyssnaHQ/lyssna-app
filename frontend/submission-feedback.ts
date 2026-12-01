@@ -1,6 +1,10 @@
 import { rpc } from "./bridge";
 import type { LyssnaNotification } from "./lyssna-notifications";
-import { decisionLabel, type ReviewComment, type ReviewSubmission } from "./review-api";
+import {
+  decisionLabel,
+  type ReviewComment,
+  type ReviewSubmission,
+} from "./review-api";
 
 type Section = "changes_requested" | "approved" | "other";
 export interface FeedbackItem {

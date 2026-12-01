@@ -145,6 +145,9 @@ function ReviewQueue({
   const [offset, setOffset] = useState(0);
   const [nextOffset, setNextOffset] = useState<number>();
   const historyEnd = useRef<HTMLDivElement>(null);
+  // Filters can hide whole pages; after a few in a row that show nothing
+  // new, older history waits for a click instead of paging on its own.
+  const [paging, setPaging] = useState({ quiet: 0, shown: 0 });
   const [ignoreInstrumentals, setIgnoreInstrumentals] = useState(true);
   const [ignoreSelfApproved, setIgnoreSelfApproved] = useState(true);
   const ignored = useSyncExternalStore(
@@ -194,6 +197,7 @@ function ReviewQueue({
     setItems(null);
     setOffset(0);
     setNextOffset(undefined);
+    setPaging({ quiet: 0, shown: 0 });
   };
   useEffect(() => {
     let live = true;
@@ -223,9 +227,19 @@ function ReviewQueue({
     },
     [],
   );
+  const shownCount = shown?.length ?? 0;
+  const autoPaging = paging.quiet < 3;
+  const loadOlder = (next: number) => {
+    setPaging((last) => ({
+      quiet: shownCount > last.shown ? 0 : last.quiet + 1,
+      shown: shownCount,
+    }));
+    setOffset(next);
+  };
   useEffect(() => {
     const end = historyEnd.current;
     if (
+      !autoPaging ||
       !active ||
       !end ||
       opening ||
@@ -239,7 +253,7 @@ function ReviewQueue({
       ([entry]) => {
         window.clearTimeout(timer);
         if (entry.isIntersecting)
-          timer = window.setTimeout(() => setOffset(nextOffset), 650);
+          timer = window.setTimeout(() => loadOlder(nextOffset), 650);
       },
       { root: end.closest(".review-panel"), rootMargin: "160px 0px" },
     );
@@ -248,7 +262,14 @@ function ReviewQueue({
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, [active, failed, nextOffset, offset, opening]);
+  }, [active, autoPaging, failed, nextOffset, offset, opening, shownCount]);
+  const emptyMessage = history
+    ? ignoreInstrumentals || ignoreSelfApproved
+      ? "No matching submissions."
+      : "No reviewed submissions."
+    : hidden
+      ? "Nothing here you haven't ignored."
+      : "Nothing waiting here.";
   // The queue can be minutes old, so a pick opens the latest revision.
   const pick = async (item: ReviewSubmission) => {
     if (opening) return;
@@ -346,75 +367,77 @@ function ReviewQueue({
             {failed}
           </p>
         )}
-        {!failed && items === null ? (
-          <p className="review-empty">Loading…</p>
-        ) : !failed && !shown?.length && nextOffset === undefined ? (
-          <p className="review-empty">
-            {history
-              ? ignoreInstrumentals || ignoreSelfApproved
-                ? "No matching submissions."
-                : "No reviewed submissions."
-              : hidden
-                ? "Nothing here you haven't ignored."
-                : "Nothing waiting here."}
-          </p>
-        ) : (
-          !!shown?.length && (
-            <ul
-              className={history ? "review-list review-history" : "review-list"}
-            >
-              {shown.map((item) => (
-                <li
-                  key={item.id}
-                  className={
-                    !history && ignored[item.id] ? "ignored" : undefined
-                  }
+        {!failed && items === null && <p className="review-empty">Loading…</p>}
+        {!failed && items && !shownCount && nextOffset === undefined && (
+          <p className="review-empty">{emptyMessage}</p>
+        )}
+        {!!shown?.length && (
+          <ul
+            className={history ? "review-list review-history" : "review-list"}
+          >
+            {shown.map((item) => (
+              <li
+                key={item.id}
+                className={!history && ignored[item.id] ? "ignored" : undefined}
+              >
+                <button
+                  disabled={!!opening}
+                  aria-busy={opening === item.id}
+                  onClick={() => void pick(item)}
                 >
+                  <ReviewSongRow
+                    submission={item}
+                    ignored={history ? undefined : ignored[item.id]}
+                    lock={history ? undefined : lockOf(item)}
+                    showDecision={history}
+                  />
+                </button>
+                {!history && (
                   <button
-                    disabled={!!opening}
-                    aria-busy={opening === item.id}
-                    onClick={() => void pick(item)}
+                    className="review-more"
+                    aria-label="More options"
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.id === item.id}
+                    onClick={(event) => {
+                      const box = event.currentTarget.getBoundingClientRect();
+                      setMenu(
+                        menu?.id === item.id
+                          ? undefined
+                          : {
+                              id: item.id,
+                              right: window.innerWidth - box.right,
+                              top: box.bottom + 4,
+                              above: box.top - 4,
+                            },
+                      );
+                    }}
                   >
-                    <ReviewSongRow
-                      submission={item}
-                      ignored={history ? undefined : ignored[item.id]}
-                      lock={history ? undefined : lockOf(item)}
-                      showDecision={history}
-                    />
+                    <Ellipsis size={16} />
                   </button>
-                  {!history && (
-                    <button
-                      className="review-more"
-                      aria-label="More options"
-                      aria-haspopup="menu"
-                      aria-expanded={menu?.id === item.id}
-                      onClick={(event) => {
-                        const box = event.currentTarget.getBoundingClientRect();
-                        setMenu(
-                          menu?.id === item.id
-                            ? undefined
-                            : {
-                                id: item.id,
-                                right: window.innerWidth - box.right,
-                                top: box.bottom + 4,
-                                above: box.top - 4,
-                              },
-                        );
-                      }}
-                    >
-                      <Ellipsis size={16} />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )
+                )}
+              </li>
+            ))}
+          </ul>
         )}
-        {history && nextOffset !== undefined && !failed && (
-          <div ref={historyEnd} className="review-empty" role="status">
-            Loading more…
-          </div>
-        )}
+        {history &&
+          nextOffset !== undefined &&
+          !failed &&
+          (autoPaging ? (
+            <div ref={historyEnd} className="review-empty" role="status">
+              Loading more…
+            </div>
+          ) : (
+            <button
+              className="review-show-ignored"
+              disabled={!!opening}
+              onClick={() => {
+                setPaging({ quiet: 0, shown: shownCount });
+                setOffset(nextOffset);
+              }}
+            >
+              Load older history
+            </button>
+          ))}
         {hidden > 0 && (
           <button
             className="review-show-ignored"
