@@ -173,37 +173,3 @@ export function LyricsCanvas({
   );
 }
 
-/** An instrumental song's Canvas, shown on its own where the artwork sits. */
-export function InstrumentalCanvas({
-  url,
-  poster,
-  playing,
-  onFailed,
-}: {
-  url: string;
-  poster?: string;
-  playing: boolean;
-  onFailed: () => void;
-}) {
-  const video = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const element = video.current;
-    if (!element) return;
-    if (playing) void element.play().catch(() => {});
-    else element.pause();
-  }, [playing, url]);
-  return (
-    <video
-      ref={video}
-      className="lyrics-instrumental-canvas"
-      src={url}
-      poster={poster}
-      muted
-      loop
-      playsInline
-      preload="auto"
-      aria-hidden="true"
-      onError={onFailed}
-    />
-  );
-}

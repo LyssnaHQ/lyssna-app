@@ -2900,18 +2900,20 @@ test("an instrumental song plays its Canvas centred on the lyrics page, labelled
   }, track.uri);
   const lyricsPage = page.locator(".lyrics-page");
   await expect(lyricsPage).toHaveClass(/\binstrumental\b/);
-  // No lyrics to lay over it, so the Canvas takes the artwork's place,
-  // centred, rather than filling the page.
-  await expect(page.locator(".lyrics-canvas-cover")).toHaveCount(0);
-  const video = lyricsPage.locator(
-    ".lyrics-media video.lyrics-instrumental-canvas",
-  );
+  // No lyrics beside it, so the Canvas sits in the middle, blended into
+  // its backdrop on both sides, with the song's name over it.
+  const video = lyricsPage.locator(".lyrics-canvas-cover video");
   await expect(video).toBeVisible();
+  await expect(lyricsPage.locator(".lyrics-body")).toBeHidden();
   const box = (await video.boundingBox())!;
   const area = (await lyricsPage.boundingBox())!;
   expect(
     Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)),
   ).toBeLessThan(4);
+  const title = (await lyricsPage.locator(".lyrics-title").boundingBox())!;
+  expect(title.x).toBeGreaterThanOrEqual(box.x);
+  expect(title.x + title.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(title.y + title.height).toBeLessThanOrEqual(box.y + box.height);
   await expect(lyricsPage.locator(".lyrics-instrumental-note")).toHaveText(
     "Instrumental",
   );

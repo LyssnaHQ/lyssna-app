@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { artworkFor, isLocalCover } from "./artwork";
-import { InstrumentalCanvas, LyricsCanvas } from "./canvas-lyrics";
+import { LyricsCanvas } from "./canvas-lyrics";
 import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
@@ -2247,30 +2247,14 @@ function SongLyricsPage({
   const motionAllowed =
     !state.settings.reduce_motion &&
     !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // An instrumental song has no lyrics to lay over the Canvas, so it plays
-  // centred in place of the artwork instead.
   const canvas = !!(
     track &&
     state.canvas_url &&
     state.settings.canvas_lyrics &&
-    motionAllowed &&
-    !state.lyrics?.instrumental
-  );
-  const [instrumentalFailed, setInstrumentalFailed] = useState(false);
-  useEffect(() => setInstrumentalFailed(false), [state.canvas_url]);
-  const instrumentalCanvas = !!(
-    track &&
-    state.canvas_url &&
-    state.settings.canvas_lyrics &&
-    motionAllowed &&
-    state.lyrics?.instrumental &&
-    !narrow &&
-    !state.settings.lyrics_hide_artwork &&
-    !instrumentalFailed
+    motionAllowed
   );
   const visibleCanvas =
-    (canvas && canvasShown && !state.settings.lyrics_hide_artwork) ||
-    instrumentalCanvas;
+    canvas && canvasShown && !state.settings.lyrics_hide_artwork;
   const details = useRef<HTMLDivElement>(null);
   useShortestFirst(
     details,
@@ -2537,22 +2521,12 @@ function SongLyricsPage({
               />
             ) : (
               <div className="lyrics-media">
-                {instrumentalCanvas ? (
-                  <InstrumentalCanvas
-                    key={state.canvas_url}
-                    url={state.canvas_url!}
-                    poster={imageOf(track.album.images)}
-                    playing={state.playback.is_playing}
-                    onFailed={() => setInstrumentalFailed(true)}
-                  />
-                ) : (
-                  <Cover
-                    images={track.album.images}
-                    fade={coverFade(state.settings)}
-                    motion={motion}
-                    onClick={() => onAlbum(track.album)}
-                  />
-                )}
+                <Cover
+                  images={track.album.images}
+                  fade={coverFade(state.settings)}
+                  motion={motion}
+                  onClick={() => onAlbum(track.album)}
+                />
                 {immersive &&
                   !narrow &&
                   !state.settings.lyrics_hide_artwork &&

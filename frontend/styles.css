@@ -8471,16 +8471,54 @@ button.contributor-avatar {
 .lyrics-page.instrumental.no-artwork:not(.narrow) .lyrics-album {
   display: block;
 }
-.lyrics-instrumental-canvas {
-  display: block;
-  /* Canvases are portrait; keep one about as tall as the artwork is wide. */
-  height: min(calc(var(--lyrics-art, 320px) * 1.25), 62vh);
-  max-width: 100%;
-  aspect-ratio: 9 / 16;
-  margin: 0 auto;
-  object-fit: cover;
-  border-radius: inherit;
-  box-shadow: 0 18px 50px #0003;
+/* An instrumental's Canvas has no lyrics beside it, so it sits in the
+   middle, fading into the backdrop on both sides, with the song's name
+   over its foot. */
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow) > .lyrics-body {
+  display: none;
+}
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow) {
+  --canvas-width: 40%;
+}
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow) .lyrics-canvas-cover {
+  left: calc(50% - var(--canvas-width) / 2);
+  right: auto;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #0007 7%,
+    #000e 18%,
+    #000 28%,
+    #000 72%,
+    #000e 82%,
+    #0007 93%,
+    transparent 100%
+  );
+}
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow) :is(.lyrics-title, .lyrics-artists, .lyrics-instrumental-note) {
+  left: calc(50% - var(--canvas-width) * 0.4);
+  right: auto;
+  width: calc(var(--canvas-width) * 0.8);
+  max-width: none;
+  text-align: center;
+  justify-content: center;
+}
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow) .lyrics-title {
+  bottom: 92px;
+}
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow)
+  :is(.lyrics-title, .lyrics-artists .marquee):not(.scrolling)
+  .marquee-content {
+  margin-inline: auto;
+}
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow) .lyrics-artists {
+  bottom: 58px;
+}
+.lyrics-page.instrumental.canvas-lyrics:not(.narrow) .lyrics-instrumental-note {
+  position: absolute;
+  bottom: 30px;
+  z-index: 3;
+  margin: 0;
 }
 .lyrics-instrumental-note {
   margin: 10px 0 0;
