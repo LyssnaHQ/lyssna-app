@@ -17867,6 +17867,17 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await expect(page.getByRole("region", { name: "TTML Creator" })).toBeVisible();
   await expect.poll(opens).toBeGreaterThan(opened);
   await expect(panel).toBeVisible();
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const quoted = page.locator(".lyric-line[data-review-line]").first();
+  await quoted.locator(".lyric-word-group").first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Comment on word…" }).click();
+  const note = panel.getByRole("textbox", { name: "Decision note" });
+  await expect(note).toHaveValue(/^\d+:\d\d\.\d+ “\S+”\n$/);
+  await expect(note).toBeFocused();
+  await quoted.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Comment on line…" }).click();
+  await expect(note).toHaveValue(/”\n\d+:\d\d\.\d+ “.+”\n$/);
+  await note.fill("");
   await panel.getByRole("radio", { name: "Minor fixes" }).click();
   await panel.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(panel).toContainText("Approved Come & Go.");

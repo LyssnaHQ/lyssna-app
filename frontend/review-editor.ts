@@ -18,8 +18,16 @@ export interface ReviewDraft {
   submit(): Promise<void>;
 }
 
+export type ReviewQuote = { text: string; startMs?: number };
+/** The open review that right-clicked lyrics quote into. */
+export interface ReviewQuoteContext {
+  uri: string;
+  comment(quote: ReviewQuote): void;
+}
+
 // The review sidebar and the TTML Creator mount and unmount independently.
 let request: ReviewOpen | undefined;
+let quoteContext: ReviewQuoteContext | undefined;
 let draft: ReviewDraft | undefined;
 const listeners = new Set<() => void>();
 const update = () => listeners.forEach((listener) => listener());
@@ -33,6 +41,16 @@ export const reviewEditor = {
   },
   request: () => request,
   draft: () => draft,
+  quoteContext: () => quoteContext,
+  registerQuoteContext(context: ReviewQuoteContext) {
+    quoteContext = context;
+    update();
+    return () => {
+      if (quoteContext !== context) return;
+      quoteContext = undefined;
+      update();
+    };
+  },
   open(next: ReviewOpen) {
     request = next;
     update();

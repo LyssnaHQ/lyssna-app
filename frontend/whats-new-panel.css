@@ -157,7 +157,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.whats-new-panel .review-list :is(.whats-new-title, .whats-new-artist):hover:not(:disabled) {
+.whats-new-panel
+  .review-list
+  :is(.whats-new-title, .whats-new-artist):hover:not(:disabled) {
   background: transparent;
   text-decoration: underline;
 }

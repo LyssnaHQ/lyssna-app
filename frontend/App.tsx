@@ -228,6 +228,7 @@ import {
 import { GlassRefractionFilter } from "./glass-refraction";
 import { RecentsPage } from "./recents-page";
 import { WhatsNewPanel } from "./whats-new-panel";
+import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications } from "./lyssna-notifications";
 import { DiscographyPage } from "./discography-page";
 import {
@@ -4343,6 +4344,10 @@ function App() {
                 if (!reviewing) toggleSide("review");
               }}
               renderPreview={(lyrics, live) => (
+                <ReviewQuoteArea
+                  uri={state.playback.item?.uri}
+                  lyrics={lyrics}
+                >
                 <LyricsPage
                   state={{
                     ...state,
@@ -4360,6 +4365,7 @@ function App() {
                   onRetry={() => {}}
                   onSave={save}
                 />
+                </ReviewQuoteArea>
               )}
               notify={notify}
               onParse={(filename, contents, durationMs) =>
@@ -4387,6 +4393,10 @@ function App() {
               }
             />
           ) : center === "lyrics" ? (
+            <ReviewQuoteArea
+              uri={state.playback.item?.uri}
+              lyrics={draftLyrics ?? state.lyrics}
+            >
             <LyricsPage
               state={
                 draftLyrics
@@ -4576,6 +4586,7 @@ function App() {
                 </button>
               </div>
             </LyricsPage>
+            </ReviewQuoteArea>
           ) : center === "profile" ? (
             profileView && (
               <ProfilePage

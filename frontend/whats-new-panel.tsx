@@ -137,9 +137,7 @@ function Releases({
           .map((item) => item.uri);
         if (uris.length) void rpc("saved_status", { uris }).catch(() => {});
       })
-      .catch(
-        (reason) => id === request.current && setError(String(reason)),
-      )
+      .catch((reason) => id === request.current && setError(String(reason)))
       .finally(() => id === request.current && setBusy(false));
   }, [account, ready]);
   useEffect(() => {
@@ -163,7 +161,9 @@ function Releases({
       type === "album" && id ? onOpen(`album:${id}`) : onPlay(release.uri);
     const isSaved = saved[release.uri];
     const date = newsDate(release.released);
-    const action = isSaved ? "Remove from Your Library" : "Save to Your Library";
+    const action = isSaved
+      ? "Remove from Your Library"
+      : "Save to Your Library";
     return (
       <li
         key={release.id || release.uri}
@@ -299,7 +299,8 @@ function Releases({
   );
 }
 
-const STAMP = /(?<![\d:])(?:\d{1,3}:)?\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?(?![\d:])/g;
+const STAMP =
+  /(?<![\d:])(?:\d{1,3}:)?\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?(?![\d:])/g;
 /** Times in a note, like 1:23, jump the song there. */
 function FeedbackText({
   body,
@@ -416,7 +417,10 @@ function SyncFeedback({
   onPlay: (uri: string, ms?: number) => void;
   onEdit: (open: ReviewOpen) => void;
 }) {
-  const editing = useSyncExternalStore(reviewEditor.subscribe, reviewEditor.draft);
+  const editing = useSyncExternalStore(
+    reviewEditor.subscribe,
+    reviewEditor.draft,
+  );
   const [opening, setOpening] = useState(false);
   const [account, setAccount] = useState<string | null>();
   const [list, setList] = useState<FeedbackList>();
@@ -449,9 +453,7 @@ function SyncFeedback({
       setList(next);
     } catch (error) {
       if (request === listRequest.current)
-        setListError(
-          error instanceof Error ? error.message : String(error),
-        );
+        setListError(error instanceof Error ? error.message : String(error));
     } finally {
       if (request === listRequest.current) setLoading(false);
     }
@@ -851,7 +853,11 @@ export function WhatsNewPanel({
           <X size={17} />
         </button>
       </header>
-      <div className="review-lanes" role="group" aria-label="What's New sections">
+      <div
+        className="review-lanes"
+        role="group"
+        aria-label="What's New sections"
+      >
         <button
           type="button"
           className={tab === "releases" ? "active" : ""}

@@ -752,6 +752,33 @@ function ReviewDetail({
     }
   };
   const changed = diff?.filter((row) => row.kind !== "same" || row.retimed);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const canQuote =
+    submission.status === "pending" && !fixPending && !busy && !instrumental;
+  // Right-clicking a line or word in the lyrics quotes it into the note.
+  useLayoutEffect(() => {
+    if (!canQuote || !uri || !ttml) return;
+    return reviewEditor.registerQuoteContext({
+      uri,
+      comment(quote) {
+        const field = noteField.current;
+        if (!field) return;
+        const time =
+          quote.startMs !== undefined ? `${formatTime(quote.startMs)} ` : "";
+        const previous = field.value;
+        const separator = previous && !previous.endsWith("\n") ? "\n" : "";
+        const next = `${previous}${separator}${time}“${quote.text.trim()}”\n`;
+        const tooLong = next.length > NOTE_LIMIT;
+        setQuoteTooLong(tooLong);
+        if (!tooLong) setNote(next);
+        window.requestAnimationFrame(() => {
+          if (!field.isConnected) return;
+          field.focus();
+          if (!tooLong) field.setSelectionRange(next.length, next.length);
+        });
+      },
+    });
+  }, [canQuote, uri, ttml]);
   // Lines drag into the decision note as quotes.
   const quoteDrag = (text: string, startMs?: number) => {
     if (submission.status !== "pending" || fixPending || busy || !text.trim())
@@ -1062,6 +1089,7 @@ function ReviewDetail({
             </>
           )}
           <textarea
+            ref={noteField}
             value={note}
             placeholder={
               outcome === "request-changes"

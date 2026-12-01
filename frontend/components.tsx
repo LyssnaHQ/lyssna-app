@@ -1177,6 +1177,7 @@ export function LyricsDisplay({
           return (
             <Fragment key={`${line.start_ms}-${index}`}>
               <LyricRow
+                index={index}
                 line={line}
                 action={lineActions[index]}
                 playing={playing}
@@ -1615,8 +1616,10 @@ const LyricRow = memo(function LyricRow({
   highlighter,
   time,
   translation,
+  index,
 }: {
   line: Line;
+  index: number;
   action: {
     ref: (element: HTMLButtonElement | null) => void;
     click: () => void;
@@ -1634,6 +1637,7 @@ const LyricRow = memo(function LyricRow({
       ref={action.ref}
       className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${past ? "past" : ""}`}
       style={{ "--blur": `${blur}px` } as CSSProperties}
+      data-review-line={index}
       onClick={action.click}
       disabled={!synced}
       // Clicking seeks without taking focus, so Space stays with play and

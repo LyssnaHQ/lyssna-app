@@ -57,7 +57,9 @@ export async function listFeedback(): Promise<FeedbackList> {
   );
   return {
     items: submissions
-      .filter((submission) => !selfApproved(submission) && hasDecision(submission))
+      .filter(
+        (submission) => !selfApproved(submission) && hasDecision(submission),
+      )
       .map((submission) => ({
         id: submission.id,
         title: submission.song_title,
@@ -66,7 +68,9 @@ export async function listFeedback(): Promise<FeedbackList> {
         section: sectionFor(submission.status),
       }))
       .sort(newestFirst),
-    owned: new Map(submissions.map((submission) => [submission.id, submission])),
+    owned: new Map(
+      submissions.map((submission) => [submission.id, submission]),
+    ),
   };
 }
 
@@ -115,7 +119,10 @@ export function mergeNotifications(
     if (!id || !submissionNotice(notification)) continue;
     const submission = list.owned.get(id);
     const existing = items.get(id);
-    if (existing && Date.parse(existing.date) >= Date.parse(notification.created_at))
+    if (
+      existing &&
+      Date.parse(existing.date) >= Date.parse(notification.created_at)
+    )
       continue;
     items.set(id, {
       id,
@@ -134,7 +141,10 @@ export function mergeNotifications(
   return [...items.values()].sort(newestFirst);
 }
 
-function reviewer(username: unknown, avatar: unknown): FeedbackReviewer | undefined {
+function reviewer(
+  username: unknown,
+  avatar: unknown,
+): FeedbackReviewer | undefined {
   if (typeof username !== "string" || !username.trim()) return;
   return {
     username: username.trim(),
@@ -165,8 +175,9 @@ export async function readFeedback(id: string, account: string) {
         .reverse()
         .find(
           (event) =>
-            ["changes_requested", "approved", "rejected"].includes(event.kind) &&
-            event.note?.trim() === note,
+            ["changes_requested", "approved", "rejected"].includes(
+              event.kind,
+            ) && event.note?.trim() === note,
         )
     : undefined;
   return {
@@ -178,8 +189,9 @@ export async function readFeedback(id: string, account: string) {
 }
 
 export async function readReviewer(id: string) {
-  const profile = await get<{ username?: unknown; avatar_url?: unknown } | null>(
-    `/v1/users/${encodeURIComponent(id)}`,
-  ).catch(() => null);
+  const profile = await get<{
+    username?: unknown;
+    avatar_url?: unknown;
+  } | null>(`/v1/users/${encodeURIComponent(id)}`).catch(() => null);
   return reviewer(profile?.username, profile?.avatar_url);
 }
