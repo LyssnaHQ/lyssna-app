@@ -2043,9 +2043,8 @@ export function SettingsWindow({
         <SettingRow
           key="settings-transfer"
           label="Import and export settings"
-          help="Transfer preferences, animator presets, per-song offsets and saved lyrics between Lyssna Standalone and Lyssna Lyrics."
+          help="Move preferences, animator presets, per-song offsets and saved lyrics between Lyssna and Lyssna Lyrics. Files can hold saved provider tokens, so keep them private."
           keywords="backup restore migrate transfer import export spotify plugin ttml"
-          stacked
         >
           <SettingsTransferControls settings={settings} />
         </SettingRow>,

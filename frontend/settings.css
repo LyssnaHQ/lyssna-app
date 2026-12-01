@@ -1394,3 +1394,30 @@
   display: inline-flex;
   align-items: center;
 }
+
+.settings-transfer {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+  max-width: 340px;
+}
+.settings-transfer .inline-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.settings-transfer p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: right;
+  color: light-dark(#000000a6, #ffffffa6);
+}
+.settings-transfer p[role="alert"] {
+  color: #f3727f;
+}
+.settings-transfer-pending {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}

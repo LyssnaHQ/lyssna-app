@@ -22,12 +22,11 @@ export function SettingsTransferControls({ settings }: { settings: Settings }) {
     setMessage("Settings and saved lyrics exported.");
   };
   return <div className="settings-transfer" aria-busy={busy}>
-    <div className="inline-actions" style={{ flexWrap: "wrap" }}>
+    <div className="inline-actions">
       <button className="pill outline" type="button" disabled={busy} onClick={() => void run(async () => exportFile(await exportStandaloneSettings()))}>Export settings</button>
       <button className="pill outline" type="button" disabled={busy} onClick={() => input.current?.click()}>Import settings</button>
       {hasBackup && <button className="pill outline" type="button" disabled={busy} onClick={() => void run(async () => exportFile(await previousStandaloneBackup(), true))}>Download previous backup</button>}
     </div>
-    <p>Transfer files can contain saved provider tokens. Keep them private.</p>
     <input ref={input} type="file" accept=".json,.lyssna.json,application/json" hidden onChange={event => {
       const file = event.currentTarget.files?.[0]; event.currentTarget.value = "";
       setPending(undefined);
@@ -36,7 +35,7 @@ export function SettingsTransferControls({ settings }: { settings: Settings }) {
         setPending(prepareStandaloneImport(parseTransfer(await file.text())));
       });
     }} />
-    {pending && <div>
+    {pending && <div className="settings-transfer-pending">
       <p>Import {Object.keys(pending.settings).length} settings and {pending.lyrics.length} lyric files from {pending.file.source === "plugin" ? "Lyssna Lyrics" : "Lyssna Standalone"}? Matching songs are replaced; other saved songs stay. A backup is saved first.</p>
       <p>App-specific options are kept for future exports and applied where supported.</p>
       <div className="inline-actions">
