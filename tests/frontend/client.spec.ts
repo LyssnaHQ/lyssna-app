@@ -3518,6 +3518,9 @@ test("instrumental songs show only the artwork, labelled Instrumental, with no c
     "Instrumental",
   );
   await expect(lyricsPage.locator(".lyric-source")).toHaveCount(0);
+  // Now playing has no empty Lyrics card for it either.
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await expect(page.locator(".now-playing .lyric-preview")).toHaveCount(0);
 });
 
 test("Lyssna lyrics list their contributors with stacked avatars", async ({

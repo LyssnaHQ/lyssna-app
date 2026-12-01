@@ -3170,7 +3170,7 @@ export function NowPlaying({
                 )}
               </button>
             </div>
-            {showLyricsPreview && state.lyrics && (
+            {showLyricsPreview && state.lyrics && !state.lyrics.instrumental && (
               <LyricsCard
                 state={state}
                 onPlayer={onPlayer}
