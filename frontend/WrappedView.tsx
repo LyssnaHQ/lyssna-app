@@ -20,6 +20,7 @@ import {
   type Wrapped,
   type WrappedLine,
   type WrappedQuiz,
+  type WrappedSong,
   type WrappedStory,
 } from "./wrapped";
 import "./WrappedView.css";
@@ -165,6 +166,9 @@ export function WrappedView({
 
   const video =
     canvasUrl && song && playingUri === song.uri ? canvasUrl : undefined;
+  // Some cards name no grain; the year's grain still belongs behind them.
+  const grain =
+    story?.texture ?? stories.find((item) => item.texture)?.texture;
 
   return (
     <section
@@ -174,7 +178,7 @@ export function WrappedView({
         {
           "--wrapped-bg": story?.background ?? "#121212",
           "--wrapped-accent": story?.accent ?? "#cded74",
-          "--wrapped-grain": story?.texture ? `url("${story.texture}")` : "none",
+          "--wrapped-grain": grain ? `url("${grain}")` : "none",
           "--lead": `${LEAD_MS}ms`,
         } as CSSProperties
       }
@@ -341,6 +345,7 @@ function StoryContent({
             line={line}
             style={enter()}
             words={spotlight}
+            song={story.audio}
           />
         ))}
         {story.quiz && (
@@ -424,11 +429,27 @@ function TextLine({
   line,
   style,
   words,
+  song,
 }: {
   line: WrappedLine;
   style?: CSSProperties;
   words?: boolean;
+  song?: WrappedSong;
 }) {
+  const by = song && line.text.startsWith(`${song.title} by `);
+  if (by)
+    return (
+      <p
+        className="wrapped-line song-line"
+        style={{
+          ...style,
+          ...(line.boxed ? { "--wrapped-box": line.boxed } : {}),
+        }}
+      >
+        <span>{song.title}</span>
+        <small>{line.text.slice(song.title.length + 1)}</small>
+      </p>
+    );
   return (
     <p
       className={`wrapped-line ${lineKind(line.size)} ${line.boxed ? "boxed" : ""}`}

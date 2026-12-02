@@ -163,9 +163,17 @@ export function storyLayout(story: WrappedStory) {
           (picture) => !picture.alt || !named.has(picture.alt),
         );
   for (const picture of pictures) if (picture.alt) named.add(picture.alt);
-  const lines = story.lines.filter(
-    (line) => !named.has(line.text) && !named.has(line.text.split(" by ")[0]),
-  );
+  // Lines without a size are mostly the answer a card builds up to.
+  const lines = story.lines
+    .filter(
+      (line) =>
+        !named.has(line.text) && !named.has(line.text.split(" by ")[0]),
+    )
+    .map((line) =>
+      line.size === 0 && line.text.split(/\s+/).length <= 4
+        ? { ...line, size: 4 }
+        : line,
+    );
   // Spotify's heading is sometimes set small beside its graphics; with the
   // graphics gone it should still read as the heading.
   if (
