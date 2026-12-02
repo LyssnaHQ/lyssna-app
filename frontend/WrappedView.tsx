@@ -7,9 +7,8 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { Check, Download, LoaderCircle, Pause, Play, X } from "lucide-react";
+import { Check, LoaderCircle, Pause, Play, X } from "lucide-react";
 import {
-  exportWrapped,
   lineKind,
   loadWrapped,
   storyDuration,
@@ -230,12 +229,6 @@ export function WrappedView({
           ))}
         </div>
         <div className="wrapped-controls">
-          {wrapped && count > 0 && (
-            <button className="wrapped-export" title="Export Wrapped for Spotify" onClick={() => exportWrapped(wrapped)}>
-              <Download size={16} />
-              Export
-            </button>
-          )}
           {story && (
             <button
               aria-label={paused ? "Resume Wrapped" : "Pause Wrapped"}

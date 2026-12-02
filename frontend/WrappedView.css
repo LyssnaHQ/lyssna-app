@@ -117,14 +117,6 @@
   display: flex;
   gap: 8px;
 }
-.wrapped-controls .wrapped-export {
-  display: inline-flex;
-  gap: 7px;
-  width: auto;
-  padding-inline: 12px;
-  font: inherit;
-  font-size: 13px;
-}
 .wrapped-controls button {
   display: grid;
   place-items: center;
