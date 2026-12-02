@@ -54,7 +54,7 @@
   opacity: 0.55;
   cursor: default;
 }
-.home-quick-links .quick-tile > :is(.cover, .liked-cover, .dj-cover, .wrapped-cover) {
+.home-quick-links .quick-tile > :is(.cover, .liked-cover, .dj-cover) {
   width: 72px;
   height: 72px;
   flex-shrink: 0;
@@ -437,13 +437,6 @@
   .skeleton-bar {
     animation: none;
   }
-}
-
-.home-quick-links .quick-tile > .wrapped-cover {
-  display: grid;
-  place-items: center;
-  color: #1f1f1f;
-  background: linear-gradient(135deg, #f7948b, #cded74 55%, #a1a2f7);
 }
 
 .home-toolbar .pill.wrapped-pill {

@@ -2370,7 +2370,7 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
     };
   });
   await startClient(page, "home");
-  await expect(page.getByRole("button", { name: "Open your Wrapped" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open your Wrapped" })).toHaveCount(0);
   await page.getByRole("button", { name: "Wrapped", exact: true }).click();
   const view = page.getByRole("region", { name: "Your Wrapped" });
   await expect(view.locator(".wrapped-hero strong")).toHaveText("85,910");
