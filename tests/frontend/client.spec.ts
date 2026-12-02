@@ -2796,6 +2796,74 @@ test("imported lyrics keep artwork and ambience in place, without a duplicate pr
   expect(size).toBeLessThanOrEqual(34);
 });
 
+test("Your Top Songs shows how often you played each song", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "library",
+      playlists: [
+        {
+          id: "37i9dQZEVXgvuLLK4005a0",
+          name: "Your Top Songs 2026",
+          images: [],
+          owner: { id: "spotify" },
+          collaborative: false,
+        },
+      ],
+    }),
+  );
+  await page.getByText("Your Top Songs 2026").first().click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "browse")
+            .at(-1)?.args.key,
+      ),
+    )
+    .toBe("playlist:37i9dQZEVXgvuLLK4005a0");
+  // Let the stand-in host finish its own pages before sending the real list.
+  await expect(page.locator(".track-streams")).toHaveCount(150);
+  await page.evaluate(() => {
+    const host = (window as any).__clientTest;
+    const request = host.commands
+      .filter((entry: any) => entry.command === "browse")
+      .at(-1).args;
+    const base = {
+      artists: [{ id: "artistartistartistarti", name: "Artist" }],
+      album: { name: "Record", images: [] },
+      duration_ms: 1000,
+      is_local: false,
+    };
+    host.emit({
+      type: "tracks",
+      ...request,
+      offset: 0,
+      more: false,
+      tracks: [
+        {
+          ...base,
+          uri: "spotify:track:one",
+          name: "One",
+          listener_plays: 1270,
+          listener_note: "You came back to this on 68 different days in 2026.",
+        },
+        { ...base, uri: "spotify:track:two", name: "Two", listener_plays: 253 },
+      ],
+    });
+  });
+  await expect(page.locator(".track-table-head")).toContainText("Your plays");
+  const plays = page.locator(".track-streams");
+  await expect(plays).toHaveText(["1,270", "253"]);
+  await expect(plays.first()).toHaveAttribute(
+    "title",
+    "You came back to this on 68 different days in 2026.",
+  );
+});
+
 test("album pages retain play counts, release date and licensing", async ({
   page,
 }) => {

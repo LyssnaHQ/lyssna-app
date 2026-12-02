@@ -12,6 +12,7 @@ struct Listing {
     uris: Vec<String>,
     /// When each song was added, in Unix milliseconds; 0 when unknown.
     added: Vec<i64>,
+    listener: Vec<(Option<u64>, Option<String>)>,
     pages: VecDeque<Value>,
     visited: HashSet<String>,
     created: Instant,
@@ -1607,6 +1608,7 @@ pub async fn read_range(
             let mut listing = Listing {
                 uris: Vec::new(),
                 added: Vec::new(),
+                listener: Vec::new(),
                 pages: VecDeque::new(),
                 visited: HashSet::new(),
                 created: Instant::now(),
@@ -1626,6 +1628,21 @@ pub async fn read_range(
                     .items
                     .iter()
                     .map(|item| item.attributes.timestamp.as_timestamp_ms())
+                    .collect();
+                listing.listener = playlist
+                    .contents
+                    .items
+                    .iter()
+                    .map(|item| {
+                        let format = &item.attributes.format_attributes;
+                        (
+                            format.get("playCount").and_then(|plays| plays.parse().ok()),
+                            format
+                                .get("recsplanation")
+                                .map(|note| note.trim().to_owned())
+                                .filter(|note| !note.is_empty() && note.len() <= 300),
+                        )
+                    })
                     .collect();
             } else {
                 let uri = if key == "liked" {
@@ -1714,7 +1731,14 @@ pub async fn read_range(
             .cloned()
             .collect();
         let added: Vec<_> = (offset..offset + uris.len())
-            .map(|index| listing.added.get(index).copied().unwrap_or_default())
+            .map(|index| {
+                let (plays, note) = listing.listener.get(index).cloned().unwrap_or_default();
+                (
+                    listing.added.get(index).copied().unwrap_or_default(),
+                    plays,
+                    note,
+                )
+            })
             .collect();
         // The rest of the list loads right after the first page; fetch its
         // songs in the background so those pages come from the cache.
@@ -1739,8 +1763,10 @@ pub async fn read_range(
         tokio::spawn(async move { warm_tracks(&session, &rest).await });
     }
     let mut tracks = resolve_tracks(session, &uris).await?;
-    for (track, added) in tracks.iter_mut().zip(added) {
+    for (track, (added, plays, note)) in tracks.iter_mut().zip(added) {
         track.added_at = added_date(added);
+        track.listener_plays = plays;
+        track.listener_note = note;
     }
     // Whole-list reads only: how long the list and its songs took.
     if limit > 50 {

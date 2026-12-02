@@ -106,6 +106,12 @@ pub struct Track {
     /// or not offered in the listener's country, with no alternative.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unavailable: bool,
+    /// How often the listener played it, from a Spotify-made list such as Your Top Songs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listener_plays: Option<u64>,
+    /// Spotify's line on why it made that list, e.g. "You came back to this on 68 different days".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listener_note: Option<String>,
 }
 
 impl Track {

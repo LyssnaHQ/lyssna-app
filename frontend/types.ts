@@ -52,6 +52,10 @@ export interface Album {
 }
 export interface Track {
   added_at?: string;
+  /** How often the listener played it, from a Spotify-made list such as Your Top Songs. */
+  listener_plays?: number;
+  /** Spotify's line on why the song made that list. */
+  listener_note?: string;
   explicit?: boolean;
   songwriters?: string[];
   id?: string;
