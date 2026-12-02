@@ -639,6 +639,7 @@
 .settings-footer-links {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   min-width: 0;
   gap: 9px;
 }
@@ -669,8 +670,17 @@
   max-width: 100%;
   padding-inline: 15px;
   font-size: 15px;
+  justify-content: center;
   white-space: normal;
+  text-align: center;
   box-shadow: inset 0 0 0 1px light-dark(#00000026, #ffffff29);
+}
+.settings-footer-links .settings-footer-github {
+  gap: 6px;
+}
+.settings-footer-github:is(:hover, :focus-visible) > svg {
+  color: #ffd45c;
+  fill: currentColor;
 }
 .settings-footer-links .settings-footer-action:is(:hover, :focus-visible) {
   background: light-dark(#00000017, #ffffff24);
@@ -680,6 +690,7 @@
 }
 .settings-footer-logo {
   display: grid;
+  place-items: center;
   flex: none;
   width: 35px;
   height: 24px;
@@ -690,6 +701,7 @@
 }
 .settings-footer-logo::before {
   content: "";
+  place-self: stretch;
   background: currentColor;
   mask: var(--footer-logo-outline) center / contain no-repeat;
 }

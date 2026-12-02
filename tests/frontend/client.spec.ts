@@ -15003,7 +15003,7 @@ test("every settings tab keeps its icon and label", async ({ page }) => {
   }
 });
 
-test("the Settings footer links to Discord and Ko-fi and shows the build", async ({
+test("the Settings footer links to Discord, Ko-fi and GitHub and shows the build", async ({
   page,
 }) => {
   await startClient(page);
@@ -15021,6 +15021,26 @@ test("the Settings footer links to Discord and Ko-fi and shows the build", async
   await expect.poll(opened).toBe("https://discord.gg/qfYAsFQawp");
   await footer.getByRole("link", { name: "Support us on Ko-fi" }).click();
   await expect.poll(opened).toBe("https://ko-fi.com/lyssna");
+  await footer.getByRole("link", { name: "Star us on GitHub" }).click();
+  await expect.poll(opened).toBe("https://github.com/LyssnaHQ/lyssna-app");
+  // Each link's icon and label sit on the button's middle line.
+  for (const link of await footer.locator(".settings-footer-links a").all()) {
+    const offsets = await link.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const middle = box.top + box.height / 2;
+      const icon = node.querySelector(".settings-footer-logo, svg")!;
+      const iconBox = icon.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(node.lastChild!);
+      const textBox = text.getBoundingClientRect();
+      return [
+        iconBox.top + iconBox.height / 2 - middle,
+        textBox.top + textBox.height / 2 - middle,
+      ];
+    });
+    for (const offset of offsets) expect(Math.abs(offset)).toBeLessThan(1.5);
+  }
+  await footer.screenshot({ path: "target/diagnostics/settings-footer.png" });
   // The footer stays put while the rows scroll under it.
   const top = await footer.boundingBox();
   await dialog.locator(".lyrics-settings-scroll").evaluate((node) => {

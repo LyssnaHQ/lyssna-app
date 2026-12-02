@@ -44,6 +44,7 @@ import {
   RefreshCw,
   Sparkles,
   Speaker,
+  Star,
   Timer,
   Type,
   UserRound,
@@ -191,6 +192,7 @@ export const lastSettingsTab = (remember = true): Tab =>
 
 const footerLogo = (name: string) =>
   new URL(`./footer-logos/${name}`, import.meta.url).href;
+const GITHUB_REPO = "https://github.com/LyssnaHQ/lyssna-app";
 const FOOTER_LINKS = [
   {
     label: "Discord",
@@ -2364,6 +2366,17 @@ export function SettingsWindow({
                 {label}
               </a>
             ))}
+            <a
+              className="settings-footer-action settings-footer-github"
+              href={GITHUB_REPO}
+              onClick={(event) => {
+                event.preventDefault();
+                onOpen(GITHUB_REPO);
+              }}
+            >
+              <Star size={22} aria-hidden="true" />
+              Star us on GitHub
+            </a>
           </nav>
           <button
             type="button"
