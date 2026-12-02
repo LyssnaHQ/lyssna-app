@@ -207,6 +207,7 @@ pub(crate) fn profile_from_response(account: &str, bytes: &[u8]) -> Result<Profi
             .filter(|name| !name.is_empty())
             .map(str::to_owned),
         images,
+        provider: Some(crate::providers::ProviderId::Spotify),
     })
 }
 

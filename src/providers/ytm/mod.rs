@@ -1,6 +1,7 @@
 //! YouTube Music provider engine (WebView + `YTMHook` + InnerTube).
 
 pub mod bridge;
+pub mod innertube;
 pub mod protocol;
 #[cfg(all(feature = "desktop", debug_assertions))]
 pub mod spike;

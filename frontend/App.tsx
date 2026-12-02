@@ -7318,6 +7318,15 @@ function App() {
               }),
             );
           }}
+          onConnectYtm={() => {
+            void rpc("connect_provider", { provider: "youtube_music" }).catch(
+              (error) =>
+                dispatch({
+                  type: "login_failed",
+                  issue: { message: String(error), retry_saved: false },
+                }),
+            );
+          }}
           onRetry={() => {
             dispatch({ type: "login_pending", restoring: true });
             void rpc("retry_sign_in").catch((error) =>
@@ -7336,6 +7345,54 @@ function App() {
             })
           }
         />
+      )}
+      {state.prompt_default_provider && sessionScreen(state) === "client" && (
+        <div
+          className="notice-banner"
+          role="dialog"
+          aria-label="Choose default music service"
+          style={{
+            position: "fixed",
+            bottom: 96,
+            right: 20,
+            zIndex: 900,
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "12px 16px",
+            borderRadius: 12,
+            background: "var(--surface-elevated, #1e1e26)",
+            border: "1px solid var(--border-subtle, rgba(255,255,255,0.12))",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
+            maxWidth: 460,
+          }}
+        >
+          <span style={{ fontSize: 13, lineHeight: 1.4 }}>
+            You are now connected to both Spotify and YouTube Music. Make{" "}
+            <strong>
+              {state.prompt_default_provider === "youtube_music"
+                ? "YouTube Music"
+                : "Spotify"}
+            </strong>{" "}
+            your default service?
+          </span>
+          <button
+            className="pill primary"
+            onClick={() =>
+              void call("set_preferred_provider", {
+                provider: state.prompt_default_provider,
+              })
+            }
+          >
+            Set default
+          </button>
+          <button
+            className="pill outline"
+            onClick={() => void call("dismiss_default_provider_prompt")}
+          >
+            Keep current
+          </button>
+        </div>
       )}
       <UpdatePrompt
         state={state}
@@ -7821,6 +7878,7 @@ function PlayerBar({
 function Setup({
   state,
   onSignIn,
+  onConnectYtm,
   onRetry,
   onCancel,
   onOpenDashboard,
@@ -7829,6 +7887,7 @@ function Setup({
 }: {
   state: AppState;
   onSignIn: (id: string) => void;
+  onConnectYtm: () => void;
   onRetry: () => void;
   onCancel: () => void;
   onOpenDashboard: () => void;
@@ -7949,6 +8008,15 @@ function Setup({
             "Sign in with Spotify"
           )}
         </button>
+        {!state.login_pending && !developerMode && (
+          <button
+            className="pill outline setup-sign-in"
+            disabled={!state.booted}
+            onClick={onConnectYtm}
+          >
+            Sign in with YouTube Music
+          </button>
+        )}
         {state.login_pending ? (
           <>
             <p className="setup-help">

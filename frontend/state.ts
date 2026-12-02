@@ -344,6 +344,13 @@ export function reducer(state: AppState, action: Action): AppState {
     case "local_files":
     case "downloads":
       return state;
+    case "providers":
+      return {
+        ...state,
+        connected_providers: action.connected_providers,
+        preferred_provider: action.preferred_provider ?? null,
+        prompt_default_provider: action.prompt_default_provider ?? null,
+      };
     case "creator_profile":
       return { ...state, creator_profile_open: action.open };
     case "lyssna_account":

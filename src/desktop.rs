@@ -87,12 +87,20 @@ pub struct Snapshot {
     update_notes: String,
     notice: String,
     observed_at: u64,
+    connected_providers: Vec<crate::providers::ProviderStatus>,
+    preferred_provider: Option<crate::providers::ProviderId>,
+    prompt_default_provider: Option<crate::providers::ProviderId>,
 }
 struct Inner {
     dj_requests: crate::dj::requests::Requests,
     dj_voice: crate::dj::voice::VoiceCapture,
     home_generation: std::sync::atomic::AtomicU64,
     snapshot: Mutex<Snapshot>,
+    providers: crate::providers::ProviderRegistry,
+    ytm_bridge: crate::providers::ytm::YtmBridge,
+    ytm_webview: Arc<crate::providers::ytm::webview::YtmWebView>,
+    restoring_spotify: AtomicBool,
+    restoring_ytm: AtomicBool,
     commands: mpsc::Sender<Command>,
     lyrics: mpsc::Sender<LyricCommand>,
     controls: NativeControls,
@@ -337,6 +345,107 @@ fn soloist_active(inner: &Inner) -> bool {
         .soloist_link
         .lock()
         .is_ok_and(|link| link.as_ref().is_some_and(|link| link.active()))
+}
+
+fn apply_providers_snapshot(
+    snapshot: &mut Snapshot,
+    ps: crate::providers::ProvidersSnapshot,
+    app: &tauri::AppHandle,
+) {
+    snapshot.connected_providers = ps.connected_providers;
+    snapshot.preferred_provider = ps.preferred_provider;
+    snapshot.prompt_default_provider = ps.prompt_default_provider;
+    let _ = app.emit(
+        "lyssna",
+        json!({
+            "type": "providers",
+            "connected_providers": snapshot.connected_providers,
+            "preferred_provider": snapshot.preferred_provider,
+            "prompt_default_provider": snapshot.prompt_default_provider,
+        }),
+    );
+}
+
+fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
+    let rx = inner.ytm_bridge.subscribe();
+    thread::spawn(move || {
+        while !inner.stopped.load(Ordering::Relaxed) {
+            let Ok(event) = rx.recv_timeout(Duration::from_millis(250)) else {
+                continue;
+            };
+            match event {
+                crate::providers::ytm::YtmBridgeEvent::Ready { signed_in }
+                | crate::providers::ytm::YtmBridgeEvent::AuthChanged { signed_in } => {
+                    let restoring = inner.restoring_ytm.swap(false, Ordering::AcqRel);
+                    if !signed_in {
+                        if restoring {
+                            let ps = inner.providers.set_error(
+                                crate::providers::ProviderId::YouTubeMusic,
+                                "YouTube Music session expired. Reconnect in Settings.".into(),
+                            );
+                            if let Ok(mut snapshot) = inner.snapshot.lock() {
+                                apply_providers_snapshot(&mut snapshot, ps, &app);
+                            }
+                        }
+                        continue;
+                    }
+                    let profile = inner
+                        .ytm_bridge
+                        .rpc(
+                            "getAccountProfile",
+                            json!({}),
+                            crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
+                        )
+                        .ok()
+                        .and_then(|val| {
+                            crate::providers::ytm::innertube::parse_account_profile(&val)
+                        })
+                        .unwrap_or_else(|| Profile {
+                            id: "ytm:account".into(),
+                            display_name: Some("YouTube Music".into()),
+                            images: Vec::new(),
+                            provider: Some(crate::providers::ProviderId::YouTubeMusic),
+                        });
+                    inner.ytm_webview.hide();
+                    let ps = inner.providers.set_connected(
+                        crate::providers::ProviderId::YouTubeMusic,
+                        profile.clone(),
+                        restoring,
+                    );
+                    if let Ok(mut snapshot) = inner.snapshot.lock() {
+                        if !snapshot.settings.ytm_connected {
+                            snapshot.settings.ytm_connected = true;
+                            let _ = snapshot.settings.save();
+                        }
+                        let unlocking = snapshot.profile.is_none();
+                        if unlocking {
+                            snapshot.profile = Some(profile.clone());
+                            snapshot.login_pending = false;
+                            snapshot.login_issue = None;
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({
+                                    "type": "session",
+                                    "profile": profile,
+                                    "can_follow": snapshot.can_follow,
+                                }),
+                            );
+                        }
+                        apply_providers_snapshot(&mut snapshot, ps, &app);
+                    }
+                }
+                crate::providers::ytm::YtmBridgeEvent::Disconnected => {
+                    let ps = inner
+                        .providers
+                        .set_disconnected(crate::providers::ProviderId::YouTubeMusic);
+                    if let Ok(mut snapshot) = inner.snapshot.lock() {
+                        apply_providers_snapshot(&mut snapshot, ps, &app);
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
 }
 
 /// Reports Soloist's state, learns its device ID and moves playback to it
@@ -642,10 +751,22 @@ impl Desktop {
         let worker = Worker::start(notifier.clone());
         let updates = updater::Updater::start(notifier);
         let route = settings.last_view.clone();
+        let providers = crate::providers::ProviderRegistry::new(settings.preferred_provider);
+        let initial_providers = providers.snapshot();
+        let ytm_bridge = crate::providers::ytm::YtmBridge::new();
+        let ytm_webview = Arc::new(crate::providers::ytm::webview::YtmWebView::new(
+            app.clone(),
+            ytm_bridge.clone(),
+        ));
         let inner = Arc::new(Inner {
             home_generation: std::sync::atomic::AtomicU64::new(0),
             dj_requests: crate::dj::requests::Requests::default(),
             dj_voice: crate::dj::voice::VoiceCapture::default(),
+            providers,
+            ytm_bridge,
+            ytm_webview,
+            restoring_spotify: AtomicBool::new(true),
+            restoring_ytm: AtomicBool::new(settings.ytm_connected),
             snapshot: Mutex::new(Snapshot {
                 narrating: false,
                 canvas_url: None,
@@ -698,6 +819,9 @@ impl Desktop {
                 update_notes: String::new(),
                 notice,
                 observed_at: now_ms(),
+                connected_providers: initial_providers.connected_providers,
+                preferred_provider: initial_providers.preferred_provider,
+                prompt_default_provider: initial_providers.prompt_default_provider,
             }),
             commands: worker.commands.clone(),
             lyrics: worker.lyrics.clone(),
@@ -726,6 +850,18 @@ impl Desktop {
         }
         sync_soloist(&inner);
         watch_soloist(inner.clone(), app.clone());
+        watch_ytm(inner.clone(), app.clone());
+        if settings.ytm_connected {
+            let ps = inner
+                .providers
+                .set_connecting(crate::providers::ProviderId::YouTubeMusic);
+            if let Ok(mut snapshot) = inner.snapshot.lock() {
+                apply_providers_snapshot(&mut snapshot, ps, &app);
+            }
+            if let Err(err) = inner.ytm_webview.ensure_started(false) {
+                log::warn!("YouTube Music startup restore failed: {err:#}");
+            }
+        }
         inner.commands.send(Command::NativeLogin {
             restoring: true,
             cancelled: lock(&inner.login_cancelled)?.clone(),
@@ -972,6 +1108,15 @@ impl Desktop {
                             snapshot.profile = Some(profile.clone());
                             snapshot.login_issue = None;
                             snapshot.login_pending = false;
+                            let restoring = pump.restoring_spotify.swap(false, Ordering::AcqRel);
+                            let mut spotify_profile = profile.clone();
+                            spotify_profile.provider = Some(crate::providers::ProviderId::Spotify);
+                            let ps = pump.providers.set_connected(
+                                crate::providers::ProviderId::Spotify,
+                                spotify_profile,
+                                restoring,
+                            );
+                            apply_providers_snapshot(&mut snapshot, ps, &app);
                             snapshot.can_follow =
                                 pump.controls.connected_or_connecting(&profile.id)
                                     || auth::Tokens::load(&snapshot.settings.client_id)
@@ -1039,6 +1184,32 @@ impl Desktop {
                             pump.dj_voice.cancel_all();
                             if let Ok(mut queued) = pump.queued_native.lock() {
                                 *queued = None;
+                            }
+                            let ps = pump
+                                .providers
+                                .set_disconnected(crate::providers::ProviderId::Spotify);
+                            let ytm_fallback = if switching.is_none() {
+                                ps.connected_providers
+                                    .iter()
+                                    .find(|s| s.is_connected())
+                                    .and_then(|s| s.profile.clone())
+                            } else {
+                                None
+                            };
+                            apply_providers_snapshot(&mut snapshot, ps, &app);
+                            if let Some(fallback_profile) = ytm_fallback {
+                                snapshot.profile = Some(fallback_profile.clone());
+                                snapshot.login_issue = None;
+                                snapshot.login_pending = false;
+                                snapshot.free_account = false;
+                                FREE_ACCOUNT.store(false, Ordering::Release);
+                                snapshot.native_ready = false;
+                                emit(json!({
+                                    "type": "session",
+                                    "profile": fallback_profile,
+                                    "can_follow": false,
+                                }));
+                                continue;
                             }
                             snapshot.profile = None;
                             snapshot.login_issue = None;
@@ -1943,6 +2114,7 @@ impl Desktop {
             let _ = crate::resume::save(&profile.id, &playback_now(&snapshot), now_ms(), true);
         }
         self.0.stopped.store(true, Ordering::Relaxed);
+        self.0.ytm_webview.shutdown();
         if let Ok(cancelled) = self.0.login_cancelled.lock() {
             cancelled.store(true, Ordering::Relaxed);
         }
@@ -2102,6 +2274,7 @@ fn sign_in(client_id: String, state: State<'_, Desktop>) -> std::result::Result<
         snapshot.settings.save()?;
         snapshot.login_pending = true;
         snapshot.login_issue = None;
+        state.0.restoring_spotify.store(false, Ordering::Release);
         // With other accounts saved here, the browser's one may not be wanted.
         crate::auth::PICK_ACCOUNT.store(
             !crate::native::saved_accounts().is_empty(),
@@ -2176,6 +2349,7 @@ fn retry_sign_in(state: State<'_, Desktop>) -> std::result::Result<(), String> {
         })?;
         snapshot.login_pending = true;
         snapshot.login_issue = None;
+        state.0.restoring_spotify.store(true, Ordering::Release);
         Ok(())
     };
     result().map_err(error)
@@ -2225,6 +2399,10 @@ fn switch_account(
         })?;
         snapshot.login_pending = true;
         snapshot.login_issue = None;
+        state
+            .0
+            .restoring_spotify
+            .store(restoring, Ordering::Release);
         Ok(())
     };
     result().map_err(error)
@@ -2244,6 +2422,144 @@ fn remove_account(id: String, state: State<'_, Desktop>) -> std::result::Result<
     };
     result().map_err(error)
 }
+#[tauri::command]
+fn connect_provider(
+    app: tauri::AppHandle,
+    provider: crate::providers::ProviderId,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let result = || -> Result<()> {
+        match provider {
+            crate::providers::ProviderId::Spotify => {
+                let mut snapshot = lock(&state.0.snapshot)?;
+                snapshot.login_pending = true;
+                snapshot.login_issue = None;
+                state.0.restoring_spotify.store(false, Ordering::Release);
+                let mut old = lock(&state.0.login_cancelled)?;
+                old.store(true, Ordering::Relaxed);
+                *old = Arc::new(AtomicBool::new(false));
+                let ps = state
+                    .0
+                    .providers
+                    .set_connecting(crate::providers::ProviderId::Spotify);
+                apply_providers_snapshot(&mut snapshot, ps, &app);
+                state.0.commands.send(Command::NativeLogin {
+                    restoring: false,
+                    cancelled: old.clone(),
+                })?;
+            }
+            crate::providers::ProviderId::YouTubeMusic => {
+                state.0.restoring_ytm.store(false, Ordering::Release);
+                let ps = state
+                    .0
+                    .providers
+                    .set_connecting(crate::providers::ProviderId::YouTubeMusic);
+                if let Ok(mut snapshot) = state.0.snapshot.lock() {
+                    apply_providers_snapshot(&mut snapshot, ps, &app);
+                }
+                state.0.ytm_webview.show_login()?;
+            }
+        }
+        Ok(())
+    };
+    result().map_err(error)
+}
+
+#[tauri::command]
+fn disconnect_provider(
+    app: tauri::AppHandle,
+    provider: crate::providers::ProviderId,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let result = || -> Result<()> {
+        match provider {
+            crate::providers::ProviderId::Spotify => {
+                state.0.dj_requests.cancel_all();
+                state.0.dj_voice.cancel_all();
+                if let Ok(cancelled) = state.0.login_cancelled.lock() {
+                    cancelled.store(true, Ordering::Relaxed);
+                }
+                let _ = crate::offline_sync::forget_all();
+                state.0.commands.send(Command::Logout)?;
+            }
+            crate::providers::ProviderId::YouTubeMusic => {
+                state.0.ytm_webview.shutdown();
+                let _ = crate::providers::ytm::webview::clear_ytm_data_dir();
+                let ps = state
+                    .0
+                    .providers
+                    .set_disconnected(crate::providers::ProviderId::YouTubeMusic);
+                let mut snapshot = lock(&state.0.snapshot)?;
+                snapshot.settings.ytm_connected = false;
+                if snapshot.settings.preferred_provider
+                    == Some(crate::providers::ProviderId::YouTubeMusic)
+                {
+                    snapshot.settings.preferred_provider = ps.preferred_provider;
+                }
+                let _ = snapshot.settings.save();
+                let remaining = ps
+                    .connected_providers
+                    .iter()
+                    .find(|s| s.is_connected())
+                    .and_then(|s| s.profile.clone());
+                apply_providers_snapshot(&mut snapshot, ps, &app);
+                if snapshot
+                    .profile
+                    .as_ref()
+                    .is_some_and(|p| p.provider == Some(crate::providers::ProviderId::YouTubeMusic))
+                {
+                    if let Some(other) = remaining {
+                        snapshot.profile = Some(other.clone());
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({"type":"session","profile":other,"can_follow":snapshot.can_follow}),
+                        );
+                    } else {
+                        snapshot.profile = None;
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({"type":"signed_out","switching":false,"restoring":false}),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    result().map_err(error)
+}
+
+#[tauri::command]
+fn set_preferred_provider(
+    app: tauri::AppHandle,
+    provider: crate::providers::ProviderId,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let result = || -> Result<()> {
+        let ps = state.0.providers.set_preferred(Some(provider));
+        let mut snapshot = lock(&state.0.snapshot)?;
+        snapshot.settings.preferred_provider = Some(provider);
+        snapshot.settings.save()?;
+        apply_providers_snapshot(&mut snapshot, ps, &app);
+        Ok(())
+    };
+    result().map_err(error)
+}
+
+#[tauri::command]
+fn dismiss_default_provider_prompt(
+    app: tauri::AppHandle,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let result = || -> Result<()> {
+        let ps = state.0.providers.dismiss_prompt();
+        let mut snapshot = lock(&state.0.snapshot)?;
+        apply_providers_snapshot(&mut snapshot, ps, &app);
+        Ok(())
+    };
+    result().map_err(error)
+}
+
 #[tauri::command]
 fn sign_out(state: State<'_, Desktop>) -> std::result::Result<(), String> {
     state.0.dj_requests.cancel_all();
@@ -2285,10 +2601,9 @@ fn valid_route(key: &str) -> bool {
     // An artist page's shelf by its place on the page.
     if let Some((id, index)) = key
         .strip_prefix("artist-shelf:")
-        .and_then(|rest| rest.split_once(':'))
+        .and_then(|rest| rest.rsplit_once(':'))
     {
-        return id.len() == 22
-            && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        return crate::providers::valid_route_entity_id(id)
             && !index.is_empty()
             && index.len() <= 2
             && index.bytes().all(|byte| byte.is_ascii_digit());
@@ -2303,7 +2618,7 @@ fn valid_route(key: &str) -> bool {
     .into_iter()
     .any(|prefix| {
         key.strip_prefix(prefix)
-            .is_some_and(|id| id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .is_some_and(crate::providers::valid_route_entity_id)
     })
 }
 #[tauri::command]
@@ -2648,13 +2963,23 @@ struct PlayerRequest {
     repeat: Option<String>,
     track: Option<Track>,
 }
+fn validate_queue_uri(uri: &str) -> Result<()> {
+    if crate::providers::strip_ytm_track_uri(uri).is_some() {
+        return Ok(());
+    }
+    native::queue_uri(uri).map(|_| ())
+}
+
 impl PlayerRequest {
     fn action(&self) -> Result<PlayerAction> {
         Ok(match self.command.as_str() {
             "play" => match (&self.uri, self.position_ms) {
                 (Some(uri), Some(position)) => {
-                    ensure!(uri.starts_with("spotify:track:"), "Invalid Spotify track");
-                    native::queue_uri(uri)?;
+                    ensure!(
+                        uri.starts_with("spotify:track:") || uri.starts_with("ytm:track:"),
+                        "Invalid track URI"
+                    );
+                    validate_queue_uri(uri)?;
                     crate::resume::restore_action(uri, &[], position)
                 }
                 _ => PlayerAction::Play(self.uri.clone()),
@@ -2673,7 +2998,7 @@ impl PlayerRequest {
                     // A song picked from a release's list starts there.
                     let offset = self.uri.clone();
                     if let Some(uri) = &offset {
-                        native::queue_uri(uri)?;
+                        validate_queue_uri(uri)?;
                     }
                     PlayerAction::PlayContext { context, offset }
                 }
@@ -2682,7 +3007,7 @@ impl PlayerRequest {
             "next" => PlayerAction::Next,
             "skip_to" => {
                 let uri = self.uri.clone().context("Track URI missing")?;
-                native::queue_uri(&uri)?;
+                validate_queue_uri(&uri)?;
                 PlayerAction::SkipTo(uri)
             }
             "previous" => PlayerAction::Previous,
@@ -2726,12 +3051,12 @@ impl PlayerRequest {
             }
             "enqueue" => {
                 let uri = self.uri.clone().context("Track URI missing")?;
-                native::queue_uri(&uri)?;
+                validate_queue_uri(&uri)?;
                 PlayerAction::Enqueue(uri)
             }
             "remove_from_queue" => {
                 let uri = self.uri.clone().context("Track URI missing")?;
-                native::queue_uri(&uri)?;
+                validate_queue_uri(&uri)?;
                 PlayerAction::RemoveFromQueue(uri)
             }
             "clear_queue" => PlayerAction::ClearQueue,
@@ -6564,6 +6889,7 @@ fn allowed_link(url: &url::Url) -> bool {
                 "open.spotify.com"
                 | "www.spotify.com"
                 | "developer.spotify.com"
+                | "music.youtube.com"
                 | "developers.spicylyrics.org"
                 | "spicylyrics.org"
                 | "lyrprep.spicylyrics.org"
@@ -7251,6 +7577,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             clear_audio_cache,
             prefetch_metadata,
             sign_out,
+            connect_provider,
+            disconnect_provider,
+            set_preferred_provider,
+            dismiss_default_provider_prompt,
             saved_accounts,
             switch_account,
             remove_account,

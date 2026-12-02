@@ -120,6 +120,7 @@ fn native_user(value: &Value) -> Option<crate::model::Profile> {
         id: id.into(),
         display_name: Some(name.into()),
         images: native_images(&value["avatar"]["sources"]),
+        provider: Some(crate::providers::ProviderId::Spotify),
     })
 }
 
@@ -516,6 +517,7 @@ fn native_playlist(item: &Value) -> Option<Playlist> {
         collaborative: false,
         folders: Vec::new(),
         added_at: 0,
+        provider: Some(crate::providers::ProviderId::Spotify),
     })
 }
 

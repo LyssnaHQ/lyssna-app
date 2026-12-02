@@ -609,17 +609,108 @@ export function SettingsWindow({
         <SettingRow
           key="account"
           label={state.profile?.display_name || state.profile?.id || "Spotify"}
-          help="Spotify connected"
-          keywords="account sign out log out profile"
+          help={
+            state.connected_providers?.some(
+              (p) => p.id === "spotify" && p.state === "connected",
+            ) ?? true
+              ? "Spotify connected"
+              : "Spotify disconnected"
+          }
+          keywords="account sign out log out profile spotify"
         >
-          <button
-            className="pill outline"
-            onClick={() => void onCall("sign_out")}
-          >
-            <LogOut size={14} />
-            Sign out
-          </button>
+          {state.connected_providers?.some(
+            (p) => p.id === "spotify" && p.state === "connected",
+          ) ?? true ? (
+            <button
+              className="pill outline"
+              onClick={() => void onCall("disconnect_provider", { provider: "spotify" })}
+            >
+              <LogOut size={14} />
+              Sign out
+            </button>
+          ) : (
+            <button
+              className="pill"
+              onClick={() => void onCall("connect_provider", { provider: "spotify" })}
+            >
+              Connect Spotify
+            </button>
+          )}
         </SettingRow>,
+        (() => {
+          const ytm = state.connected_providers?.find(
+            (p) => p.id === "youtube_music",
+          );
+          const connected = ytm?.state === "connected";
+          const connecting = ytm?.state === "connecting";
+          return (
+            <SettingRow
+              key="youtube-music"
+              label={
+                connected
+                  ? ytm?.profile?.display_name || "YouTube Music"
+                  : "YouTube Music"
+              }
+              help={
+                connected
+                  ? "YouTube Music connected"
+                  : connecting
+                    ? "Waiting for Google sign-in..."
+                    : ytm?.error || "Connect YouTube Music to search and play songs seamlessly alongside Spotify."
+              }
+              keywords="youtube music ytm google provider account connect"
+            >
+              {connected ? (
+                <button
+                  className="pill outline"
+                  onClick={() =>
+                    void onCall("disconnect_provider", {
+                      provider: "youtube_music",
+                    })
+                  }
+                >
+                  <LogOut size={14} />
+                  Disconnect
+                </button>
+              ) : (
+                <button
+                  className="pill"
+                  disabled={connecting}
+                  onClick={() =>
+                    void onCall("connect_provider", {
+                      provider: "youtube_music",
+                    })
+                  }
+                >
+                  {connecting ? "Connecting..." : "Connect YouTube Music"}
+                </button>
+              )}
+            </SettingRow>
+          );
+        })(),
+        (state.connected_providers?.filter((p) => p.state === "connected")
+          .length ?? 0) >= 2 ? (
+          <SettingRow
+            key="default-provider"
+            label="Default music service"
+            help="Preferred service when a song is available on both Spotify and YouTube Music."
+            keywords="default preferred provider spotify youtube music aggregate"
+          >
+            <select
+              className="settings-select"
+              aria-label="Default music service"
+              value={state.preferred_provider || "spotify"}
+              onChange={(event) =>
+                void onCall("set_preferred_provider", {
+                  provider: event.target.value,
+                })
+              }
+            >
+              <option value="spotify">Spotify</option>
+              <option value="youtube_music">YouTube Music</option>
+            </select>
+          </SettingRow>
+        ) : null,
         <LyssnaAccount key="lyssna" onCall={onCall} onNotice={onNotice} />,
         !state.can_follow ? (
           <SettingRow
