@@ -1519,13 +1519,15 @@ fn fetch_sources(
     );
     let sources = crate::lyric_sources::enabled();
     let fetch = move |source: &str| -> Result<Lyrics> {
+        let is_ytm = track.uri.starts_with("ytm:track:");
+        let is_spotify = track.uri.starts_with("spotify:track:");
         match source {
             "apple" => cache.get("apple-lyssna-2", &|| {
                 crate::lyssna_lyrics::fetch_apple(
                     &client,
                     || {
-                        if track.is_local {
-                            crate::local_isrc::isrc(&client, &track)
+                        if track.is_local || is_ytm {
+                            crate::local_isrc::resolve_non_spotify(&client, &track)
                                 .into_iter()
                                 .collect()
                         } else {
@@ -1536,6 +1538,7 @@ fn fetch_sources(
                 )
             }),
             "spicy" => {
+                anyhow::ensure!(is_spotify, "Spicy Lyrics needs a Spotify track");
                 let answer = provider.get_or_init(|| {
                     crate::provider::cache_namespace()
                         .and_then(|namespace| {
@@ -1557,9 +1560,16 @@ fn fetch_sources(
                 crate::lyric_sources::split_provider(lyrics, source)
                     .with_context(|| format!("No {source} lyrics from the provider"))
             }
-            "spotify" => cache.get("spotify", &|| {
-                crate::lyric_sources::spotify(&native, &track)
-            }),
+            "spotify" => {
+                anyhow::ensure!(is_spotify, "Spotify lyrics need a Spotify track");
+                cache.get("spotify", &|| {
+                    crate::lyric_sources::spotify(&native, &track)
+                })
+            }
+            "ytmusic" => {
+                anyhow::ensure!(is_ytm, "YouTube Music lyrics need a YouTube Music track");
+                cache.get("ytmusic", &|| crate::lyric_sources::ytmusic(&track))
+            }
             "lrclib" => cache.get("lrclib", &|| crate::lyric_sources::lrclib(&client, &track)),
             // Renamed when background brackets parsing changed, and again
             // when line-by-line Apple Music lyrics stopped being credited.
@@ -1567,8 +1577,8 @@ fn fetch_sources(
                 crate::lyssna_lyrics::fetch(
                     &client,
                     || {
-                        if track.is_local {
-                            crate::local_isrc::isrc(&client, &track)
+                        if track.is_local || is_ytm {
+                            crate::local_isrc::resolve_non_spotify(&client, &track)
                         } else {
                             native.isrc(&track.uri).ok().flatten()
                         }

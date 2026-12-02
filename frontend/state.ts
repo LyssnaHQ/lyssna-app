@@ -221,6 +221,7 @@ export const emptyState: AppState = {
       "apple",
       "lrcred",
       "spotify",
+      "ytmusic",
       "lrclib",
       "netease",
     ],

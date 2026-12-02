@@ -913,6 +913,80 @@ pub fn set_like_status(bridge: &YtmBridge, video_id: &str, saved: bool) -> Resul
     Ok(())
 }
 
+/// Parses YouTube Music's `ANDROID_MUSIC` timed lyrics response (adapted from `ytmdesktop` `extras.ts`)
+/// into Lyssna's `Lyrics` model.
+pub fn parse_timed_lyrics(value: &Value, duration_ms: u64) -> Result<crate::lyrics::Lyrics> {
+    let data = value
+        .pointer("/contents/elementRenderer/newElement/type/componentType/model/timedLyricsModel/lyricsData")
+        .context("No YouTube Music timed lyrics available")?;
+    let rows = data
+        .get("timedLyricsData")
+        .and_then(Value::as_array)
+        .context("YouTube Music returned no timed lyric lines")?;
+    let mut lines = Vec::with_capacity(rows.len());
+    for row in rows {
+        let text = row
+            .get("lyricLine")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if text.is_empty() {
+            continue;
+        }
+        let start_ms = row
+            .pointer("/cueRange/startTimeMilliseconds")
+            .and_then(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .or_else(|| v.as_u64())
+            })
+            .unwrap_or(0);
+        let end_ms = row
+            .pointer("/cueRange/endTimeMilliseconds")
+            .and_then(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .or_else(|| v.as_u64())
+            })
+            .unwrap_or(duration_ms.max(start_ms + 3_000));
+        lines.push(crate::lyrics::Line {
+            start_ms,
+            end_ms: end_ms.max(start_ms),
+            text: text.to_owned(),
+            ..Default::default()
+        });
+    }
+    anyhow::ensure!(!lines.is_empty(), "YouTube Music timed lyrics were empty");
+    let source = data
+        .get("sourceMessage")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("YouTube Music ({s})"))
+        .unwrap_or_else(|| "YouTube Music".to_owned());
+    Ok(crate::lyrics::Lyrics {
+        lines,
+        source,
+        synced: true,
+        instrumental: false,
+        ..Default::default()
+    })
+}
+
+/// Fetches timed lyrics for the currently playing YouTube Music track via `YtmBridge`.
+pub fn fetch_timed_lyrics(bridge: &YtmBridge, duration_ms: u64) -> Result<crate::lyrics::Lyrics> {
+    let raw = bridge.rpc(
+        "getTimedLyrics",
+        json!({}),
+        crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
+    )?;
+    anyhow::ensure!(
+        !raw.is_null(),
+        "YouTube Music has no timed lyrics for this track"
+    );
+    parse_timed_lyrics(&raw, duration_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1177,5 +1251,59 @@ mod tests {
         assert_eq!(tracks[0].uri, "ytm:track:dQw4w9WgXcQ");
         assert_eq!(tracks[0].duration_ms, 213_000);
         assert_eq!(next.as_deref(), Some("NEXT_TOKEN_1"));
+    }
+
+    #[test]
+    fn parses_timed_lyrics_model() {
+        let fixture = json!({
+            "contents": {
+                "elementRenderer": {
+                    "newElement": {
+                        "type": {
+                            "componentType": {
+                                "model": {
+                                    "timedLyricsModel": {
+                                        "lyricsData": {
+                                            "sourceMessage": "Source: Musixmatch",
+                                            "timedLyricsData": [
+                                                {
+                                                    "lyricLine": "I've been tryna call",
+                                                    "cueRange": {
+                                                        "startTimeMilliseconds": "13500",
+                                                        "endTimeMilliseconds": "16200"
+                                                    }
+                                                },
+                                                {
+                                                    "lyricLine": "   ",
+                                                    "cueRange": {
+                                                        "startTimeMilliseconds": "16200",
+                                                        "endTimeMilliseconds": "17000"
+                                                    }
+                                                },
+                                                {
+                                                    "lyricLine": "I've been on my own for long enough",
+                                                    "cueRange": {
+                                                        "startTimeMilliseconds": "17000",
+                                                        "endTimeMilliseconds": "21000"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let lyrics = parse_timed_lyrics(&fixture, 200_000).unwrap();
+        assert!(lyrics.synced);
+        assert_eq!(lyrics.source, "YouTube Music (Source: Musixmatch)");
+        assert_eq!(lyrics.lines.len(), 2);
+        assert_eq!(lyrics.lines[0].start_ms, 13_500);
+        assert_eq!(lyrics.lines[0].end_ms, 16_200);
+        assert_eq!(lyrics.lines[0].text, "I've been tryna call");
+        assert_eq!(lyrics.lines[1].start_ms, 17_000);
     }
 }

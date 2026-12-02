@@ -327,11 +327,24 @@ fn save_match(uri: &str, saved: Saved) -> Result<()> {
 type Found = HashMap<String, (Option<String>, Instant)>;
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 
-/// The ISRC Lyssna knows the local file by, if it can be told.
+/// The ISRC Lyssna knows a local file by, if it can be told.
 pub fn isrc(client: &Client, track: &Track) -> Option<String> {
     if !track.is_local {
         return None;
     }
+    resolve_for_track(client, track)
+}
+
+/// Resolves an ISRC for any non-Spotify track (local files, YouTube Music, or future
+/// providers) by embedded tag, saved match, Lyssna catalogue, or MusicBrainz agreement.
+pub fn resolve_non_spotify(client: &Client, track: &Track) -> Option<String> {
+    if !track.is_local && track.uri.starts_with("spotify:track:") {
+        return None;
+    }
+    resolve_for_track(client, track)
+}
+
+fn resolve_for_track(client: &Client, track: &Track) -> Option<String> {
     if let Some(tagged) = track.isrc.as_deref().and_then(normalize) {
         return Some(tagged);
     }

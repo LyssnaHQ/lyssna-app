@@ -306,8 +306,8 @@ pub fn fetch_apple(
     track: &Track,
 ) -> Result<Lyrics> {
     const MOST_ASKED: usize = 4;
-    if spotify_id(track).is_none() {
-        bail!("Apple Music lyrics need a Spotify song");
+    if spotify_id(track).is_none() && !track.uri.starts_with("ytm:track:") && !track.is_local {
+        bail!("Apple Music lyrics need a track with an ISRC");
     }
     let isrcs: Vec<String> = isrcs()
         .into_iter()

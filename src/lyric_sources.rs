@@ -28,8 +28,8 @@ use crate::lyrics::{Line, Lyrics};
 use crate::model::Track;
 
 /// Every known source, in default order.
-pub const DEFAULT_ORDER: [&str; 7] = [
-    "lyssna", "apple", "spicy", "lrcred", "spotify", "lrclib", "netease",
+pub const DEFAULT_ORDER: [&str; 8] = [
+    "lyssna", "apple", "spicy", "lrcred", "spotify", "ytmusic", "lrclib", "netease",
 ];
 /// Raised when the default layout changes; saved sources older than this
 /// are reset to it once.
@@ -38,10 +38,29 @@ pub const LAYOUT: u32 = 2;
 pub const DEFAULT_DISABLED: [&str; 2] = ["lrclib", "netease"];
 
 static ACTIVE: Mutex<Option<Vec<String>>> = Mutex::new(None);
+type YtmLyricsFetcher = Box<dyn Fn(&Track) -> Result<Lyrics> + Send + Sync>;
+static YTM_LYRICS: std::sync::OnceLock<YtmLyricsFetcher> = std::sync::OnceLock::new();
+
+/// Registers the YouTube Music timed-lyrics fetcher once on desktop startup.
+pub fn register_ytm_fetcher(fetcher: impl Fn(&Track) -> Result<Lyrics> + Send + Sync + 'static) {
+    let _ = YTM_LYRICS.set(Box::new(fetcher));
+}
+
+/// Fetches synced timed lyrics from YouTube Music for `ytm:track:*` URIs.
+pub fn ytmusic(track: &Track) -> Result<Lyrics> {
+    ensure!(
+        track.uri.starts_with("ytm:track:"),
+        "YouTube Music lyrics apply only to YouTube Music tracks"
+    );
+    let fetcher = YTM_LYRICS
+        .get()
+        .context("YouTube Music engine is not connected")?;
+    fetcher(track)
+}
 
 /// Sources added later that join saved orders right after another source
 /// rather than at the end.
-const JOIN_AFTER: [(&str, &str); 1] = [("lrcred", "spicy")];
+const JOIN_AFTER: [(&str, &str); 2] = [("lrcred", "spicy"), ("ytmusic", "spotify")];
 /// Sources added later that go to the top of saved orders.
 const JOIN_FIRST: [&str; 1] = ["lyssna"];
 
@@ -582,10 +601,15 @@ pub fn lrc_red(
     native: &crate::native::NativeControls,
     track: &Track,
 ) -> Result<Lyrics> {
-    ensure!(!track.is_local, "lrc.red needs a Spotify song");
-    let isrc = native
-        .isrc(&track.uri)?
-        .context("lrc.red needs the song's ISRC")?;
+    ensure!(!track.is_local, "lrc.red needs a streaming song");
+    let isrc = if track.uri.starts_with("ytm:track:") {
+        crate::local_isrc::resolve_non_spotify(client, track)
+            .context("lrc.red needs the song's ISRC")?
+    } else {
+        native
+            .isrc(&track.uri)?
+            .context("lrc.red needs the song's ISRC")?
+    };
     let response = client
         .get(format!("https://lrc.red/s/{isrc}.ttml"))
         .header(reqwest::header::USER_AGENT, LRC_RED_AGENT)
@@ -722,7 +746,7 @@ mod tests {
         assert_eq!(
             normalize_order(&["lrclib".into(), "bogus".into(), "lrclib".into()]),
             vec![
-                "lyssna", "lrclib", "apple", "spicy", "lrcred", "spotify", "netease"
+                "lyssna", "lrclib", "apple", "spicy", "lrcred", "spotify", "ytmusic", "netease"
             ]
         );
         configure(&["lrclib".into(), "spicy".into()], &["spicy".into()]);
@@ -737,15 +761,25 @@ mod tests {
         assert_eq!(
             order,
             [
-                "lyssna", "spicy", "lrcred", "lrclib", "apple", "spotify", "netease"
+                "lyssna", "spicy", "lrcred", "lrclib", "apple", "spotify", "ytmusic", "netease"
             ]
         );
         assert!(!disabled.contains(&"lrcred".to_owned()));
+        assert!(!disabled.contains(&"ytmusic".to_owned()));
         assert!(disabled.contains(&"netease".to_owned()));
         // A source the user turned on is not turned back off.
         let mut chosen = Vec::new();
         migrate(&DEFAULT_ORDER.map(String::from), &mut chosen);
         assert!(chosen.is_empty());
+    }
+
+    #[test]
+    fn ytmusic_skips_spotify_tracks() {
+        let track = Track {
+            uri: "spotify:track:0VjIjW4GlUZAMYd2vXMi3b".into(),
+            ..Track::default()
+        };
+        assert!(ytmusic(&track).is_err());
     }
 
     #[test]

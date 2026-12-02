@@ -85,6 +85,7 @@ export const DEFAULT_SOURCES = [
   "apple",
   "lrcred",
   "spotify",
+  "ytmusic",
   "lrclib",
   "netease",
 ];
@@ -110,6 +111,10 @@ export const SOURCES: Record<string, { name: string; help: string }> = {
   spotify: {
     name: "Spotify",
     help: "Spotify's own lyrics, through your signed-in session.",
+  },
+  ytmusic: {
+    name: "YouTube Music",
+    help: "Synced lyrics from YouTube Music, through your signed-in session.",
   },
   lrclib: {
     name: "LRCLIB",

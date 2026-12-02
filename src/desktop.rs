@@ -1136,6 +1136,15 @@ impl Desktop {
         let providers = crate::providers::ProviderRegistry::new(settings.preferred_provider);
         let initial_providers = providers.snapshot();
         let ytm_bridge = crate::providers::ytm::YtmBridge::new();
+        {
+            let lyrics_bridge = ytm_bridge.clone();
+            crate::lyric_sources::register_ytm_fetcher(move |track| {
+                crate::providers::ytm::innertube::fetch_timed_lyrics(
+                    &lyrics_bridge,
+                    track.duration_ms,
+                )
+            });
+        }
         let ytm_webview = Arc::new(crate::providers::ytm::webview::YtmWebView::new(
             app.clone(),
             ytm_bridge.clone(),
