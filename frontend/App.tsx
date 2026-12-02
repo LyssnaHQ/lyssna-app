@@ -779,10 +779,18 @@ function App() {
   });
   const whatsNewOpen = sidebar && panel === "whats-new";
   useEffect(() => startNotifications(), []);
-  const toggleSide = (kind: "review" | "whats-new") =>
-    animateLayout(
+  // Only opening or closing the right panel morphs. Swapping what an open
+  // panel shows applies at once: mid-transition its glass has no backdrop
+  // to blur, so it flashed as a grey box with the page showing through.
+  const changeSide = (update: () => void, staysOpen: boolean) =>
+    staysOpen
+      ? update()
+      : animateLayout(update, "panels", state.settings.reduce_motion);
+  const toggleSide = (kind: "review" | "whats-new") => {
+    const closing = kind === "review" ? reviewing : whatsNewOpen;
+    changeSide(
       () => {
-        if (kind === "review" ? reviewing : whatsNewOpen) {
+        if (closing) {
           setPanel(beforeReview.current.panel);
           if (!beforeReview.current.open) setSidebar(false);
         } else {
@@ -795,9 +803,9 @@ function App() {
           setSidebar(true);
         }
       },
-      "panels",
-      state.settings.reduce_motion,
+      closing ? beforeReview.current.open : sidebar,
     );
+  };
   // Lyssna sends reviewers no notice of new submissions, so the app counts
   // the queue itself every few minutes.
   useEffect(() => {
@@ -6077,7 +6085,7 @@ function App() {
             if (!deviceMenu) void call("refresh");
           }}
           onSidebar={() =>
-            animateLayout(
+            changeSide(
               () => {
                 if (sidebar && panel !== "now") setPanel("now");
                 else {
@@ -6085,8 +6093,7 @@ function App() {
                   setPanel("now");
                 }
               },
-              "panels",
-              state.settings.reduce_motion,
+              sidebar && panel !== "now",
             )
           }
           onFullscreen={() => void fullscreen()}

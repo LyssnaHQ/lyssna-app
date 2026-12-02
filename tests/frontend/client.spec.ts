@@ -10526,6 +10526,14 @@ test("closing and opening Now playing animates the panel", async ({ page }) => {
   await expect(page.locator("aside.now-playing")).toHaveCount(0);
   await toggle.click();
   await expect(page.locator("aside.now-playing")).toHaveCount(1);
+  // Swapping what the open panel shows doesn't morph: its glass would
+  // flash as a grey box mid-transition.
+  const bell = page.locator(".whats-new-button");
+  await bell.click();
+  await expect(page.locator(".review-sidebar .whats-new-panel")).toBeVisible();
+  await bell.click();
+  await expect(page.locator(".review-sidebar")).toHaveCount(0);
+  await expect(page.locator("aside.now-playing")).toHaveCount(1);
   expect(
     await page.evaluate(() => Promise.all((window as any).__transitions)),
   ).toEqual(["ran", "ran"]);
