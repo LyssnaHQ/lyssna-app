@@ -2389,6 +2389,29 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
       uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
       positionMs: 96000,
     });
+  // The box shows what is actually playing, once playback reports it.
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "playback",
+      changed: true,
+      observed_at: Date.now(),
+      playback: {
+        is_playing: true,
+        progress_ms: 96000,
+        shuffle_state: false,
+        repeat_state: "off",
+        device: { name: "Lyssna (test)", id: "local-device", is_active: true },
+        item: {
+          id: "5PXHWb7plr43VDkPdX4djf",
+          uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
+          name: "Paparazzi (Dubstep)",
+          artists: [{ id: "a", name: "Test artist" }],
+          album: { id: "5PXHWb7plr43VDkPdX4djf", name: "Album", images: [] },
+          duration_ms: 240000,
+        },
+      },
+    }),
+  );
   await expect(view.locator(".wrapped-now")).toContainText("Paparazzi (Dubstep)");
   await expect(view.locator(".wrapped-tier")).toHaveText("Wow wow wow wow");
   await view.click({ position: { x: 40, y: 300 } });
