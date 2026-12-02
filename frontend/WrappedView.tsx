@@ -21,7 +21,11 @@ import {
   type WrappedQuiz,
   type WrappedSong,
   type WrappedStory,
+  type WrappedYear,
 } from "./wrapped";
+import { useMotionCover } from "./motion-cover";
+import type { Track } from "./types";
+import { WrappedRing } from "./WrappedRing";
 import "./WrappedView.css";
 
 const HOLD_MS = 220;
@@ -31,6 +35,9 @@ const LEAD_MS = 900;
 export function WrappedView({
   account,
   playingUri,
+  playing,
+  track,
+  animatedCovers,
   canvasUrl,
   onPlay,
   onPlayAt,
@@ -38,6 +45,9 @@ export function WrappedView({
 }: {
   account: string;
   playingUri?: string;
+  playing: boolean;
+  track?: Track;
+  animatedCovers: boolean;
   canvasUrl?: string;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
@@ -163,6 +173,7 @@ export function WrappedView({
     step(-1);
   };
 
+  const motion = useMotionCover(track, animatedCovers);
   const video =
     canvasUrl && song && playingUri === song.uri ? canvasUrl : undefined;
   // Some cards name no grain; the year's grain still belongs behind them.
@@ -204,7 +215,7 @@ export function WrappedView({
         )}
         <span className="wrapped-blob one" />
         <span className="wrapped-blob two" />
-        <span className="wrapped-ring" />
+        <WrappedRing playing={playing} />
         {story && <span key={story.id} className="wrapped-burst" />}
       </div>
       <header className="wrapped-top">
@@ -265,8 +276,10 @@ export function WrappedView({
           story={story}
           playingUri={playingUri}
           video={video}
+          motion={motion ?? undefined}
           answered={answered}
           onAnswer={setAnswered}
+          onHold={() => setPaused(true)}
           onPlay={onPlay}
         />
       )}
@@ -287,24 +300,47 @@ function StoryContent({
   story,
   playingUri,
   video,
+  motion,
   answered,
   onAnswer,
+  onHold,
   onPlay,
 }: {
   story: WrappedStory;
   playingUri?: string;
   video?: string;
+  motion?: string;
   answered: number | null;
   onAnswer: (choice: number) => void;
+  onHold: () => void;
   onPlay: (uris: string[], offset: number) => void;
 }) {
   const hero = storyHero(story);
-  const { lines, pictures, songs, feature, dense, spotlight } =
-    storyLayout(story);
+  const {
+    lines,
+    pictures,
+    songs,
+    entries,
+    facts,
+    years,
+    feature,
+    dense,
+    spotlight,
+  } = storyLayout(story);
   const uris = songs.map((song) => song.uri);
-  const media = pictures.length > 0 || songs.length > 0 || !!feature;
+  const media =
+    pictures.length > 0 ||
+    songs.length > 0 ||
+    entries.length > 0 ||
+    years.length > 0 ||
+    !!feature;
+  // The song's Canvas, else its album's animated cover.
   const featureVideo =
     feature?.uri && feature.uri === playingUri ? video : undefined;
+  const featureMotion =
+    feature?.uri && feature.uri === playingUri && !featureVideo
+      ? motion
+      : undefined;
   let order = 0;
   const enter = () => ({ "--enter": order++ }) as CSSProperties;
   return (
@@ -341,6 +377,16 @@ function StoryContent({
             song={story.audio}
           />
         ))}
+        {facts.length > 0 && (
+          <dl className="wrapped-facts">
+            {facts.map((fact) => (
+              <div key={fact.label} style={enter()}>
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         {story.quiz && (
           <QuizCard
             quiz={story.quiz}
@@ -363,10 +409,51 @@ function StoryContent({
                   loop
                   playsInline
                 />
+              ) : featureMotion ? (
+                <video
+                  key={featureMotion}
+                  className="motion"
+                  src={featureMotion}
+                  poster={feature.image}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                />
               ) : (
                 <img src={feature.image} alt="" draggable={false} />
               )}
+              {"caption" in feature && feature.caption && (
+                <figcaption>{feature.caption}</figcaption>
+              )}
             </figure>
+          )}
+          {years.length > 0 && (
+            <YearTimeline years={years} onHold={onHold} style={enter()} />
+          )}
+          {entries.length > 0 && (
+            <ol className="wrapped-entries">
+              {entries.map((entry, at) => (
+                <li key={entry.title} style={enter()}>
+                  {entries.length > 2 && !entry.eyebrow && (
+                    <span className="wrapped-rank">{at + 1}</span>
+                  )}
+                  <img src={entry.image} alt="" draggable={false} />
+                  <div>
+                    {entry.eyebrow && <small>{entry.eyebrow}</small>}
+                    <strong>{entry.title}</strong>
+                    {entry.sub && <span>{entry.sub}</span>}
+                    {entry.note && <p>{entry.note}</p>}
+                    {entry.extra && (
+                      <em>
+                        <img src={entry.extra.image} alt="" draggable={false} />
+                        {entry.extra.title}
+                      </em>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
           )}
           {pictures.length > 0 && (
             <div className="wrapped-pictures" style={enter()}>
@@ -542,6 +629,55 @@ function QuizCard({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** One year at a time; it walks on by itself until the listener picks one. */
+function YearTimeline({
+  years,
+  onHold,
+  style,
+}: {
+  years: WrappedYear[];
+  onHold: () => void;
+  style: CSSProperties;
+}) {
+  const [shown, setShown] = useState(0);
+  const [picked, setPicked] = useState(false);
+  useEffect(() => {
+    if (picked) return;
+    const timer = window.setInterval(
+      () => setShown((at) => Math.min(at + 1, years.length - 1)),
+      2600,
+    );
+    return () => window.clearInterval(timer);
+  }, [picked, years.length]);
+  const year = years[shown];
+  return (
+    <div className="wrapped-years" style={style}>
+      <div key={year.year} className="wrapped-year">
+        {year.image && <img src={year.image} alt="" draggable={false} />}
+        <strong>{year.year}</strong>
+        {year.text && <p>{year.text}</p>}
+      </div>
+      <div className="wrapped-year-picker" role="tablist">
+        {years.map((item, at) => (
+          <button
+            key={item.year}
+            role="tab"
+            aria-selected={at === shown}
+            className={at === shown ? "now" : at < shown ? "seen" : ""}
+            onClick={() => {
+              setPicked(true);
+              setShown(at);
+              onHold();
+            }}
+          >
+            {item.year}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

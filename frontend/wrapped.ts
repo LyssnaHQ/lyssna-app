@@ -122,7 +122,226 @@ export function lineKind(size: number) {
 }
 
 /** What the card shows: songs and pictures once, not also as text. */
+export type WrappedFeature = { image?: string; uri?: string; caption?: string };
+export type WrappedEntry = {
+  image: string;
+  title: string;
+  eyebrow?: string;
+  sub?: string;
+  note?: string;
+  /** A second picture that goes with this one, such as an artist's top song. */
+  extra?: { image: string; title: string };
+};
+
+/** Pictures named in the text, each with the lines around its name. */
+function storyEntries(story: WrappedStory) {
+  const lines = story.lines;
+  const alts = new Set(story.pictures.map((picture) => picture.alt));
+  const named = new Set(lines.map((line) => line.text));
+  const used = new Set<number>();
+  const small = (at: number) =>
+    at > 0 &&
+    at < lines.length &&
+    !used.has(at) &&
+    !alts.has(lines[at].text) &&
+    ["body", "detail"].includes(lineKind(lines[at].size));
+  const items: WrappedEntry[] = [];
+  const pictures = story.pictures;
+  for (let index = 0; index < pictures.length; index++) {
+    const picture = pictures[index];
+    if (!picture.alt) continue;
+    const at = lines.findIndex(
+      (line, place) => !used.has(place) && line.text === picture.alt,
+    );
+    if (at < 0) continue;
+    used.add(at);
+    const item: WrappedEntry = { image: picture.url, title: picture.alt };
+    if (small(at - 1) && lines[at - 1].size !== lines[at].size) {
+      item.eyebrow = lines[at - 1].text;
+      used.add(at - 1);
+    }
+    for (const next of [at + 1, at + 2]) {
+      if (!small(next) || lines[next].size === lines[at].size) break;
+      const short = [7, 10].includes(lines[next].size);
+      if (short && !item.sub) item.sub = lines[next].text;
+      else if (!short && !item.note) item.note = lines[next].text;
+      else break;
+      used.add(next);
+    }
+    const companion = pictures[index + 1];
+    if (companion?.alt && !named.has(companion.alt)) {
+      item.extra = { image: companion.url, title: companion.alt };
+      index++;
+    }
+    items.push(item);
+  }
+  if (items.length >= 2)
+    return { items, rest: lines.filter((_, place) => !used.has(place)) };
+  // Titles and artists listed in pairs after the words, one pair a picture.
+  const size = lines.at(-1)?.size;
+  let start = lines.length;
+  while (start > 0 && lines[start - 1].size === size) start--;
+  const pairs = lines.length - start;
+  if (pictures.length >= 2 && pairs === pictures.length * 2)
+    return {
+      items: pictures.map((picture, at): WrappedEntry => ({
+        image: picture.url,
+        title: lines[start + at * 2].text,
+        sub: lines[start + at * 2 + 1].text,
+      })),
+      rest: lines.slice(0, start),
+    };
+  return null;
+}
+
+/** A reveal about one artist: their picture comes first, then their songs'. */
+function leadPicture(story: WrappedStory) {
+  if (story.pictures.length < 2) return null;
+  const named = new Set(story.lines.map((line) => line.text));
+  if (story.pictures.some((picture) => picture.alt && named.has(picture.alt)))
+    return null;
+  const songs = new Set(story.songs.map((song) => song.title));
+  const first = story.pictures[0];
+  if (!first.alt || songs.has(first.alt) || songs.size === 0) return null;
+  return first;
+}
+
+export type WrappedYear = { year: string; text?: string; image?: string };
+export type WrappedPair = { label: string; value: string };
+
+const YEAR = /^(19|20)\d\d$/;
+const HEADING_BOX = "#232323";
+
+/** "2018", what happened that year, "2019"...: one picture a year. */
+function storyYears(story: WrappedStory) {
+  const lines = story.lines;
+  const first = lines.findIndex((line) => YEAR.test(line.text));
+  if (first < 0 || lines.filter((line) => YEAR.test(line.text)).length < 3)
+    return null;
+  const years: WrappedYear[] = [];
+  for (const line of lines.slice(first)) {
+    if (YEAR.test(line.text)) years.push({ year: line.text });
+    else {
+      const last = years[years.length - 1];
+      last.text = last.text ? `${last.text} ${line.text}` : line.text;
+    }
+  }
+  const covers = story.pictures.length
+    ? story.pictures.map((picture) => picture.url)
+    : story.songs.map((song) => song.image);
+  years.forEach((year, at) => (year.image = covers[at]));
+  return { years, rest: lines.slice(0, first) };
+}
+
+/** Short label and value lines after the heading, such as "Age" and "28". */
+function storyFacts(lines: WrappedLine[]) {
+  const heading = lines.findIndex(
+    (line) => !["body", "detail"].includes(lineKind(line.size)),
+  );
+  if (heading < 0) return null;
+  const tail = lines.slice(heading + 1);
+  if (
+    tail.length < 4 ||
+    tail.length % 2 !== 0 ||
+    tail.some(
+      (line) =>
+        !["body", "detail"].includes(lineKind(line.size)) ||
+        line.text.split(/\s+/).length > 3,
+    )
+  )
+    return null;
+  const facts: WrappedPair[] = [];
+  for (let at = 0; at < tail.length; at += 2)
+    facts.push({ label: tail[at].text, value: tail[at + 1].text });
+  return { facts, rest: lines.slice(0, heading + 1) };
+}
+
 export function storyLayout(story: WrappedStory) {
+  const years = storyYears(story);
+  if (years)
+    return finish(story, {
+      ...emptyLayout,
+      lines: years.rest,
+      years: years.years,
+    });
+  const layout = { ...emptyLayout, ...baseLayout(story) };
+  const facts = layout.entries.length ? null : storyFacts(layout.lines);
+  if (facts) {
+    layout.lines = facts.rest;
+    layout.facts = facts.facts;
+    layout.dense = false;
+  }
+  return finish(story, layout);
+}
+
+const emptyLayout = {
+  lines: [] as WrappedLine[],
+  pictures: [] as WrappedPicture[],
+  songs: [] as WrappedSong[],
+  entries: [] as WrappedEntry[],
+  facts: [] as WrappedPair[],
+  years: [] as WrappedYear[],
+  feature: null as WrappedFeature | null,
+  dense: false,
+  spotlight: false,
+};
+
+function finish(story: WrappedStory, layout: typeof emptyLayout) {
+  const audio = story.audio;
+  // Lines without a size are mostly the answer a card builds up to.
+  const sized = layout.lines.map((line) =>
+    line.size === 0 && line.text.split(/\s+/).length <= 4
+      ? { ...line, size: 4 }
+      : line,
+  );
+  // Spotify's heading is sometimes set small beside its graphics; with the
+  // graphics gone it should still read as the heading.
+  if (
+    sized.length &&
+    !sized.some((line) => !["body", "detail"].includes(lineKind(line.size)))
+  )
+    sized[0] = { ...sized[0], size: 4 };
+  const lines: WrappedLine[] = [];
+  for (let at = 0; at < sized.length; at++) {
+    const line = sized[at];
+    const next = sized[at + 1];
+    // A song named on one line and its artists on the next read as one.
+    if (audio && line.text === audio.title && next?.text === audio.artists) {
+      lines.push({ ...line, text: `${audio.title} by ${audio.artists}` });
+      at++;
+      continue;
+    }
+    const heading = ["headline", "title"].includes(lineKind(line.size));
+    lines.push(heading && !line.boxed ? { ...line, boxed: HEADING_BOX } : line);
+  }
+  return { ...layout, lines };
+}
+
+function baseLayout(story: WrappedStory) {
+  // Each picture's own lines belong with it; the songs are only the
+  // clips the story plays.
+  const grouped = storyEntries(story);
+  if (grouped)
+    return {
+      lines: grouped.rest,
+      pictures: [],
+      songs: [],
+      entries: grouped.items,
+      feature: null as WrappedFeature | null,
+      dense: false,
+      spotlight: false,
+    };
+  const lead = leadPicture(story);
+  if (lead)
+    return {
+      lines: story.lines,
+      pictures: [],
+      songs: [],
+      entries: [] as WrappedEntry[],
+      feature: { image: lead.url, caption: lead.alt } as WrappedFeature | null,
+      dense: false,
+      spotlight: false,
+    };
   const songs = story.songs.slice(0, 12);
   const audio = story.audio;
   // A story about one song or one picture shows it big, beside the words.
@@ -151,24 +370,9 @@ export function storyLayout(story: WrappedStory) {
           (picture) => !picture.alt || !named.has(picture.alt),
         );
   for (const picture of pictures) if (picture.alt) named.add(picture.alt);
-  // Lines without a size are mostly the answer a card builds up to.
-  const lines = story.lines
-    .filter(
-      (line) =>
-        !named.has(line.text) && !named.has(line.text.split(" by ")[0]),
-    )
-    .map((line) =>
-      line.size === 0 && line.text.split(/\s+/).length <= 4
-        ? { ...line, size: 4 }
-        : line,
-    );
-  // Spotify's heading is sometimes set small beside its graphics; with the
-  // graphics gone it should still read as the heading.
-  if (
-    lines.length &&
-    !lines.some((line) => !["body", "detail"].includes(lineKind(line.size)))
-  )
-    lines[0] = { ...lines[0], size: 4 };
+  const lines = story.lines.filter(
+    (line) => !named.has(line.text) && !named.has(line.text.split(" by ")[0]),
+  );
   const words = lines.reduce(
     (total, line) => total + line.text.split(/\s+/).length,
     0,
@@ -177,6 +381,7 @@ export function storyLayout(story: WrappedStory) {
     lines,
     pictures: pictures.slice(0, 6),
     songs,
+    entries: [] as WrappedEntry[],
     feature,
     dense: words > 55 || lines.length > 9,
     spotlight:

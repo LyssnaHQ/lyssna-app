@@ -4362,6 +4362,12 @@ function App() {
             <WrappedView
               account={state.profile.id}
               playingUri={state.playback.item?.uri}
+              playing={state.playback.is_playing}
+              track={state.playback.item ?? undefined}
+              animatedCovers={
+                state.settings.animated_covers !== false &&
+                !state.settings.reduce_motion
+              }
               canvasUrl={state.canvas_url}
               onPlay={(uris, offset) =>
                 play({ command: "play_uris", uris, offset })
