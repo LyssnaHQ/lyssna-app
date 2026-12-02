@@ -56,10 +56,12 @@ fn cover(url: Option<&str>) -> Option<&str> {
     url.filter(|url| url.starts_with("https://i.scdn.co/image/") && url.len() <= 256)
 }
 
+/// Spotify's own Discord status already shows the song alone, so this one
+/// leads with the syncing and keeps the song and artists on the line below.
 fn details(presence: &Presence) -> (String, String) {
     let progress = if presence.total > 0 {
         format!(
-            " · {} of {} lines timed",
+            " · {} of {} lines",
             presence.timed.min(presence.total),
             presence.total
         )
@@ -67,8 +69,11 @@ fn details(presence: &Presence) -> (String, String) {
         String::new()
     };
     (
-        clip(&format!("Syncing {}", presence.song)),
-        clip(&format!("by {}{progress}", presence.artists)),
+        "Syncing lyrics in Lyssna".into(),
+        clip(&format!(
+            "{} by {}{progress}",
+            presence.song, presence.artists
+        )),
     )
 }
 
@@ -137,8 +142,8 @@ mod tests {
         assert_eq!(
             details(&presence),
             (
-                "Syncing Bling-Bang-Bang-Born".into(),
-                "by Creepy Nuts · 40 of 40 lines timed".into()
+                "Syncing lyrics in Lyssna".into(),
+                "Bling-Bang-Bang-Born by Creepy Nuts · 40 of 40 lines".into()
             )
         );
         let long = Presence {
@@ -146,7 +151,7 @@ mod tests {
             total: 0,
             ..presence
         };
-        assert_eq!(details(&long).0.chars().count(), 128);
+        assert_eq!(details(&long).1.chars().count(), 128);
         assert_eq!(clip(""), "  ");
     }
 
