@@ -3580,6 +3580,17 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
   await expect(previewFooter).toContainText("Contributors:");
   await expect(previewFooter.getByRole("button", { name: "Arashii" }).first()).toBeVisible();
   await expect(preview.locator(".lyric-scroll .lyric-source")).toHaveCount(0);
+  // The footer fits inside the card rather than growing it past the panel.
+  const fit = await preview.evaluate((card) => {
+    const box = card.getBoundingClientRect();
+    const footer = card
+      .querySelector(".lyric-pinned-footer")!
+      .getBoundingClientRect();
+    return { height: box.height, overflow: footer.bottom - box.bottom };
+  });
+  expect(fit.height).toBe(328);
+  expect(fit.overflow).toBeLessThanOrEqual(0.5);
+  await preview.screenshot({ path: "target/diagnostics/npv-lyrics-footer.png" });
   await page.getByTitle("Lyrics", { exact: true }).click();
   const contributors = credits.locator(".lyssna-contributors");
   await expect(contributors).toContainText("Contributors:");
