@@ -5,6 +5,7 @@ import {
   Heart,
   LoaderCircle,
   Play,
+  Sparkles,
 } from "lucide-react";
 import type {
   HomeItem,
@@ -272,6 +273,7 @@ export const HomePage = memo(function HomePage({
   navigate,
   play,
   dj,
+  wrapped,
   refresh,
   saved,
   onSave,
@@ -286,6 +288,8 @@ export const HomePage = memo(function HomePage({
   play: (item: HomeItem) => void;
   /** Left out while DJ cannot play, as under Spotify Soloist. */
   dj?: () => void;
+  /** Shown only when Spotify has made a Wrapped for this account. */
+  wrapped?: () => void;
   refresh: () => void;
   saved: Record<string, boolean>;
   onSave: (item: HomeItem) => void;
@@ -366,6 +370,18 @@ export const HomePage = memo(function HomePage({
             <img className="dj-cover" src={DJ_COVER} alt="" draggable={false} />
             <strong>DJ</strong>
             <Play className="quick-tile-play" size={18} fill="currentColor" />
+          </button>
+        )}
+        {wrapped && (
+          <button
+            className="quick-tile wrapped-quick-tile"
+            aria-label="Open your Wrapped"
+            onClick={wrapped}
+          >
+            <div className="wrapped-cover" aria-hidden>
+              <Sparkles size={24} />
+            </div>
+            <strong>Your Wrapped</strong>
           </button>
         )}
         {playlists.slice(0, 6).map((playlist) => (

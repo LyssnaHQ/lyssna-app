@@ -91,6 +91,8 @@ import {
   WordSyncIcon,
 } from "./toolbar-icons";
 import { HomePage, Shelf } from "./HomePage";
+import { WrappedView } from "./WrappedView";
+import { loadWrapped } from "./wrapped";
 import { SearchPage } from "./SearchPage";
 import { SpotifyText } from "./SpotifyText";
 import {
@@ -311,7 +313,7 @@ const isTextInput = (target: EventTarget | null) =>
   (!!target.closest('textarea,select,[contenteditable="true"]') ||
     (target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type)));
 
-type Center = "browse" | "lyrics" | "profile" | "ttml";
+type Center = "browse" | "lyrics" | "profile" | "ttml" | "wrapped";
 const LAYOUT_BEFORE_TTML = "lyssna.layout-before-ttml";
 // A history entry opened from the lyrics view; Back returns to the lyrics.
 const FROM_LYRICS = "lyrics>";
@@ -1632,6 +1634,20 @@ function App() {
     [navigate, play],
   );
   const startDJ = useCallback(() => play({ command: "dj" }), [play]);
+  const [hasWrapped, setHasWrapped] = useState(false);
+  useEffect(() => {
+    setHasWrapped(false);
+    const account = state.profile?.id;
+    if (!account || !state.native_ready) return;
+    let live = true;
+    loadWrapped(account).then(
+      (wrapped) => live && setHasWrapped(wrapped.stories.length > 0),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [state.profile?.id, state.native_ready]);
   const toggle = useCallback(() => {
     if (creatorTransport.current) {
       creatorTransport.current.toggle();
@@ -4342,7 +4358,16 @@ function App() {
               You're offline. Only downloaded songs play.
             </div>
           )}
-          {center === "ttml" ? (
+          {center === "wrapped" && state.profile ? (
+            <WrappedView
+              account={state.profile.id}
+              playingUri={state.playback.item?.uri}
+              onPlay={(uris, offset) =>
+                play({ command: "play_uris", uris, offset })
+              }
+              onClose={() => setCenter("browse")}
+            />
+          ) : center === "ttml" ? (
             <TtmlCreator
               state={state}
               onPlayer={play}
@@ -4734,6 +4759,7 @@ function App() {
                   navigate={homeNavigate}
                   play={homePlay}
                   dj={soloistOn ? undefined : startDJ}
+                  wrapped={hasWrapped ? () => setCenter("wrapped") : undefined}
                   refresh={refreshHome}
                   saved={state.saved}
                   onSave={(item) => {

@@ -3311,6 +3311,22 @@ async fn track_waveform(
     .map_err(|_| "Waveform worker unavailable".to_owned())?
     .map_err(error)
 }
+#[tauri::command]
+async fn wrapped(
+    state: State<'_, Desktop>,
+) -> std::result::Result<crate::wrapped::Wrapped, String> {
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = controls.session()?;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(crate::wrapped::load(&session))
+    })
+    .await
+    .map_err(|_| "Wrapped worker unavailable".to_owned())?
+    .map_err(error)
+}
 /// Discord Rich Presence for the TTML Creator; None clears it. Nothing
 /// reaches Discord unless the setting is on.
 #[tauri::command]
@@ -7186,6 +7202,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             retry_sign_in,
             prefetch_canvas,
             motion_cover,
+            wrapped,
             prefetch_page,
             trim_memory,
             audio_cache_size,

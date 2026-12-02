@@ -2296,6 +2296,71 @@ test("cancelled DJ holds stay silent and preserve keyboard refresh", async ({
     .toBe(1);
 });
 
+test("Wrapped opens from Home in place of the lyrics view", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__presetAnswers = {
+      wrapped: {
+        stories: [
+          {
+            id: "minutes-listened-2",
+            label: "Your Minutes Listened story",
+            background: "#1F1F1F",
+            accent: "#CDED74",
+            number: 85910,
+            lines: [{ text: "minutes listened", size: 3 }],
+            facts: [],
+            songs: [],
+            pictures: [],
+          },
+          {
+            id: "top-songs-1",
+            label: "Your top songs",
+            lines: [{ text: "Your top songs", size: 5 }],
+            facts: [],
+            songs: [
+              {
+                uri: "spotify:track:0j2T0R9dR9qdJYsB7ciXhf",
+                title: "Stronger",
+                artists: "Kanye West",
+              },
+              {
+                uri: "spotify:track:4CQoS82spiysJzfyQ8kNOO",
+                title: "Gucci Belt",
+                artists: "Soup, Faceless",
+              },
+            ],
+            pictures: [],
+          },
+        ],
+      },
+    };
+  });
+  await startClient(page, "home");
+  await page.getByRole("button", { name: "Open your Wrapped" }).click();
+  const view = page.getByRole("region", { name: "Your Wrapped" });
+  await expect(view.locator(".wrapped-hero strong")).toHaveText("85,910");
+  await expect(view).toContainText("minutes listened");
+  await page.keyboard.press("ArrowRight");
+  await expect(view).toContainText("Your top songs");
+  await view
+    .getByRole("button", { name: "Play Gucci Belt by Soup, Faceless" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "player")
+            .at(-1)?.args.request,
+      ),
+    )
+    .toMatchObject({ command: "play_uris", offset: 1 });
+  await page.getByRole("button", { name: "Close Wrapped" }).click();
+  await expect(view).toHaveCount(0);
+});
+
 test("DJ hides while Spotify Soloist plays", async ({ page }) => {
   await startClient(page, "home");
   const tile = page.getByRole("button", { name: "Start DJ", exact: true });
