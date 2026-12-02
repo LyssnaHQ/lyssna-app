@@ -393,6 +393,10 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
             walk(&template, &mut story, 0);
         }
     }
+    // Quizzes are read apart from the walk, so their grain is found here.
+    if story.texture.is_none() {
+        story.texture = find_texture(&card, 0);
+    }
     story
         .lines
         .retain(|line| line.text.trim().chars().count() > 2 && !is_hint(&line.text));
@@ -764,6 +768,16 @@ fn is_bright(colour: &str) -> bool {
             .map_or(0.0, f32::from)
     };
     0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) > 90.0
+}
+
+fn find_texture(fields: &[(u64, Value)], depth: usize) -> Option<String> {
+    if depth > 40 {
+        return None;
+    }
+    fields.iter().find_map(|(_, value)| match text(value) {
+        Some(url) if is_texture(url) => Some(url.to_owned()),
+        _ => message(value).and_then(|inner| find_texture(&inner, depth + 1)),
+    })
 }
 
 fn is_texture(url: &str) -> bool {
