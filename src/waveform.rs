@@ -247,6 +247,72 @@ fn open_track(session: &Session, uri: &str) -> Result<(impl AudioDecoder, u32)> 
     ))
 }
 
+/// Roughly 23 ms of audio per loudness step when lining recordings up.
+const ALIGN_FRAME: usize = 1024;
+
+/// Where `clip` (an mp3 excerpt such as Spotify's 30-second preview) starts in
+/// the song, found by lining up the two recordings' loudness over time.
+pub fn clip_start(session: &Session, uri: &str, clip: Vec<u8>) -> Result<u32> {
+    let mut hint = Hint::new();
+    hint.with_extension("mp3");
+    let clip = mono_of(&stereo_of(SymphoniaDecoder::new(Cursor::new(clip), hint)?)?);
+    let (decoder, _) = open_track(session, uri)?;
+    let song = mono_of(&stereo_of(decoder)?);
+    let frame = best_alignment(&loudness(&song), &loudness(&clip))
+        .context("The clip doesn't match the song")?;
+    let ms = frame as u64 * ALIGN_FRAME as u64 * 1000 / u64::from(librespot_playback::SAMPLE_RATE);
+    Ok(u32::try_from(ms)?)
+}
+
+fn loudness(mono: &[f32]) -> Vec<f32> {
+    mono.as_chunks::<ALIGN_FRAME>()
+        .0
+        .iter()
+        .map(|frame| {
+            let power =
+                frame.iter().map(|sample| sample * sample).sum::<f32>() / ALIGN_FRAME as f32;
+            (power + 1e-7).ln()
+        })
+        .collect()
+}
+
+/// The offset where `clip` correlates best with `song`, if it clearly does.
+fn best_alignment(song: &[f32], clip: &[f32]) -> Option<usize> {
+    let length = clip.len();
+    if length < 40 || song.len() < length {
+        return None;
+    }
+    let mean = clip.iter().sum::<f32>() / length as f32;
+    let centred: Vec<f32> = clip.iter().map(|value| value - mean).collect();
+    let spread = centred
+        .iter()
+        .map(|value| value * value)
+        .sum::<f32>()
+        .sqrt();
+    if spread == 0.0 {
+        return None;
+    }
+    let mut best = (0, f32::MIN);
+    for offset in 0..=song.len() - length {
+        let window = &song[offset..offset + length];
+        let window_mean = window.iter().sum::<f32>() / length as f32;
+        let mut dot = 0.0;
+        let mut energy = 0.0;
+        for (value, clip) in window.iter().zip(&centred) {
+            let value = value - window_mean;
+            dot += value * clip;
+            energy += value * value;
+        }
+        if energy > 0.0 {
+            let score = dot / (energy.sqrt() * spread);
+            if score > best.1 {
+                best = (offset, score);
+            }
+        }
+    }
+    (best.1 >= 0.6).then_some(best.0)
+}
+
 fn peaks_of(mut decoder: impl AudioDecoder, duration_ms: u32, buckets: usize) -> Result<Vec<u8>> {
     let mut peaks = vec![0f64; buckets];
     let per_ms = buckets as f64 / f64::from(duration_ms);
@@ -372,6 +438,24 @@ impl Fft {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_lines_up_where_it_was_cut_from() {
+        let mut seed = 7u32;
+        let song: Vec<f32> = (0..3000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (seed >> 16) as f32 / 65_536.0
+            })
+            .collect();
+        let clip: Vec<f32> = song[1234..1234 + 600]
+            .iter()
+            .map(|v| v * 0.8 - 1.0)
+            .collect();
+        assert_eq!(best_alignment(&song, &clip), Some(1234));
+        assert_eq!(best_alignment(&song[..100], &clip), None);
+        assert_eq!(best_alignment(&song, &[0.5; 600]), None);
+    }
 
     #[test]
     fn peaks_cover_the_whole_track_and_peak_at_full_scale() {

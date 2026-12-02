@@ -2301,6 +2301,7 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
 }) => {
   await page.addInitScript(() => {
     (window as any).__presetAnswers = {
+      wrapped_clip_start: 96000,
       wrapped: {
         stories: [
           {
@@ -2309,7 +2310,13 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
             background: "#1F1F1F",
             accent: "#CDED74",
             number: 85910,
-            lines: [{ text: "minutes listened", size: 3 }],
+            audio: {
+              uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
+              title: "Paparazzi (Dubstep)",
+              artists: "Alximo",
+              preview: "https://p.scdn.co/mp3-preview/abc123",
+            },
+            lines: [{ text: "minutes listened", size: 3, boxed: "#232323" }],
             facts: [],
             songs: [],
             pictures: [],
@@ -2338,25 +2345,32 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
     };
   });
   await startClient(page, "home");
-  await page.getByRole("button", { name: "Open your Wrapped" }).click();
+  await expect(page.getByRole("button", { name: "Open your Wrapped" })).toBeVisible();
+  await page.getByRole("button", { name: "Wrapped", exact: true }).click();
   const view = page.getByRole("region", { name: "Your Wrapped" });
   await expect(view.locator(".wrapped-hero strong")).toHaveText("85,910");
   await expect(view).toContainText("minutes listened");
+  const lastPlay = () =>
+    page.evaluate(
+      () =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === "player")
+          .at(-1)?.args.request,
+    );
+  await expect
+    .poll(lastPlay)
+    .toMatchObject({
+      command: "play",
+      uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
+      positionMs: 96000,
+    });
+  await expect(view.locator(".wrapped-now")).toContainText("Paparazzi (Dubstep)");
   await page.keyboard.press("ArrowRight");
   await expect(view).toContainText("Your top songs");
   await view
     .getByRole("button", { name: "Play Gucci Belt by Soup, Faceless" })
     .click();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (window as any).__clientTest.commands
-            .filter((entry: any) => entry.command === "player")
-            .at(-1)?.args.request,
-      ),
-    )
-    .toMatchObject({ command: "play_uris", offset: 1 });
+  await expect.poll(lastPlay).toMatchObject({ command: "play_uris", offset: 1 });
   await page.getByRole("button", { name: "Close Wrapped" }).click();
   await expect(view).toHaveCount(0);
 });

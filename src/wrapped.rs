@@ -31,6 +31,13 @@ pub struct Story {
     pub number: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub texture: Option<String>,
+    /// The song the story plays; stories sharing a group keep it playing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Song>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_group: Option<String>,
     pub lines: Vec<Line>,
     pub facts: Vec<Fact>,
     pub songs: Vec<Song>,
@@ -42,6 +49,9 @@ pub struct Line {
     pub text: String,
     /// Spotify's font step: smaller is bigger, 3 being a headline.
     pub size: u64,
+    /// The panel Spotify draws behind the words, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boxed: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -57,6 +67,9 @@ pub struct Song {
     pub artists: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// The clip the story plays while it shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -85,6 +98,47 @@ pub async fn load(session: &Session) -> Result<Wrapped> {
         .await
         .context("Spotify didn't send your Wrapped")?;
     Ok(parse_feed(&reply))
+}
+
+const PREVIEWS: &str = "https://p.scdn.co/mp3-preview/";
+const PREVIEW_LIMIT: u64 = 3 * 1024 * 1024;
+
+static CLIP_STARTS: std::sync::Mutex<Option<std::collections::HashMap<String, Option<u32>>>> =
+    std::sync::Mutex::new(None);
+
+pub fn is_preview(url: &str) -> bool {
+    url.strip_prefix(PREVIEWS).is_some_and(|id| {
+        !id.is_empty() && id.len() <= 80 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    })
+}
+
+/// Where the clip a story plays starts in its song, so Lyssna can play the
+/// song itself from the same moment. None when the two can't be lined up.
+pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<u32>> {
+    anyhow::ensure!(is_preview(preview), "Not a Spotify preview");
+    let key = format!("{uri} {preview}");
+    if let Some(found) = CLIP_STARTS
+        .lock()
+        .ok()
+        .and_then(|cache| cache.as_ref()?.get(&key).copied())
+    {
+        return Ok(found);
+    }
+    use std::io::Read;
+    let mut clip = Vec::new();
+    crate::auth::http_client()?
+        .get(preview)
+        .send()?
+        .error_for_status()?
+        .take(PREVIEW_LIMIT)
+        .read_to_end(&mut clip)?;
+    let start = crate::waveform::clip_start(session, uri, clip).ok();
+    if let Ok(mut cache) = CLIP_STARTS.lock() {
+        cache
+            .get_or_insert_with(Default::default)
+            .insert(key, start);
+    }
+    Ok(start)
 }
 
 fn is_eligible(reply: &[u8]) -> bool {
@@ -258,11 +312,21 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
         return None;
     }
     let card = field(layout, 6).and_then(message)?;
+    let audio = field(layout, 7).and_then(message);
     let mut story = Story {
         id,
         label: field_text(&card, 3).unwrap_or_default().to_owned(),
         background: field_text(&card, 4)
             .filter(|colour| is_colour(colour))
+            .map(str::to_owned),
+        audio: audio.as_deref().and_then(|audio| {
+            let mut song = song(&field(audio, 7).and_then(message)?)?;
+            song.preview = field_text(audio, 1).map(str::to_owned);
+            Some(song)
+        }),
+        audio_group: audio
+            .as_deref()
+            .and_then(|audio| field_text(audio, 2))
             .map(str::to_owned),
         ..Story::default()
     };
@@ -309,8 +373,18 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
     story
         .pictures
         .retain(|picture| !songs.contains(&picture.url) && seen.insert(picture.url.clone()));
-    let mut seen = std::collections::HashSet::new();
-    story.songs.retain(|song| seen.insert(song.uri.clone()));
+    let mut songs: Vec<Song> = Vec::new();
+    for song in story.songs.drain(..) {
+        match songs.iter_mut().find(|kept| kept.uri == song.uri) {
+            Some(kept) => {
+                if kept.preview.is_none() {
+                    kept.preview = song.preview;
+                }
+            }
+            None => songs.push(song),
+        }
+    }
+    story.songs = songs;
     // Animations set a value twice (a guess, then the answer); the last wins.
     let mut facts: Vec<Fact> = Vec::new();
     for fact in story.facts.drain(..) {
@@ -319,6 +393,7 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
     }
     story.facts = facts;
     let empty = story.lines.is_empty()
+        && story.audio.is_none()
         && story.songs.is_empty()
         && story.pictures.is_empty()
         && story.number.is_none();
@@ -370,11 +445,27 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
         for (index, value) in values.iter().enumerate().rev() {
             line = line.replace(&format!("${}", index + 1), value);
         }
-        add_line(story, line, colour, size);
+        let boxed = panel(fields, story);
+        add_line(story, line, colour, size, boxed);
+        return;
+    }
+    if let Some(inner) = field(fields, 1).and_then(message)
+        && let Some((words, colour, size)) = styled_text(&inner)
+    {
+        let boxed = panel(fields, story);
+        add_line(story, words.to_owned(), colour, size, boxed);
         return;
     }
     if let Some((words, colour, size)) = styled_text(fields) {
-        add_line(story, words.to_owned(), colour, size);
+        add_line(story, words.to_owned(), colour, size, None);
+        return;
+    }
+    if field_text(fields, 1).is_some_and(|url| url.starts_with("https://p.scdn.co/mp3-preview/"))
+        && let Some(display) = field(fields, 7).and_then(message)
+        && let Some(mut song) = song(&display)
+    {
+        song.preview = field_text(fields, 1).map(str::to_owned);
+        story.songs.push(song);
         return;
     }
     if let Some(name) = field_text(fields, 1).filter(|name| is_property(name))
@@ -388,17 +479,8 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
         }
         return;
     }
-    if let Some(uri) = field_text(fields, 3).filter(|uri| uri.starts_with("spotify:track:"))
-        && let Some(title) = field_text(fields, 1)
-    {
-        story.songs.push(Song {
-            uri: uri.to_owned(),
-            title: title.to_owned(),
-            artists: field_text(fields, 2).unwrap_or_default().to_owned(),
-            image: field_text(fields, 4)
-                .filter(|url| url.starts_with("https://"))
-                .map(str::to_owned),
-        });
+    if let Some(song) = song(fields) {
+        story.songs.push(song);
         return;
     }
     if let Some(url) = field_text(fields, 1).filter(|url| is_picture(url)) {
@@ -411,7 +493,9 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
         return;
     }
     for (_, value) in fields {
-        if let Some(url) = text(value).filter(|url| is_picture(url)) {
+        if let Some(url) = text(value).filter(|url| is_texture(url)) {
+            story.texture.get_or_insert_with(|| url.to_owned());
+        } else if let Some(url) = text(value).filter(|url| is_picture(url)) {
             story.pictures.push(Picture {
                 url: url.to_owned(),
                 alt: None,
@@ -422,11 +506,60 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
     }
 }
 
-fn add_line(story: &mut Story, text: String, colour: Option<&str>, size: u64) {
+fn add_line(
+    story: &mut Story,
+    text: String,
+    colour: Option<&str>,
+    size: u64,
+    boxed: Option<String>,
+) {
     if story.accent.is_none() {
-        story.accent = colour.map(str::to_owned);
+        story.accent = colour.filter(|colour| is_bright(colour)).map(str::to_owned);
     }
-    story.lines.push(Line { text, size });
+    story.lines.push(Line { text, size, boxed });
+}
+
+/// The panel beside a paragraph's words: its colour, and its grain.
+fn panel(fields: &[(u64, Value)], story: &mut Story) -> Option<String> {
+    fields
+        .iter()
+        .filter(|(number, _)| *number > 2)
+        .filter_map(|(_, value)| message(value))
+        .find_map(|panel| {
+            let colour = field_text(&panel, 1).filter(|colour| is_colour(colour))?;
+            if let Some(url) = field_text(&panel, 2).filter(|url| is_texture(url)) {
+                story.texture.get_or_insert_with(|| url.to_owned());
+            }
+            Some(colour.to_owned())
+        })
+}
+
+fn song(fields: &[(u64, Value)]) -> Option<Song> {
+    let uri = field_text(fields, 3).filter(|uri| uri.starts_with("spotify:track:"))?;
+    Some(Song {
+        uri: uri.to_owned(),
+        title: field_text(fields, 1)?.to_owned(),
+        artists: field_text(fields, 2).unwrap_or_default().to_owned(),
+        image: field_text(fields, 4)
+            .filter(|url| url.starts_with("https://"))
+            .map(str::to_owned),
+        preview: None,
+    })
+}
+
+/// Text coloured like the card behind it is a label, not the story's colour.
+fn is_bright(colour: &str) -> bool {
+    let channel = |at: usize| {
+        colour
+            .get(at..at + 2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .map_or(0.0, f32::from)
+    };
+    0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) > 90.0
+}
+
+fn is_texture(url: &str) -> bool {
+    url.starts_with("https://campaigns-service.spotifycdn.com/") && url.contains("texture")
 }
 
 fn is_property(name: &str) -> bool {
@@ -473,7 +606,21 @@ mod tests {
             bytes(2026, &bytes(21, &template)),
         ]
         .concat();
-        let layout = [bytes(1, id.as_bytes()), bytes(6, &card)].concat();
+        let audio = [
+            bytes(1, b"https://p.scdn.co/mp3-preview/story"),
+            bytes(2, b"minutes-listened"),
+            bytes(
+                7,
+                &[
+                    bytes(1, b"Paparazzi (Dubstep)"),
+                    bytes(2, b"Alximo"),
+                    bytes(3, b"spotify:track:5PXHWb7plr43VDkPdX4djf"),
+                ]
+                .concat(),
+            ),
+        ]
+        .concat();
+        let layout = [bytes(1, id.as_bytes()), bytes(6, &card), bytes(7, &audio)].concat();
         bytes(
             2,
             &[bytes(1, LAYOUT.as_bytes()), bytes(2, &layout)].concat(),
@@ -542,7 +689,17 @@ mod tests {
 
         let wrapped = parse_feed(&feed);
 
-        assert_eq!(wrapped.stories.len(), 1);
+        assert_eq!(wrapped.stories.len(), 2);
+        let audio = wrapped.stories[0].audio.as_ref().unwrap();
+        assert_eq!(audio.title, "Paparazzi (Dubstep)");
+        assert_eq!(
+            audio.preview.as_deref(),
+            Some("https://p.scdn.co/mp3-preview/story")
+        );
+        assert_eq!(
+            wrapped.stories[0].audio_group.as_deref(),
+            Some("minutes-listened")
+        );
         let story = &wrapped.stories[0];
         assert_eq!(story.id, "minutes-listened-2");
         assert_eq!(story.label, "Your Minutes Listened story");
@@ -573,12 +730,64 @@ mod tests {
     }
 
     #[test]
+    fn a_story_keeps_its_clip_text_panels_and_grain() {
+        let grain = "https://campaigns-service.spotifycdn.com/wrapped/image-texture-grain.webp";
+        let boxed = bytes(
+            6,
+            &[
+                bytes(1, &styled("Your top song", "#F7948B", 4)),
+                bytes(
+                    7,
+                    &[bytes(1, b"#232323"), bytes(2, grain.as_bytes())].concat(),
+                ),
+            ]
+            .concat(),
+        );
+        let display = [
+            bytes(1, b"PIXELATED KISSES"),
+            bytes(2, b"Joji"),
+            bytes(3, b"spotify:track:1wQwTyocYlAE27QEk8BQXa"),
+        ]
+        .concat();
+        let clip = [
+            bytes(1, b"https://p.scdn.co/mp3-preview/clip"),
+            bytes(7, &display),
+        ]
+        .concat();
+        let template = [
+            bytes(2, &boxed),
+            bytes(3, &clip),
+            bytes(4, &bytes(7, &display)),
+        ]
+        .concat();
+
+        let story = &parse_feed(&layout("top-song", template)).stories[0];
+
+        assert_eq!(story.lines[0].text, "Your top song");
+        assert_eq!(story.lines[0].boxed.as_deref(), Some("#232323"));
+        assert_eq!(story.texture.as_deref(), Some(grain));
+        assert_eq!(story.songs.len(), 1);
+        assert_eq!(
+            story.songs[0].preview.as_deref(),
+            Some("https://p.scdn.co/mp3-preview/clip")
+        );
+    }
+
+    #[test]
     fn the_request_asks_for_the_wrapped_feed() {
         let request = feed_request();
         let top = fields(&request).unwrap();
         assert_eq!(field_text(&top, 1), Some("wrapped"));
         let entry = field(&top, 99).and_then(message).unwrap();
         assert_eq!(field_text(&entry, 1), Some("loadingPlaceholder"));
+    }
+
+    #[test]
+    fn dark_label_colours_are_not_the_accent() {
+        assert!(is_bright("#F7948B"));
+        assert!(is_bright("#CDED74"));
+        assert!(!is_bright("#1F1F1F"));
+        assert!(!is_bright("#232323"));
     }
 
     #[test]

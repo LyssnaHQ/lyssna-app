@@ -4365,6 +4365,9 @@ function App() {
               onPlay={(uris, offset) =>
                 play({ command: "play_uris", uris, offset })
               }
+              onPlayAt={(uri, positionMs) =>
+                play({ command: "play", uri, positionMs })
+              }
               onClose={() => setCenter("browse")}
             />
           ) : center === "ttml" ? (

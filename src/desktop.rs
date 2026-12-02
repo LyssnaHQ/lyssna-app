@@ -3327,6 +3327,27 @@ async fn wrapped(
     .map_err(|_| "Wrapped worker unavailable".to_owned())?
     .map_err(error)
 }
+#[tauri::command]
+async fn wrapped_clip_start(
+    uri: String,
+    preview: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Option<u32>, String> {
+    let valid_id = |id: &str| id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    if !uri.strip_prefix("spotify:track:").is_some_and(valid_id)
+        || !crate::wrapped::is_preview(&preview)
+    {
+        return Err("Invalid Wrapped clip".into());
+    }
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = controls.session()?;
+        crate::wrapped::clip_start(&session, &uri, &preview)
+    })
+    .await
+    .map_err(|_| "Wrapped worker unavailable".to_owned())?
+    .map_err(error)
+}
 /// Discord Rich Presence for the TTML Creator; None clears it. Nothing
 /// reaches Discord unless the setting is on.
 #[tauri::command]
@@ -7203,6 +7224,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             prefetch_canvas,
             motion_cover,
             wrapped,
+            wrapped_clip_start,
             prefetch_page,
             trim_memory,
             audio_cache_size,

@@ -1,12 +1,13 @@
 import { rpc } from "./bridge";
 
-export type WrappedLine = { text: string; size: number };
+export type WrappedLine = { text: string; size: number; boxed?: string };
 export type WrappedFact = { name: string; value: number };
 export type WrappedSong = {
   uri: string;
   title: string;
   artists: string;
   image?: string;
+  preview?: string;
 };
 export type WrappedPicture = { url: string; alt?: string };
 export type WrappedStory = {
@@ -16,6 +17,9 @@ export type WrappedStory = {
   accent?: string;
   number?: number;
   summary?: string;
+  texture?: string;
+  audio?: WrappedSong;
+  audio_group?: string;
   lines: WrappedLine[];
   facts: WrappedFact[];
   songs: WrappedSong[];
@@ -24,6 +28,7 @@ export type WrappedStory = {
 export type Wrapped = { stories: WrappedStory[] };
 
 let loading: Promise<Wrapped> | null = null;
+let loadingFor = "";
 
 /** One fetch per run: Wrapped doesn't change while Lyssna is open. */
 export const loadWrapped = (account: string) => {
@@ -39,7 +44,6 @@ export const loadWrapped = (account: string) => {
   }
   return loading;
 };
-let loadingFor = "";
 
 const humanise = (name: string) => {
   const words = name.replace(/([A-Z])/g, " $1").toLowerCase().trim();
@@ -48,14 +52,43 @@ const humanise = (name: string) => {
 
 /** The big number a story is built around, with what it counts. */
 export function storyHero(story: WrappedStory) {
-  if (story.number != null)
-    return { value: story.number.toLocaleString(), label: "" };
+  if (story.number != null) return { value: story.number, label: "" };
   const fact = story.facts.find(
     (fact) => Number.isInteger(fact.value) && !/input$/i.test(fact.name),
   );
-  return fact
-    ? { value: fact.value.toLocaleString(), label: humanise(fact.name) }
-    : null;
+  return fact ? { value: fact.value, label: humanise(fact.name) } : null;
+}
+
+const clipStarts = new Map<string, Promise<number | null>>();
+
+/** Where the section's clip sits in its song, so Lyssna plays it from there. */
+export function clipStart(song: WrappedSong) {
+  if (!song.preview) return Promise.resolve(null);
+  const key = `${song.uri} ${song.preview}`;
+  let found = clipStarts.get(key);
+  if (!found) {
+    found = rpc<number | null>("wrapped_clip_start", {
+      uri: song.uri,
+      preview: song.preview,
+    }).catch(() => null);
+    clipStarts.set(key, found);
+  }
+  return found;
+}
+
+/** What the section plays: its own song, else the first it shows. */
+export const storySong = (story: WrappedStory) =>
+  story.audio ??
+  story.songs.find((song) => song.preview) ??
+  story.songs[0];
+
+/** Long enough to read: Spotify gives wordier cards more time. */
+export function storyDuration(story: WrappedStory) {
+  const words = story.lines.reduce(
+    (total, line) => total + line.text.split(/\s+/).length,
+    0,
+  );
+  return Math.min(Math.max(5500 + words * 160, 7000), 16000);
 }
 
 export function lineKind(size: number) {
@@ -63,4 +96,37 @@ export function lineKind(size: number) {
   if (size === 4 || size === 17) return "title";
   if (size === 5 || size === 7 || size === 10) return "detail";
   return "body";
+}
+
+/** What the card shows: songs and pictures once, not also as text. */
+export function storyLayout(story: WrappedStory) {
+  const songs = story.songs.slice(0, 12);
+  const named = new Set(
+    songs.flatMap((song) => [song.title, song.artists]).filter(Boolean),
+  );
+  // Song covers sent again as pictures: the songs already show them.
+  const pictures =
+    story.pictures.length <= songs.length
+      ? []
+      : story.pictures.filter(
+          (picture) => !picture.alt || !named.has(picture.alt),
+        );
+  for (const picture of pictures) if (picture.alt) named.add(picture.alt);
+  const lines = story.lines.filter(
+    (line) => !named.has(line.text) && !named.has(line.text.split(" by ")[0]),
+  );
+  // Spotify's heading is sometimes set small beside its graphics; with the
+  // graphics gone it should still read as the heading.
+  if (lines.length && !lines.some((line) => lineKind(line.size) !== "body" && lineKind(line.size) !== "detail"))
+    lines[0] = { ...lines[0], size: 4 };
+  const words = lines.reduce(
+    (total, line) => total + line.text.split(/\s+/).length,
+    0,
+  );
+  return {
+    lines,
+    pictures: pictures.slice(0, 6),
+    songs,
+    dense: words > 55 || lines.length > 9,
+  };
 }
