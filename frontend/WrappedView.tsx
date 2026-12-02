@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import {
   AudioLines,
@@ -64,6 +65,7 @@ export function WrappedView({
   onAddPlaylist,
   onPause,
   onResume,
+  lyrics,
   onPlay,
   onPlayAt,
   onClose,
@@ -80,6 +82,9 @@ export function WrappedView({
   onAddPlaylist?: (id: string) => void;
   onPause?: () => void;
   onResume?: () => void;
+  /** Lyrics for the playing song, shown above it while the Now playing
+   * panel is closed. */
+  lyrics?: ReactNode;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
   onClose: () => void;
@@ -353,13 +358,32 @@ export function WrappedView({
           onAdd={onAddPlaylist}
         />
       )}
-      {song && (
-        <div className="wrapped-now" aria-live="polite">
-          {song.image && <img src={song.image} alt="" draggable={false} />}
-          <span>
-            <strong>{song.title}</strong>
-            <small>{song.artists}</small>
-          </span>
+      {(track || song) && !story?.video && (
+        <div
+          className={`wrapped-now ${lyrics ? "with-lyrics" : ""}`}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          {lyrics && <div className="wrapped-now-lyrics">{lyrics}</div>}
+          <div className="wrapped-now-song" aria-live="polite">
+            {(track ? track.album.images[0]?.url : song?.image) && (
+              <img
+                src={track ? track.album.images[0]?.url : song?.image}
+                alt=""
+                draggable={false}
+              />
+            )}
+            <span>
+              <strong>{track ? track.name : song?.title}</strong>
+              <small>
+                {track
+                  ? track.artists.map((artist) => artist.name).join(", ")
+                  : song?.artists}
+              </small>
+            </span>
+          </div>
         </div>
       )}
     </section>

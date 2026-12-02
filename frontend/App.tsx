@@ -141,6 +141,7 @@ import {
   LyricsPage,
   Marquee,
   NowPlaying,
+  TimedLyricsPreview,
   QueuePanel,
   DJPresentation,
   DJArtwork,
@@ -4382,6 +4383,11 @@ function App() {
               canvasUrl={state.canvas_url}
               playlistCovers={wrappedPlaylistCovers}
               libraryIds={new Set(state.playlists.map((item) => item.id))}
+              lyrics={
+                sidebar ? undefined : (
+                  <TimedLyricsPreview state={state} onPlayer={play} />
+                )
+              }
               onPause={() => play({ command: "pause" })}
               onResume={() => play({ command: "play" })}
               onAddPlaylist={(id) => {

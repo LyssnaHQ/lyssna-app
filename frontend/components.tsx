@@ -1699,7 +1699,7 @@ const LyricWords = memo(function LyricWords({ line }: { line: Line }) {
   );
 });
 
-function TimedLyricsPreview({
+export function TimedLyricsPreview({
   state,
   onPlayer,
 }: {

@@ -415,14 +415,44 @@
   bottom: 20px;
   z-index: 2;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
   max-width: min(420px, 60%);
-  padding: 6px 14px 6px 6px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: #00000059;
   backdrop-filter: blur(12px);
-  pointer-events: none;
+  overflow: hidden;
+}
+.wrapped-now.with-lyrics {
+  width: min(380px, 60%);
+}
+.wrapped-now-lyrics {
+  container-type: inline-size;
+  display: flex;
+  height: min(240px, 34cqh);
+  min-height: 0;
+  padding: 10px 8px 0;
+}
+.wrapped-now-lyrics:empty {
+  display: none;
+}
+.wrapped-now-lyrics > .lyrics-display {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.wrapped-now-lyrics .lyric-scroll {
+  --lyric-size: clamp(18px, 6.4cqw, 24px);
+}
+.wrapped-now-song {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 14px 6px 6px;
+}
+.wrapped-now.with-lyrics .wrapped-now-song {
+  border-top: 1px solid #ffffff14;
 }
 .wrapped-now img {
   width: 40px;
@@ -1207,4 +1237,10 @@
   object-fit: cover;
   background: #000;
   box-shadow: 0 30px 80px #00000099;
+}
+.wrapped-now.with-lyrics:has(> .wrapped-now-lyrics:empty) {
+  width: auto;
+}
+.wrapped-now.with-lyrics:has(> .wrapped-now-lyrics:empty) .wrapped-now-song {
+  border-top: 0;
 }
