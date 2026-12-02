@@ -15050,13 +15050,21 @@ test("the Settings footer links to Discord, Ko-fi and GitHub and shows the build
     // The drawn icon, not its box, starts where the label ends.
     const gaps = await link.evaluate((node) => {
       const box = node.getBoundingClientRect();
-      const icon = (
-        node.querySelector("svg path") ??
-        node.querySelector(".settings-footer-logo")!
-      ).getBoundingClientRect();
+      const star = node.querySelector("svg path");
+      let left = star?.getBoundingClientRect().left ?? 0;
+      const logo = node.querySelector<HTMLImageElement>(".settings-footer-logo img");
+      if (logo) {
+        // The logo is drawn contained in its box.
+        const frame = logo.getBoundingClientRect();
+        const drawn = Math.min(
+          frame.width,
+          (frame.height * logo.naturalWidth) / logo.naturalHeight,
+        );
+        left = frame.left + (frame.width - drawn) / 2;
+      }
       const text = document.createRange();
       text.selectNodeContents(node.lastChild!);
-      return [icon.left - box.left, box.right - text.getBoundingClientRect().right];
+      return [left - box.left, box.right - text.getBoundingClientRect().right];
     });
     expect(Math.abs(gaps[0] - gaps[1])).toBeLessThan(0.75);
   }

@@ -199,12 +199,16 @@ const FOOTER_LINKS = [
     href: DISCORD_INVITE,
     logo: footerLogo("discord-symbol.svg"),
     outline: footerLogo("discord-outline.svg"),
+    // Each box is its logo's own shape at 24px tall, so no empty edge
+    // pushes the logo off the button's centre.
+    width: 32.5,
   },
   {
     label: "Support us on Ko-fi",
     href: "https://ko-fi.com/lyssna",
     logo: footerLogo("kofi-cup.png"),
     outline: footerLogo("kofi-outline.svg"),
+    width: 30.8,
   },
 ];
 
@@ -2343,7 +2347,7 @@ export function SettingsWindow({
         </div>
         <footer className="lyrics-settings-footer" ref={footer}>
           <nav className="settings-footer-links" aria-label="Lyssna links">
-            {FOOTER_LINKS.map(({ label, href, logo, outline }) => (
+            {FOOTER_LINKS.map(({ label, href, logo, outline, width }) => (
               <a
                 key={href}
                 className="settings-footer-action"
@@ -2358,10 +2362,11 @@ export function SettingsWindow({
                   style={
                     {
                       "--footer-logo-outline": `url("${outline}")`,
+                      width,
                     } as CSSProperties
                   }
                 >
-                  <img src={logo} alt="" width={35} height={24} />
+                  <img src={logo} alt="" width={width} height={24} />
                 </span>
                 {label}
               </a>
