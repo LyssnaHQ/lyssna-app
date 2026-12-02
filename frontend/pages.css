@@ -318,6 +318,11 @@
 .track-row:is(:hover, .selected) .album-link {
   color: light-dark(#000, #fff);
 }
+/* Your Top Songs: the listener's own plays, in Wrapped's lime. */
+.listener-plays {
+  font-weight: 700;
+  color: light-dark(#4a7300, #cdf564);
+}
 .album-link,
 .track-streams {
   font-size: 14px;

@@ -2826,7 +2826,7 @@ test("Your Top Songs shows how often you played each song", async ({
     )
     .toBe("playlist:37i9dQZEVXgvuLLK4005a0");
   // Let the stand-in host finish its own pages before sending the real list.
-  await expect(page.locator(".track-streams")).toHaveCount(150);
+  await expect(page.locator(".track-row")).toHaveCount(150);
   await page.evaluate(() => {
     const host = (window as any).__clientTest;
     const request = host.commands
@@ -2855,9 +2855,11 @@ test("Your Top Songs shows how often you played each song", async ({
       ],
     });
   });
-  await expect(page.locator(".track-table-head")).toContainText("Your plays");
-  const plays = page.locator(".track-streams");
-  await expect(plays).toHaveText(["1,270", "253"]);
+  // Shown beside the artists like Spotify, in place of everyone's plays.
+  await expect(page.locator(".track-table-head")).not.toContainText("Plays");
+  await expect(page.locator(".track-streams")).toHaveCount(0);
+  const plays = page.locator(".listener-plays");
+  await expect(plays).toHaveText(["1,270 listens", "253 listens"]);
   await expect(plays.first()).toHaveAttribute(
     "title",
     "You came back to this on 68 different days in 2026.",

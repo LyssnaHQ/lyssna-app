@@ -2608,11 +2608,12 @@ function App() {
     (playlist
       ? playlist.owner.id === "spotify"
       : entity?.playlist?.owner === "Spotify");
-  // Your Top Songs and similar lists carry the listener's own play counts.
+  // Your Top Songs and similar lists carry the listener's own play counts,
+  // shown beside the artists like Spotify does instead of everyone's plays.
   const listenerPlays =
     !!collection &&
     state.tracks.some((track) => track.listener_plays != null);
-  const showPlays = collectionPlays || listenerPlays;
+  const showPlays = collectionPlays && !listenerPlays;
   const filtering = !!(
     songQuery.trim() ||
     songAge ||
@@ -5127,9 +5128,7 @@ function App() {
                           {collection && (
                             <span>{headerSort("added", "Date added")}</span>
                           )}
-                          {showPlays && (
-                            <span>{listenerPlays ? "Your plays" : "Plays"}</span>
-                          )}
+                          {showPlays && <span>Plays</span>}
                           <span>
                             {headerSort(
                               "duration",
@@ -5328,6 +5327,23 @@ function App() {
                                       {!compactSongs && (
                                         <ExplicitBadge track={track} />
                                       )}
+                                      {track.listener_plays != null && (
+                                        <>
+                                          <span
+                                            className="listener-plays"
+                                            title={
+                                              track.listener_note ??
+                                              "How often you played it"
+                                            }
+                                          >
+                                            {track.listener_plays.toLocaleString()}{" "}
+                                            {track.listener_plays === 1
+                                              ? "listen"
+                                              : "listens"}
+                                          </span>
+                                          <span aria-hidden="true"> • </span>
+                                        </>
+                                      )}
                                       <ArtistLinks
                                         artists={track.artists}
                                         onArtist={openArtist}
@@ -5383,32 +5399,19 @@ function App() {
                                     {addedLabel(track.added_at)}
                                   </span>
                                 )}
-                                {listenerPlays ? (
+                                {showPlays && (
                                   <span
                                     className="track-streams"
                                     title={
-                                      track.listener_note ??
-                                      "How often you played it"
+                                      state.facts[track.uri]?.plays == null
+                                        ? "Spotify play count unavailable"
+                                        : "Spotify play count"
                                     }
                                   >
-                                    {track.listener_plays?.toLocaleString() ??
-                                      "—"}
+                                    {state.facts[
+                                      track.uri
+                                    ]?.plays?.toLocaleString() ?? "—"}
                                   </span>
-                                ) : (
-                                  collectionPlays && (
-                                    <span
-                                      className="track-streams"
-                                      title={
-                                        state.facts[track.uri]?.plays == null
-                                          ? "Spotify play count unavailable"
-                                          : "Spotify play count"
-                                      }
-                                    >
-                                      {state.facts[
-                                        track.uri
-                                      ]?.plays?.toLocaleString() ?? "—"}
-                                    </span>
-                                  )
                                 )}
                                 <div className="row-end">
                                   <span>
