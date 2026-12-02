@@ -5203,9 +5203,76 @@ test("animated covers play over the artwork by default and turn off", async ({
   await page.keyboard.press("Escape");
   await expect(page.locator(".cover-viewer")).toHaveCount(0);
 
+  // Without a Canvas, the lyrics page plays the animated cover in its place.
   await showLyrics(page);
-  await expect(page.locator(".lyrics-media .cover-motion")).toHaveCount(1);
+  await expect(page.locator(".lyrics-page")).toHaveClass(/canvas-lyrics/);
+  await expect(page.locator(".lyrics-canvas-cover video")).toHaveAttribute(
+    "src",
+    "https://mvod.itunes.apple.com/itunes-assets/a/avc.mp4",
+  );
   expect(await lookups()).toBe(1);
+});
+
+test("an instrumental song without a Canvas plays its animated cover centred on the lyrics page", async ({
+  page,
+}) => {
+  const clip = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#c24775";
+    context.fillRect(0, 0, 64, 64);
+    const recorder = new MediaRecorder(canvas.captureStream(2));
+    const parts: Blob[] = [];
+    const blob = await new Promise<Blob>((resolve) => {
+      recorder.ondataavailable = (event) => parts.push(event.data);
+      recorder.onstop = () =>
+        resolve(new Blob(parts, { type: recorder.mimeType }));
+      recorder.start();
+      setTimeout(() => recorder.stop(), 300);
+    });
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  await page.route("https://mvod.itunes.apple.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "video/webm",
+      headers: { "access-control-allow-origin": "*" },
+      body: Buffer.from(clip),
+    }),
+  );
+  await page.addInitScript(() => {
+    (window as any).__presetAnswers = {
+      motion_cover: {
+        avc: "https://mvod.itunes.apple.com/itunes-assets/a/avc.mp4",
+        hevc: null,
+      },
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page);
+  await showLyrics(page);
+  await page.evaluate((uri) => {
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: { source: "lyssna", synced: true, instrumental: true, lines: [] },
+    });
+  }, "spotify:track:0123456789abcdefghijkl");
+  const lyricsPage = page.locator(".lyrics-page");
+  await expect(lyricsPage).toHaveClass(/\binstrumental\b/);
+  await expect(lyricsPage).toHaveClass(/canvas-lyrics/);
+  const video = lyricsPage.locator(".lyrics-canvas-cover video");
+  await expect(video).toBeVisible();
+  await expect(lyricsPage.locator(".lyrics-body")).toBeHidden();
+  const box = (await video.boundingBox())!;
+  const area = (await lyricsPage.boundingBox())!;
+  expect(
+    Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)),
+  ).toBeLessThan(4);
+  await expect(lyricsPage.locator(".lyrics-instrumental-note")).toHaveText(
+    "Instrumental",
+  );
 });
 
 test("an animated cover asked for while Spotify connects arrives on retry", async ({

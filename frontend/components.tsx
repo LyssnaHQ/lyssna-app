@@ -2251,9 +2251,11 @@ function SongLyricsPage({
   const motionAllowed =
     !state.settings.reduce_motion &&
     !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // An album's animated cover stands in for a missing Canvas.
+  const canvasUrl = state.canvas_url || motion;
   const canvas = !!(
     track &&
-    state.canvas_url &&
+    canvasUrl &&
     state.settings.canvas_lyrics &&
     motionAllowed
   );
@@ -2526,7 +2528,7 @@ function SongLyricsPage({
             {canvas ? (
               <LyricsCanvas
                 key={track.uri}
-                url={state.canvas_url!}
+                url={canvasUrl!}
                 poster={imageOf(track.album.images)}
                 playing={state.playback.is_playing}
                 backdrop={backdrop}
