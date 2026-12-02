@@ -460,12 +460,13 @@
     backdrop-filter: none;
   }
 }
-.review-holder {
+.review-holder,
+.review-song .review-holder {
   display: flex;
   align-items: center;
   gap: 5px;
   margin-top: 2px;
-  color: light-dark(#a15c00, #ffc36b);
+  color: light-dark(#a15c00, #f3ca73);
   font-size: 11px;
 }
 .review-holder-face {
