@@ -673,6 +673,17 @@ function App() {
     y: number;
   } | null>(null);
   const editableRef = useRef<string[]>([]);
+  const wrappedPlaylistCovers = useMemo(
+    () =>
+      new Map(
+        state.playlists.flatMap((playlist) =>
+          playlist.images[0]?.url
+            ? [[playlist.name, playlist.images[0].url] as const]
+            : [],
+        ),
+      ),
+    [state.playlists],
+  );
   editableRef.current = state.playlists
     .filter(
       (playlist) =>
@@ -4369,6 +4380,7 @@ function App() {
                 !state.settings.reduce_motion
               }
               canvasUrl={state.canvas_url}
+              playlistCovers={wrappedPlaylistCovers}
               onPlay={(uris, offset) =>
                 play({ command: "play_uris", uris, offset })
               }

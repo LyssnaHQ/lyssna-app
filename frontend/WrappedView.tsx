@@ -1,20 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import {
-  Check,
-  Download,
-  LoaderCircle,
-  Pause,
-  Play,
-  X,
-} from "lucide-react";
+import { Check, Download, LoaderCircle, Pause, Play, X } from "lucide-react";
 import {
   lineKind,
   loadWrapped,
@@ -23,9 +17,12 @@ import {
   storySong,
   storyLayout,
   storyWaits,
+  countdownPlaces,
+  withPlace,
   clipStart,
   type Wrapped,
   type WrappedCard,
+  type WrappedPick,
   type WrappedLine,
   type WrappedQuiz,
   type WrappedSong,
@@ -35,7 +32,7 @@ import {
 import { useMotionCover } from "./motion-cover";
 import type { Track } from "./types";
 import { WrappedRing } from "./WrappedRing";
-import { drawCard } from "./wrapped-card";
+import { drawCard, type CardStyle } from "./wrapped-card";
 import { rpc } from "./bridge";
 import "./WrappedView.css";
 
@@ -50,6 +47,7 @@ export function WrappedView({
   track,
   animatedCovers,
   canvasUrl,
+  playlistCovers,
   onPlay,
   onPlayAt,
   onClose,
@@ -60,6 +58,8 @@ export function WrappedView({
   track?: Track;
   animatedCovers: boolean;
   canvasUrl?: string;
+  /** Library playlists' covers by name, for lists that send none. */
+  playlistCovers?: Map<string, string>;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
   onClose: () => void;
@@ -84,6 +84,8 @@ export function WrappedView({
 
   const stories = wrapped?.stories ?? [];
   const count = stories.length;
+  const places = useMemo(() => countdownPlaces(stories), [stories]);
+  const summary = useMemo(() => summaryContext(stories), [stories]);
   const step = useCallback(
     (by: number) => {
       setPaused(false);
@@ -194,8 +196,7 @@ export function WrappedView({
   const video =
     canvasUrl && song && playingUri === song.uri ? canvasUrl : undefined;
   // Some cards name no grain; the year's grain still belongs behind them.
-  const grain =
-    story?.texture ?? stories.find((item) => item.texture)?.texture;
+  const grain = story?.texture ?? stories.find((item) => item.texture)?.texture;
 
   return (
     <section
@@ -290,13 +291,17 @@ export function WrappedView({
       ) : (
         <StoryContent
           key={story.id}
-          story={story}
+          story={withPlace(story, places.get(story.id))}
           playingUri={playingUri}
           video={video}
           motion={motion ?? undefined}
+          trackCover={track?.album.images[0]?.url}
+          summary={summary}
+          playlistCovers={playlistCovers}
           answered={answered}
           onAnswer={setAnswered}
           onPlay={onPlay}
+          onPlayAt={onPlayAt}
         />
       )}
       {song && (
@@ -317,17 +322,25 @@ function StoryContent({
   playingUri,
   video,
   motion,
+  trackCover,
+  playlistCovers,
+  summary,
   answered,
   onAnswer,
   onPlay,
+  onPlayAt,
 }: {
   story: WrappedStory;
   playingUri?: string;
   video?: string;
   motion?: string;
+  trackCover?: string;
+  playlistCovers?: Map<string, string>;
+  summary: SummaryContext;
   answered: number | null;
   onAnswer: (choice: number) => void;
   onPlay: (uris: string[], offset: number) => void;
+  onPlayAt: (uri: string, positionMs: number) => void;
 }) {
   const hero = storyHero(story);
   const {
@@ -338,6 +351,7 @@ function StoryContent({
     facts,
     years,
     cards,
+    picks,
     feature,
     dense,
     spotlight,
@@ -352,10 +366,11 @@ function StoryContent({
   // The song's Canvas, else its album's animated cover.
   const featureVideo =
     feature?.uri && feature.uri === playingUri ? video : undefined;
-  const featureMotion =
-    feature?.uri && feature.uri === playingUri && !featureVideo
-      ? motion
-      : undefined;
+  // A lone cover is the playing song's album when the artwork matches.
+  const ownsCover =
+    (!!feature?.uri && feature.uri === playingUri) ||
+    (!!feature?.image && sameArtwork(feature.image, trackCover));
+  const featureMotion = ownsCover && !featureVideo ? motion : undefined;
   let order = 0;
   const enter = () => ({ "--enter": order++ }) as CSSProperties;
   if (cards.length)
@@ -366,10 +381,9 @@ function StoryContent({
       >
         <SummaryCards
           cards={cards}
-          colours={{
-            background: story.background ?? "#121212",
-            accent: story.accent ?? "#cded74",
-          }}
+          background={story.background ?? "#121212"}
+          accent={story.accent ?? "#cded74"}
+          summary={summary}
         />
       </article>
     );
@@ -407,6 +421,15 @@ function StoryContent({
             song={story.audio}
           />
         ))}
+        {picks.length > 0 && (
+          <Picks
+            picks={picks}
+            playingUri={playingUri}
+            enter={enter}
+            onPlay={onPlay}
+            onPlayAt={onPlayAt}
+          />
+        )}
         {facts.length > 0 && (
           <dl className="wrapped-facts">
             {facts.map((fact) => (
@@ -458,18 +481,47 @@ function StoryContent({
               )}
             </figure>
           )}
-          {years.length > 0 && (
-            <YearTimeline years={years} style={enter()} />
-          )}
+          {years.length > 0 && <YearTimeline years={years} style={enter()} />}
           {entries.length > 0 && (
             <ol className="wrapped-entries">
               {entries.map((entry, at) => (
-                <li key={entry.title} style={enter()}>
+                <li
+                  key={entry.title}
+                  style={enter()}
+                  className={
+                    // A song list marks what is playing; Spotify's labelled
+                    // lists build up to their last entry.
+                    (
+                      entries.some((item) => item.uri ?? item.extra?.uri)
+                        ? (entry.uri ?? entry.extra?.uri) === playingUri
+                        : !!entry.eyebrow && at === entries.length - 1
+                    )
+                      ? "now"
+                      : undefined
+                  }
+                  onClick={
+                    (entry.uri ?? entry.extra?.uri)
+                      ? (event) => {
+                          event.stopPropagation();
+                          onPlay([(entry.uri ?? entry.extra?.uri)!], 0);
+                        }
+                      : undefined
+                  }
+                  onPointerDown={
+                    (entry.uri ?? entry.extra?.uri)
+                      ? (event) => event.stopPropagation()
+                      : undefined
+                  }
+                >
                   {entries.length > 2 && !entry.eyebrow && (
                     <span className="wrapped-rank">{at + 1}</span>
                   )}
-                  {entry.image && (
-                    <img src={entry.image} alt="" draggable={false} />
+                  {(entry.image ?? playlistCovers?.get(entry.title)) && (
+                    <img
+                      src={entry.image ?? playlistCovers?.get(entry.title)}
+                      alt=""
+                      draggable={false}
+                    />
                   )}
                   <div>
                     {entry.eyebrow && <small>{entry.eyebrow}</small>}
@@ -537,6 +589,13 @@ function StoryContent({
   );
 }
 
+/** Spotify serves one picture at several sizes; the end of its id is the same. */
+function sameArtwork(one?: string, other?: string) {
+  const id = (url?: string) =>
+    url?.match(/\/image\/[0-9a-f]{16}([0-9a-f]{24})/)?.[1];
+  return !!id(one) && id(one) === id(other);
+}
+
 function TextLine({
   line,
   style,
@@ -602,7 +661,8 @@ function QuizCard({
 }) {
   const done = answered != null;
   const right = done && quiz.answer != null && answered === quiz.answer;
-  const verdict = !done || quiz.answer == null ? [] : right ? quiz.right : quiz.wrong;
+  const verdict =
+    !done || quiz.answer == null ? [] : right ? quiz.right : quiz.wrong;
   const number = done ? quiz.after : quiz.before;
   return (
     <div className={`wrapped-quiz ${done ? "done" : ""}`}>
@@ -665,6 +725,56 @@ function QuizCard({
   );
 }
 
+/** Names to tap, each playing its own songs from where its clip starts. */
+function Picks({
+  picks,
+  playingUri,
+  enter,
+  onPlay,
+  onPlayAt,
+}: {
+  picks: WrappedPick[];
+  playingUri?: string;
+  enter: () => CSSProperties;
+  onPlay: (uris: string[], offset: number) => void;
+  onPlayAt: (uri: string, positionMs: number) => void;
+}) {
+  const playing = picks.findIndex((pick) =>
+    pick.songs.some((song) => song.uri === playingUri),
+  );
+  const [chosen, setChosen] = useState<number | null>(null);
+  const shown = chosen ?? (playing >= 0 ? playing : 0);
+  const choose = (at: number) => {
+    setChosen(at);
+    const songs = picks[at].songs;
+    const first = songs[0];
+    if (!first) return;
+    clipStart(first).then((start) => {
+      if (start == null)
+        onPlay(
+          songs.map((song) => song.uri),
+          0,
+        );
+      else onPlayAt(first.uri, start);
+    });
+  };
+  return (
+    <div className="wrapped-picks" role="group">
+      {picks.map((pick, at) => (
+        <button
+          key={pick.label}
+          className={`wrapped-pick ${at === shown ? "now" : ""}`}
+          aria-pressed={at === shown}
+          style={enter()}
+          onClick={() => choose(at)}
+        >
+          <span>{pick.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** One year at a time, picked by the listener. */
 function YearTimeline({
   years,
@@ -709,49 +819,109 @@ function YearTimeline({
   );
 }
 
+type SummaryContext = {
+  /** Every name in the Wrapped with its picture. */
+  art: Map<string, string>;
+  palette: string[];
+  age?: number;
+};
+
+function summaryContext(stories: WrappedStory[]): SummaryContext {
+  const art = new Map<string, string>();
+  for (const story of stories) {
+    for (const picture of story.pictures)
+      if (picture.alt && !art.has(picture.alt))
+        art.set(picture.alt, picture.url);
+    for (const song of [story.audio, ...story.songs])
+      if (song?.image && !art.has(song.title)) art.set(song.title, song.image);
+  }
+  const palette = [
+    ...new Set(
+      stories.flatMap((story) => (story.accent ? [story.accent] : [])),
+    ),
+  ];
+  const age = stories.find((story) => story.quiz?.after != null)?.quiz?.after;
+  return { art, palette, age };
+}
+
 /** The summary as portrait cards to save and share. */
 function SummaryCards({
   cards,
-  colours,
+  background,
+  accent,
+  summary,
 }: {
   cards: WrappedCard[];
-  colours: { background: string; accent: string };
+  background: string;
+  accent: string;
+  summary: SummaryContext;
 }) {
+  const others = summary.palette.filter((colour) => colour !== accent);
   return (
     <div className="wrapped-cards">
-      {cards.map((card, at) => (
-        <SummaryCard
-          key={card.title}
-          card={card}
-          colours={colours}
-          style={{ "--enter": at } as CSSProperties}
-        />
-      ))}
+      {cards.map((card, at) => {
+        const named = card.sections.flatMap((section) => {
+          const url =
+            section.values[0] && summary.art.get(section.values[0].text);
+          return section.values.length <= 2 && url ? [url] : [];
+        });
+        const filled = {
+          ...card,
+          sections: card.sections.map((section) =>
+            !section.values.length && /age/i.test(section.label) && summary.age
+              ? {
+                  ...section,
+                  values: [{ text: String(summary.age), big: true }],
+                }
+              : section,
+          ),
+        };
+        const collage = named.length >= 2;
+        return (
+          <SummaryCard
+            key={card.title}
+            card={filled}
+            seed={at}
+            cardStyle={{
+              background,
+              accent: at === 0 ? accent : (others[at - 1] ?? accent),
+              palette: summary.palette,
+              art: collage ? named : card.image ? [card.image] : [],
+              shape: collage ? "collage" : at === 0 ? "square" : "circle",
+            }}
+            style={{ "--enter": at } as CSSProperties}
+          />
+        );
+      })}
     </div>
   );
 }
 
 function SummaryCard({
   card,
-  colours,
+  seed,
+  cardStyle,
   style,
 }: {
   card: WrappedCard;
-  colours: { background: string; accent: string };
+  seed: number;
+  cardStyle: CardStyle;
   style: CSSProperties;
 }) {
   const [png, setPng] = useState("");
   const [saved, setSaved] = useState("");
+  const key = JSON.stringify([card, cardStyle]);
   useEffect(() => {
     let live = true;
-    drawCard(card, colours).then(
+    drawCard(card, cardStyle, seed).then(
       (drawn) => live && setPng(drawn),
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [card, colours.background, colours.accent]);
+    // The card is redrawn only when what it shows changes.
+  }, [key, seed]);
   const save = () => {
     setSaved("Saving…");
     rpc<string>("save_wrapped_card", { name: card.title, png }).then(
@@ -771,7 +941,7 @@ function SummaryCard({
       <figcaption>
         <button disabled={!png} onClick={save}>
           <Download size={16} />
-          {saved || "Download"}
+          {saved || "Share"}
         </button>
       </figcaption>
     </figure>
@@ -796,7 +966,9 @@ function Tiers({ tiers }: { tiers: WrappedLine[] }) {
     <span
       key={shown}
       className="wrapped-tier"
-      style={{ "--tier": tier.colour ?? "var(--wrapped-accent)" } as CSSProperties}
+      style={
+        { "--tier": tier.colour ?? "var(--wrapped-accent)" } as CSSProperties
+      }
     >
       {tier.text}
     </span>
@@ -820,7 +992,9 @@ function CountUp({
     const tick = (now: number) => {
       start ||= now + delay;
       const progress = Math.min(Math.max((now - start) / 1400, 0), 1);
-      setShown(Math.round(from + (value - from) * (1 - Math.pow(1 - progress, 3))));
+      setShown(
+        Math.round(from + (value - from) * (1 - Math.pow(1 - progress, 3))),
+      );
       if (progress < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);

@@ -874,7 +874,7 @@ fn is_property(name: &str) -> bool {
 }
 
 fn is_picture(url: &str) -> bool {
-    url.starts_with("https://i.scdn.co/image/")
+    url.starts_with("https://i.scdn.co/image/") || url.starts_with("https://mosaic.scdn.co/")
 }
 
 #[cfg(test)]

@@ -3,9 +3,19 @@ import type { WrappedCard } from "./wrapped";
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
-const SIDE = 96;
+const SIDE = 80;
+const COLUMN = 485;
+const ART_BOTTOM = 960;
 
-type Colours = { background: string; accent: string };
+export type CardStyle = {
+  background: string;
+  accent: string;
+  /** The year's colours, swirled behind the artwork. */
+  palette: string[];
+  /** Artwork for the card's names, such as its top song's cover. */
+  art: string[];
+  shape: "square" | "collage" | "circle";
+};
 
 async function picture(url?: string) {
   if (!url) return null;
@@ -54,17 +64,19 @@ function wrap(
   return lines;
 }
 
-function rounded(
+function cover(
   context: CanvasRenderingContext2D,
   image: HTMLImageElement,
   x: number,
   y: number,
   size: number,
+  round: boolean,
 ) {
   const crop = Math.min(image.naturalWidth, image.naturalHeight);
   context.save();
   context.beginPath();
-  context.roundRect(x, y, size, size, 28);
+  if (round) context.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
+  else context.rect(x, y, size, size);
   context.clip();
   context.drawImage(
     image,
@@ -80,8 +92,61 @@ function rounded(
   context.restore();
 }
 
-/** A portrait card to share, drawn as Spotify sizes its own: 1080 by 1920. */
-export async function drawCard(card: WrappedCard, colours: Colours) {
+/** Blurred rings of the year's colours, a different swirl for each card. */
+function swirl(
+  context: CanvasRenderingContext2D,
+  palette: string[],
+  seed: number,
+) {
+  let state = seed * 9301 + 49297;
+  const random = () => {
+    state = (state * 9301 + 49297) % 233280;
+    return state / 233280;
+  };
+  const colours = palette.length ? palette : ["#a1a2f7", "#cded74"];
+  context.save();
+  context.filter = "blur(34px)";
+  context.fillStyle = colours[0];
+  context.fillRect(-60, -60, WIDTH + 120, ART_BOTTOM + 120);
+  const centre = { x: WIDTH * (0.3 + random() * 0.4), y: 420 + random() * 160 };
+  for (let ring = 16; ring > 0; ring--) {
+    context.strokeStyle = colours[ring % colours.length];
+    context.lineWidth = 46 + random() * 60;
+    context.beginPath();
+    context.ellipse(
+      centre.x + (random() - 0.5) * 120,
+      centre.y + (random() - 0.5) * 80,
+      ring * 70,
+      ring * 42,
+      -0.3 + random() * 0.6,
+      0,
+      Math.PI * 2,
+    );
+    context.stroke();
+  }
+  context.restore();
+}
+
+/** Plain words with their numbers set bold, as "Top 0.05% fan". */
+function figures(
+  context: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  size: number,
+  font: string,
+) {
+  let at = x;
+  for (const part of text.split(/(\s+)/)) {
+    context.font = `${/\d/.test(part) ? 800 : 500} ${size}px ${font}`;
+    context.fillText(part, at, y);
+    at += context.measureText(part).width;
+  }
+}
+
+/** A portrait card to share, 1080 by 1920: artwork over a swirl of the
+ * year's colours, then labelled values in two columns. */
+export async function drawCard(card: WrappedCard, style: CardStyle, seed = 0) {
   const canvas = document.createElement("canvas");
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
@@ -91,97 +156,104 @@ export async function drawCard(card: WrappedCard, colours: Colours) {
   const type = (size: number, weight = 800) =>
     (context.font = `${weight} ${size}px ${font}`);
 
-  context.fillStyle = colours.background;
+  context.fillStyle = style.background;
   context.fillRect(0, 0, WIDTH, HEIGHT);
-  const glow = context.createRadialGradient(WIDTH, 0, 0, WIDTH, 0, WIDTH * 1.3);
-  glow.addColorStop(0, `${colours.accent}66`);
-  glow.addColorStop(1, `${colours.accent}00`);
-  context.fillStyle = glow;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
+  swirl(context, style.palette, seed + 1);
+  const fade = context.createLinearGradient(0, ART_BOTTOM - 220, 0, ART_BOTTOM);
+  fade.addColorStop(0, `${style.background}00`);
+  fade.addColorStop(1, style.background);
+  context.fillStyle = fade;
+  context.fillRect(0, ART_BOTTOM - 220, WIDTH, 220);
+  context.fillStyle = style.background;
+  context.fillRect(0, ART_BOTTOM, WIDTH, HEIGHT - ART_BOTTOM);
 
-  const image = await picture(card.image);
-  const layout = (top: number, draw: boolean) => {
-    let y = top;
-    context.textBaseline = "alphabetic";
-    context.fillStyle = colours.accent;
-    type(68, 900);
-    for (const line of wrap(context, card.title, WIDTH - SIDE * 2, 2)) {
-      draw && context.fillText(line, SIDE, y);
-      y += 78;
-    }
-    y += 20;
-
-    if (image) {
-      const size = 600;
-      if (draw) rounded(context, image, (WIDTH - size) / 2, y, size);
-      y += size + 80;
-    }
-
-    const lists = card.sections.filter((section) => section.values.length > 2);
-    const singles = card.sections.filter(
-      (section) => section.values.length > 0 && section.values.length <= 2,
+  const images = (await Promise.all(style.art.map(picture))).filter(
+    (image): image is HTMLImageElement => !!image,
+  );
+  context.shadowColor = "#00000066";
+  context.shadowBlur = 40;
+  if (style.shape === "collage" && images.length >= 2) {
+    const spots = [
+      [40, 168],
+      [656, 104],
+      [388, 474],
+    ];
+    images
+      .slice(0, 3)
+      .forEach((image, at) =>
+        cover(context, image, spots[at][0], spots[at][1], 390, false),
+      );
+  } else if (images[0]) {
+    const round = style.shape === "circle";
+    const size = round ? 750 : 640;
+    cover(
+      context,
+      images[0],
+      (WIDTH - size) / 2,
+      round ? 105 : 150,
+      size,
+      round,
     );
-    const column = (WIDTH - SIDE * 2 - 48) / 2;
+  }
+  context.shadowColor = "transparent";
 
-    for (let at = 0; at < lists.length; at += 2) {
-      let bottom = y;
-      lists.slice(at, at + 2).forEach((section, side) => {
-        const x = SIDE + side * (column + 48);
-        let row = y;
-        context.fillStyle = "#ffffffb3";
-        type(32, 700);
-        draw && context.fillText(fit(context, section.label, column), x, row);
-        row += 64;
-        section.values.slice(0, 5).forEach((value, place) => {
-          context.fillStyle = colours.accent;
-          type(40, 900);
-          draw && context.fillText(`${place + 1}`, x, row);
-          context.fillStyle = "#ffffff";
-          type(40, 800);
-          draw &&
-            context.fillText(
-              fit(context, value.text, column - 52),
-              x + 52,
-              row,
-            );
-          row += 60;
-        });
-        bottom = Math.max(bottom, row);
+  context.fillStyle = style.accent;
+  context.textBaseline = "alphabetic";
+  const sections = card.sections.filter((section) => section.values.length);
+  const lists = sections.filter((section) => section.values.length > 2);
+  const singles = sections.filter((section) => section.values.length <= 2);
+  let y = lists.length ? 1030 : 1110;
+
+  for (let at = 0; at < lists.length; at += 2) {
+    let bottom = y;
+    lists.slice(at, at + 2).forEach((section, side) => {
+      const x = SIDE + side * COLUMN;
+      let row = y;
+      type(36, 500);
+      context.fillText(fit(context, section.label, COLUMN - 40), x, row);
+      row += 66;
+      section.values.slice(0, 5).forEach((value, place) => {
+        type(44, 800);
+        context.fillText(`${place + 1}`, x, row);
+        context.fillText(fit(context, value.text, COLUMN - 100), x + 48, row);
+        row += 62;
       });
-      y = bottom + 40;
-    }
+      bottom = Math.max(bottom, row);
+    });
+    y = bottom + 50;
+  }
 
-    for (let at = 0; at < singles.length; at += 2) {
-      let bottom = y;
-      singles.slice(at, at + 2).forEach((section, side) => {
-        const x = SIDE + side * (column + 48);
-        let row = y;
-        context.fillStyle = "#ffffffb3";
-        type(32, 700);
-        draw && context.fillText(fit(context, section.label, column), x, row);
-        row += 20;
-        for (const value of section.values) {
-          const size = value.big ? 64 : 44;
-          type(size, 900);
-          context.fillStyle = value.big ? colours.accent : "#ffffff";
-          for (const line of wrap(context, value.text, column, 2)) {
-            row += size * 1.12;
-            draw && context.fillText(line, x, row);
-          }
-        }
-        bottom = Math.max(bottom, row);
-      });
-      y = bottom + 64;
-    }
-    return y;
-  };
-  // Centre the content between the top and the name at the foot.
-  const used = layout(0, false);
-  layout(Math.max(150, (HEIGHT - 160 - used) / 2 + 60), true);
+  for (let at = 0; at < singles.length; at += 2) {
+    let bottom = y;
+    const row = singles.slice(at, at + 2);
+    const wide = row.length === 1 && at + 1 >= singles.length;
+    row.forEach((section, side) => {
+      const x = SIDE + side * COLUMN;
+      const width = wide ? WIDTH - SIDE * 2 : COLUMN - 40;
+      let line = y;
+      type(36, 500);
+      context.fillText(fit(context, section.label, width), x, line);
+      line += 14;
+      const [main, ...rest] = section.values;
+      type(68, 900);
+      for (const text of wrap(context, main.text, width, 2)) {
+        line += 76;
+        context.fillText(text, x, line);
+      }
+      for (const value of rest) {
+        line += 58;
+        type(38, 600);
+        figures(context, fit(context, value.text, width), x, line, 38, font);
+      }
+      bottom = Math.max(bottom, line);
+    });
+    y = bottom + 96;
+  }
 
-  context.fillStyle = "#ffffff99";
-  type(34, 900);
-  context.textAlign = "center";
-  context.fillText("LYSSNA", WIDTH / 2, HEIGHT - 90);
+  type(64, 900);
+  context.fillText("LYSSNA", SIDE, HEIGHT - 96);
+  type(40, 800);
+  context.textAlign = "right";
+  context.fillText("LYSSNA.ORG", WIDTH - SIDE, HEIGHT - 100);
   return canvas.toDataURL("image/png");
 }

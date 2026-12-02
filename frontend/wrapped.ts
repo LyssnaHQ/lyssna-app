@@ -70,7 +70,10 @@ export const loadWrapped = (account: string) => {
 };
 
 const humanise = (name: string) => {
-  const words = name.replace(/([A-Z])/g, " $1").toLowerCase().trim();
+  const words = name
+    .replace(/([A-Z])/g, " $1")
+    .toLowerCase()
+    .trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
@@ -103,9 +106,7 @@ export function clipStart(song: WrappedSong) {
 
 /** What the section plays: its own song, else the first it shows. */
 export const storySong = (story: WrappedStory) =>
-  story.audio ??
-  story.songs.find((song) => song.preview) ??
-  story.songs[0];
+  story.audio ?? story.songs.find((song) => song.preview) ?? story.songs[0];
 
 /** Long enough to read: Spotify gives wordier cards more time. */
 export function storyDuration(story: WrappedStory) {
@@ -130,9 +131,11 @@ export type WrappedEntry = {
   title: string;
   eyebrow?: string;
   sub?: string;
+  /** The song, when the entry is one, so it can be played. */
+  uri?: string;
   note?: string;
   /** A second picture that goes with this one, such as an artist's top song. */
-  extra?: { image: string; title: string };
+  extra?: { image: string; title: string; uri?: string };
 };
 
 /** Pictures named in the text, each with the lines around its name. */
@@ -172,7 +175,11 @@ function storyEntries(story: WrappedStory) {
     }
     const companion = pictures[index + 1];
     if (companion?.alt && !named.has(companion.alt)) {
-      item.extra = { image: companion.url, title: companion.alt };
+      item.extra = {
+        image: companion.url,
+        title: companion.alt,
+        uri: story.songs.find((song) => song.title === companion.alt)?.uri,
+      };
       index++;
     }
     items.push(item);
@@ -268,6 +275,7 @@ function storyRanked(story: WrappedStory) {
     const song = songs.get(title);
     const item: WrappedEntry = {
       title,
+      uri: song?.uri,
       image:
         song?.image ??
         named.get(title) ??
@@ -290,9 +298,7 @@ function storyRanked(story: WrappedStory) {
 }
 
 const titleCase = (text: string) =>
-  text
-    .split(/\s+/)
-    .every((word) => !/^\p{Ll}/u.test(word));
+  text.split(/\s+/).every((word) => !/^\p{Ll}/u.test(word));
 
 /** The year's summary: a card per "Your ..." heading, each a set of labelled
  * values, the way Spotify lays out its shareable summary. */
@@ -314,17 +320,109 @@ function storyCards(story: WrappedStory) {
     if (section)
       section.values.push({ text, big: line.size >= 1 && line.size <= 3 });
   }
-  const kept = cards.filter((card) =>
-    card.sections.some((section) => section.values.length),
+  // "Top Artist: Top 0.05% fan" leaves the name to the "Top Artists" list.
+  const lists = cards.flatMap((card) =>
+    card.sections.filter((section) => section.values.length > 2),
   );
+  for (const card of cards)
+    for (const section of card.sections) {
+      if (section.values.length > 2) continue;
+      const list = lists.find((item) => item.label === `${section.label}s`);
+      const name = list?.values[0]?.text;
+      if (name && !section.values.some((value) => value.text === name))
+        section.values.unshift({ text: name, big: true });
+      section.values.forEach((value, at) => (value.big = at === 0));
+    }
+  const kept = cards.filter((card) => card.sections.length);
   if (!kept.length) return null;
   kept.forEach((card, at) => (card.image = story.pictures[at]?.url));
   return kept;
 }
 
+const ordinal = (place: number) => {
+  const tens = place % 100;
+  const suffix =
+    tens >= 11 && tens <= 13
+      ? "th"
+      : (["th", "st", "nd", "rd"][place % 10] ?? "th");
+  return `${place}${suffix} place`;
+};
+
+/** The countdown to the top song: each song's story gets its place above
+ * the title, counting down to the top one. */
+export function countdownPlaces(stories: WrappedStory[]) {
+  const places = new Map<string, string>();
+  const groups = new Map<string, WrappedStory[]>();
+  for (const story of stories) {
+    const group = story.id.replace(/-\d+$/, "");
+    if (!/song/.test(group)) continue;
+    const named = story.audio && story.lines[0]?.text === story.audio.title;
+    if (named) groups.set(group, [...(groups.get(group) ?? []), story]);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.forEach((story, at) => {
+      const place = group.length - at;
+      const own = story.lines.find((line) =>
+        /^your top song$/i.test(line.text.trim()),
+      );
+      places.set(
+        story.id,
+        place === 1 ? (own?.text ?? "Your top song") : ordinal(place),
+      );
+    });
+  }
+  return places;
+}
+
+/** The story with its countdown place set above its title. */
+export function withPlace(story: WrappedStory, place?: string) {
+  if (!place) return story;
+  return {
+    ...story,
+    lines: [
+      { text: place, size: 6 },
+      ...story.lines.filter((line) => line.text !== place),
+    ],
+  };
+}
+
+export type WrappedPick = { label: string; songs: WrappedSong[] };
+
+/** A heading over a few same-sized names, such as genres, with their songs
+ * sent in order, an even share each. */
+function storyPicks(story: WrappedStory) {
+  const [heading, ...names] = story.lines;
+  if (
+    !heading ||
+    names.length < 3 ||
+    names.some(
+      (line) =>
+        line.size !== names[0].size ||
+        lineKind(line.size) === "body" ||
+        line.text.split(/\s+/).length > 4,
+    )
+  )
+    return null;
+  const share = story.songs.length / names.length;
+  if (share < 1 || !Number.isInteger(share)) return null;
+  return {
+    heading,
+    picks: names.map((line, at) => ({
+      label: line.text,
+      songs: story.songs.slice(at * share, (at + 1) * share),
+    })),
+  };
+}
+
 /** Stories the listener works through themselves, so the timer waits. */
 export function storyWaits(story: WrappedStory) {
-  return !!story.quiz || !!storyYears(story) || !!storyCards(story);
+  return (
+    !!story.quiz ||
+    !!storyYears(story) ||
+    !!storyCards(story) ||
+    !!storyPicks(story)
+  );
 }
 
 /** Short label and value lines after the heading, such as "Age" and "28". */
@@ -360,6 +458,13 @@ export function storyLayout(story: WrappedStory) {
       lines: years.rest,
       years: years.years,
     });
+  const picks = storyPicks(story);
+  if (picks)
+    return finish(story, {
+      ...emptyLayout,
+      lines: [picks.heading],
+      picks: picks.picks,
+    });
   const ranked = storyRanked(story);
   if (ranked)
     return finish(story, {
@@ -385,6 +490,7 @@ const emptyLayout = {
   facts: [] as WrappedPair[],
   years: [] as WrappedYear[],
   cards: [] as WrappedCard[],
+  picks: [] as WrappedPick[],
   feature: null as WrappedFeature | null,
   dense: false,
   spotlight: false,
