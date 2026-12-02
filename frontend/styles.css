@@ -4246,10 +4246,14 @@ small {
   background: transparent;
 }
 .compact .lyric-scroll > .lyric-end-credits {
-  /* Bottom room lets the credits scroll clear of the follow button. */
-  padding: 12px 0 72px;
+  padding: 12px 0 18px;
   font-size: 14px;
   line-height: 1.45;
+}
+/* Room for the credits to scroll clear of the follow button, only while
+   it shows. */
+.compact .lyric-scroll:has(~ .follow-lyrics) > .lyric-end-credits {
+  padding-bottom: 72px;
 }
 .compact .lyric-end-credits p {
   margin-bottom: 6px;
