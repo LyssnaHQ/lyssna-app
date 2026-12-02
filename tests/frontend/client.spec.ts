@@ -2857,6 +2857,8 @@ test("Your Top Songs shows how often you played each song", async ({
   });
   // Shown beside the artists like Spotify, in place of everyone's plays.
   await expect(page.locator(".track-table-head")).not.toContainText("Plays");
+  // Spotify's generated lists have no added dates.
+  await expect(page.locator(".track-table-head")).not.toContainText("Date added");
   await expect(page.locator(".track-streams")).toHaveCount(0);
   const plays = page.locator(".listener-plays");
   await expect(plays).toHaveText(["1,270 listens", "253 listens"]);

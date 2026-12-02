@@ -2614,6 +2614,10 @@ function App() {
     !!collection &&
     state.tracks.some((track) => track.listener_plays != null);
   const showPlays = collectionPlays && !listenerPlays;
+  // Spotify's generated lists (Your Top Songs, Blends) have no added dates.
+  const dated =
+    !!collection &&
+    !(collectionPlays && !state.tracks.some((track) => !!track.added_at));
   const filtering = !!(
     songQuery.trim() ||
     songAge ||
@@ -5106,7 +5110,7 @@ function App() {
                     <>
                       <div
                         ref={trackTable}
-                        className={`track-table ${showPlays ? "collection-table" : ""} ${collection ? "dated-table" : ""} ${entity?.album ? "album-table" : ""} ${compactSongs ? "compact" : ""}`}
+                        className={`track-table ${showPlays ? "collection-table" : ""} ${dated ? "dated-table" : ""} ${entity?.album ? "album-table" : ""} ${compactSongs ? "compact" : ""}`}
                       >
                         <div className="track-table-head">
                           <span>#</span>
@@ -5125,7 +5129,7 @@ function App() {
                                 ? "Plays"
                                 : headerSort("album", "Album")}
                           </span>
-                          {collection && (
+                          {dated && (
                             <span>{headerSort("added", "Date added")}</span>
                           )}
                           {showPlays && <span>Plays</span>}
@@ -5385,7 +5389,7 @@ function App() {
                                       : track.album.name || entity?.album?.name}
                                   </button>
                                 )}
-                                {collection && (
+                                {dated && (
                                   <span
                                     className="track-added"
                                     title={
