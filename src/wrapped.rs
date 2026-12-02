@@ -399,7 +399,7 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
     }
     story
         .lines
-        .retain(|line| line.text.trim().chars().count() > 2 && !is_hint(&line.text));
+        .retain(|line| is_worth_showing(line) && !is_hint(&line.text));
     let mut seen = std::collections::HashSet::new();
     story.lines.retain(|line| seen.insert(line.text.clone()));
     let songs: std::collections::HashSet<_> = story
@@ -711,6 +711,14 @@ fn age_quiz(fields: &[(u64, Value)], story: &mut Story) -> Option<Quiz> {
         before: Some(*before),
         after: Some(*after),
     })
+}
+
+/// Drops stray marks, but keeps a short number set in its own box, such as
+/// an age beside its label.
+fn is_worth_showing(line: &Line) -> bool {
+    let text = line.text.trim();
+    text.chars().count() > 2
+        || (line.boxed.is_some() && !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn add_line(
@@ -1129,6 +1137,19 @@ mod tests {
         assert!(is_eligible(&[0x08, 0x01]));
         assert!(!is_eligible(&[]));
         assert!(!is_eligible(&[0x08, 0x00]));
+    }
+
+    #[test]
+    fn short_numbers_are_kept_but_stray_marks_are_not() {
+        let line = |text: &str, boxed: bool| Line {
+            text: text.into(),
+            boxed: boxed.then(|| "#232323".into()),
+            ..Line::default()
+        };
+        assert!(is_worth_showing(&line("28", true)));
+        assert!(!is_worth_showing(&line("12", false)));
+        assert!(is_worth_showing(&line("Age", false)));
+        assert!(!is_worth_showing(&line("x1", true)));
     }
 
     #[test]
