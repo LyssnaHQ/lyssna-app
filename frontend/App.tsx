@@ -233,6 +233,7 @@ import { WhatsNewPanel } from "./whats-new-panel";
 import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications } from "./lyssna-notifications";
 import { DiscographyPage } from "./discography-page";
+import { AlternatePicker } from "./alternate-picker";
 import {
   addedLabel,
   collectionQueue,
@@ -1410,9 +1411,23 @@ function App() {
       window.removeEventListener("keydown", close);
     };
   }, [entityMenu, songMenu, menuWaiting]);
+  const ytmConnected = Boolean(
+    state.connected_providers?.some(
+      (p) => p.id === "youtube_music" && p.state === "connected",
+    ),
+  );
+  const anyProviderReady = state.native_ready || ytmConnected;
   const toggleIntent = useRef<ToggleIntent | undefined>(undefined);
   const refreshHome = useCallback(() => {
-    if (!stateRef.current.profile || !stateRef.current.native_ready) return;
+    const current = stateRef.current;
+    const ready =
+      current.native_ready ||
+      Boolean(
+        current.connected_providers?.some(
+          (p) => p.id === "youtube_music" && p.state === "connected",
+        ),
+      );
+    if (!current.profile || !ready) return;
     void call("home", {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     });
@@ -1420,14 +1435,21 @@ function App() {
   useEffect(() => {
     if (
       state.profile &&
-      state.native_ready &&
+      anyProviderReady &&
       center === "browse" &&
       state.route === "home"
     )
       refreshHome();
     // Home refreshes on entry and return, as Spotify's does; skipping songs
     // while it is open no longer reloads its shelves.
-  }, [state.profile?.id, state.native_ready, center, state.route, refreshHome]);
+  }, [
+    state.profile?.id,
+    anyProviderReady,
+    ytmConnected,
+    center,
+    state.route,
+    refreshHome,
+  ]);
   // Custom animator tuning sits beside full screen lyrics; Settings and the
   // Cinema window both open it.
   const manageAnimator = useRef(() => {});
@@ -2788,7 +2810,7 @@ function App() {
   // Loaded with every view: its play times order playlists too. A new
   // context reloads it so Spotify's play history moves what was played.
   useEffect(() => {
-    if (!state.profile || !state.native_ready) return;
+    if (!state.profile || !anyProviderReady) return;
     let active = true;
     rpc<{ albums: Album[]; artists: Artist[]; recency: Recency }>(
       "library_items",
@@ -2806,7 +2828,8 @@ function App() {
     };
   }, [
     state.profile?.id,
-    state.native_ready,
+    anyProviderReady,
+    ytmConnected,
     collectionKey,
     collectionReload,
     state.playback.context,
@@ -4671,7 +4694,10 @@ function App() {
           ) : state.route.startsWith("artist-shelf:") ? (
             <div className="browse-scroll" ref={mainScroll}>
               {(() => {
-                const [, artist, index] = state.route.split(":");
+                const rest = state.route.slice("artist-shelf:".length);
+                const sep = rest.lastIndexOf(":");
+                const artist = sep >= 0 ? rest.slice(0, sep) : rest;
+                const index = sep >= 0 ? rest.slice(sep + 1) : "0";
                 const section =
                   state.pages[`artist:${artist}`]?.info?.overview?.sections?.[
                     Number(index)
@@ -4683,7 +4709,7 @@ function App() {
                       section={section}
                       navigate={openCard}
                       play={homePlay}
-                      ready={state.native_ready}
+                      ready={anyProviderReady}
                       defaultExpanded
                       page
                     />
@@ -4765,7 +4791,7 @@ function App() {
                   playlists={state.playlists}
                   loading={state.home_loading}
                   error={state.home_error}
-                  ready={state.native_ready}
+                  ready={anyProviderReady}
                   navigate={homeNavigate}
                   play={homePlay}
                   dj={soloistOn ? undefined : startDJ}
@@ -5462,6 +5488,30 @@ function App() {
                                   </span>
                                 )}
                                 <div className="row-end">
+                                  {track.alternates &&
+                                    track.alternates.length > 0 && (
+                                      <AlternatePicker
+                                        label={track.name}
+                                        primary={{
+                                          item: track,
+                                          provider: track.provider,
+                                          uri: track.uri,
+                                        }}
+                                        alternates={track.alternates.map(
+                                          (alt) => ({
+                                            item: alt,
+                                            provider: alt.provider,
+                                            uri: alt.uri,
+                                          }),
+                                        )}
+                                        onSelect={(chosen) =>
+                                          play({
+                                            command: "play",
+                                            uri: chosen.uri,
+                                          })
+                                        }
+                                      />
+                                    )}
                                   <span>
                                     {track.duration_ms > 0
                                       ? formatTime(track.duration_ms)
@@ -5697,7 +5747,7 @@ function App() {
                         section={section}
                         navigate={openCard}
                         play={homePlay}
-                        ready={state.native_ready}
+                        ready={anyProviderReady}
                         onShowAll={() =>
                           navigate(
                             `artist-shelf:${artistId}:${sections.indexOf(section)}`,

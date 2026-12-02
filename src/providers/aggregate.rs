@@ -378,6 +378,46 @@ pub fn aggregate_search(
     }
 }
 
+/// Merges Home feeds from connected providers into one unified `HomePage`,
+/// placing the user's preferred provider's greeting and shelves first.
+pub fn merge_home_pages(
+    pages: Vec<(ProviderId, crate::home::HomePage)>,
+    preferred: Option<ProviderId>,
+    account: &str,
+) -> Option<crate::home::HomePage> {
+    let ordered = order_buckets(pages, preferred);
+    if ordered.is_empty() {
+        return None;
+    }
+    let mut greeting = String::new();
+    let mut sections = Vec::new();
+    let mut seen_section_uris = BTreeSet::new();
+    let mut cached = true;
+    for (_, page) in ordered {
+        if greeting.is_empty() && !page.greeting.is_empty() {
+            greeting = page.greeting;
+        }
+        if !page.cached {
+            cached = false;
+        }
+        for section in page.sections {
+            if section.items.is_empty() {
+                continue;
+            }
+            if !section.uri.is_empty() && !seen_section_uris.insert(section.uri.clone()) {
+                continue;
+            }
+            sections.push(section);
+        }
+    }
+    Some(crate::home::HomePage {
+        account: account.to_owned(),
+        greeting,
+        sections,
+        cached,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,5 +560,51 @@ mod tests {
             albums[0].alternates[0].uri,
             "spotify:album:0000000000000000000001"
         );
+    }
+
+    #[test]
+    fn merges_home_pages_favoring_preferred_provider_first() {
+        let sp = crate::home::HomePage {
+            account: "acc".into(),
+            greeting: "Good evening".into(),
+            sections: vec![crate::home::HomeSection {
+                uri: "spotify:home:1".into(),
+                title: "Jump back in".into(),
+                items: vec![crate::home::HomeItem {
+                    uri: "spotify:album:0000000000000000000001".into(),
+                    route: "album:0000000000000000000001".into(),
+                    name: "After Hours".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            cached: false,
+        };
+        let ytm = crate::home::HomePage {
+            account: "acc".into(),
+            greeting: String::new(),
+            sections: vec![crate::home::HomeSection {
+                uri: "ytm:home:section:0".into(),
+                title: "Quick picks".into(),
+                items: vec![crate::home::HomeItem {
+                    uri: "ytm:track:4NRXx6U8ABQ".into(),
+                    route: "search:Blinding Lights".into(),
+                    name: "Blinding Lights".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            cached: false,
+        };
+        let merged = merge_home_pages(
+            vec![(ProviderId::Spotify, sp), (ProviderId::YouTubeMusic, ytm)],
+            Some(ProviderId::YouTubeMusic),
+            "acc",
+        )
+        .unwrap();
+        assert_eq!(merged.greeting, "Good evening");
+        assert_eq!(merged.sections.len(), 2);
+        assert_eq!(merged.sections[0].title, "Quick picks");
+        assert_eq!(merged.sections[1].title, "Jump back in");
     }
 }

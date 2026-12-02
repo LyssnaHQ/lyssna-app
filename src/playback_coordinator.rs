@@ -308,6 +308,9 @@ impl PlaybackCoordinator {
                 let target = ProviderId::from_uri(context).unwrap_or(ProviderId::Spotify);
                 match target {
                     ProviderId::YouTubeMusic => {
+                        if context.starts_with("ytm:track:") {
+                            return self.play_single_uri(context, None);
+                        }
                         let playlist_id = context
                             .strip_prefix("ytm:playlist:")
                             .or_else(|| context.strip_prefix("ytm:album:"))
