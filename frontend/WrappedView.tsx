@@ -7,11 +7,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-<<<<<<< Updated upstream
-import { Download, LoaderCircle, Pause, Play, X } from "lucide-react";
-=======
-import { Check, LoaderCircle, Pause, Play, X } from "lucide-react";
->>>>>>> Stashed changes
+import { Check, Download, LoaderCircle, Pause, Play, X } from "lucide-react";
 import {
   exportWrapped,
   lineKind,
