@@ -5,6 +5,8 @@ export type WrappedLine = {
   size: number;
   boxed?: string;
   colour?: string;
+  /** Sits right under the line before it, as an artist under its title. */
+  byline?: boolean;
 };
 export type WrappedChoice = {
   text: string;
@@ -124,7 +126,7 @@ export function lineKind(size: number) {
 /** What the card shows: songs and pictures once, not also as text. */
 export type WrappedFeature = { image?: string; uri?: string; caption?: string };
 export type WrappedEntry = {
-  image: string;
+  image?: string;
   title: string;
   eyebrow?: string;
   sub?: string;
@@ -206,7 +208,17 @@ function leadPicture(story: WrappedStory) {
   return first;
 }
 
-export type WrappedYear = { year: string; text?: string; image?: string };
+export type WrappedYear = {
+  year: string;
+  text?: string;
+  image?: string;
+  song?: { title: string; artists: string };
+};
+export type WrappedCard = {
+  title: string;
+  image?: string;
+  sections: { label: string; values: { text: string; big: boolean }[] }[];
+};
 export type WrappedPair = { label: string; value: string };
 
 const YEAR = /^(19|20)\d\d$/;
@@ -229,8 +241,90 @@ function storyYears(story: WrappedStory) {
   const covers = story.pictures.length
     ? story.pictures.map((picture) => picture.url)
     : story.songs.map((song) => song.image);
-  years.forEach((year, at) => (year.image = covers[at]));
+  years.forEach((year, at) => {
+    year.image = covers[at];
+    const song = story.songs[at];
+    if (song && story.songs.length >= years.length)
+      year.song = { title: song.title, artists: song.artists };
+  });
   return { years, rest: lines.slice(0, first) };
+}
+
+const RANK = /^\d{1,2}$/;
+
+/** Top songs and playlists: each title-sized line starts the next place. */
+function storyRanked(story: WrappedStory) {
+  const lines = story.lines.filter((line) => !RANK.test(line.text.trim()));
+  const starts = lines.flatMap((line, at) => (line.size === 17 ? [at] : []));
+  if (starts.length < 3) return null;
+  const songs = new Map(story.songs.map((song) => [song.title, song]));
+  const named = new Map(
+    story.pictures.flatMap((picture) =>
+      picture.alt ? [[picture.alt, picture.url] as const] : [],
+    ),
+  );
+  const items = starts.map((start, place) => {
+    const title = lines[start].text;
+    const song = songs.get(title);
+    const item: WrappedEntry = {
+      title,
+      image:
+        song?.image ??
+        named.get(title) ??
+        (story.pictures.length === starts.length
+          ? story.pictures[place].url
+          : undefined),
+    };
+    for (const line of lines.slice(start + 1, starts[place + 1])) {
+      if (
+        !item.sub &&
+        (line.text === song?.artists || line.text.split(/\s+/).length <= 6)
+      )
+        item.sub = line.text;
+      else item.note = item.note ? `${item.note} ${line.text}` : line.text;
+    }
+    if (!item.sub && song) item.sub = song.artists;
+    return item;
+  });
+  return { items, rest: lines.slice(0, starts[0]) };
+}
+
+const titleCase = (text: string) =>
+  text
+    .split(/\s+/)
+    .every((word) => !/^\p{Ll}/u.test(word));
+
+/** The year's summary: a card per "Your ..." heading, each a set of labelled
+ * values, the way Spotify lays out its shareable summary. */
+function storyCards(story: WrappedStory) {
+  if (!story.id.startsWith("summary")) return null;
+  const cards: WrappedCard[] = [];
+  for (const line of story.lines) {
+    const text = line.text.trim();
+    if (text.startsWith("Your ") || !cards.length) {
+      cards.push({ title: text, sections: [] });
+      continue;
+    }
+    const card = cards[cards.length - 1];
+    if (line.size === 6 && titleCase(text)) {
+      card.sections.push({ label: text, values: [] });
+      continue;
+    }
+    const section = card.sections[card.sections.length - 1];
+    if (section)
+      section.values.push({ text, big: line.size >= 1 && line.size <= 3 });
+  }
+  const kept = cards.filter((card) =>
+    card.sections.some((section) => section.values.length),
+  );
+  if (!kept.length) return null;
+  kept.forEach((card, at) => (card.image = story.pictures[at]?.url));
+  return kept;
+}
+
+/** Stories the listener works through themselves, so the timer waits. */
+export function storyWaits(story: WrappedStory) {
+  return !!story.quiz || !!storyYears(story) || !!storyCards(story);
 }
 
 /** Short label and value lines after the heading, such as "Age" and "28". */
@@ -257,12 +351,21 @@ function storyFacts(lines: WrappedLine[]) {
 }
 
 export function storyLayout(story: WrappedStory) {
+  const cards = storyCards(story);
+  if (cards) return { ...emptyLayout, cards };
   const years = storyYears(story);
   if (years)
     return finish(story, {
       ...emptyLayout,
       lines: years.rest,
       years: years.years,
+    });
+  const ranked = storyRanked(story);
+  if (ranked)
+    return finish(story, {
+      ...emptyLayout,
+      lines: ranked.rest,
+      entries: ranked.items,
     });
   const layout = { ...emptyLayout, ...baseLayout(story) };
   const facts = layout.entries.length ? null : storyFacts(layout.lines);
@@ -281,6 +384,7 @@ const emptyLayout = {
   entries: [] as WrappedEntry[],
   facts: [] as WrappedPair[],
   years: [] as WrappedYear[],
+  cards: [] as WrappedCard[],
   feature: null as WrappedFeature | null,
   dense: false,
   spotlight: false,
@@ -312,6 +416,16 @@ function finish(story: WrappedStory, layout: typeof emptyLayout) {
       continue;
     }
     const heading = ["headline", "title"].includes(lineKind(line.size));
+    const before = lines[lines.length - 1];
+    if (
+      before &&
+      ["headline", "title"].includes(lineKind(before.size)) &&
+      [7, 10].includes(line.size) &&
+      line.text.split(/\s+/).length <= 5
+    ) {
+      lines.push({ ...line, byline: true });
+      continue;
+    }
     lines.push(heading && !line.boxed ? { ...line, boxed: HEADING_BOX } : line);
   }
   return { ...layout, lines };

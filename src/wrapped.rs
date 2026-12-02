@@ -175,6 +175,81 @@ pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<
     Ok(start)
 }
 
+const IMAGE_LIMIT: u64 = 8 * 1024 * 1024;
+
+pub fn is_spotify_image(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.port().is_none()
+        && parsed
+            .host_str()
+            .is_some_and(|host| host.ends_with(".scdn.co") || host.ends_with(".spotifycdn.com"))
+}
+
+/// A Spotify picture as a data URL, so a shareable card can draw it onto a
+/// canvas the webview will still let it save.
+pub fn image_data_url(url: &str) -> Result<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Read;
+    anyhow::ensure!(is_spotify_image(url), "Not a Spotify picture");
+    let mut bytes = Vec::new();
+    crate::auth::http_client()?
+        .get(url)
+        .send()?
+        .error_for_status()?
+        .take(IMAGE_LIMIT)
+        .read_to_end(&mut bytes)?;
+    let mime = picture_type(&bytes).context("Not a picture")?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+}
+
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Saves a card to Downloads without replacing an earlier one.
+pub fn save_card(name: &str, png: &str) -> Result<std::path::PathBuf> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let bytes = STANDARD.decode(png.trim_start_matches("data:image/png;base64,"))?;
+    anyhow::ensure!(picture_type(&bytes) == Some("image/png"), "Not a PNG");
+    let folder = directories::UserDirs::new()
+        .and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf))
+        .context("No Downloads folder")?;
+    let stem = card_name(name);
+    let mut path = folder.join(format!("{stem}.png"));
+    let mut copy = 2;
+    while path.exists() {
+        path = folder.join(format!("{stem} ({copy}).png"));
+        copy += 1;
+    }
+    std::fs::write(&path, bytes)?;
+    Ok(path)
+}
+
+fn card_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
+        .take(60)
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        "Lyssna Wrapped".to_owned()
+    } else {
+        format!("Lyssna Wrapped - {clean}")
+    }
+}
+
 fn is_eligible(reply: &[u8]) -> bool {
     fields(reply).is_some_and(|fields| {
         fields
@@ -1150,6 +1225,27 @@ mod tests {
         assert!(!is_worth_showing(&line("12", false)));
         assert!(is_worth_showing(&line("Age", false)));
         assert!(!is_worth_showing(&line("x1", true)));
+    }
+
+    #[test]
+    fn only_spotify_pictures_are_fetched() {
+        assert!(is_spotify_image("https://i.scdn.co/image/ab67616d0000b273"));
+        assert!(is_spotify_image(
+            "https://image-cdn-ak.spotifycdn.com/image/ab"
+        ));
+        assert!(!is_spotify_image("http://i.scdn.co/image/ab"));
+        assert!(!is_spotify_image("https://i.scdn.co.example.com/image/ab"));
+        assert!(!is_spotify_image("https://i.scdn.co:8443/image/ab"));
+    }
+
+    #[test]
+    fn card_names_are_safe_file_names() {
+        assert_eq!(
+            card_name("Your Top Moments"),
+            "Lyssna Wrapped - Your Top Moments"
+        );
+        assert_eq!(card_name("../../x"), "Lyssna Wrapped - x");
+        assert_eq!(card_name("///"), "Lyssna Wrapped");
     }
 
     #[test]

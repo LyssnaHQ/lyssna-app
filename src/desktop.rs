@@ -3328,6 +3328,24 @@ async fn wrapped(
     .map_err(error)
 }
 #[tauri::command]
+async fn wrapped_image(url: String) -> std::result::Result<String, String> {
+    if !crate::wrapped::is_spotify_image(&url) {
+        return Err("Invalid Wrapped picture".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || crate::wrapped::image_data_url(&url))
+        .await
+        .map_err(|_| "Wrapped worker unavailable".to_owned())?
+        .map_err(error)
+}
+#[tauri::command]
+async fn save_wrapped_card(name: String, png: String) -> std::result::Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::wrapped::save_card(&name, &png))
+        .await
+        .map_err(|_| "Wrapped worker unavailable".to_owned())?
+        .map(|path| path.display().to_string())
+        .map_err(error)
+}
+#[tauri::command]
 async fn wrapped_clip_start(
     uri: String,
     preview: String,
@@ -7225,6 +7243,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             motion_cover,
             wrapped,
             wrapped_clip_start,
+            wrapped_image,
+            save_wrapped_card,
             prefetch_page,
             trim_memory,
             audio_cache_size,

@@ -56,10 +56,10 @@ export function WrappedRing({ playing }: { playing: boolean }) {
           getComputedStyle(element).getPropertyValue("--wrapped-accent") ||
           "#cded74";
         const centre = size / 2;
-        const inner = size * 0.33;
-        const reach = size * 0.22;
+        const inner = size * 0.3;
+        const reach = size * 0.15;
         const bars = Math.max(shown.length, 24) * 2;
-        const width = ((Math.PI * 2 * inner) / bars) * 0.62;
+        const width = ((Math.PI * 2 * inner) / bars) * 0.42;
         context.clearRect(0, 0, size, size);
         context.lineCap = "round";
         context.lineWidth = width;
@@ -78,7 +78,7 @@ export function WrappedRing({ playing }: { playing: boolean }) {
           const length = width * 0.6 + level * reach;
           const cos = Math.cos(angle);
           const sin = Math.sin(angle);
-          context.globalAlpha = 0.45 + level * 0.5;
+          context.globalAlpha = 0.35 + level * 0.55;
           context.beginPath();
           context.moveTo(centre + cos * inner, centre + sin * inner);
           context.lineTo(

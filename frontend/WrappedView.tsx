@@ -7,7 +7,14 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { Check, LoaderCircle, Pause, Play, X } from "lucide-react";
+import {
+  Check,
+  Download,
+  LoaderCircle,
+  Pause,
+  Play,
+  X,
+} from "lucide-react";
 import {
   lineKind,
   loadWrapped,
@@ -15,8 +22,10 @@ import {
   storyHero,
   storySong,
   storyLayout,
+  storyWaits,
   clipStart,
   type Wrapped,
+  type WrappedCard,
   type WrappedLine,
   type WrappedQuiz,
   type WrappedSong,
@@ -26,6 +35,8 @@ import {
 import { useMotionCover } from "./motion-cover";
 import type { Track } from "./types";
 import { WrappedRing } from "./WrappedRing";
+import { drawCard } from "./wrapped-card";
+import { rpc } from "./bridge";
 import "./WrappedView.css";
 
 const HOLD_MS = 220;
@@ -92,7 +103,12 @@ export function WrappedView({
   // Each section plays its song in Lyssna, as Spotify's own Wrapped does;
   // sections sharing a song carry on without restarting it.
   const story = stories[index];
-  const song = story ? storySong(story) : undefined;
+  // The opening cards have no song of their own; the first one sets the mood.
+  const firstSong = stories.findIndex((item) => storySong(item));
+  const song = story
+    ? (storySong(story) ??
+      (firstSong > index ? storySong(stories[firstSong]) : undefined))
+    : undefined;
   const lastSong = useRef("");
   const playingRef = useRef(playingUri);
   playingRef.current = playingUri;
@@ -122,8 +138,9 @@ export function WrappedView({
     }
   }, [stories, index]);
 
-  // A quiz waits for its answer before the story moves on.
-  const waiting = !!story?.quiz && answered == null;
+  // A quiz waits for its answer, and a timeline or the summary for the
+  // listener to move on.
+  const waiting = !!story && storyWaits(story) && answered == null;
 
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -279,7 +296,6 @@ export function WrappedView({
           motion={motion ?? undefined}
           answered={answered}
           onAnswer={setAnswered}
-          onHold={() => setPaused(true)}
           onPlay={onPlay}
         />
       )}
@@ -303,7 +319,6 @@ function StoryContent({
   motion,
   answered,
   onAnswer,
-  onHold,
   onPlay,
 }: {
   story: WrappedStory;
@@ -312,7 +327,6 @@ function StoryContent({
   motion?: string;
   answered: number | null;
   onAnswer: (choice: number) => void;
-  onHold: () => void;
   onPlay: (uris: string[], offset: number) => void;
 }) {
   const hero = storyHero(story);
@@ -323,6 +337,7 @@ function StoryContent({
     entries,
     facts,
     years,
+    cards,
     feature,
     dense,
     spotlight,
@@ -343,6 +358,21 @@ function StoryContent({
       : undefined;
   let order = 0;
   const enter = () => ({ "--enter": order++ }) as CSSProperties;
+  if (cards.length)
+    return (
+      <article
+        className="wrapped-story cards"
+        aria-label={story.label || undefined}
+      >
+        <SummaryCards
+          cards={cards}
+          colours={{
+            background: story.background ?? "#121212",
+            accent: story.accent ?? "#cded74",
+          }}
+        />
+      </article>
+    );
   return (
     <article
       className={[
@@ -429,7 +459,7 @@ function StoryContent({
             </figure>
           )}
           {years.length > 0 && (
-            <YearTimeline years={years} onHold={onHold} style={enter()} />
+            <YearTimeline years={years} style={enter()} />
           )}
           {entries.length > 0 && (
             <ol className="wrapped-entries">
@@ -438,7 +468,9 @@ function StoryContent({
                   {entries.length > 2 && !entry.eyebrow && (
                     <span className="wrapped-rank">{at + 1}</span>
                   )}
-                  <img src={entry.image} alt="" draggable={false} />
+                  {entry.image && (
+                    <img src={entry.image} alt="" draggable={false} />
+                  )}
                   <div>
                     {entry.eyebrow && <small>{entry.eyebrow}</small>}
                     <strong>{entry.title}</strong>
@@ -532,7 +564,7 @@ function TextLine({
     );
   return (
     <p
-      className={`wrapped-line ${lineKind(line.size)} ${line.boxed ? "boxed" : ""}`}
+      className={`wrapped-line ${lineKind(line.size)} ${line.boxed ? "boxed" : ""} ${line.byline ? "byline" : ""}`}
       style={{
         ...style,
         ...(line.boxed ? { "--wrapped-box": line.boxed } : {}),
@@ -633,32 +665,31 @@ function QuizCard({
   );
 }
 
-/** One year at a time; it walks on by itself until the listener picks one. */
+/** One year at a time, picked by the listener. */
 function YearTimeline({
   years,
-  onHold,
   style,
 }: {
   years: WrappedYear[];
-  onHold: () => void;
   style: CSSProperties;
 }) {
   const [shown, setShown] = useState(0);
-  const [picked, setPicked] = useState(false);
-  useEffect(() => {
-    if (picked) return;
-    const timer = window.setInterval(
-      () => setShown((at) => Math.min(at + 1, years.length - 1)),
-      2600,
-    );
-    return () => window.clearInterval(timer);
-  }, [picked, years.length]);
   const year = years[shown];
   return (
     <div className="wrapped-years" style={style}>
       <div key={year.year} className="wrapped-year">
-        {year.image && <img src={year.image} alt="" draggable={false} />}
         <strong>{year.year}</strong>
+        {(year.image || year.song) && (
+          <div className="wrapped-year-song">
+            {year.image && <img src={year.image} alt="" draggable={false} />}
+            {year.song && (
+              <span>
+                <b>{year.song.title}</b>
+                <small>{year.song.artists}</small>
+              </span>
+            )}
+          </div>
+        )}
         {year.text && <p>{year.text}</p>}
       </div>
       <div className="wrapped-year-picker" role="tablist">
@@ -668,17 +699,82 @@ function YearTimeline({
             role="tab"
             aria-selected={at === shown}
             className={at === shown ? "now" : at < shown ? "seen" : ""}
-            onClick={() => {
-              setPicked(true);
-              setShown(at);
-              onHold();
-            }}
+            onClick={() => setShown(at)}
           >
             {item.year}
           </button>
         ))}
       </div>
     </div>
+  );
+}
+
+/** The summary as portrait cards to save and share. */
+function SummaryCards({
+  cards,
+  colours,
+}: {
+  cards: WrappedCard[];
+  colours: { background: string; accent: string };
+}) {
+  return (
+    <div className="wrapped-cards">
+      {cards.map((card, at) => (
+        <SummaryCard
+          key={card.title}
+          card={card}
+          colours={colours}
+          style={{ "--enter": at } as CSSProperties}
+        />
+      ))}
+    </div>
+  );
+}
+
+function SummaryCard({
+  card,
+  colours,
+  style,
+}: {
+  card: WrappedCard;
+  colours: { background: string; accent: string };
+  style: CSSProperties;
+}) {
+  const [png, setPng] = useState("");
+  const [saved, setSaved] = useState("");
+  useEffect(() => {
+    let live = true;
+    drawCard(card, colours).then(
+      (drawn) => live && setPng(drawn),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [card, colours.background, colours.accent]);
+  const save = () => {
+    setSaved("Saving…");
+    rpc<string>("save_wrapped_card", { name: card.title, png }).then(
+      () => setSaved("Saved to Downloads"),
+      () => setSaved("Couldn't save"),
+    );
+  };
+  return (
+    <figure className="wrapped-card" style={style}>
+      {png ? (
+        <img src={png} alt={card.title} draggable={false} />
+      ) : (
+        <span className="wrapped-card-wait">
+          <LoaderCircle className="spin" size={28} aria-label="Drawing" />
+        </span>
+      )}
+      <figcaption>
+        <button disabled={!png} onClick={save}>
+          <Download size={16} />
+          {saved || "Download"}
+        </button>
+      </figcaption>
+    </figure>
   );
 }
 
