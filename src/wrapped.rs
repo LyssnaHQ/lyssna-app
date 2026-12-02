@@ -47,9 +47,18 @@ pub struct Story {
     pub tiers: Vec<Line>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiz: Option<Quiz>,
+    /// An artist's video message, by its video source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<Video>,
     /// A playlist the story offers to add to Your Library.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub save: Option<Save>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Video {
+    pub id: String,
+    pub ms: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -207,6 +216,118 @@ fn saved_clip_starts() -> std::collections::HashMap<String, Option<u32>> {
 }
 
 const IMAGE_LIMIT: u64 = 8 * 1024 * 1024;
+const SEGMENT_LIMIT: u64 = 16 * 1024 * 1024;
+
+pub async fn video_manifest(session: &Session, id: &str) -> Result<Vec<u8>> {
+    anyhow::ensure!(is_video_id(id), "Not a Spotify video");
+    let path = format!("/manifests/v9/json/sources/{id}/options/supports_drm");
+    Ok(session
+        .spclient()
+        .request(&Method::GET, &path, None, None)
+        .await
+        .context("Spotify didn't send the video")?
+        .to_vec())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VideoFiles {
+    pub video: String,
+    pub audio: String,
+}
+
+/// The video and its voice as two fragmented MP4 files, each its init
+/// segment followed by every media segment, kept in the cache folder.
+pub fn video_files(id: &str, manifest: &[u8]) -> Result<VideoFiles> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    anyhow::ensure!(is_video_id(id), "Not a Spotify video");
+    let directory = crate::audio_cache::directory()?
+        .parent()
+        .context("No cache folder")?
+        .join("wrapped-videos");
+    std::fs::create_dir_all(&directory)?;
+    let video_path = directory.join(format!("{id}.video.mp4"));
+    let audio_path = directory.join(format!("{id}.audio.mp4"));
+    if !(video_path.exists() && audio_path.exists()) {
+        let manifest: serde_json::Value = serde_json::from_slice(manifest)?;
+        let content = &manifest["contents"][0];
+        let profiles = content["profiles"]
+            .as_array()
+            .context("No video profiles")?;
+        let best = |mime: &str| {
+            profiles
+                .iter()
+                .filter(|profile| profile["mime_type"] == mime && profile["file_type"] == "mp4")
+                .max_by_key(|profile| profile["max_bitrate"].as_u64().unwrap_or(0))
+                .and_then(|profile| profile["id"].as_u64())
+        };
+        let video = best("video/mp4").context("No video track")?;
+        let audio = best("audio/mp4").context("No voice track")?;
+        let step = content["segment_length"]
+            .as_u64()
+            .filter(|step| *step > 0)
+            .unwrap_or(4);
+        let end = manifest["end_time_millis"]
+            .as_u64()
+            .context("No video length")?;
+        let bases: Vec<&str> = manifest["base_urls"]
+            .as_array()
+            .context("No video hosts")?
+            .iter()
+            .filter_map(|base| base.as_str())
+            .filter(|base| is_spotify_image(base))
+            .collect();
+        let init = manifest["initialization_template"]
+            .as_str()
+            .context("No init")?;
+        let segment = manifest["segment_template"]
+            .as_str()
+            .context("No segments")?;
+        let client = crate::auth::http_client()?;
+        let fetch = |path: &str| -> Result<Vec<u8>> {
+            use std::io::Read;
+            let mut last = None;
+            for base in &bases {
+                let reply = client.get(format!("{base}{path}")).send();
+                match reply.and_then(|reply| reply.error_for_status()) {
+                    Ok(reply) => {
+                        let mut bytes = Vec::new();
+                        reply.take(SEGMENT_LIMIT).read_to_end(&mut bytes)?;
+                        return Ok(bytes);
+                    }
+                    Err(error) => last = Some(error),
+                }
+            }
+            Err(last.map_or_else(|| anyhow::anyhow!("No video hosts"), Into::into))
+        };
+        let track = |profile: u64| -> Result<Vec<u8>> {
+            let fill = |template: &str| {
+                template
+                    .replace("{{profile_id}}", &profile.to_string())
+                    .replace("{{file_type}}", "mp4")
+            };
+            let mut file = fetch(&fill(init))?;
+            for at in (0..end.div_ceil(1000)).step_by(step as usize) {
+                file.extend(fetch(
+                    &fill(segment).replace("{{segment_timestamp}}", &at.to_string()),
+                )?);
+            }
+            Ok(file)
+        };
+        let (video, audio) = (track(video)?, track(audio)?);
+        std::fs::write(&video_path, video)?;
+        std::fs::write(&audio_path, audio)?;
+    }
+    let url = |path: &std::path::Path, mime: &str| -> Result<String> {
+        Ok(format!(
+            "data:{mime};base64,{}",
+            STANDARD.encode(std::fs::read(path)?)
+        ))
+    };
+    Ok(VideoFiles {
+        video: url(&video_path, "video/mp4")?,
+        audio: url(&audio_path, "audio/mp4")?,
+    })
+}
 
 pub fn is_spotify_image(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
@@ -397,6 +518,33 @@ fn field_text<'a>(fields: &[(u64, Value<'a>)], number: u64) -> Option<&'a str> {
     field(fields, number).and_then(text)
 }
 
+fn is_video_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A video player: its source (a 32-digit hex id), then its length.
+fn find_video(fields: &[(u64, Value)], depth: usize) -> Option<Video> {
+    if depth > 12 {
+        return None;
+    }
+    if let Some(id) = field(fields, 1)
+        .and_then(message)
+        .and_then(|source| field_text(&source, 2).map(str::to_owned))
+        .filter(|id| is_video_id(id))
+        && let Some(Value::Varint(ms)) = field(fields, 2)
+        && (1_000..=600_000).contains(ms)
+    {
+        return Some(Video { id, ms: *ms });
+    }
+    fields
+        .iter()
+        .filter_map(|(_, value)| message(value))
+        .find_map(|inner| find_video(&inner, depth + 1))
+}
+
 /// The bottom bar's library button: its two labels, then the playlist.
 fn find_save(fields: &[(u64, Value)], depth: usize) -> Option<Save> {
     if depth > 8 {
@@ -527,6 +675,7 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
             walk(&template, &mut story, 0);
         }
     }
+    story.video = find_video(&card, 0);
     story.save = field(layout, 8)
         .and_then(message)
         .and_then(|bar| find_save(&bar, 0));
@@ -571,7 +720,8 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
         && story.audio.is_none()
         && story.songs.is_empty()
         && story.pictures.is_empty()
-        && story.number.is_none();
+        && story.number.is_none()
+        && story.video.is_none();
     (!empty).then_some(story)
 }
 
@@ -1298,6 +1448,20 @@ mod tests {
         assert!(!is_spotify_image("http://i.scdn.co/image/ab"));
         assert!(!is_spotify_image("https://i.scdn.co.example.com/image/ab"));
         assert!(!is_spotify_image("https://i.scdn.co:8443/image/ab"));
+    }
+
+    #[test]
+    fn an_artist_video_is_found_by_its_source_and_length() {
+        let player = [
+            bytes(1, &bytes(2, b"b038d2ecc8833479ba3f7b58d8a83374")),
+            number(2, 29_108),
+        ]
+        .concat();
+        let card = bytes(1000, &bytes(7, &bytes(1, &player)));
+        let video = find_video(&fields(&card).unwrap(), 0).unwrap();
+        assert_eq!(video.id, "b038d2ecc8833479ba3f7b58d8a83374");
+        assert_eq!(video.ms, 29_108);
+        assert!(!is_video_id("../b038d2ecc8833479ba3f7b58d8a833"));
     }
 
     #[test]

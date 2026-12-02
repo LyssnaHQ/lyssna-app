@@ -29,6 +29,7 @@ import {
   countdownPlaces,
   withPlace,
   clipStart,
+  artistVideo,
   warmClips,
   wrappedClips,
   type Wrapped,
@@ -61,6 +62,8 @@ export function WrappedView({
   playlistCovers,
   libraryIds,
   onAddPlaylist,
+  onPause,
+  onResume,
   onPlay,
   onPlayAt,
   onClose,
@@ -75,6 +78,8 @@ export function WrappedView({
   playlistCovers?: Map<string, string>;
   libraryIds?: Set<string>;
   onAddPlaylist?: (id: string) => void;
+  onPause?: () => void;
+  onResume?: () => void;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
   onClose: () => void;
@@ -158,7 +163,15 @@ export function WrappedView({
 
   // A quiz waits for its answer, and a timeline or the summary for the
   // listener to move on.
-  const waiting = !!story && storyWaits(story) && answered == null;
+  const [videoLive, setVideoLive] = useState("");
+  const waiting =
+    !!story &&
+    ((storyWaits(story) && answered == null) ||
+      (!!story.video && videoLive !== story.video.id));
+  useEffect(() => {
+    for (const ahead of stories.slice(index, index + 3))
+      if (ahead.video) void artistVideo(ahead.video.id);
+  }, [stories, index]);
 
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -318,6 +331,18 @@ export function WrappedView({
           onAnswer={setAnswered}
           onPlay={onPlay}
           onPlayAt={onPlayAt}
+        />
+      )}
+      {story?.video && (
+        <ArtistVideo
+          key={story.video.id}
+          id={story.video.id}
+          paused={paused}
+          playing={playing}
+          onLive={() => setVideoLive(story.video!.id)}
+          onFail={() => step(1)}
+          onPause={onPause}
+          onResume={onResume}
         />
       )}
       {story?.save && onAddPlaylist && (
@@ -822,6 +847,83 @@ function Picks({
       <small className="wrapped-picks-hint" style={enter()}>
         Tap a genre to hear it
       </small>
+    </div>
+  );
+}
+
+/** The artist's message: Spotify sends the picture and the voice apart, so
+ * the two play side by side with the song paused underneath. */
+function ArtistVideo({
+  id,
+  paused,
+  playing,
+  onLive,
+  onFail,
+  onPause,
+  onResume,
+}: {
+  id: string;
+  paused: boolean;
+  playing: boolean;
+  onLive: () => void;
+  onFail: () => void;
+  onPause?: () => void;
+  onResume?: () => void;
+}) {
+  const [files, setFiles] = useState<{ video: string; audio: string } | null>(
+    null,
+  );
+  const picture = useRef<HTMLVideoElement>(null);
+  const voice = useRef<HTMLAudioElement>(null);
+  const wasPlaying = useRef(playing);
+  const pauseSong = useRef({ onPause, onResume, onFail });
+  pauseSong.current = { onPause, onResume, onFail };
+  useEffect(() => {
+    let live = true;
+    void artistVideo(id).then((found) => {
+      if (!live) return;
+      if (found) setFiles(found);
+      else pauseSong.current.onFail();
+    });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  useEffect(() => {
+    if (!files) return;
+    const resume = wasPlaying.current;
+    pauseSong.current.onPause?.();
+    return () => {
+      if (resume) pauseSong.current.onResume?.();
+    };
+  }, [files]);
+  useEffect(() => {
+    const video = picture.current;
+    const audio = voice.current;
+    if (!video || !audio) return;
+    if (paused) {
+      video.pause();
+      audio.pause();
+    } else {
+      audio.currentTime = video.currentTime;
+      void Promise.all([video.play(), audio.play()]).catch(() => undefined);
+    }
+  }, [paused, files]);
+  if (!files) return null;
+  return (
+    <div className="wrapped-artist-video">
+      <video
+        ref={picture}
+        src={files.video}
+        muted
+        playsInline
+        onPlaying={onLive}
+        onSeeked={() => {
+          if (voice.current && picture.current)
+            voice.current.currentTime = picture.current.currentTime;
+        }}
+      />
+      <audio ref={voice} src={files.audio} />
     </div>
   );
 }

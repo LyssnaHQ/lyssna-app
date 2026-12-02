@@ -49,6 +49,8 @@ export type WrappedStory = {
   tiers?: WrappedLine[];
   quiz?: WrappedQuiz;
   save?: { uri: string; label: string; done: string };
+  /** An artist's video message. */
+  video?: { id: string; ms: number };
 };
 export type Wrapped = { stories: WrappedStory[] };
 
@@ -86,6 +88,23 @@ export function storyHero(story: WrappedStory) {
     (fact) => Number.isInteger(fact.value) && !/input$/i.test(fact.name),
   );
   return fact ? { value: fact.value, label: humanise(fact.name) } : null;
+}
+
+const videos = new Map<
+  string,
+  Promise<{ video: string; audio: string } | null>
+>();
+
+/** An artist's video and its voice, fetched once per run. */
+export function artistVideo(id: string) {
+  let found = videos.get(id);
+  if (!found) {
+    found = rpc<{ video: string; audio: string }>("wrapped_video", {
+      id,
+    }).catch(() => null);
+    videos.set(id, found);
+  }
+  return found;
 }
 
 const clipStarts = new Map<string, Promise<number | null>>();
@@ -142,6 +161,7 @@ export const storySong = (story: WrappedStory) =>
 
 /** Long enough to read: Spotify gives wordier cards more time. */
 export function storyDuration(story: WrappedStory) {
+  if (story.video) return story.video.ms + 600;
   const words = [...story.lines, ...(story.quiz?.reveal ?? [])].reduce(
     (total, line) => total + line.text.split(/\s+/).length,
     0,

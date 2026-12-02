@@ -4382,6 +4382,8 @@ function App() {
               canvasUrl={state.canvas_url}
               playlistCovers={wrappedPlaylistCovers}
               libraryIds={new Set(state.playlists.map((item) => item.id))}
+              onPause={() => play({ command: "pause" })}
+              onResume={() => play({ command: "play" })}
               onAddPlaylist={(id) => {
                 // Shown at once; the library refresh then fills in its cover.
                 if (!state.playlists.some((item) => item.id === id))

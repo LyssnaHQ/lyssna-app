@@ -3338,6 +3338,21 @@ async fn wrapped_image(url: String) -> std::result::Result<String, String> {
         .map_err(error)
 }
 #[tauri::command]
+async fn wrapped_video(
+    id: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<crate::wrapped::VideoFiles, String> {
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let manifest =
+            controls.run(async |session| crate::wrapped::video_manifest(session, &id).await)?;
+        crate::wrapped::video_files(&id, &manifest)
+    })
+    .await
+    .map_err(|_| "Wrapped worker unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
 async fn save_wrapped_card(name: String, png: String) -> std::result::Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || crate::wrapped::save_card(&name, &png))
         .await
@@ -7255,6 +7270,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             wrapped,
             wrapped_clip_start,
             follow_playlist,
+            wrapped_video,
             wrapped_image,
             save_wrapped_card,
             prefetch_page,
