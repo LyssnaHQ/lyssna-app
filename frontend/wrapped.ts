@@ -27,6 +27,18 @@ export type WrappedStory = {
 };
 export type Wrapped = { stories: WrappedStory[] };
 
+export function exportWrapped(wrapped: Wrapped) {
+  const text = JSON.stringify({ format: "lyssna-wrapped", version: 1, stories: wrapped.stories });
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "lyssna-wrapped.json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
 let loading: Promise<Wrapped> | null = null;
 let loadingFor = "";
 
