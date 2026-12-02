@@ -94,7 +94,7 @@ export function Credits({ onOpen }: { onOpen: (url: string) => void }) {
         with Spotify.{" "}
         <button
           className="text-link"
-          onClick={() => onOpen("https://github.com/LyssLabs/lyssna-app")}
+          onClick={() => onOpen("https://github.com/LyssnaHQ/lyssna-app")}
         >
           Source code and licence
         </button>

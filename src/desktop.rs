@@ -6498,7 +6498,7 @@ fn allowed_link(url: &url::Url) -> bool {
         "/iPixelGalaxy/spicy-lyrics",
         "/librespot-org/librespot",
         "/Fraktality/spr",
-        "/LyssLabs/lyssna-app",
+        "/LyssnaHQ/lyssna-app",
     ];
     url.scheme() == "https"
         && url.username().is_empty()
@@ -7756,7 +7756,7 @@ mod tests {
         let allowed = |url: &str| allowed_link(&url::Url::parse(url).unwrap());
         assert!(allowed("https://open.spotify.com/track/abc"));
         assert!(allowed("https://github.com/iPixelGalaxy/spotify-plus"));
-        assert!(allowed("https://github.com/LyssLabs/lyssna-app"));
+        assert!(allowed("https://github.com/LyssnaHQ/lyssna-app"));
         assert!(allowed("https://lrc.red/"));
         assert!(allowed("https://discord.gg/qfYAsFQawp"));
         assert!(!allowed("https://discord.gg/another"));
