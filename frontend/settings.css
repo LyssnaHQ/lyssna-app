@@ -678,6 +678,10 @@
 .settings-footer-links .settings-footer-github {
   gap: 6px;
 }
+.settings-footer-github > svg {
+  /* Lucide draws the star 2px inside its box; the other logos fill theirs. */
+  margin-inline-start: -2px;
+}
 .settings-footer-github:is(:hover, :focus-visible) > svg {
   color: #ffd45c;
   fill: currentColor;

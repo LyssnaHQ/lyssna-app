@@ -2374,7 +2374,7 @@ export function SettingsWindow({
                 onOpen(GITHUB_REPO);
               }}
             >
-              <Star size={22} aria-hidden="true" />
+              <Star size={24} aria-hidden="true" />
               Star us on GitHub
             </a>
           </nav>

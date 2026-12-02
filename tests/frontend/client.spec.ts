@@ -15047,6 +15047,18 @@ test("the Settings footer links to Discord, Ko-fi and GitHub and shows the build
       ];
     });
     for (const offset of offsets) expect(Math.abs(offset)).toBeLessThan(1.5);
+    // The drawn icon, not its box, starts where the label ends.
+    const gaps = await link.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const icon = (
+        node.querySelector("svg path") ??
+        node.querySelector(".settings-footer-logo")!
+      ).getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(node.lastChild!);
+      return [icon.left - box.left, box.right - text.getBoundingClientRect().right];
+    });
+    expect(Math.abs(gaps[0] - gaps[1])).toBeLessThan(0.75);
   }
   await footer.screenshot({ path: "target/diagnostics/settings-footer.png" });
   // The footer stays put while the rows scroll under it.
