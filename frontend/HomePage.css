@@ -445,3 +445,16 @@
   color: #1f1f1f;
   background: linear-gradient(135deg, #f7948b, #cded74 55%, #a1a2f7);
 }
+
+.home-toolbar .pill.wrapped-pill {
+  color: #121212;
+  font-weight: 800;
+  background: linear-gradient(110deg, #f7948b, #cded74 50%, #a1a2f7);
+  background-size: 200% 100%;
+  transition: background-position 400ms ease;
+}
+.home-toolbar .pill.wrapped-pill:hover {
+  background: linear-gradient(110deg, #f7948b, #cded74 50%, #a1a2f7);
+  background-size: 200% 100%;
+  background-position: 100% 0;
+}

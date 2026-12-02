@@ -350,6 +350,11 @@ export const HomePage = memo(function HomePage({
               {value === "all" ? "All" : "Music"}
             </button>
           ))}
+          {wrapped && (
+            <button className="pill wrapped-pill" onClick={wrapped}>
+              Wrapped
+            </button>
+          )}
         </div>
         {loading && <LoaderCircle className="spin home-loading" size={20} />}
       </div>
