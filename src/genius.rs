@@ -94,19 +94,19 @@ fn genius_hits(found: &Value) -> Option<Vec<&Value>> {
     Some(hits)
 }
 
-/// The hit whose title and main artist match; otherwise the first by the
-/// artist. Only genius.com song pages are followed.
+/// The hit whose title and one of its main artists match; otherwise the
+/// first by the artist. Only genius.com song pages are followed.
 fn pick(found: &Value, title: &str, artist: &str) -> Option<String> {
     let hits = genius_hits(found)?;
     let (title, artist) = (normalize(title), normalize(artist));
+    // A song by two artists lists one as `primary_artist`, and Spotify may
+    // put the other first; `primary_artists` has them all.
     let by_artist = |result: &Value| {
         artist.is_empty()
-            || names(
-                result["primary_artist"]["name"]
-                    .as_str()
-                    .unwrap_or_default(),
-            )
-            .contains(&artist)
+            || std::iter::once(&result["primary_artist"])
+                .chain(result["primary_artists"].as_array().into_iter().flatten())
+                .filter_map(|each| each["name"].as_str())
+                .any(|name| names(name).contains(&artist))
     };
     hits.iter()
         .find(|result| {
@@ -400,6 +400,23 @@ mod tests {
             Some("https://genius.com/Henry-moodie-drunk-text-lyrics")
         );
         assert_eq!(pick(&found, "drunk text", "Someone Else"), None);
+    }
+
+    #[test]
+    fn a_song_matches_any_of_its_main_artists() {
+        let found = json!({"response":{"sections":[{"hits":[
+            {"result":{"title":"Jeff In The Metaverse 2","primary_artist":{"name":"MopMovies"},"primary_artists":[{"name":"MopMovies"},{"name":"RiskiVR"}],"url":"https://genius.com/Mopmovies-and-riskivr-jeff-in-the-metaverse-2-lyrics"}}
+        ]}]}});
+        for artist in ["RiskiVR", "MopMovies"] {
+            assert_eq!(
+                pick(&found, "Jeff In The Metaverse 2", artist).as_deref(),
+                Some("https://genius.com/Mopmovies-and-riskivr-jeff-in-the-metaverse-2-lyrics")
+            );
+        }
+        assert_eq!(
+            pick(&found, "Jeff In The Metaverse 2", "Someone Else"),
+            None
+        );
     }
 
     #[test]
