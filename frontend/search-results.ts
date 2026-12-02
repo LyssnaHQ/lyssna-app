@@ -40,7 +40,9 @@ export function searchEntries(data: {
   const entries: SearchEntry[] = [
     ...data.tracks.map((track): SearchEntry => ({
       uri: track.uri,
-      route: track.uri.replace(/^spotify:/, ""),
+      route: track.uri.startsWith("ytm:track:")
+        ? `track:ytm:${track.uri.slice(10)}`
+        : track.uri.replace(/^spotify:/, ""),
       name: track.name,
       subtitle: track.artists.map((artist) => artist.name).join(", "),
       kind: "Song",
@@ -57,10 +59,12 @@ export function searchEntries(data: {
       artist,
     })),
     ...data.search_playlists.map((playlist): SearchEntry => ({
-      uri: `spotify:playlist:${playlist.id}`,
+      uri: playlist.id.startsWith("ytm:")
+        ? `ytm:playlist:${playlist.id.slice(4)}`
+        : `spotify:playlist:${playlist.id}`,
       route: `playlist:${playlist.id}`,
       name: playlist.name,
-      subtitle: `By ${playlist.owner.display_name || playlist.owner.id || "Spotify user"}`,
+      subtitle: `By ${playlist.owner.display_name || playlist.owner.id || (playlist.id.startsWith("ytm:") ? "YouTube Music" : "Spotify user")}`,
       kind: "Playlist",
       images: playlist.images,
     })),

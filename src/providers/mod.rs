@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Profile;
 
+pub mod aggregate;
 pub mod ytm;
 
 /// Supported music streaming providers.
