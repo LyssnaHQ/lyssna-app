@@ -2850,6 +2850,7 @@ test("Your Top Songs shows how often you played each song", async ({
           name: "One",
           listener_plays: 1270,
           listener_note: "You came back to this on 68 different days in 2026.",
+          listener_colour: "#f7948b",
         },
         { ...base, uri: "spotify:track:two", name: "Two", listener_plays: 253 },
       ],
@@ -2862,6 +2863,8 @@ test("Your Top Songs shows how often you played each song", async ({
   await expect(page.locator(".track-streams")).toHaveCount(0);
   const plays = page.locator(".listener-plays");
   await expect(plays).toHaveText(["1,270 listens", "253 listens"]);
+  // Each Wrapped list has its own colour.
+  await expect(plays.first()).toHaveCSS("color", "rgb(247, 148, 139)");
   await expect(plays.first()).toHaveAttribute(
     "title",
     "You came back to this on 68 different days in 2026.",

@@ -5335,6 +5335,14 @@ function App() {
                                         <>
                                           <span
                                             className="listener-plays"
+                                            style={
+                                              track.listener_colour
+                                                ? ({
+                                                    "--listener":
+                                                      track.listener_colour,
+                                                  } as CSSProperties)
+                                                : undefined
+                                            }
                                             title={
                                               track.listener_note ??
                                               "How often you played it"

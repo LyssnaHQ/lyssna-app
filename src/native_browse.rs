@@ -13,6 +13,7 @@ struct Listing {
     /// When each song was added, in Unix milliseconds; 0 when unknown.
     added: Vec<i64>,
     listener: Vec<(Option<u64>, Option<String>)>,
+    listener_colour: Option<&'static str>,
     pages: VecDeque<Value>,
     visited: HashSet<String>,
     created: Instant,
@@ -217,6 +218,19 @@ pub async fn list_duration(session: &Session, key: &str) -> Result<(usize, u64)>
         }
     }
     Ok((uris.len(), total))
+}
+
+/// Spotify's own colour for a list's play counts: each Wrapped year has one,
+/// and Your All-Time Top Songs has its own.
+fn listener_colour(id: &str, format: &str) -> Option<&'static str> {
+    Some(match (id, format) {
+        ("37i9dQZF1CKMFBxUbxRIAg", _) => "#cff56a",
+        (_, "wrapped-2026-top100") => "#f7948b",
+        (_, format) if format.starts_with("wrapped-") || format.starts_with("all-time-") => {
+            "#9691ff"
+        }
+        _ => return None,
+    })
 }
 
 /// Every saved playlist in Spotify library order, read from the account's
@@ -1609,6 +1623,7 @@ pub async fn read_range(
                 uris: Vec::new(),
                 added: Vec::new(),
                 listener: Vec::new(),
+                listener_colour: None,
                 pages: VecDeque::new(),
                 visited: HashSet::new(),
                 created: Instant::now(),
@@ -1629,6 +1644,7 @@ pub async fn read_range(
                     .iter()
                     .map(|item| item.attributes.timestamp.as_timestamp_ms())
                     .collect();
+                listing.listener_colour = listener_colour(key, &playlist.attributes.format);
                 listing.listener = playlist
                     .contents
                     .items
@@ -1740,6 +1756,7 @@ pub async fn read_range(
                 )
             })
             .collect();
+        let colour = listing.listener_colour;
         // The rest of the list loads right after the first page; fetch its
         // songs in the background so those pages come from the cache.
         let rest: Vec<String> = if offset == 0 && limit == 50 {
@@ -1754,9 +1771,9 @@ pub async fn read_range(
         } else {
             Vec::new()
         };
-        (uris, added, rest)
+        (uris, added, rest, colour)
     };
-    let (uris, added, rest) = uris;
+    let (uris, added, rest, colour) = uris;
     let listed = started.elapsed();
     if !rest.is_empty() {
         let session = session.clone();
@@ -1765,6 +1782,7 @@ pub async fn read_range(
     let mut tracks = resolve_tracks(session, &uris).await?;
     for (track, (added, plays, note)) in tracks.iter_mut().zip(added) {
         track.added_at = added_date(added);
+        track.listener_colour = plays.and(colour).map(str::to_owned);
         track.listener_plays = plays;
         track.listener_note = note;
     }
@@ -2190,6 +2208,22 @@ mod rootlist_tests {
 #[cfg(test)]
 mod playlist_header_tests {
     use super::*;
+    #[test]
+    fn top_songs_plays_take_spotifys_colour_for_each_list() {
+        assert_eq!(
+            listener_colour("37i9dQZF1CKMFBxUbxRIAg", "all-time-top-songs-20-years"),
+            Some("#cff56a")
+        );
+        assert_eq!(
+            listener_colour("37i9dQZEVXgvuLLK4005a0", "wrapped-2026-top100"),
+            Some("#f7948b")
+        );
+        assert_eq!(
+            listener_colour("37i9dQZF1Fa1IIVtEpGUcU", "wrapped-2025-top100"),
+            Some("#9691ff")
+        );
+        assert_eq!(listener_colour("0123456789abcdefghijkl", ""), None);
+    }
     #[test]
     fn generated_playlist_metadata_is_independent_of_saved_library() {
         let id = "0123456789abcdefghijkl";

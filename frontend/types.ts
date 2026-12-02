@@ -56,6 +56,8 @@ export interface Track {
   listener_plays?: number;
   /** Spotify's line on why the song made that list. */
   listener_note?: string;
+  /** Spotify's colour for those plays on this list. */
+  listener_colour?: string;
   explicit?: boolean;
   songwriters?: string[];
   id?: string;

@@ -112,6 +112,9 @@ pub struct Track {
     /// Spotify's line on why it made that list, e.g. "You came back to this on 68 different days".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listener_note: Option<String>,
+    /// The colour Spotify gives those plays on this list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listener_colour: Option<String>,
 }
 
 impl Track {

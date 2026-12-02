@@ -318,10 +318,12 @@
 .track-row:is(:hover, .selected) .album-link {
   color: light-dark(#000, #fff);
 }
-/* Your Top Songs: the listener's own plays, in Wrapped's lime. */
+/* Your Top Songs: the listener's own plays, in the colour Spotify gives
+   that list, darkened to stay readable on light backgrounds. */
 .listener-plays {
+  --listener: #9691ff;
   font-weight: 700;
-  color: light-dark(#4a7300, #cdf564);
+  color: light-dark(color-mix(in srgb, var(--listener) 55%, #000), var(--listener));
 }
 .album-link,
 .track-streams {
