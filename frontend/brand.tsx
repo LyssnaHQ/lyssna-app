@@ -4,11 +4,11 @@ import { useEffect, useRef } from "react";
 // Mirrors src/ui/icon_pixels.rs so the window icon and in-app mark match:
 // Lucide's MicVocal (ISC) in black on a Spotify-green disc, with strokes
 // thickened from 2 to 2.8 units and the glyph centred at 56% of the height.
-const MIC_PATHS = [
+export const MIC_PATHS = [
   "m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12",
   "M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2-2.072-.356-2.775-3.369-1.5-4.5",
 ];
-const MIC_SCALE = 0.56 / 23;
+export const MIC_SCALE = 0.56 / 23;
 
 export function Logo({ size = 28 }: { size?: number }) {
   return (
