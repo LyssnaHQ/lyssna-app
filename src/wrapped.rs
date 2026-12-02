@@ -151,11 +151,12 @@ pub fn is_preview(url: &str) -> bool {
 pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<u32>> {
     anyhow::ensure!(is_preview(preview), "Not a Spotify preview");
     let key = format!("{uri} {preview}");
-    if let Some(found) = CLIP_STARTS
-        .lock()
-        .ok()
-        .and_then(|cache| cache.as_ref()?.get(&key).copied())
-    {
+    if let Some(found) = CLIP_STARTS.lock().ok().and_then(|mut cache| {
+        cache
+            .get_or_insert_with(saved_clip_starts)
+            .get(&key)
+            .copied()
+    }) {
         return Ok(found);
     }
     use std::io::Read;
@@ -168,11 +169,31 @@ pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<
         .read_to_end(&mut clip)?;
     let start = crate::waveform::clip_start(session, uri, clip).ok();
     if let Ok(mut cache) = CLIP_STARTS.lock() {
-        cache
-            .get_or_insert_with(Default::default)
-            .insert(key, start);
+        let cache = cache.get_or_insert_with(saved_clip_starts);
+        cache.insert(key, start);
+        if let (Some(path), Ok(json)) = (clip_starts_path(), serde_json::to_vec(&*cache)) {
+            let _ = std::fs::write(path, json);
+        }
     }
     Ok(start)
+}
+
+// Lining a clip up downloads and decodes its whole song, so the answers are
+// kept between runs; the songs themselves stay in the audio cache.
+fn clip_starts_path() -> Option<std::path::PathBuf> {
+    let directory = crate::audio_cache::directory()
+        .ok()?
+        .parent()?
+        .to_path_buf();
+    std::fs::create_dir_all(&directory).ok()?;
+    Some(directory.join("wrapped-clips.json"))
+}
+
+fn saved_clip_starts() -> std::collections::HashMap<String, Option<u32>> {
+    clip_starts_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|json| serde_json::from_slice(&json).ok())
+        .unwrap_or_default()
 }
 
 const IMAGE_LIMIT: u64 = 8 * 1024 * 1024;

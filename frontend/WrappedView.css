@@ -1088,13 +1088,51 @@
     background-color 200ms ease,
     transform 200ms ease;
 }
+.wrapped-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28em;
+  padding: 0.08em 0.42em 0.12em 0.3em;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 160ms ease;
+}
+.wrapped-pick svg {
+  flex: none;
+  width: 0.62em;
+  height: 0.62em;
+  padding: 0.1em;
+  border-radius: 50%;
+  background: #ffffff1f;
+  stroke-width: 2.6;
+}
 .wrapped-pick:hover {
+  background: #232323;
   color: #fff;
+  transform: scale(1.03);
+}
+.wrapped-pick:hover svg {
+  background: #fff;
+  color: #000;
 }
 .wrapped-pick.now {
   background: #232323;
   color: var(--wrapped-accent);
   transform: scale(1.04);
+}
+.wrapped-pick.now svg {
+  background: var(--wrapped-accent);
+  color: #000;
+}
+.wrapped-picks-hint {
+  margin-top: 0.4em;
+  color: #ffffffa6;
+  font-size: clamp(13px, 1.3cqw, 17px);
+  font-weight: 700;
+  opacity: 0;
+  animation: wrapped-rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  animation-delay: calc(var(--enter, 0) * 160ms + var(--lead, 0ms));
 }
 .wrapped-entries li:has(+ li),
 .wrapped-entries li {

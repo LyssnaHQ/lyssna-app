@@ -104,6 +104,37 @@ export function clipStart(song: WrappedSong) {
   return found;
 }
 
+const warming: WrappedSong[] = [];
+let warmers = 0;
+
+/** Lines up clips in the background, two at a time, so each is ready (and
+ * its song in the audio cache) before the listener reaches it. */
+export function warmClips(songs: WrappedSong[]) {
+  warming.push(...songs.filter((song) => song.preview));
+  while (warmers < 2 && warming.length) {
+    warmers++;
+    void (async () => {
+      for (let song = warming.shift(); song; song = warming.shift())
+        await clipStart(song);
+      warmers--;
+    })();
+  }
+}
+
+/** Songs worth having ready: every section's own, and the first few each
+ * pickable story offers. */
+export function wrappedClips(stories: WrappedStory[]) {
+  const songs = new Map<string, WrappedSong>();
+  for (const story of stories) {
+    const own = storySong(story);
+    if (own) songs.set(own.uri, own);
+  }
+  for (const story of stories)
+    for (const pick of storyPicks(story)?.picks ?? [])
+      for (const song of pick.songs.slice(0, 2)) songs.set(song.uri, song);
+  return [...songs.values()];
+}
+
 /** What the section plays: its own song, else the first it shows. */
 export const storySong = (story: WrappedStory) =>
   story.audio ?? story.songs.find((song) => song.preview) ?? story.songs[0];

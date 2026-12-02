@@ -8,7 +8,15 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { Check, Download, LoaderCircle, Pause, Play, X } from "lucide-react";
+import {
+  AudioLines,
+  Check,
+  Download,
+  LoaderCircle,
+  Pause,
+  Play,
+  X,
+} from "lucide-react";
 import {
   lineKind,
   loadWrapped,
@@ -20,6 +28,8 @@ import {
   countdownPlaces,
   withPlace,
   clipStart,
+  warmClips,
+  wrappedClips,
   type Wrapped,
   type WrappedCard,
   type WrappedPick,
@@ -133,6 +143,7 @@ export function WrappedView({
       live = false;
     };
   }, [song]);
+  useEffect(() => warmClips(wrappedClips(stories)), [stories]);
   useEffect(() => {
     for (const ahead of stories.slice(index + 1, index + 4)) {
       const next = storySong(ahead);
@@ -743,19 +754,24 @@ function Picks({
     pick.songs.some((song) => song.uri === playingUri),
   );
   const [chosen, setChosen] = useState<number | null>(null);
-  const shown = chosen ?? (playing >= 0 ? playing : 0);
+  const [loading, setLoading] = useState<number | null>(null);
+  const turns = useRef(new Map<number, number>());
+  const shown = chosen ?? playing;
+  // Every tap plays something new: the genre's next song, never the one
+  // already playing.
   const choose = (at: number) => {
-    setChosen(at);
     const songs = picks[at].songs;
-    const first = songs[0];
-    if (!first) return;
-    clipStart(first).then((start) => {
-      if (start == null)
-        onPlay(
-          songs.map((song) => song.uri),
-          0,
-        );
-      else onPlayAt(first.uri, start);
+    if (!songs.length) return;
+    let turn = turns.current.get(at) ?? 0;
+    if (songs[turn % songs.length].uri === playingUri) turn++;
+    const song = songs[turn % songs.length];
+    turns.current.set(at, turn + 1);
+    setChosen(at);
+    setLoading(at);
+    void clipStart(song).then((start) => {
+      setLoading((now) => (now === at ? null : now));
+      if (start == null) onPlay([song.uri], 0);
+      else onPlayAt(song.uri, start);
     });
   };
   return (
@@ -765,12 +781,23 @@ function Picks({
           key={pick.label}
           className={`wrapped-pick ${at === shown ? "now" : ""}`}
           aria-pressed={at === shown}
+          title={`Play ${pick.label}`}
           style={enter()}
           onClick={() => choose(at)}
         >
+          {loading === at ? (
+            <LoaderCircle className="spin" aria-hidden />
+          ) : at === shown ? (
+            <AudioLines aria-hidden />
+          ) : (
+            <Play aria-hidden />
+          )}
           <span>{pick.label}</span>
         </button>
       ))}
+      <small className="wrapped-picks-hint" style={enter()}>
+        Tap a genre to hear it
+      </small>
     </div>
   );
 }
