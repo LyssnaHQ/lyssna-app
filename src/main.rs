@@ -41,6 +41,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let _ = dotenvy::from_filename(".env");
+    #[cfg(all(feature = "desktop", debug_assertions))]
+    if std::env::args().any(|argument| argument == "--ytm-spike") {
+        let hidden = std::env::args().any(|argument| argument == "--hidden");
+        lyssna::providers::ytm::spike::run(hidden)?;
+        return Ok(());
+    }
     #[cfg(feature = "desktop")]
     lyssna::desktop::run()?;
     #[cfg(all(not(feature = "desktop"), feature = "legacy-ui"))]

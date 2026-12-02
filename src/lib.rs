@@ -57,6 +57,7 @@ pub mod offline_queue;
 pub mod offline_sync;
 mod playback_intent;
 pub mod provider;
+pub mod providers;
 mod reconnect;
 pub mod rename;
 pub mod resume;
