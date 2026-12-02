@@ -55,6 +55,7 @@ pub mod notify;
 pub mod offline;
 pub mod offline_queue;
 pub mod offline_sync;
+pub mod playback_coordinator;
 mod playback_intent;
 pub mod provider;
 pub mod providers;

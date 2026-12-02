@@ -6,8 +6,12 @@
 use serde_json::Value;
 
 use crate::{
-    model::{Artwork, Profile},
-    providers::ProviderId,
+    model::{Album, Artist, Artwork, Profile, Track},
+    providers::{
+        ProviderId,
+        ytm::protocol::{YtmQueueItem, YtmThumbnail, YtmVideoDetails},
+        ytm_entity_id, ytm_track_uri,
+    },
 };
 
 /// Joins text runs (`{ "runs": [{ "text": "..." }, ...] }`) or returns `simpleText`.
@@ -107,6 +111,108 @@ pub fn parse_account_profile(value: &Value) -> Option<Profile> {
         images,
         provider: Some(ProviderId::YouTubeMusic),
     })
+}
+
+fn map_proto_thumbs(thumbs: &[YtmThumbnail]) -> Vec<Artwork> {
+    thumbs
+        .iter()
+        .filter(|t| t.url.starts_with("https://"))
+        .map(|t| Artwork {
+            url: t.url.clone(),
+            width: t.width,
+        })
+        .collect()
+}
+
+/// Converts live `YtmVideoDetails` from the YTM WebView player into a Lyssna `Track`.
+pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
+    let images = map_proto_thumbs(&details.thumbnails);
+    let artist = Artist {
+        id: details.channel_id.as_deref().map(ytm_entity_id),
+        uri: details
+            .channel_id
+            .as_deref()
+            .map(|id| format!("ytm:artist:{id}"))
+            .unwrap_or_default(),
+        name: details.author.clone(),
+        provider: Some(ProviderId::YouTubeMusic),
+        ..Default::default()
+    };
+    let album = Album {
+        id: details.album.as_ref().map(|a| ytm_entity_id(&a.id)),
+        uri: details
+            .album
+            .as_ref()
+            .map(|a| format!("ytm:album:{}", a.id))
+            .unwrap_or_default(),
+        name: details
+            .album
+            .as_ref()
+            .map(|a| a.text.clone())
+            .unwrap_or_default(),
+        images: images.clone(),
+        artists: vec![artist.clone()],
+        provider: Some(ProviderId::YouTubeMusic),
+        ..Default::default()
+    };
+    Track {
+        id: Some(ytm_entity_id(&details.video_id)),
+        uri: ytm_track_uri(&details.video_id),
+        name: details.title.clone(),
+        artists: if details.author.is_empty() {
+            Vec::new()
+        } else {
+            vec![artist]
+        },
+        album,
+        duration_ms: (details.length_seconds.max(0.0) * 1000.0).round() as u64,
+        provider: Some(ProviderId::YouTubeMusic),
+        ..Default::default()
+    }
+}
+
+/// Converts a YTM queue entry into a Lyssna `Track` for the Queue panel.
+pub fn queue_item_to_track(item: &YtmQueueItem) -> Track {
+    let images = map_proto_thumbs(&item.thumbnails);
+    let artist = Artist {
+        name: item.author.clone(),
+        provider: Some(ProviderId::YouTubeMusic),
+        ..Default::default()
+    };
+    let album = Album {
+        id: item.album.as_ref().map(|a| ytm_entity_id(&a.id)),
+        uri: item
+            .album
+            .as_ref()
+            .map(|a| format!("ytm:album:{}", a.id))
+            .unwrap_or_default(),
+        name: item
+            .album
+            .as_ref()
+            .map(|a| a.text.clone())
+            .unwrap_or_default(),
+        images,
+        provider: Some(ProviderId::YouTubeMusic),
+        ..Default::default()
+    };
+    Track {
+        id: Some(ytm_entity_id(&item.video_id)),
+        uri: ytm_track_uri(&item.video_id),
+        name: item.title.clone(),
+        artists: if item.author.is_empty() {
+            Vec::new()
+        } else {
+            vec![artist]
+        },
+        album,
+        duration_ms: if item.duration_ms > 0 {
+            item.duration_ms
+        } else {
+            parse_duration_ms(&item.duration)
+        },
+        provider: Some(ProviderId::YouTubeMusic),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
