@@ -2317,9 +2317,34 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
               preview: "https://p.scdn.co/mp3-preview/abc123",
             },
             lines: [{ text: "minutes listened", size: 3, boxed: "#232323" }],
+            tiers: [
+              { text: "Nice", size: 0, colour: "#AFF4F6" },
+              { text: "Wow wow wow wow", size: 0, colour: "#FEC76A" },
+            ],
             facts: [],
             songs: [],
             pictures: [],
+          },
+          {
+            id: "listening-age-2",
+            label: "Your listening age",
+            lines: [{ text: "Your listening age last year was", size: 5 }],
+            facts: [],
+            songs: [],
+            pictures: [],
+            quiz: {
+              choices: [
+                { text: "Younger" },
+                { text: "The same" },
+                { text: "Older" },
+              ],
+              answer: 0,
+              right: [{ text: "You got it", size: 4 }],
+              wrong: [{ text: "Not quite", size: 4 }],
+              reveal: [{ text: "You took decades off", size: 5 }],
+              before: 51,
+              after: 35,
+            },
           },
           {
             id: "top-songs-1",
@@ -2365,6 +2390,19 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
       positionMs: 96000,
     });
   await expect(view.locator(".wrapped-now")).toContainText("Paparazzi (Dubstep)");
+  await expect(view.locator(".wrapped-tier")).toHaveText("Wow wow wow wow");
+  await view.click({ position: { x: 40, y: 300 } });
+  await expect(view.locator(".wrapped-hero strong")).toHaveText("51");
+  await expect(view).not.toContainText("You took decades off");
+  await view.getByRole("button", { name: "Older", exact: true }).click();
+  await expect(view).toContainText("Not quite");
+  await expect(view).not.toContainText("You got it");
+  await expect(view).toContainText("You took decades off");
+  await expect(view.locator(".wrapped-hero strong")).toHaveText("35");
+  await expect(view.locator(".wrapped-choice.correct")).toHaveText("Younger");
+  await view.click({ button: "right", position: { x: 40, y: 300 } });
+  await expect(view).toContainText("minutes listened");
+  await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await expect(view).toContainText("Your top songs");
   await view

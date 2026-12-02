@@ -1,6 +1,26 @@
 import { rpc } from "./bridge";
 
-export type WrappedLine = { text: string; size: number; boxed?: string };
+export type WrappedLine = {
+  text: string;
+  size: number;
+  boxed?: string;
+  colour?: string;
+};
+export type WrappedChoice = {
+  text: string;
+  detail?: string;
+  image?: string;
+  uri?: string;
+};
+export type WrappedQuiz = {
+  choices: WrappedChoice[];
+  answer?: number;
+  right: WrappedLine[];
+  wrong: WrappedLine[];
+  reveal: WrappedLine[];
+  before?: number;
+  after?: number;
+};
 export type WrappedFact = { name: string; value: number };
 export type WrappedSong = {
   uri: string;
@@ -24,6 +44,8 @@ export type WrappedStory = {
   facts: WrappedFact[];
   songs: WrappedSong[];
   pictures: WrappedPicture[];
+  tiers?: WrappedLine[];
+  quiz?: WrappedQuiz;
 };
 export type Wrapped = { stories: WrappedStory[] };
 
@@ -64,6 +86,7 @@ const humanise = (name: string) => {
 
 /** The big number a story is built around, with what it counts. */
 export function storyHero(story: WrappedStory) {
+  if (story.quiz) return null;
   if (story.number != null) return { value: story.number, label: "" };
   const fact = story.facts.find(
     (fact) => Number.isInteger(fact.value) && !/input$/i.test(fact.name),
@@ -96,7 +119,7 @@ export const storySong = (story: WrappedStory) =>
 
 /** Long enough to read: Spotify gives wordier cards more time. */
 export function storyDuration(story: WrappedStory) {
-  const words = story.lines.reduce(
+  const words = [...story.lines, ...(story.quiz?.reveal ?? [])].reduce(
     (total, line) => total + line.text.split(/\s+/).length,
     0,
   );
@@ -113,12 +136,28 @@ export function lineKind(size: number) {
 /** What the card shows: songs and pictures once, not also as text. */
 export function storyLayout(story: WrappedStory) {
   const songs = story.songs.slice(0, 12);
+  const audio = story.audio;
+  // A story about one song or one picture shows it big, beside the words.
+  const aboutSong =
+    !!audio &&
+    songs.length === 0 &&
+    (story.pictures.some((picture) => picture.alt === audio.title) ||
+      story.lines.some((line) => line.text.includes(audio.title)));
+  const lone =
+    story.pictures.length === 1 && songs.length === 0
+      ? story.pictures[0]
+      : null;
+  const feature = aboutSong
+    ? { image: audio?.image ?? lone?.url, uri: audio?.uri }
+    : lone
+      ? { image: lone.url, uri: undefined }
+      : null;
   const named = new Set(
     songs.flatMap((song) => [song.title, song.artists]).filter(Boolean),
   );
   // Song covers sent again as pictures: the songs already show them.
   const pictures =
-    story.pictures.length <= songs.length
+    feature || story.pictures.length <= songs.length
       ? []
       : story.pictures.filter(
           (picture) => !picture.alt || !named.has(picture.alt),
@@ -129,7 +168,10 @@ export function storyLayout(story: WrappedStory) {
   );
   // Spotify's heading is sometimes set small beside its graphics; with the
   // graphics gone it should still read as the heading.
-  if (lines.length && !lines.some((line) => lineKind(line.size) !== "body" && lineKind(line.size) !== "detail"))
+  if (
+    lines.length &&
+    !lines.some((line) => !["body", "detail"].includes(lineKind(line.size)))
+  )
     lines[0] = { ...lines[0], size: 4 };
   const words = lines.reduce(
     (total, line) => total + line.text.split(/\s+/).length,
@@ -139,6 +181,14 @@ export function storyLayout(story: WrappedStory) {
     lines,
     pictures: pictures.slice(0, 6),
     songs,
+    feature,
     dense: words > 55 || lines.length > 9,
+    spotlight:
+      !feature &&
+      pictures.length === 0 &&
+      songs.length === 0 &&
+      !story.quiz &&
+      story.number == null &&
+      lines.length <= 3,
   };
 }

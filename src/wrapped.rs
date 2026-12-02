@@ -42,6 +42,38 @@ pub struct Story {
     pub facts: Vec<Fact>,
     pub songs: Vec<Song>,
     pub pictures: Vec<Picture>,
+    /// Tags Spotify shows one at a time as a number counts up.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tiers: Vec<Line>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiz: Option<Quiz>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Quiz {
+    pub choices: Vec<Choice>,
+    /// Unknown when Spotify leaves the right answer to the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<usize>,
+    pub right: Vec<Line>,
+    pub wrong: Vec<Line>,
+    /// Shown once the listener has answered.
+    pub reveal: Vec<Line>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Choice {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -52,6 +84,8 @@ pub struct Line {
     /// The panel Spotify draws behind the words, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boxed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -430,6 +464,27 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
     if depth > 40 {
         return;
     }
+    if story.quiz.is_none() {
+        if let Some(quiz) = choice_quiz(fields, story) {
+            story.quiz = Some(quiz);
+            return;
+        }
+        if let Some(quiz) = age_quiz(fields, story) {
+            story.quiz = Some(quiz);
+            return;
+        }
+    }
+    if let Some((number, tiers)) = tiers(fields) {
+        story.tiers = tiers;
+        for (kept, value) in fields {
+            if *kept != number
+                && let Some(inner) = message(value)
+            {
+                walk(&inner, story, depth + 1);
+            }
+        }
+        return;
+    }
     // Text with values: "You played this $1 days in a row." and its values.
     if let Some(template) = field(fields, 1).and_then(message)
         && let Some((words, colour, size)) = styled_text(&template)
@@ -506,6 +561,154 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
     }
 }
 
+/// What a part of a card says, read on its own.
+fn read(fields: &[(u64, Value)]) -> Story {
+    let mut part = Story::default();
+    walk(fields, &mut part, 0);
+    part
+}
+
+fn read_field(fields: &[(u64, Value)], number: u64) -> Story {
+    field(fields, number)
+        .and_then(message)
+        .map(|inner| read(&inner))
+        .unwrap_or_default()
+}
+
+fn first_text(part: &Story) -> Option<String> {
+    part.lines.first().map(|line| line.text.clone())
+}
+
+/// Tier tags: siblings numbered 1, 2, 3... each holding one line.
+fn tiers(fields: &[(u64, Value)]) -> Option<(u64, Vec<Line>)> {
+    let mut groups: Vec<(u64, Vec<Line>)> = Vec::new();
+    for (number, value) in fields {
+        let Some(inner) = message(value) else {
+            continue;
+        };
+        let Some(Value::Varint(tier)) = field(&inner, 1) else {
+            continue;
+        };
+        if *tier == 0 || *tier > 20 || field(&inner, 2).and_then(message).is_none() {
+            continue;
+        }
+        let part = read_field(&inner, 2);
+        if part.lines.len() != 1 || !part.songs.is_empty() || !part.pictures.is_empty() {
+            continue;
+        }
+        match groups.iter_mut().find(|(kept, _)| kept == number) {
+            Some((_, lines)) => lines.extend(part.lines),
+            None => groups.push((*number, part.lines)),
+        }
+    }
+    groups.into_iter().find(|(_, lines)| lines.len() >= 2)
+}
+
+/// Spotify's own quiz: a header, a right and a wrong verdict, and items
+/// each marked whether it is the right one.
+fn choice_quiz(fields: &[(u64, Value)], story: &mut Story) -> Option<Quiz> {
+    let items: Vec<_> = fields
+        .iter()
+        .filter(|(number, _)| *number == 4)
+        .filter_map(|(_, value)| message(value))
+        .collect();
+    if items.len() < 2
+        || !items
+            .iter()
+            .any(|item| matches!(field(item, 7), Some(Value::Varint(1))))
+    {
+        return None;
+    }
+    let mut choices = Vec::new();
+    let mut answer = None;
+    let mut reveal = Vec::new();
+    for item in &items {
+        let title = first_text(&read_field(item, 3))?;
+        if matches!(field(item, 7), Some(Value::Varint(1))) {
+            answer = Some(choices.len());
+            reveal.extend(read_field(item, 5).lines);
+            reveal.extend(read_field(item, 6).lines);
+        }
+        let image = field(item, 2).and_then(message);
+        choices.push(Choice {
+            text: title,
+            detail: first_text(&read_field(item, 4)),
+            image: image.as_deref().and_then(|image| {
+                image
+                    .iter()
+                    .filter_map(|(_, value)| text(value))
+                    .find(|url| is_picture(url))
+                    .map(str::to_owned)
+                    .or_else(|| read(image).pictures.first().map(|p| p.url.clone()))
+            }),
+            uri: field_text(item, 1)
+                .filter(|uri| uri.starts_with("spotify:"))
+                .map(str::to_owned),
+        });
+    }
+    story.lines.extend(read_field(fields, 1).lines);
+    Some(Quiz {
+        choices,
+        answer,
+        right: read_field(fields, 2).lines,
+        wrong: read_field(fields, 3).lines,
+        reveal,
+        before: None,
+        after: None,
+    })
+}
+
+/// "Younger, the same or older?": last year's age against this year's.
+fn age_quiz(fields: &[(u64, Value)], story: &mut Story) -> Option<Quiz> {
+    let flow = field(fields, 1).and_then(message)?;
+    let Some(Value::Varint(after)) = field(fields, 3) else {
+        return None;
+    };
+    let Some(Value::Varint(before)) = field(&flow, 2) else {
+        return None;
+    };
+    let choices: Vec<Choice> = [10, 11, 12]
+        .into_iter()
+        .filter_map(|number| field(&flow, number).and_then(message))
+        .filter(|button| field_text(button, 2).is_some_and(is_colour))
+        .filter_map(|button| {
+            Some(Choice {
+                text: first_text(&read(&button))?,
+                ..Choice::default()
+            })
+        })
+        .collect();
+    if choices.len() != 3 {
+        return None;
+    }
+    for number in [1, 3] {
+        for line in read_field(&flow, number).lines {
+            add_line(
+                story,
+                line.text,
+                line.colour.as_deref(),
+                line.size,
+                line.boxed,
+            );
+        }
+    }
+    let mut reveal = read_field(fields, 2).lines;
+    reveal.extend(read_field(fields, 4).lines);
+    Some(Quiz {
+        choices,
+        answer: Some(match after.cmp(before) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Greater => 2,
+        }),
+        right: read_field(&flow, 7).lines,
+        wrong: read_field(&flow, 8).lines,
+        reveal,
+        before: Some(*before),
+        after: Some(*after),
+    })
+}
+
 fn add_line(
     story: &mut Story,
     text: String,
@@ -516,7 +719,12 @@ fn add_line(
     if story.accent.is_none() {
         story.accent = colour.filter(|colour| is_bright(colour)).map(str::to_owned);
     }
-    story.lines.push(Line { text, size, boxed });
+    story.lines.push(Line {
+        text,
+        size,
+        boxed,
+        colour: colour.map(str::to_owned),
+    });
 }
 
 /// The panel beside a paragraph's words: its colour, and its grain.
@@ -780,6 +988,118 @@ mod tests {
         assert_eq!(field_text(&top, 1), Some("wrapped"));
         let entry = field(&top, 99).and_then(message).unwrap();
         assert_eq!(field_text(&entry, 1), Some("loadingPlaceholder"));
+    }
+
+    #[test]
+    fn a_listening_age_quiz_knows_its_answer() {
+        let button = |words: &str| {
+            [
+                bytes(1, &single(words, 5)),
+                bytes(2, b"#1F1F1F"),
+                bytes(3, b"#A1A2F7"),
+            ]
+            .concat()
+        };
+        let flow = [
+            bytes(1, &single("Your listening age last year was", 5)),
+            number(2, 51),
+            bytes(3, &single("But what about this year?", 6)),
+            bytes(7, &single("You got it", 4)),
+            bytes(8, &single("Not quite", 4)),
+            bytes(10, &button("Younger")),
+            bytes(11, &button("The same")),
+            bytes(12, &button("Older")),
+        ]
+        .concat();
+        let template = [
+            bytes(1, &flow),
+            bytes(2, &single("You took decades off", 5)),
+            number(3, 35),
+        ]
+        .concat();
+        let wrapped = parse_feed(&layout("listening-age-2", template));
+        let story = &wrapped.stories[0];
+        let quiz = story.quiz.as_ref().unwrap();
+        let texts = |lines: &[Line]| {
+            lines
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            quiz.choices
+                .iter()
+                .map(|choice| choice.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Younger", "The same", "Older"]
+        );
+        assert_eq!(quiz.answer, Some(0));
+        assert_eq!((quiz.before, quiz.after), (Some(51), Some(35)));
+        assert_eq!(texts(&quiz.right), ["You got it"]);
+        assert_eq!(texts(&quiz.wrong), ["Not quite"]);
+        assert_eq!(texts(&quiz.reveal), ["You took decades off"]);
+        assert_eq!(
+            texts(&story.lines),
+            [
+                "Your listening age last year was",
+                "But what about this year?"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_choice_quiz_marks_the_right_item() {
+        let item = |title: &str, right: bool| {
+            [
+                bytes(1, b"spotify:artist:1"),
+                bytes(3, &single(title, 5)),
+                bytes(5, &single(&format!("It was {title}"), 5)),
+                number(7, u64::from(right)),
+            ]
+            .concat()
+        };
+        let template = [
+            bytes(1, &single("Guess your top artist", 4)),
+            bytes(2, &single("Nailed it", 4)),
+            bytes(3, &single("Nope", 4)),
+            bytes(4, &item("Joji", false)),
+            bytes(4, &item("Kanye West", true)),
+        ]
+        .concat();
+        let wrapped = parse_feed(&layout("quiz-1", template));
+        let quiz = wrapped.stories[0].quiz.as_ref().unwrap();
+        assert_eq!(quiz.answer, Some(1));
+        assert_eq!(quiz.choices[1].text, "Kanye West");
+        assert_eq!(quiz.choices[0].uri.as_deref(), Some("spotify:artist:1"));
+        assert_eq!(quiz.reveal[0].text, "It was Kanye West");
+    }
+
+    #[test]
+    fn tier_tags_are_kept_apart_from_the_text() {
+        let tier = |at: u64, words: &str| [number(1, at), bytes(2, &single(words, 5))].concat();
+        let template = [
+            number(1, 85910),
+            bytes(2, &single("minutes listened", 4)),
+            bytes(3, &tier(1, "Nice")),
+            bytes(3, &tier(2, "Bravo")),
+        ]
+        .concat();
+        let wrapped = parse_feed(&layout("minutes-listened-2", template));
+        let story = &wrapped.stories[0];
+        assert_eq!(
+            story
+                .tiers
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Nice", "Bravo"]
+        );
+        assert!(
+            story
+                .lines
+                .iter()
+                .all(|line| line.text == "minutes listened")
+        );
     }
 
     #[test]

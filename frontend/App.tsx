@@ -4362,6 +4362,7 @@ function App() {
             <WrappedView
               account={state.profile.id}
               playingUri={state.playback.item?.uri}
+              canvasUrl={state.canvas_url}
               onPlay={(uris, offset) =>
                 play({ command: "play_uris", uris, offset })
               }

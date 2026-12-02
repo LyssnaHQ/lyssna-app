@@ -4,9 +4,14 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent,
   type PointerEvent,
 } from "react";
+<<<<<<< Updated upstream
 import { Download, LoaderCircle, Pause, Play, X } from "lucide-react";
+=======
+import { Check, LoaderCircle, Pause, Play, X } from "lucide-react";
+>>>>>>> Stashed changes
 import {
   exportWrapped,
   lineKind,
@@ -17,21 +22,27 @@ import {
   storyLayout,
   clipStart,
   type Wrapped,
+  type WrappedLine,
+  type WrappedQuiz,
   type WrappedStory,
 } from "./wrapped";
 import "./WrappedView.css";
 
 const HOLD_MS = 220;
+/** The story's picture or colour burst gets the stage before its words. */
+const LEAD_MS = 900;
 
 export function WrappedView({
   account,
   playingUri,
+  canvasUrl,
   onPlay,
   onPlayAt,
   onClose,
 }: {
   account: string;
   playingUri?: string;
+  canvasUrl?: string;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
   onClose: () => void;
@@ -40,6 +51,7 @@ export function WrappedView({
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [answered, setAnswered] = useState<number | null>(null);
   const held = useRef<{ timer: number; holding: boolean } | null>(null);
 
   useEffect(() => {
@@ -58,6 +70,7 @@ export function WrappedView({
   const step = useCallback(
     (by: number) => {
       setPaused(false);
+      setAnswered(null);
       setIndex((current) => {
         const next = current + by;
         if (next >= count) {
@@ -103,30 +116,42 @@ export function WrappedView({
     }
   }, [stories, index]);
 
+  // A quiz waits for its answer before the story moves on.
+  const waiting = !!story?.quiz && answered == null;
+
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement) return;
+      const choice = Number(event.key) - 1;
       if (event.key === "ArrowRight") step(1);
       else if (event.key === "ArrowLeft") step(-1);
       else if (event.key === " ") setPaused((value) => !value);
       else if (event.key === "Escape") onClose();
+      else if (
+        waiting &&
+        story?.quiz &&
+        choice >= 0 &&
+        choice < story.quiz.choices.length
+      )
+        setAnswered(choice);
       else return;
       event.preventDefault();
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [step, onClose]);
+  }, [step, onClose, waiting, story]);
 
-  // Tap the left third to go back, elsewhere to go on; hold to pause.
+  // Click to go on, right-click to go back; hold to pause.
   const press = (event: PointerEvent) => {
-    if ((event.target as HTMLElement).closest("button")) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest("button"))
+      return;
     const timer = window.setTimeout(() => {
       if (held.current) held.current.holding = true;
       setPaused(true);
     }, HOLD_MS);
     held.current = { timer, holding: false };
   };
-  const release = (event: PointerEvent) => {
+  const release = () => {
     const hold = held.current;
     held.current = null;
     if (!hold) return;
@@ -135,9 +160,15 @@ export function WrappedView({
       setPaused(false);
       return;
     }
-    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    step(event.clientX - box.left < box.width / 3 ? -1 : 1);
+    step(1);
   };
+  const back = (event: MouseEvent) => {
+    event.preventDefault();
+    step(-1);
+  };
+
+  const video =
+    canvasUrl && song && playingUri === song.uri ? canvasUrl : undefined;
 
   return (
     <section
@@ -148,6 +179,7 @@ export function WrappedView({
           "--wrapped-bg": story?.background ?? "#121212",
           "--wrapped-accent": story?.accent ?? "#cded74",
           "--wrapped-grain": story?.texture ? `url("${story.texture}")` : "none",
+          "--lead": `${LEAD_MS}ms`,
         } as CSSProperties
       }
       onPointerDown={press}
@@ -157,11 +189,24 @@ export function WrappedView({
         held.current = null;
         setPaused(false);
       }}
+      onContextMenu={back}
     >
       <div className="wrapped-backdrop" aria-hidden>
+        {video && (
+          <video
+            key={video}
+            className="wrapped-canvas"
+            src={video}
+            autoPlay
+            muted
+            loop
+            playsInline
+          />
+        )}
         <span className="wrapped-blob one" />
         <span className="wrapped-blob two" />
         <span className="wrapped-ring" />
+        {story && <span key={story.id} className="wrapped-burst" />}
       </div>
       <header className="wrapped-top">
         <div className="wrapped-progress" aria-hidden>
@@ -172,10 +217,11 @@ export function WrappedView({
             >
               {at === index && (
                 <i
-                  key={item.id}
+                  key={`${item.id}-${answered ?? "open"}`}
                   style={{
                     animationDuration: `${storyDuration(item)}ms`,
-                    animationPlayState: paused ? "paused" : "running",
+                    animationPlayState:
+                      paused || waiting ? "paused" : "running",
                   }}
                   onAnimationEnd={() => step(1)}
                 />
@@ -225,6 +271,9 @@ export function WrappedView({
           key={story.id}
           story={story}
           playingUri={playingUri}
+          video={video}
+          answered={answered}
+          onAnswer={setAnswered}
           onPlay={onPlay}
         />
       )}
@@ -244,45 +293,87 @@ export function WrappedView({
 function StoryContent({
   story,
   playingUri,
+  video,
+  answered,
+  onAnswer,
   onPlay,
 }: {
   story: WrappedStory;
   playingUri?: string;
+  video?: string;
+  answered: number | null;
+  onAnswer: (choice: number) => void;
   onPlay: (uris: string[], offset: number) => void;
 }) {
   const hero = storyHero(story);
-  const { lines, pictures, songs, dense } = storyLayout(story);
+  const { lines, pictures, songs, feature, dense, spotlight } =
+    storyLayout(story);
   const uris = songs.map((song) => song.uri);
-  const media = pictures.length > 0 || songs.length > 0;
+  const media = pictures.length > 0 || songs.length > 0 || !!feature;
+  const featureVideo =
+    feature?.uri && feature.uri === playingUri ? video : undefined;
   let order = 0;
   const enter = () => ({ "--enter": order++ }) as CSSProperties;
   return (
     <article
-      className={`wrapped-story ${media ? "with-media" : ""} ${dense ? "dense" : ""} ${!media && lines.length > 14 ? "long" : ""}`}
+      className={[
+        "wrapped-story",
+        media && "with-media",
+        dense && "dense",
+        spotlight && "spotlight",
+        !media && lines.length > 14 && "long",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       aria-label={story.label || undefined}
     >
       <div className="wrapped-words">
         {hero && (
-          <p className="wrapped-hero" style={enter()}>
-            <CountUp value={hero.value} />
+          <div className="wrapped-hero" style={enter()}>
+            <strong>
+              <CountUp value={hero.value} delay={LEAD_MS} />
+            </strong>
             {hero.label && <span>{hero.label}</span>}
-          </p>
+            {story.tiers && story.tiers.length > 0 && (
+              <Tiers tiers={story.tiers} />
+            )}
+          </div>
         )}
         {lines.map((line) => (
-          <p
+          <TextLine
             key={line.text}
-            className={`wrapped-line ${lineKind(line.size)} ${line.boxed ? "boxed" : ""}`}
-            style={{
-              ...enter(),
-              ...(line.boxed ? { "--wrapped-box": line.boxed } : {}),
-            }}
-          >
-            <span>{line.text}</span>
-          </p>
+            line={line}
+            style={enter()}
+            words={spotlight}
+          />
         ))}
+        {story.quiz && (
+          <QuizCard
+            quiz={story.quiz}
+            answered={answered}
+            onAnswer={onAnswer}
+            enter={enter}
+          />
+        )}
       </div>
       {media && (
         <div className="wrapped-media">
+          {feature && (feature.image || featureVideo) && (
+            <figure className="wrapped-feature">
+              {featureVideo ? (
+                <video
+                  key={featureVideo}
+                  src={featureVideo}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                />
+              ) : (
+                <img src={feature.image} alt="" draggable={false} />
+              )}
+            </figure>
+          )}
           {pictures.length > 0 && (
             <div className="wrapped-pictures" style={enter()}>
               {pictures.map((picture) => (
@@ -333,19 +424,165 @@ function StoryContent({
   );
 }
 
+function TextLine({
+  line,
+  style,
+  words,
+}: {
+  line: WrappedLine;
+  style?: CSSProperties;
+  words?: boolean;
+}) {
+  return (
+    <p
+      className={`wrapped-line ${lineKind(line.size)} ${line.boxed ? "boxed" : ""}`}
+      style={{
+        ...style,
+        ...(line.boxed ? { "--wrapped-box": line.boxed } : {}),
+      }}
+    >
+      {words ? (
+        <span className="wrapped-words-in">
+          {line.text.split(" ").map((word, at) => (
+            <span
+              key={at}
+              className="wrapped-word"
+              style={{ "--word": at } as CSSProperties}
+            >
+              {word}{" "}
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span>{line.text}</span>
+      )}
+    </p>
+  );
+}
+
+function QuizCard({
+  quiz,
+  answered,
+  onAnswer,
+  enter,
+}: {
+  quiz: WrappedQuiz;
+  answered: number | null;
+  onAnswer: (choice: number) => void;
+  enter: () => CSSProperties;
+}) {
+  const done = answered != null;
+  const right = done && quiz.answer != null && answered === quiz.answer;
+  const verdict = !done || quiz.answer == null ? [] : right ? quiz.right : quiz.wrong;
+  const number = done ? quiz.after : quiz.before;
+  return (
+    <div className={`wrapped-quiz ${done ? "done" : ""}`}>
+      {number != null && (
+        <div className="wrapped-hero" style={enter()}>
+          <strong key={done ? "after" : "before"}>
+            {done && quiz.before != null ? (
+              <CountUp value={number} from={quiz.before} />
+            ) : (
+              number.toLocaleString()
+            )}
+          </strong>
+        </div>
+      )}
+      <div className="wrapped-choices" role="group" style={enter()}>
+        {quiz.choices.map((choice, at) => {
+          const state = !done
+            ? ""
+            : at === quiz.answer
+              ? "correct"
+              : at === answered
+                ? "missed"
+                : "other";
+          return (
+            <button
+              key={choice.text}
+              className={`wrapped-choice ${state} ${at === answered ? "picked" : ""}`}
+              disabled={done}
+              onClick={() => onAnswer(at)}
+            >
+              {choice.image && <img src={choice.image} alt="" />}
+              <span>
+                <strong>{choice.text}</strong>
+                {choice.detail && <small>{choice.detail}</small>}
+              </span>
+              {state === "correct" && <Check size={22} strokeWidth={3} />}
+            </button>
+          );
+        })}
+      </div>
+      {done && (
+        <div className="wrapped-reveal">
+          {verdict.map((line) => (
+            <TextLine
+              key={line.text}
+              line={{ ...line, size: 2 }}
+              style={{ "--enter": 0 } as CSSProperties}
+            />
+          ))}
+          {quiz.reveal.map((line, at) => (
+            <TextLine
+              key={line.text}
+              line={line}
+              style={{ "--enter": at + 2 } as CSSProperties}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Spotify flashes its cheers as the count climbs, ending on the last. */
+function Tiers({ tiers }: { tiers: WrappedLine[] }) {
+  const [shown, setShown] = useState(-1);
+  useEffect(() => {
+    const timers = tiers.map((_, at) =>
+      window.setTimeout(
+        () => setShown(at),
+        LEAD_MS + ((at + 1) * 1400) / tiers.length,
+      ),
+    );
+    return () => timers.forEach(window.clearTimeout);
+  }, [tiers]);
+  const tier = tiers[shown];
+  if (!tier) return null;
+  return (
+    <span
+      key={shown}
+      className="wrapped-tier"
+      style={{ "--tier": tier.colour ?? "var(--wrapped-accent)" } as CSSProperties}
+    >
+      {tier.text}
+    </span>
+  );
+}
+
 /** Spotify counts its big numbers up; so does this. */
-function CountUp({ value }: { value: number }) {
-  const [shown, setShown] = useState(0);
+function CountUp({
+  value,
+  from = 0,
+  delay = 0,
+}: {
+  value: number;
+  from?: number;
+  delay?: number;
+}) {
+  const [shown, setShown] = useState(from);
   useEffect(() => {
     let frame = 0;
-    const start = performance.now();
+    let start = 0;
     const tick = (now: number) => {
-      const progress = Math.min((now - start) / 1400, 1);
-      setShown(Math.round(value * (1 - Math.pow(1 - progress, 3))));
+      start ||= now + delay;
+      const progress = Math.min(Math.max((now - start) / 1400, 0), 1);
+      setShown(Math.round(from + (value - from) * (1 - Math.pow(1 - progress, 3))));
       if (progress < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [value]);
-  return <strong>{shown.toLocaleString()}</strong>;
+  }, [value, from, delay]);
+  return <>{shown.toLocaleString()}</>;
 }
