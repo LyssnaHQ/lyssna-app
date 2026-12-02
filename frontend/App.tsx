@@ -4381,6 +4381,26 @@ function App() {
               }
               canvasUrl={state.canvas_url}
               playlistCovers={wrappedPlaylistCovers}
+              libraryIds={new Set(state.playlists.map((item) => item.id))}
+              onAddPlaylist={(id) => {
+                // Shown at once; the library refresh then fills in its cover.
+                if (!state.playlists.some((item) => item.id === id))
+                  dispatch({
+                    type: "library",
+                    playlists: [
+                      {
+                        id,
+                        name: `Your Top Songs ${new Date().getFullYear()}`,
+                        images: [],
+                        owner: { id: "spotify", display_name: "Spotify" },
+                        collaborative: false,
+                        added_at: Date.now(),
+                      },
+                      ...state.playlists,
+                    ],
+                  });
+                void call("follow_playlist", { id });
+              }}
               onPlay={(uris, offset) =>
                 play({ command: "play_uris", uris, offset })
               }

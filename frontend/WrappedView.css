@@ -1142,3 +1142,51 @@
 .wrapped-entries li:not([class]):hover {
   background: #00000040;
 }
+.wrapped-save {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #000;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  transform: translateX(-50%);
+  animation: wrapped-rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--lead, 0ms);
+}
+.wrapped-save svg {
+  width: 18px;
+  height: 18px;
+}
+.wrapped-save:hover:not(:disabled) {
+  transform: translateX(-50%) scale(1.04);
+}
+.wrapped-save.done {
+  background: #ffffff26;
+  color: #fff;
+  cursor: default;
+}
+.wrapped-entries li[data-playable] {
+  cursor: pointer;
+}
+.wrapped-rank > svg {
+  display: none;
+  width: 0.8em;
+  height: 0.8em;
+  fill: currentColor;
+}
+.wrapped-entries li[data-playable]:hover .wrapped-rank > b {
+  display: none;
+}
+.wrapped-entries li[data-playable]:hover .wrapped-rank > svg {
+  display: inline-block;
+}

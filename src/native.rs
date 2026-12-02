@@ -563,6 +563,9 @@ impl NativeControls {
             crate::native_browse::remove_from_playlist(session, id, index, uri).await
         })
     }
+    pub fn follow_playlist(&self, id: &str) -> Result<()> {
+        self.run(async |session| crate::native_browse::add_to_library(session, id).await)
+    }
     pub fn remove_playlist(&self, id: &str) -> Result<()> {
         self.run(async |session| crate::native_browse::remove_from_library(session, id).await)
     }

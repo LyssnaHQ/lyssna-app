@@ -15,6 +15,7 @@ import {
   LoaderCircle,
   Pause,
   Play,
+  Plus,
   X,
 } from "lucide-react";
 import {
@@ -58,6 +59,8 @@ export function WrappedView({
   animatedCovers,
   canvasUrl,
   playlistCovers,
+  libraryIds,
+  onAddPlaylist,
   onPlay,
   onPlayAt,
   onClose,
@@ -70,6 +73,8 @@ export function WrappedView({
   canvasUrl?: string;
   /** Library playlists' covers by name, for lists that send none. */
   playlistCovers?: Map<string, string>;
+  libraryIds?: Set<string>;
+  onAddPlaylist?: (id: string) => void;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
   onClose: () => void;
@@ -315,6 +320,14 @@ export function WrappedView({
           onPlayAt={onPlayAt}
         />
       )}
+      {story?.save && onAddPlaylist && (
+        <SaveButton
+          key={story.save.uri}
+          save={story.save}
+          saved={libraryIds?.has(story.save.uri.split(":").pop() ?? "")}
+          onAdd={onAddPlaylist}
+        />
+      )}
       {song && (
         <div className="wrapped-now" aria-live="polite">
           {song.image && <img src={song.image} alt="" draggable={false} />}
@@ -523,9 +536,20 @@ function StoryContent({
                       ? (event) => event.stopPropagation()
                       : undefined
                   }
+                  data-playable={
+                    (entry.uri ?? entry.extra?.uri) ? "" : undefined
+                  }
+                  title={
+                    (entry.uri ?? entry.extra?.uri)
+                      ? `Play ${entry.extra?.title ?? entry.title}`
+                      : undefined
+                  }
                 >
                   {entries.length > 2 && !entry.eyebrow && (
-                    <span className="wrapped-rank">{at + 1}</span>
+                    <span className="wrapped-rank">
+                      <b>{at + 1}</b>
+                      <Play aria-hidden />
+                    </span>
                   )}
                   {(entry.image ?? playlistCovers?.get(entry.title)) && (
                     <img
@@ -799,6 +823,32 @@ function Picks({
         Tap a genre to hear it
       </small>
     </div>
+  );
+}
+
+function SaveButton({
+  save,
+  saved,
+  onAdd,
+}: {
+  save: NonNullable<WrappedStory["save"]>;
+  saved?: boolean;
+  onAdd: (id: string) => void;
+}) {
+  const [added, setAdded] = useState(false);
+  const done = saved || added;
+  return (
+    <button
+      className={`wrapped-save ${done ? "done" : ""}`}
+      disabled={done}
+      onClick={() => {
+        setAdded(true);
+        onAdd(save.uri.split(":").pop() ?? "");
+      }}
+    >
+      {done ? <Check aria-hidden /> : <Plus aria-hidden />}
+      {done ? save.done : save.label}
+    </button>
   );
 }
 

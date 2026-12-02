@@ -47,6 +47,16 @@ pub struct Story {
     pub tiers: Vec<Line>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiz: Option<Quiz>,
+    /// A playlist the story offers to add to Your Library.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save: Option<Save>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Save {
+    pub uri: String,
+    pub label: String,
+    pub done: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -387,6 +397,34 @@ fn field_text<'a>(fields: &[(u64, Value<'a>)], number: u64) -> Option<&'a str> {
     field(fields, number).and_then(text)
 }
 
+/// The bottom bar's library button: its two labels, then the playlist.
+fn find_save(fields: &[(u64, Value)], depth: usize) -> Option<Save> {
+    if depth > 8 {
+        return None;
+    }
+    let label_of = |number| {
+        field(fields, number)
+            .and_then(message)
+            .and_then(|label| field_text(&label, 1).map(str::to_owned))
+    };
+    let uri = field(fields, 3)
+        .and_then(message)
+        .and_then(|target| field(&target, 4).and_then(message))
+        .and_then(|target| field_text(&target, 1).map(str::to_owned))
+        .filter(|uri| {
+            uri.strip_prefix("spotify:playlist:").is_some_and(|id| {
+                id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
+        });
+    if let (Some(label), Some(done), Some(uri)) = (label_of(1), label_of(2), uri) {
+        return Some(Save { uri, label, done });
+    }
+    fields
+        .iter()
+        .filter_map(|(_, value)| message(value))
+        .find_map(|inner| find_save(&inner, depth + 1))
+}
+
 fn is_colour(text: &str) -> bool {
     text.strip_prefix('#').is_some_and(|hex| {
         matches!(hex.len(), 6 | 8) && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -489,6 +527,9 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
             walk(&template, &mut story, 0);
         }
     }
+    story.save = field(layout, 8)
+        .and_then(message)
+        .and_then(|bar| find_save(&bar, 0));
     // Quizzes are read apart from the walk, so their grain is found here.
     if story.texture.is_none() {
         story.texture = find_texture(&card, 0);
@@ -1257,6 +1298,24 @@ mod tests {
         assert!(!is_spotify_image("http://i.scdn.co/image/ab"));
         assert!(!is_spotify_image("https://i.scdn.co.example.com/image/ab"));
         assert!(!is_spotify_image("https://i.scdn.co:8443/image/ab"));
+    }
+
+    #[test]
+    fn the_library_button_offers_its_playlist() {
+        let button = [
+            bytes(1, &bytes(1, b"Add to Your Library")),
+            bytes(2, &bytes(1, b"Added to Your Library")),
+            bytes(
+                3,
+                &bytes(4, &bytes(1, b"spotify:playlist:37i9dQZEVXgvuLLK4005a0")),
+            ),
+        ]
+        .concat();
+        let bar = bytes(2, &bytes(3, &bytes(1, &button)));
+        let save = find_save(&fields(&bar).unwrap(), 0).unwrap();
+        assert_eq!(save.uri, "spotify:playlist:37i9dQZEVXgvuLLK4005a0");
+        assert_eq!(save.label, "Add to Your Library");
+        assert_eq!(save.done, "Added to Your Library");
     }
 
     #[test]

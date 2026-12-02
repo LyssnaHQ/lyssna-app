@@ -48,6 +48,7 @@ export type WrappedStory = {
   pictures: WrappedPicture[];
   tiers?: WrappedLine[];
   quiz?: WrappedQuiz;
+  save?: { uri: string; label: string; done: string };
 };
 export type Wrapped = { stories: WrappedStory[] };
 

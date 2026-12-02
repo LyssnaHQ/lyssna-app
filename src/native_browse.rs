@@ -1323,6 +1323,15 @@ pub async fn delete_folder(session: &Session, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Follow someone else's playlist, putting it at the top of the library.
+pub async fn add_to_library(session: &Session, id: &str) -> Result<()> {
+    ensure!(
+        id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+        "Invalid playlist ID"
+    );
+    rootlist_change(session, rootlist_add(&format!("spotify:playlist:{id}"))).await
+}
+
 /// Remove a playlist from the library, as Spotify's Delete does for owners.
 pub async fn remove_from_library(session: &Session, id: &str) -> Result<()> {
     ensure!(

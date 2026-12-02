@@ -5296,6 +5296,17 @@ fn remove_from_playlist(
         .map_err(error)
 }
 #[tauri::command]
+fn follow_playlist(id: String, state: State<'_, Desktop>) -> std::result::Result<(), String> {
+    if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
+        return Err("Sign in first".into());
+    }
+    state
+        .0
+        .commands
+        .send(Command::FollowPlaylist { id })
+        .map_err(error)
+}
+#[tauri::command]
 fn remove_playlist(
     id: String,
     name: String,
@@ -7243,6 +7254,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             motion_cover,
             wrapped,
             wrapped_clip_start,
+            follow_playlist,
             wrapped_image,
             save_wrapped_card,
             prefetch_page,
