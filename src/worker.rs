@@ -732,14 +732,26 @@ struct Backend {
 #[derive(Default)]
 struct LibraryRefresh {
     next: Option<Instant>,
+    /// The first read after sign-in has happened.
+    loaded: bool,
 }
+const LIBRARY_REFRESH: Duration = Duration::from_secs(600);
+
 impl LibraryRefresh {
     fn due(&self, now: Instant) -> bool {
         self.next.is_some_and(|next| now >= next)
     }
     fn fetch<T>(&mut self, now: Instant, fetch: impl FnOnce() -> Result<T>) -> Result<T> {
         let result = fetch();
-        self.next = result.as_ref().err().map(|_| now + Duration::from_secs(30));
+        // Spotify adds lists on its own (Your Top Songs, Blends), and other devices change the
+        // library, so a good read is repeated now and then rather than only at sign-in.
+        self.next = Some(
+            now + if result.is_ok() {
+                LIBRARY_REFRESH
+            } else {
+                Duration::from_secs(30)
+            },
+        );
         result
     }
 }
@@ -917,7 +929,10 @@ impl Backend {
         if let Some(playlists) = crate::library_cache::load(&self.profile.id) {
             self.emit(Event::Library(playlists));
         }
-        self.library_refresh.next = Some(Instant::now() + Duration::from_secs(2));
+        self.library_refresh = LibraryRefresh {
+            next: Some(Instant::now() + Duration::from_secs(2)),
+            loaded: false,
+        };
         Ok(())
     }
 
@@ -968,9 +983,10 @@ impl Backend {
                 crate::library_cache::load(&self.profile.id).as_deref(),
                 &self.profile,
             );
-            let restore_history = self.library_refresh.next.is_some()
+            let restore_history = !self.library_refresh.loaded
                 && self.spotify.as_ref().is_some_and(Spotify::is_native);
-            self.library_refresh.next = None;
+            self.library_refresh.loaded = true;
+            self.library_refresh.next = Some(Instant::now() + LIBRARY_REFRESH);
             crate::library_cache::save(&self.profile.id, &playlists);
             self.emit(Event::Library(playlists));
             if restore_history
@@ -2593,6 +2609,10 @@ mod session_tests {
             .unwrap();
         assert_eq!(playlists.len(), 36);
         assert!(!refresh.due(now + Duration::from_secs(60)));
+        assert!(
+            refresh.due(now + Duration::from_secs(630)),
+            "A good library read must be refreshed later"
+        );
     }
     #[test]
     fn native_library_keeps_owner_names_and_artwork_from_the_last_read() {
