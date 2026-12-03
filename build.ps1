@@ -106,7 +106,7 @@ function Assert-Prerequisites {
     # The cmake crate reads CMAKE before searching PATH.
     $env:CMAKE = $cmake
 
-    $nodeMajor = [int](& node -p 'process.versions.node.split(".")[0]')
+    $nodeMajor = [int](& node -p 'parseInt(process.versions.node, 10)')
     if ($nodeMajor -lt 24) {
         throw 'Node.js 24 or later is required.'
     }
@@ -396,7 +396,22 @@ try {
 
     if (-not $NoLaunch) {
         Write-Host 'Starting Lyssna.'
-        Start-Process -FilePath $installedExe -WorkingDirectory $installDirectory
+        $launched = $false
+        $taskName = 'LyssnaLocalLaunch'
+        try {
+            $action = New-ScheduledTaskAction -Execute $installedExe -WorkingDirectory $installDirectory
+            Register-ScheduledTask -TaskName $taskName -Action $action -Force -ErrorAction Stop | Out-Null
+            Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+            Start-Sleep -Milliseconds 500
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+            $launched = $true
+        }
+        catch {
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+        }
+        if (-not $launched) {
+            Start-Process -FilePath $installedExe -WorkingDirectory $installDirectory
+        }
     }
 }
 finally {
