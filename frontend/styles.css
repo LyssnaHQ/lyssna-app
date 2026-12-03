@@ -6510,7 +6510,8 @@ input[type="range"]:hover {
 }
 .canvas-lyrics .lyrics-title {
   position: absolute;
-  bottom: 68px;
+  /* The lower line sits as far from the bottom edge as from the left. */
+  bottom: 56px;
   left: 2%;
   right: auto;
   max-width: 36%;
@@ -6520,7 +6521,7 @@ input[type="range"]:hover {
 }
 .canvas-lyrics .lyrics-artists {
   position: absolute;
-  bottom: 34px;
+  bottom: 22px;
   left: 2%;
   right: auto;
   max-width: 36%;
