@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  AudioLines,
   Check,
   Download,
   LoaderCircle,
@@ -32,7 +31,7 @@ import {
   clipStart,
   artistVideo,
   warmClips,
-  wrappedClips,
+  storyChoices,
   type Wrapped,
   type WrappedCard,
   type WrappedPick,
@@ -45,6 +44,7 @@ import {
 import { useMotionCover } from "./motion-cover";
 import type { Track } from "./types";
 import { WrappedRing } from "./WrappedRing";
+import { WrappedBars } from "./WrappedBars";
 import { drawCard, type CardStyle } from "./wrapped-card";
 import { rpc } from "./bridge";
 import "./WrappedView.css";
@@ -137,6 +137,15 @@ export function WrappedView({
       (firstSong > index ? storySong(stories[firstSong]) : undefined))
     : undefined;
   const lastSong = useRef("");
+  const songRef = useRef(song);
+  songRef.current = song;
+  // After an artist video the next story starts its own song; only when it
+  // has none, or it is the song that was paused, does playback resume.
+  const afterVideo = useCallback(() => {
+    const next = songRef.current;
+    if (!next || next.uri === playingRef.current) onResume?.();
+    else lastSong.current = "";
+  }, [onResume]);
   const playingRef = useRef(playingUri);
   playingRef.current = playingUri;
   const players = useRef({ onPlay, onPlayAt });
@@ -158,12 +167,12 @@ export function WrappedView({
       live = false;
     };
   }, [song]);
-  useEffect(() => warmClips(wrappedClips(stories)), [stories]);
   useEffect(() => {
-    for (const ahead of stories.slice(index + 1, index + 4)) {
-      const next = storySong(ahead);
-      if (next) void clipStart(next);
-    }
+    const ahead = stories.slice(index + 1, index + 4);
+    warmClips([
+      ...ahead.flatMap((item) => storySong(item) ?? []),
+      ...stories.slice(index, index + 2).flatMap(storyChoices),
+    ]);
   }, [stories, index]);
 
   // A quiz waits for its answer, and a timeline or the summary for the
@@ -234,7 +243,7 @@ export function WrappedView({
 
   return (
     <section
-      className="wrapped-view"
+      className={`wrapped-view ${story?.video ? "watching" : ""}`}
       aria-label="Your Wrapped"
       style={
         {
@@ -267,7 +276,7 @@ export function WrappedView({
         )}
         <span className="wrapped-blob one" />
         <span className="wrapped-blob two" />
-        <WrappedRing playing={playing} />
+        {!story?.video && <WrappedRing playing={playing} />}
         {story && <span key={story.id} className="wrapped-burst" />}
       </div>
       <header className="wrapped-top">
@@ -358,7 +367,7 @@ export function WrappedView({
           onFail={() => step(1)}
           onEnded={() => step(1)}
           onPause={onPause}
-          onResume={onResume}
+          onResume={afterVideo}
         />
       )}
       {(track || song) && !story?.video && (
@@ -564,7 +573,14 @@ function StoryContent({
               )}
             </figure>
           )}
-          {years.length > 0 && <YearTimeline years={years} style={enter()} />}
+          {years.length > 0 && (
+            <YearTimeline
+              years={years}
+              style={enter()}
+              onPlay={onPlay}
+              onPlayAt={onPlayAt}
+            />
+          )}
           {entries.length > 0 && (
             <ol className="wrapped-entries">
               {entries.map((entry, at) => (
@@ -840,6 +856,10 @@ function Picks({
   const [loading, setLoading] = useState<number | null>(null);
   const turns = useRef(new Map<number, number>());
   const shown = chosen ?? playing;
+  // Taps re-render the story above this list, which may change how many
+  // entrances come first; fixed delays keep the buttons from fading in again.
+  const fresh = [...picks.map(() => enter()), enter()];
+  const styles = useRef(fresh);
   // Every tap plays something new: the genre's next song, never the one
   // already playing.
   const choose = (at: number) => {
@@ -865,20 +885,23 @@ function Picks({
           className={`wrapped-pick ${at === shown ? "now" : ""}`}
           aria-pressed={at === shown}
           title={`Play ${pick.label}`}
-          style={enter()}
+          style={styles.current[at]}
           onClick={() => choose(at)}
         >
           {loading === at ? (
             <LoaderCircle className="spin" aria-hidden />
           ) : at === shown ? (
-            <AudioLines aria-hidden />
+            <WrappedBars />
           ) : (
             <Play aria-hidden />
           )}
           <span>{pick.label}</span>
         </button>
       ))}
-      <small className="wrapped-picks-hint" style={enter()}>
+      <small
+        className="wrapped-picks-hint"
+        style={styles.current[picks.length]}
+      >
         Tap a genre to hear it
       </small>
     </div>
@@ -1019,11 +1042,24 @@ function SaveButton({
 function YearTimeline({
   years,
   style,
+  onPlay,
+  onPlayAt,
 }: {
   years: WrappedYear[];
   style: CSSProperties;
+  onPlay: (uris: string[], offset: number) => void;
+  onPlayAt: (uri: string, positionMs: number) => void;
 }) {
   const [shown, setShown] = useState(0);
+  const pick = (at: number) => {
+    setShown(at);
+    const song = years[at].song;
+    if (!song) return;
+    void clipStart(song).then((start) => {
+      if (start == null) onPlay([song.uri], 0);
+      else onPlayAt(song.uri, start);
+    });
+  };
   const year = years[shown];
   return (
     <div className="wrapped-years" style={style}>
@@ -1049,7 +1085,7 @@ function YearTimeline({
             role="tab"
             aria-selected={at === shown}
             className={at === shown ? "now" : at < shown ? "seen" : ""}
-            onClick={() => setShown(at)}
+            onClick={() => pick(at)}
           >
             {item.year}
           </button>

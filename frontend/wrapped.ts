@@ -138,11 +138,16 @@ export function clipStart(song: WrappedSong) {
 const warming: WrappedSong[] = [];
 let warmers = 0;
 
-/** Lines up clips in the background, two at a time, so each is ready (and
- * its song in the audio cache) before the listener reaches it. */
+/** Lines up clips in the background one at a time, so each is ready (and
+ * its song in the audio cache) before the listener reaches it. Each needs
+ * the whole song, and Spotify throttles audio keys when asked for many at
+ * once, which stalls the song actually playing. */
 export function warmClips(songs: WrappedSong[]) {
-  warming.push(...songs.filter((song) => song.preview));
-  while (warmers < 2 && warming.length) {
+  const queued = new Set(warming.map((song) => song.uri));
+  warming.push(
+    ...songs.filter((song) => song.preview && !queued.has(song.uri)),
+  );
+  while (warmers < 1 && warming.length) {
     warmers++;
     void (async () => {
       for (let song = warming.shift(); song; song = warming.shift())
@@ -152,18 +157,13 @@ export function warmClips(songs: WrappedSong[]) {
   }
 }
 
-/** Songs worth having ready: every section's own, and the first few each
- * pickable story offers. */
-export function wrappedClips(stories: WrappedStory[]) {
-  const songs = new Map<string, WrappedSong>();
-  for (const story of stories) {
-    const own = storySong(story);
-    if (own) songs.set(own.uri, own);
-  }
-  for (const story of stories)
-    for (const pick of storyPicks(story)?.picks ?? [])
-      for (const song of pick.songs.slice(0, 2)) songs.set(song.uri, song);
-  return [...songs.values()];
+/** Songs a story can play when tapped: its picks' first songs and its
+ * years' songs. */
+export function storyChoices(story: WrappedStory) {
+  return [
+    ...(storyPicks(story)?.picks.map((pick) => pick.songs[0]) ?? []),
+    ...(storyYears(story)?.years.map((year) => year.song) ?? []),
+  ].filter((song): song is WrappedSong => !!song);
 }
 
 /** What the section plays: its own song, else the first it shows. */
@@ -283,7 +283,7 @@ export type WrappedYear = {
   year: string;
   text?: string;
   image?: string;
-  song?: { title: string; artists: string };
+  song?: WrappedSong;
 };
 export type WrappedCard = {
   title: string;
@@ -315,8 +315,7 @@ function storyYears(story: WrappedStory) {
   years.forEach((year, at) => {
     year.image = covers[at];
     const song = story.songs[at];
-    if (song && story.songs.length >= years.length)
-      year.song = { title: song.title, artists: song.artists };
+    if (song && story.songs.length >= years.length) year.song = song;
   });
   return { years, rest: lines.slice(0, first) };
 }
