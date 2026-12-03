@@ -1,0 +1,217 @@
+import { test, expect, type Page } from "@playwright/test";
+import { emptyState } from "../../frontend/state";
+import type { Snapshot, Track } from "../../frontend/types";
+
+const spotifyTrack: Track = {
+  id: "0VjIjW4GlUZAMYd2vXMi3b",
+  uri: "spotify:track:0VjIjW4GlUZAMYd2vXMi3b",
+  name: "Blinding Lights",
+  artists: [{ id: "1Xyo4u8uXC1ZmMpatF05PJ", name: "The Weeknd" }],
+  album: {
+    id: "4yP0hdKOZPNshxUOjY0cZj",
+    name: "After Hours",
+    images: [{ url: "https://artwork.example.test/after-hours.svg" }],
+  },
+  duration_ms: 200_040,
+  is_local: false,
+  provider: "spotify",
+};
+
+const ytmAlternate: Track = {
+  id: "4NRXx6U8ABQ",
+  uri: "ytm:track:4NRXx6U8ABQ",
+  name: "Blinding Lights",
+  artists: [{ id: "ytm:UC0WP5P-ufpRfjbNrmOWwLBQ", name: "The Weeknd" }],
+  album: {
+    id: "ytm:MPREb_afterhours",
+    name: "After Hours",
+    images: [{ url: "https://artwork.example.test/after-hours.svg" }],
+  },
+  duration_ms: 200_000,
+  is_local: false,
+  provider: "youtube_music",
+};
+
+async function startWithSnapshot(page: Page, snapshot: Snapshot) {
+  await page.route("https://artwork.example.test/**", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#5e3a8c"/></svg>',
+    }),
+  );
+  await page.addInitScript(() => {
+    localStorage.setItem("lyssna.ttml-tour-done", "1");
+  });
+  await page.addInitScript(
+    ({ initialSnapshot, aggregatedTrack }) => {
+      const host = window as any;
+      const callbacks = new Map<number, Function>();
+      const handlers = new Map<number, { event: string; handler: number }>();
+      const commands: { command: string; args: any }[] = [];
+      let serial = 0;
+      const emit = (payload: any) =>
+        handlers.forEach(
+          (h) =>
+            h.event === "lyssna" &&
+            callbacks.get(h.handler)?.({ event: "lyssna", payload }),
+        );
+      host.__ytmTest = { commands, emit };
+      host.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+        unregisterListener: (_: string, id: number) => handlers.delete(id),
+      };
+      host.__TAURI_INTERNALS__ = {
+        metadata: {
+          currentWindow: { label: "main" },
+          currentWebview: { label: "main" },
+        },
+        transformCallback: (callback: Function) => {
+          callbacks.set(++serial, callback);
+          return serial;
+        },
+        unregisterCallback: (id: number) => callbacks.delete(id),
+        invoke: async (command: string, args: any = {}) => {
+          commands.push({ command, args });
+          if (command === "plugin:event|listen") {
+            handlers.set(++serial, {
+              event: args.event,
+              handler: args.handler,
+            });
+            return serial;
+          }
+          if (command === "plugin:event|unlisten") {
+            handlers.delete(args.eventId);
+            return;
+          }
+          if (command === "bootstrap") return structuredClone(initialSnapshot);
+          if (command === "library_items")
+            return { albums: [], artists: [], recency: {} };
+          if (command === "liked_songs_count") return 0;
+          if (command === "offline_songs") return [];
+          if (command === "saved_lyrics") return [];
+          if (command === "audio_outputs") return [];
+          if (command === "browse" && args.key?.startsWith("search:")) {
+            setTimeout(
+              () =>
+                emit({
+                  type: "search_results",
+                  account: initialSnapshot.profile?.id ?? "test-user",
+                  key: args.key,
+                  generation: args.generation,
+                  message: "",
+                  results: {
+                    tracks: [aggregatedTrack],
+                    artists: [],
+                    albums: [],
+                    playlists: [],
+                    top_results: [aggregatedTrack.uri],
+                  },
+                }),
+              10,
+            );
+            return;
+          }
+        },
+      };
+    },
+    {
+      initialSnapshot: snapshot,
+      aggregatedTrack: { ...spotifyTrack, alternates: [ytmAlternate] },
+    },
+  );
+  await page.goto("/");
+}
+
+test("Setup screen offers YouTube Music sign-in", async ({ page }) => {
+  await startWithSnapshot(page, {
+    ...emptyState,
+    profile: undefined,
+    login_pending: false,
+  });
+  const ytmButton = page.getByRole("button", {
+    name: /Sign in with YouTube Music/i,
+  });
+  await expect(ytmButton).toBeVisible();
+  await ytmButton.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__ytmTest.commands.find(
+          (entry: any) => entry.command === "connect_provider",
+        ),
+      ),
+    )
+    .toMatchObject({
+      command: "connect_provider",
+      args: { provider: "youtube_music" },
+    });
+});
+
+test("Dual-provider prompt switches default music service and unified search exposes alternate dropdown", async ({
+  page,
+}) => {
+  await startWithSnapshot(page, {
+    ...emptyState,
+    route: "search:blinding lights",
+    profile: { id: "test-user", display_name: "Gio" },
+    native_ready: true,
+    connected_providers: [
+      {
+        id: "spotify",
+        state: "connected",
+        profile: { id: "test-user", display_name: "Gio" },
+      },
+      {
+        id: "youtube_music",
+        state: "connected",
+        profile: { id: "ytm:gio", display_name: "Gio" },
+      },
+    ],
+    preferred_provider: "spotify",
+    prompt_default_provider: "youtube_music",
+    tracks: [{ ...spotifyTrack, alternates: [ytmAlternate] }],
+  });
+
+  // 1. One-time default-service switch prompt banner appears and calls set_preferred_provider.
+  const promptDialog = page.getByRole("dialog", {
+    name: /Choose default music service/i,
+  });
+  await expect(promptDialog).toBeVisible();
+  await promptDialog.getByRole("button", { name: /^Set default$/i }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__ytmTest.commands.find(
+          (entry: any) => entry.command === "set_preferred_provider",
+        ),
+      ),
+    )
+    .toMatchObject({
+      command: "set_preferred_provider",
+      args: { provider: "youtube_music" },
+    });
+
+  // 2. Aggregated search result shows a single entry with AlternatePicker dropdown.
+  const picker = page
+    .getByRole("button", {
+      name: /Choose service version for Blinding Lights/i,
+    })
+    .first();
+  await expect(picker).toBeVisible();
+  await picker.click();
+
+  const ytmOption = page.getByRole("menuitem", { name: /YouTube Music/i });
+  await expect(ytmOption).toBeVisible();
+  await ytmOption.click();
+
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__ytmTest.commands.find(
+          (entry: any) =>
+            entry.command === "player" &&
+            entry.args?.request?.uri === "ytm:track:4NRXx6U8ABQ",
+        ),
+      ),
+    )
+    .toBeTruthy();
+});

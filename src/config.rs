@@ -605,7 +605,7 @@ fn library_id(id: &str) -> bool {
 
 fn played_key(key: &str) -> bool {
     key == LOCAL_FILES
-        || (key.len() <= 160
+        || (key.len() <= 128
             && (key.starts_with("spotify:") || key.starts_with("ytm:"))
             && !key.contains("..")
             // Provider IDs (including Spotify user IDs and YTM IDs) may hold '.', '_' and '-'.

@@ -818,4 +818,58 @@ describe("queue across song changes", () => {
     const out = reducer(signedIn, { type: "signed_out" });
     expect(out.login_pending).toBe(false);
   });
+  it("tracks connected providers, default service, and one-time switch prompt", () => {
+    const next = reducer(emptyState, {
+      type: "providers",
+      connected_providers: [
+        { id: "spotify", state: "connected", profile: { id: "sp-user" } },
+        {
+          id: "youtube_music",
+          state: "connected",
+          profile: { id: "ytm:user", display_name: "Gio" },
+        },
+      ],
+      preferred_provider: "spotify",
+      prompt_default_provider: "youtube_music",
+    });
+    expect(next.connected_providers).toHaveLength(2);
+    expect(next.preferred_provider).toBe("spotify");
+    expect(next.prompt_default_provider).toBe("youtube_music");
+  });
+  it("preserves alternates on aggregated search results", () => {
+    const base = {
+      ...emptyState,
+      profile: { id: "listener" },
+      route: "search:blinding lights",
+      generation: 9,
+      loading: true,
+    };
+    const ytmAlt: Track = {
+      ...track,
+      id: "4NRXx6U8ABQ",
+      uri: "ytm:track:4NRXx6U8ABQ",
+      provider: "youtube_music",
+    };
+    const merged: Track = {
+      ...track,
+      provider: "spotify",
+      alternates: [ytmAlt],
+    };
+    const loaded = reducer(base, {
+      type: "search_results",
+      account: "listener",
+      key: base.route,
+      generation: 9,
+      message: "",
+      results: {
+        tracks: [merged],
+        artists: [],
+        albums: [],
+        playlists: [],
+        top_results: [],
+      },
+    });
+    expect(loaded.tracks[0].alternates).toHaveLength(1);
+    expect(loaded.tracks[0].alternates?.[0].uri).toBe("ytm:track:4NRXx6U8ABQ");
+  });
 });

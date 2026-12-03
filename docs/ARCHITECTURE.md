@@ -16,7 +16,10 @@
 | `lyrics.rs` | Independent lyric model, LRC/TTML parsing, imports, per-provider disk cache |
 | `provider.rs` | Credential-store host configuration, HTTPS validation, query protocol, bounded packed-data decoding |
 | `worker.rs` | Spotify command worker and separate lyric worker; no HTTP or audio work on the UI thread |
-| `config.rs` | Nonsecret appearance, Client ID, local folders, and view settings |
+| `config.rs` | Nonsecret appearance, Client ID, preferred music provider, local folders, and view settings |
+| `providers/mod.rs`, `providers/aggregate.rs` | Multi-provider registry (`ProviderRegistry`), namespaced URI/route validation, and single-entry cross-provider aggregation with alternates |
+| `providers/ytm/` | Locked-down hidden YouTube Music WebView engine (`ytm-engine`), native host messaging bridge, and fixture-tested InnerTube parsers |
+| `playback_coordinator.rs` | Exclusive multi-provider playback handoff, master volume sync, and `MixedQueue` orchestration across Spotify and YouTube Music |
 | `updater.rs` | Independent signed update checks, bounded download, hash validation, native replacement, and restart |
 
 `src/bin/lyssna-release.rs` is a maintainer tool for signing and publishing versioned artifacts. It uses separate credentials from Spotify. `infra/updates` contains the R2 download and authenticated publishing Worker. See [update operations](UPDATES.md).
@@ -41,4 +44,10 @@ The legacy provider receives a short-lived Spotify access token only after conse
 
 Application settings, lyric imports, and cache live under the platform's Lyssna configuration directory; a SpotiFlex folder from an earlier version moves there on first start. On Windows, secrets use Windows Credential Manager. The existing Spotify installation is read-only and is not used as a token source or playback dependency.
 
-Core tests cover the RFC PKCE vector, the real loopback callback server, rejected callbacks, full playlist pagination, duplicate selection handling, 2026 playlist fields, LRC timing and seeks, TTML word/translation separation, overlapping vocals, HTTPS host validation, and bounded packed-response decoding. Tests do not use Spotify accounts or provider credentials.
+Core tests cover the RFC PKCE vector, the real loopback callback server, rejected callbacks, full playlist pagination, duplicate selection handling, 2026 playlist fields, LRC timing and seeks, TTML word/translation separation, overlapping vocals, HTTPS host validation, bounded packed-response decoding, multi-provider aggregation and default-service rules, `PlaybackCoordinator` cross-provider handoff and `MixedQueue` advancement, and fixture-tested YouTube Music InnerTube parsers and origin/navigation allowlists. Tests do not use Spotify, YouTube Music, or provider credentials.
+
+## Multi-Provider Architecture and YouTube Music Engine
+
+Lyssna supports signing into Spotify, YouTube Music, or both simultaneously through `ProviderRegistry` (`src/providers/mod.rs`). When multiple services are connected, Search, Liked Songs, Library Albums/Artists, and Recents collapse matching items conservatively (ISRC or normalized title, artist, and duration within 3 seconds while keeping live, remix, acoustic, and cover versions distinct) into one entry favoring `preferred_provider`, attaching alternate service versions in `alternates` for the UI picker. Entity IDs from YouTube Music are namespaced as `ytm:<id>` and URIs as `ytm:<kind>:<id>` so routes, sorting, and caches never collide with Spotify's 22-character base62 identifiers.
+
+YouTube Music playback runs inside a hidden WebView window labeled `ytm-engine` (`src/providers/ytm/webview.rs`). To maintain Lyssna's security model, `ytm-engine` is excluded from `capabilities/main.json` so remote HTTPS pages receive zero Tauri IPC access, uses an isolated WebView profile directory (`<data_dir>/ytm-webview/`), strips Tauri's injected scripts before navigating, enforces a strict Google/YouTube navigation allowlist, and communicates with Rust solely through native WebView host messages gated on origin `https://music.youtube.com`. Chromium's `MediaSessionService` and `HardwareMediaKeyHandling` are disabled on `ytm-engine` so `src/media.rs` remains the single owner of OS media controls. `PlaybackCoordinator` (`src/playback_coordinator.rs`) guarantees only one provider plays at a time and drives mixed-provider queues cleanly while keeping single-provider Spotify playlists on librespot's native gapless path.

@@ -91,6 +91,14 @@ pub struct Snapshot {
     preferred_provider: Option<crate::providers::ProviderId>,
     prompt_default_provider: Option<crate::providers::ProviderId>,
 }
+type SearchMergeSlot = Mutex<
+    Option<(
+        u64,
+        Vec<(crate::providers::ProviderId, crate::search::SearchResults)>,
+    )>,
+>;
+type TrackMergeSlot = Mutex<Option<(u64, Vec<(crate::providers::ProviderId, Vec<Track>)>)>>;
+
 struct Inner {
     dj_requests: crate::dj::requests::Requests,
     dj_voice: crate::dj::voice::VoiceCapture,
@@ -102,14 +110,9 @@ struct Inner {
     ytm_webview: Arc<crate::providers::ytm::webview::YtmWebView>,
     spotify_playlists: Mutex<Vec<Playlist>>,
     ytm_playlists: Mutex<Vec<Playlist>>,
-    search_merge: Mutex<
-        Option<(
-            u64,
-            Vec<(crate::providers::ProviderId, crate::search::SearchResults)>,
-        )>,
-    >,
-    liked_merge: Mutex<Option<(u64, Vec<(crate::providers::ProviderId, Vec<Track>)>)>>,
-    recent_merge: Mutex<Option<(u64, Vec<(crate::providers::ProviderId, Vec<Track>)>)>>,
+    search_merge: SearchMergeSlot,
+    liked_merge: TrackMergeSlot,
+    recent_merge: TrackMergeSlot,
     restoring_spotify: AtomicBool,
     restoring_ytm: AtomicBool,
     commands: mpsc::Sender<Command>,
@@ -475,15 +478,19 @@ fn apply_merged_search(
 }
 
 fn apply_merged_track_list(
-    slot_mutex: &Mutex<Option<(u64, Vec<(crate::providers::ProviderId, Vec<Track>)>)>>,
-    route_key: &str,
     inner: &Inner,
     app: &tauri::AppHandle,
+    route_key: &str,
     generation: u64,
     provider: crate::providers::ProviderId,
     incoming: Vec<Track>,
     more: bool,
 ) {
+    let slot_mutex = if route_key == "recent" {
+        &inner.recent_merge
+    } else {
+        &inner.liked_merge
+    };
     let preferred = inner.providers.effective_preferred();
     let merged = {
         let Ok(mut slot) = slot_mutex.lock() else {
@@ -529,16 +536,7 @@ fn apply_merged_liked(
     incoming: Vec<Track>,
     more: bool,
 ) {
-    apply_merged_track_list(
-        &inner.liked_merge,
-        "liked",
-        inner,
-        app,
-        generation,
-        provider,
-        incoming,
-        more,
-    );
+    apply_merged_track_list(inner, app, "liked", generation, provider, incoming, more);
 }
 
 fn apply_merged_recent(
@@ -549,16 +547,7 @@ fn apply_merged_recent(
     incoming: Vec<Track>,
     more: bool,
 ) {
-    apply_merged_track_list(
-        &inner.recent_merge,
-        "recent",
-        inner,
-        app,
-        generation,
-        provider,
-        incoming,
-        more,
-    );
+    apply_merged_track_list(inner, app, "recent", generation, provider, incoming, more);
 }
 
 fn pause_spotify_for_handoff(inner: &Inner) {
@@ -614,13 +603,22 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                 | crate::providers::ytm::YtmBridgeEvent::AuthChanged { signed_in } => {
                     let restoring = inner.restoring_ytm.swap(false, Ordering::AcqRel);
                     if !signed_in {
-                        if restoring {
+                        let was_connected = inner
+                            .providers
+                            .is_connected(crate::providers::ProviderId::YouTubeMusic);
+                        if restoring || was_connected {
+                            if let Ok(mut ytm) = inner.ytm_playlists.lock() {
+                                ytm.clear();
+                            }
                             let ps = inner.providers.set_error(
                                 crate::providers::ProviderId::YouTubeMusic,
                                 "YouTube Music session expired. Reconnect in Settings.".into(),
                             );
                             if let Ok(mut snapshot) = inner.snapshot.lock() {
                                 apply_providers_snapshot(&mut snapshot, ps, &app);
+                            }
+                            if was_connected {
+                                publish_unified_library(&inner, &app);
                             }
                         }
                         continue;
@@ -676,7 +674,10 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         .coordinator
                         .lock()
                         .is_ok_and(|c| c.accepts_event(crate::providers::ProviderId::YouTubeMusic));
-                    if !accepts || details.video_id.is_empty() {
+                    if !accepts
+                        || details.video_id.is_empty()
+                        || inner.ytm_bridge.snapshot().ad_playing
+                    {
                         continue;
                     }
                     let track = crate::providers::ytm::innertube::video_details_to_track(&details);
@@ -705,6 +706,14 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             snapshot.canvas_url = None;
                             snapshot.lyrics = None;
                             snapshot.lyric_error.clear();
+                            if let Some(profile) = snapshot.profile.as_ref() {
+                                let _ = crate::resume::save(
+                                    &profile.id,
+                                    &snapshot.playback,
+                                    snapshot.observed_at,
+                                    true,
+                                );
+                            }
                         }
                         let _ = app.emit(
                             "lyssna",
@@ -854,6 +863,21 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     if !planned.is_empty() {
                         let _ = execute_ytm_plan_commands(&inner, &planned);
                     }
+                }
+                crate::providers::ytm::YtmBridgeEvent::Signal {
+                    signal: crate::providers::ytm::YtmSignal::HookError,
+                    message: detail,
+                } => {
+                    log::warn!("YouTube Music playback hook error: {:?}", detail);
+                    let message =
+                        "YouTube Music engine could not attach. Try reconnecting in Settings.";
+                    let ps = inner
+                        .providers
+                        .set_error(crate::providers::ProviderId::YouTubeMusic, message.into());
+                    if let Ok(mut snapshot) = inner.snapshot.lock() {
+                        apply_providers_snapshot(&mut snapshot, ps, &app);
+                    }
+                    let _ = app.emit("lyssna", json!({ "type": "notice", "message": message }));
                 }
                 crate::providers::ytm::YtmBridgeEvent::Disconnected => {
                     if let Ok(mut ytm) = inner.ytm_playlists.lock() {
