@@ -325,6 +325,16 @@ export function WrappedView({
       ) : (
         <StoryContent
           key={story.id}
+          after={
+            story.save &&
+            onAddPlaylist && (
+              <SaveButton
+                save={story.save}
+                saved={libraryIds?.has(story.save.uri.split(":").pop() ?? "")}
+                onAdd={onAddPlaylist}
+              />
+            )
+          }
           story={withPlace(story, places.get(story.id))}
           playingUri={playingUri}
           video={video}
@@ -346,16 +356,9 @@ export function WrappedView({
           playing={playing}
           onLive={() => setVideoLive(story.video!.id)}
           onFail={() => step(1)}
+          onEnded={() => step(1)}
           onPause={onPause}
           onResume={onResume}
-        />
-      )}
-      {story?.save && onAddPlaylist && (
-        <SaveButton
-          key={story.save.uri}
-          save={story.save}
-          saved={libraryIds?.has(story.save.uri.split(":").pop() ?? "")}
-          onAdd={onAddPlaylist}
         />
       )}
       {(track || song) && !story?.video && (
@@ -402,7 +405,9 @@ function StoryContent({
   onAnswer,
   onPlay,
   onPlayAt,
+  after,
 }: {
+  after?: ReactNode;
   story: WrappedStory;
   playingUri?: string;
   video?: string;
@@ -494,6 +499,11 @@ function StoryContent({
             song={story.audio}
           />
         ))}
+        {after && (
+          <div className="wrapped-after" style={enter()}>
+            {after}
+          </div>
+        )}
         {picks.length > 0 && (
           <Picks
             picks={picks}
@@ -883,9 +893,11 @@ function ArtistVideo({
   playing,
   onLive,
   onFail,
+  onEnded,
   onPause,
   onResume,
 }: {
+  onEnded: () => void;
   id: string;
   paused: boolean;
   playing: boolean;
@@ -942,6 +954,8 @@ function ArtistVideo({
         muted
         playsInline
         onPlaying={onLive}
+        onEnded={onEnded}
+        onError={onFail}
         onSeeked={() => {
           if (voice.current && picture.current)
             voice.current.currentTime = picture.current.currentTime;
@@ -962,19 +976,42 @@ function SaveButton({
   onAdd: (id: string) => void;
 }) {
   const [added, setAdded] = useState(false);
+  const [playlist, setPlaylist] = useState<{
+    name: string;
+    image?: string;
+  } | null>(null);
+  const id = save.uri.split(":").pop() ?? "";
+  useEffect(() => {
+    let live = true;
+    rpc<{ name: string; image?: string }>("wrapped_playlist", { id }).then(
+      (found) => live && setPlaylist(found),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [id]);
   const done = saved || added;
   return (
-    <button
-      className={`wrapped-save ${done ? "done" : ""}`}
-      disabled={done}
-      onClick={() => {
-        setAdded(true);
-        onAdd(save.uri.split(":").pop() ?? "");
-      }}
-    >
-      {done ? <Check aria-hidden /> : <Plus aria-hidden />}
-      {done ? save.done : save.label}
-    </button>
+    <div className="wrapped-playlist">
+      <div className="wrapped-playlist-cover">
+        {playlist?.image && (
+          <img src={playlist.image} alt="" draggable={false} />
+        )}
+      </div>
+      {playlist?.name && <strong>{playlist.name}</strong>}
+      <button
+        className={`wrapped-save ${done ? "done" : ""}`}
+        disabled={done}
+        onClick={() => {
+          setAdded(true);
+          onAdd(id);
+        }}
+      >
+        {done ? <Check aria-hidden /> : <Plus aria-hidden />}
+        {done ? save.done : save.label}
+      </button>
+    </div>
   );
 }
 

@@ -99,9 +99,20 @@ const videos = new Map<
 export function artistVideo(id: string) {
   let found = videos.get(id);
   if (!found) {
-    found = rpc<{ video: string; audio: string }>("wrapped_video", {
-      id,
-    }).catch(() => null);
+    // Media may only come from blobs (see the CSP), never data URLs.
+    const blob = (data: string) => {
+      const [head, body] = data.split(",", 2);
+      const bytes = Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
+      return URL.createObjectURL(
+        new Blob([bytes], { type: head.slice(5).split(";")[0] }),
+      );
+    };
+    found = rpc<{ video: string; audio: string }>("wrapped_video", { id })
+      .then((files) => ({
+        video: blob(files.video),
+        audio: blob(files.audio),
+      }))
+      .catch(() => null);
     videos.set(id, found);
   }
   return found;
@@ -161,7 +172,8 @@ export const storySong = (story: WrappedStory) =>
 
 /** Long enough to read: Spotify gives wordier cards more time. */
 export function storyDuration(story: WrappedStory) {
-  if (story.video) return story.video.ms + 600;
+  // The video's own end moves the story on; this is only a backstop.
+  if (story.video) return story.video.ms + 3000;
   const words = [...story.lines, ...(story.quiz?.reveal ?? [])].reduce(
     (total, line) => total + line.text.split(/\s+/).length,
     0,

@@ -3337,6 +3337,29 @@ async fn wrapped_image(url: String) -> std::result::Result<String, String> {
         .map_err(|_| "Wrapped worker unavailable".to_owned())?
         .map_err(error)
 }
+#[derive(Serialize)]
+struct WrappedPlaylist {
+    name: String,
+    image: Option<String>,
+}
+#[tauri::command]
+async fn wrapped_playlist(
+    id: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<WrappedPlaylist, String> {
+    if id.len() != 22 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err("Invalid playlist ID".into());
+    }
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || controls.playlist_info(&id))
+        .await
+        .map_err(|_| "Wrapped worker unavailable".to_owned())?
+        .map(|info| WrappedPlaylist {
+            name: info.title,
+            image: info.images.first().map(|image| image.url.clone()),
+        })
+        .map_err(error)
+}
 #[tauri::command]
 async fn wrapped_video(
     id: String,
@@ -7271,6 +7294,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             wrapped_clip_start,
             follow_playlist,
             wrapped_video,
+            wrapped_playlist,
             wrapped_image,
             save_wrapped_card,
             prefetch_page,
