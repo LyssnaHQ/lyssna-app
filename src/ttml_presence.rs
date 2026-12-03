@@ -23,8 +23,24 @@ pub struct Presence {
     pub started_ms: i64,
 }
 
-fn sender() -> &'static Mutex<Sender<Option<Presence>>> {
-    static SENDER: OnceLock<Mutex<Sender<Option<Presence>>>> = OnceLock::new();
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListeningPresence {
+    pub song: String,
+    pub artists: String,
+    pub album: String,
+    pub cover: Option<String>,
+    pub url: Option<String>,
+    pub start_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+}
+
+enum Update {
+    Ttml(Option<Presence>),
+    Listening(Option<ListeningPresence>),
+}
+
+fn sender() -> &'static Mutex<Sender<Update>> {
+    static SENDER: OnceLock<Mutex<Sender<Update>>> = OnceLock::new();
     SENDER.get_or_init(|| {
         let (send, receive) = channel();
         std::thread::Builder::new()
@@ -38,7 +54,13 @@ fn sender() -> &'static Mutex<Sender<Option<Presence>>> {
 /// Shows the presence, or clears it with None. Never blocks on Discord.
 pub fn set(presence: Option<Presence>) {
     if let Ok(send) = sender().lock() {
-        let _ = send.send(presence);
+        let _ = send.send(Update::Ttml(presence));
+    }
+}
+
+pub fn set_listening(presence: Option<ListeningPresence>) {
+    if let Ok(send) = sender().lock() {
+        let _ = send.send(Update::Listening(presence));
     }
 }
 
@@ -51,9 +73,13 @@ fn clip(text: &str) -> String {
     clipped
 }
 
-/// Only Spotify's own artwork goes to Discord, never an arbitrary URL.
 fn cover(url: Option<&str>) -> Option<&str> {
-    url.filter(|url| url.starts_with("https://i.scdn.co/image/") && url.len() <= 256)
+    url.filter(|url| {
+        url.len() <= 256
+            && (url.starts_with("https://i.scdn.co/image/")
+                || url.starts_with("https://lh3.googleusercontent.com/")
+                || url.starts_with("https://i.ytimg.com/"))
+    })
 }
 
 /// Spotify's own Discord status already shows the song alone, so this one
@@ -93,20 +119,72 @@ fn show(client: &mut DiscordIpcClient, presence: &Presence) -> bool {
     client.set_activity(activity).is_ok()
 }
 
-fn run(receive: Receiver<Option<Presence>>) {
+fn show_listening(client: &mut DiscordIpcClient, presence: &ListeningPresence) -> bool {
+    let details = clip(&presence.song);
+    let state = clip(if presence.artists.trim().is_empty() {
+        "YouTube Music"
+    } else {
+        &presence.artists
+    });
+    let large_text = clip(if presence.album.trim().is_empty() {
+        "YouTube Music · Lyssna"
+    } else {
+        &presence.album
+    });
+    let mut assets = Assets::new().large_text(&large_text);
+    if let Some(url) = cover(presence.cover.as_deref()) {
+        assets = assets.large_image(url);
+    }
+    let mut activity = Activity::new()
+        .activity_type(ActivityType::Listening)
+        .details(&details)
+        .state(&state)
+        .assets(assets);
+    if let Some(start) = presence.start_ms {
+        let mut ts = Timestamps::new().start(start);
+        if let Some(end) = presence.end_ms
+            && end > start
+        {
+            ts = ts.end(end);
+        }
+        activity = activity.timestamps(ts);
+    }
+    let mut buttons = Vec::new();
+    if let Some(url) = presence
+        .url
+        .as_deref()
+        .filter(|u| u.starts_with("https://music.youtube.com/watch?v="))
+    {
+        buttons.push(Button::new("Listen on YouTube Music", url));
+    }
+    buttons.push(Button::new("Get Lyssna", "https://lyssna.org"));
+    activity = activity.buttons(buttons);
+    client.set_activity(activity).is_ok()
+}
+
+fn run(receive: Receiver<Update>) {
     let mut client: Option<DiscordIpcClient> = None;
-    while let Ok(mut next) = receive.recv() {
+    let mut ttml: Option<Presence> = None;
+    let mut listening: Option<ListeningPresence> = None;
+    let apply = |msg: Update,
+                 ttml: &mut Option<Presence>,
+                 listening: &mut Option<ListeningPresence>| match msg {
+        Update::Ttml(p) => *ttml = p,
+        Update::Listening(p) => *listening = p,
+    };
+    while let Ok(first) = receive.recv() {
+        apply(first, &mut ttml, &mut listening);
         // Only the latest update matters.
         while let Ok(newer) = receive.try_recv() {
-            next = newer;
+            apply(newer, &mut ttml, &mut listening);
         }
-        let Some(presence) = next else {
+        if ttml.is_none() && listening.is_none() {
             if let Some(mut open) = client.take() {
                 let _ = open.clear_activity();
                 let _ = open.close();
             }
             continue;
-        };
+        }
         if client.is_none() {
             let mut fresh = DiscordIpcClient::new(APPLICATION_ID);
             // Discord isn't running, or this user doesn't use it.
@@ -115,12 +193,19 @@ fn run(receive: Receiver<Option<Presence>>) {
             }
             client = Some(fresh);
         }
-        if let Some(open) = client.as_mut()
-            && !show(open, &presence)
-        {
-            // Discord restarted; the next update connects again.
-            let _ = open.close();
-            client = None;
+        if let Some(open) = client.as_mut() {
+            let ok = if let Some(ref p) = ttml {
+                show(open, p)
+            } else if let Some(ref p) = listening {
+                show_listening(open, p)
+            } else {
+                true
+            };
+            if !ok {
+                // Discord restarted; the next update connects again.
+                let _ = open.close();
+                client = None;
+            }
         }
     }
 }

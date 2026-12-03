@@ -287,6 +287,7 @@ pub struct Settings {
     pub ttml_creator: bool,
     /// Discord shows the song being synced while the TTML Creator is open.
     pub ttml_discord_presence: bool,
+    pub ytm_discord_presence: bool,
     /// The lyrics toolbar sits at the bottom of the page instead of the top.
     pub lyrics_toolbar_bottom: bool,
     /// Lyrics display options from Spicy Lyrics' settings panel.
@@ -479,6 +480,7 @@ impl Default for Settings {
             lyrics_compact: false,
             ttml_creator: false,
             ttml_discord_presence: false,
+            ytm_discord_presence: true,
             lyrics_toolbar_bottom: false,
             lyrics_right_align: false,
             lyrics_flip_duet: false,

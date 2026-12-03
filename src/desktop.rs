@@ -1233,6 +1233,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             details.view_count.filter(|&v| v > 0),
                             details.like_count.filter(|&v| v > 0),
                         );
+                        sync_ytm_discord_presence(&snapshot);
                     }
                     if let Some((recent_track, recent_ctx)) = recent_record {
                         record_ytm_recent(&inner, recent_track, recent_ctx);
@@ -1261,6 +1262,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         snapshot.playback.is_playing = state.is_playing();
                         snapshot.playback.progress_ms = Some(progress_ms);
                         snapshot.observed_at = now_ms();
+                        sync_ytm_discord_presence(&snapshot);
                         let uri = snapshot
                             .playback
                             .item
@@ -1438,6 +1440,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     {
                         snapshot.playback.ad = ad;
                         snapshot.observed_at = now_ms();
+                        sync_ytm_discord_presence(&snapshot);
                         let _ = app.emit(
                             "lyssna",
                             json!({
@@ -5739,6 +5742,39 @@ async fn wrapped_clip_start(
 }
 /// Discord Rich Presence for the TTML Creator; None clears it. Nothing
 /// reaches Discord unless the setting is on.
+fn sync_ytm_discord_presence(snapshot: &Snapshot) {
+    let presence = if snapshot.settings.ytm_discord_presence
+        && snapshot.playback.is_playing
+        && snapshot.playback.ad.is_none()
+        && let Some(track) = snapshot.playback.item.as_ref()
+        && let Some(video_id) = track.uri.strip_prefix("ytm:track:")
+        && !video_id.is_empty()
+    {
+        let artists = track
+            .artists
+            .iter()
+            .map(|a| a.name.as_str())
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let progress = snapshot.playback.progress_ms.unwrap_or(0);
+        let start = now_ms().saturating_sub(progress) as i64;
+        let end = (track.duration_ms > 0).then(|| start.saturating_add(track.duration_ms as i64));
+        Some(crate::ttml_presence::ListeningPresence {
+            song: track.name.clone(),
+            artists,
+            album: track.album.name.clone(),
+            cover: track.album.images.first().map(|img| img.url.clone()),
+            url: Some(format!("https://music.youtube.com/watch?v={video_id}")),
+            start_ms: Some(start),
+            end_ms: end,
+        })
+    } else {
+        None
+    };
+    crate::ttml_presence::set_listening(presence);
+}
+
 #[tauri::command]
 fn ttml_presence(
     presence: Option<crate::ttml_presence::Presence>,
@@ -6794,6 +6830,7 @@ fn apply_settings(
         let takeover = soloist && !snapshot.settings.soloist && snapshot.keys_refused;
         let leaving = !soloist && snapshot.settings.soloist;
         snapshot.settings = settings;
+        sync_ytm_discord_presence(&snapshot);
         if leaving {
             keep_soloist_song(&mut snapshot, app);
         }

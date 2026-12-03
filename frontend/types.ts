@@ -228,6 +228,7 @@ export interface Settings {
   lyrics_visualiser?: boolean;
   lyrics_snowfall?: boolean;
   ttml_discord_presence?: boolean;
+  ytm_discord_presence?: boolean;
   lyrics_visualiser_opacity?: number;
   lyrics_keep_overlaps?: boolean;
   lyrics_word_filter?: import("./word-filter").WordFilter;

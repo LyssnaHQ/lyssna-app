@@ -744,6 +744,18 @@ export function SettingsWindow({
             </select>
           </SettingRow>
         ) : null,
+        <SettingRow
+          key="ytm-discord-presence"
+          label="YouTube Music Discord status"
+          help="Show what you're listening to on YouTube Music in Discord. Uses the Discord app on this computer."
+          keywords="discord rich presence rpc youtube music status"
+        >
+          <Toggle
+            label="YouTube Music Discord status"
+            checked={settings.ytm_discord_presence !== false}
+            onChange={(value) => onSettings({ ytm_discord_presence: value })}
+          />
+        </SettingRow>,
         <LyssnaAccount key="lyssna" onCall={onCall} onNotice={onNotice} />,
         !state.can_follow ? (
           <SettingRow
