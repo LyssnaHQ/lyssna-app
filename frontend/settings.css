@@ -496,7 +496,8 @@
   gap: 10px;
   padding-block: 12px;
 }
-.lyrics-settings .setting-row + .setting-row {
+.lyrics-settings .setting-row + .setting-row,
+.settings-build-menu .setting-row + .setting-row {
   border-top: 1px solid light-dark(#0000000d, #ffffff0d);
 }
 .lyrics-settings .settings-toggle-grid {
@@ -743,10 +744,10 @@
   background: #f5c451;
 }
 .settings-build-menu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
-  z-index: 3;
+  position: fixed;
+  right: 24px;
+  bottom: 64px;
+  z-index: 70;
   display: grid;
   gap: 8px;
   width: min(380px, calc(100vw - 88px));
@@ -765,9 +766,10 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-.lyrics-settings .settings-build-menu .setting-row {
+.settings-build-menu .setting-row {
   min-height: 52px;
   padding: 8px 12px;
+  gap: 20px;
 }
 .settings-build-status {
   display: flex;

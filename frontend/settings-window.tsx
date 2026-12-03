@@ -423,6 +423,12 @@ export function SettingsWindow({
   const buildMenuOpen = useRef(false);
   buildMenuOpen.current = buildMenu;
   const footer = useRef<HTMLElement>(null);
+  const buildTrigger = useRef<HTMLButtonElement>(null);
+  const buildMenuEl = useRef<HTMLDivElement>(null);
+  const [buildMenuPos, setBuildMenuPos] = useState<{
+    right: number;
+    bottom: number;
+  } | null>(null);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -435,10 +441,32 @@ export function SettingsWindow({
   useEffect(() => {
     if (!buildMenu) return;
     const away = (event: PointerEvent) => {
-      if (!footer.current?.contains(event.target as Node)) setBuildMenu(false);
+      const target = event.target as Node;
+      if (
+        !footer.current?.contains(target) &&
+        !buildMenuEl.current?.contains(target)
+      )
+        setBuildMenu(false);
     };
     document.addEventListener("pointerdown", away);
     return () => document.removeEventListener("pointerdown", away);
+  }, [buildMenu]);
+  useLayoutEffect(() => {
+    if (!buildMenu) {
+      setBuildMenuPos(null);
+      return;
+    }
+    const place = () => {
+      const rect = buildTrigger.current?.getBoundingClientRect();
+      if (!rect) return;
+      setBuildMenuPos({
+        right: Math.max(12, window.innerWidth - rect.right),
+        bottom: Math.max(12, window.innerHeight - rect.top + 6),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
   }, [buildMenu]);
   useLayoutEffect(() => {
     const index = TABS.findIndex(([label]) => label === tab);
@@ -2216,6 +2244,7 @@ export function SettingsWindow({
     );
   };
   return (
+    <>
     <div className="modal-backdrop lyrics-settings-backdrop" onClick={onClose}>
       <section
         className="lyrics-settings"
@@ -2384,6 +2413,7 @@ export function SettingsWindow({
             </a>
           </nav>
           <button
+            ref={buildTrigger}
             type="button"
             className="settings-footer-action settings-build-trigger"
             aria-haspopup="dialog"
@@ -2397,70 +2427,6 @@ export function SettingsWindow({
             <span>{build}</span>
             <ChevronUp size={13} aria-hidden="true" />
           </button>
-          {buildMenu && (
-            <div
-              className="settings-build-menu"
-              role="dialog"
-              aria-label="Builds"
-            >
-              <div className="lyrics-settings-group">
-                {(["stable", "nightly"] as const).map((channel) => {
-                  const current =
-                    channel === (nightlyChosen ? "nightly" : "stable");
-                  const building = channel === "nightly" && nightlyBuilding;
-                  return (
-                    <SettingRow
-                      key={channel}
-                      label={channel === "stable" ? "Stable" : "Nightly"}
-                      help={
-                        channel === "stable"
-                          ? "Tested releases that update automatically."
-                          : building
-                            ? `Building · ${nightlyReport ? Math.round(nightlyProgress(nightlyReport) * 100) : 0}%`
-                            : "The newest changes, built on this computer."
-                      }
-                    >
-                      <button
-                        className="pill outline"
-                        disabled={current && !building}
-                        onClick={() =>
-                          building
-                            ? setNightlyOpen(true)
-                            : chooseChannel(channel)
-                        }
-                      >
-                        {building
-                          ? "Show progress"
-                          : current
-                            ? "Current"
-                            : "Switch"}
-                      </button>
-                    </SettingRow>
-                  );
-                })}
-              </div>
-              <p className="settings-build-status">
-                {state.update_version
-                  ? `${state.update_status} · v${state.update_version}`
-                  : state.update_status}
-                {status && (
-                  <span className={`lyrics-settings-status ${status[0]}`}>
-                    {status[1]}
-                  </span>
-                )}
-              </p>
-              <button
-                className="settings-footer-action settings-build-about"
-                onClick={() => {
-                  setBuildMenu(false);
-                  select(about ? "General" : "About");
-                }}
-              >
-                {about ? "Back to settings" : "About and credits"}
-                <ChevronRight size={14} aria-hidden="true" />
-              </button>
-            </div>
-          )}
         </footer>
       </section>
       {nightlyOpen && (
@@ -2474,6 +2440,77 @@ export function SettingsWindow({
         />
       )}
     </div>
+    {buildMenu && (
+      <div
+        ref={buildMenuEl}
+        className="settings-build-menu"
+        role="dialog"
+        aria-label="Builds"
+        style={
+          buildMenuPos
+            ? { right: buildMenuPos.right, bottom: buildMenuPos.bottom }
+            : undefined
+        }
+      >
+        <div className="lyrics-settings-group">
+          {(["stable", "nightly"] as const).map((channel) => {
+            const current =
+              channel === (nightlyChosen ? "nightly" : "stable");
+            const building = channel === "nightly" && nightlyBuilding;
+            return (
+              <SettingRow
+                key={channel}
+                label={channel === "stable" ? "Stable" : "Nightly"}
+                help={
+                  channel === "stable"
+                    ? "Tested releases that update automatically."
+                    : building
+                      ? `Building · ${nightlyReport ? Math.round(nightlyProgress(nightlyReport) * 100) : 0}%`
+                      : "The newest changes, built on this computer."
+                }
+              >
+                <button
+                  className="pill outline"
+                  disabled={current && !building}
+                  onClick={() =>
+                    building
+                      ? setNightlyOpen(true)
+                      : chooseChannel(channel)
+                  }
+                >
+                  {building
+                    ? "Show progress"
+                    : current
+                      ? "Current"
+                      : "Switch"}
+                </button>
+              </SettingRow>
+            );
+          })}
+        </div>
+        <p className="settings-build-status">
+          {state.update_version
+            ? `${state.update_status} · v${state.update_version}`
+            : state.update_status}
+          {status && (
+            <span className={`lyrics-settings-status ${status[0]}`}>
+              {status[1]}
+            </span>
+          )}
+        </p>
+        <button
+          className="settings-footer-action settings-build-about"
+          onClick={() => {
+            setBuildMenu(false);
+            select(about ? "General" : "About");
+          }}
+        >
+          {about ? "Back to settings" : "About and credits"}
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+    )}
+    </>
   );
 }
 
