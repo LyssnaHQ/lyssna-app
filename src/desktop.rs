@@ -1215,7 +1215,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 let target_vid = counterpart.or(is_video_native.then_some(mv_vid));
                                 if let Some(vid) = target_vid
                                     && let Some(proxy_url) =
-                                        crate::providers::ytm::innertube::resolve_music_video(&vid)
+                                        crate::providers::ytm::innertube::ytm_embed_url(&vid)
                                     && let Ok(mut snap) = mv_inner.snapshot.lock()
                                     && snap
                                         .playback

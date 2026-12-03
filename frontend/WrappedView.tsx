@@ -9,6 +9,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { youtubeEmbedId } from "./youtube-embed";
 import {
   Check,
   Download,
@@ -255,7 +256,9 @@ export function WrappedView({
 
   const motion = useMotionCover(track, animatedCovers);
   const video =
-    canvasUrl && song && playingUri === song.uri ? canvasUrl : undefined;
+    canvasUrl && !youtubeEmbedId(canvasUrl) && song && playingUri === song.uri
+      ? canvasUrl
+      : undefined;
   // Some cards name no grain; the year's grain still belongs behind them.
   const grain = story?.texture ?? stories.find((item) => item.texture)?.texture;
 

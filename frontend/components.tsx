@@ -16,6 +16,7 @@ import {
 } from "react";
 import { artworkFor, isLocalCover } from "./artwork";
 import { LyricsCanvas } from "./canvas-lyrics";
+import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
@@ -2991,9 +2992,37 @@ export function prefetchCanvas(uri: string) {
   );
 }
 
+type ClockState = Parameters<typeof usePlaybackClock>[0];
+
+function SyncedEmbed({
+  id,
+  poster,
+  playing,
+  clock,
+}: {
+  id: string;
+  poster?: string;
+  playing: boolean;
+  clock: ClockState;
+}) {
+  const { position } = usePlaybackClock(clock, 0, (at) =>
+    Math.floor(at / 1000),
+  );
+  return (
+    <YouTubeVideo
+      id={id}
+      poster={poster}
+      playing={playing}
+      syncTimeMs={position}
+      fit="cover"
+    />
+  );
+}
+
 function CanvasArtwork({
   track,
   url,
+  clock,
   playing,
   reduceMotion,
   motion,
@@ -3001,6 +3030,7 @@ function CanvasArtwork({
 }: {
   track: Track;
   url?: string;
+  clock: ClockState;
   playing: boolean;
   reduceMotion: boolean;
   motion?: string | null;
@@ -3038,6 +3068,22 @@ function CanvasArtwork({
         motion={motion}
         onClick={onOpen}
       />
+    );
+  const embed = youtubeEmbedId(url);
+  if (embed)
+    return (
+      <button
+        className="canvas-artwork"
+        aria-label="Open album"
+        onClick={onOpen}
+      >
+        <SyncedEmbed
+          id={embed}
+          poster={imageOf(track.album.images)}
+          playing={playing}
+          clock={clock}
+        />
+      </button>
     );
   return (
     <button className="canvas-artwork" aria-label="Open album" onClick={onOpen}>
@@ -3203,6 +3249,7 @@ export function NowPlaying({
                   key={track.uri}
                   track={track}
                   url={state.canvas_url}
+                  clock={state}
                   playing={state.playback.is_playing}
                   reduceMotion={state.settings.reduce_motion}
                   motion={motion}
@@ -3216,6 +3263,7 @@ export function NowPlaying({
                 key={track.uri}
                 track={track}
                 url={canvasInLyrics ? undefined : state.canvas_url}
+                clock={state}
                 playing={state.playback.is_playing}
                 reduceMotion={state.settings.reduce_motion}
                 motion={motion}

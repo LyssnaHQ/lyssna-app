@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { IS_MAC } from "./platform";
 import { frameDue } from "./frame-cap";
+import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 
 const AMBIENT_WIDTH = 80;
 // Canvases run at 24 to 30 fps, so redrawing the backdrop faster buys nothing.
@@ -8,8 +9,76 @@ const AMBIENT_INTERVAL_MS = 1000 / 30;
 // Same grade as the lyrics ambience, so lyric contrast is unchanged.
 const AMBIENT_FILTER = "blur(5px) saturate(2.5) brightness(0.65)";
 
+type LyricsCanvasProps = {
+  url: string;
+  poster?: string;
+  playing: boolean;
+  syncTimeMs?: number;
+  backdrop: RefObject<HTMLCanvasElement | null>;
+  onActive?: (active: boolean) => void;
+};
+
+export function LyricsCanvas(props: LyricsCanvasProps) {
+  const embed = youtubeEmbedId(props.url);
+  return embed ? (
+    <LyricsEmbed id={embed} {...props} />
+  ) : (
+    <LyricsCanvasVideo {...props} />
+  );
+}
+
+function LyricsEmbed({
+  id,
+  poster,
+  playing,
+  syncTimeMs,
+  backdrop,
+  onActive,
+}: LyricsCanvasProps & { id: string }) {
+  const cover = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // A cross-origin frame can't be sampled, so the blurred backdrop stays off.
+    const canvas = backdrop.current;
+    if (canvas) canvas.style.display = "none";
+    const element = cover.current;
+    const root = element?.closest<HTMLElement>(".lyrics-page");
+    if (!element || !root) return;
+    const resize = () => {
+      element.style.aspectRatio = root.classList.contains(
+        "ytm-fullscreen-video",
+      )
+        ? ""
+        : "16/9";
+      root.style.setProperty(
+        "--canvas-sharp-edge",
+        `${element.getBoundingClientRect().width}px`,
+      );
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(root);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      if (canvas) canvas.style.display = "";
+    };
+  }, [backdrop, id]);
+  return (
+    <div ref={cover} className="cover lyrics-canvas-cover">
+      <YouTubeVideo
+        id={id}
+        poster={poster}
+        playing={playing}
+        syncTimeMs={syncTimeMs}
+        fit="contain"
+        onActive={onActive}
+      />
+    </div>
+  );
+}
+
 /** One sharp video; its tiny, graded frame supplies the blurred lyrics backdrop. */
-export function LyricsCanvas({
+function LyricsCanvasVideo({
   url,
   poster,
   playing,
