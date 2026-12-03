@@ -1019,6 +1019,12 @@
           data = { ok: true };
           break;
         }
+        case "getMusicVideo": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          if (!videoId) throw new Error("Missing videoId");
+          data = await fetchMusicVideoForTrack(videoId);
+          break;
+        }
         case "ping":
           data = { ready: Boolean(ytmPlayerController && ytmStateStore), signedIn: isSignedIn() };
           break;
@@ -1438,6 +1444,121 @@
     return decodeCtx;
   }
 
+  function pickDirectVideoFormatUrl(playerResponse) {
+    const formats = [
+      ...(Array.isArray(playerResponse?.streamingData?.adaptiveFormats)
+        ? playerResponse.streamingData.adaptiveFormats
+        : []),
+      ...(Array.isArray(playerResponse?.streamingData?.formats)
+        ? playerResponse.streamingData.formats
+        : []),
+    ];
+    const candidates = formats.filter(
+      (f) =>
+        f &&
+        typeof f.url === "string" &&
+        f.url.startsWith("https://") &&
+        typeof f.mimeType === "string" &&
+        f.mimeType.startsWith("video/") &&
+        !f.url.includes("ump=1"),
+    );
+    if (!candidates.length) return null;
+    const score = (f) => {
+      const h = Number(f.height) || 0;
+      const mp4 = f.mimeType.includes("video/mp4") ? 1000 : 0;
+      const avc = f.mimeType.includes("avc1") ? 500 : 0;
+      const res = h >= 360 && h <= 720 ? 300 - Math.abs(720 - h) : h > 720 ? 200 - Math.min(200, (h - 720) / 4) : h;
+      return mp4 + avc + res;
+    };
+    candidates.sort((a, b) => score(b) - score(a));
+    return candidates[0].url;
+  }
+
+  function extractCounterpartFromItems(items, videoId) {
+    if (!Array.isArray(items)) return null;
+    for (const item of items) {
+      const wrapper = item?.playlistPanelVideoWrapperRenderer;
+      if (!wrapper) continue;
+      const primary = wrapper.primaryRenderer?.playlistPanelVideoRenderer;
+      if (primary?.videoId !== videoId) continue;
+      const counterparts = Array.isArray(wrapper.counterpart) ? wrapper.counterpart : [];
+      for (const entry of counterparts) {
+        const alt = entry?.counterpartRenderer?.playlistPanelVideoRenderer;
+        if (alt?.videoId && alt.videoId !== videoId) {
+          return String(alt.videoId);
+        }
+      }
+    }
+    return null;
+  }
+
+  async function findMusicVideoId(videoId) {
+    const store = getStore();
+    const state = store && typeof store.getState === "function" ? store.getState() : null;
+    const fromQueue =
+      extractCounterpartFromItems(state?.queue?.items, videoId) ||
+      extractCounterpartFromItems(state?.queue?.automixItems, videoId);
+    if (fromQueue) return fromQueue;
+
+    const api = getPlayerApi();
+    const liveResp =
+      api && typeof api.getPlayerResponse === "function" ? api.getPlayerResponse() : null;
+    const liveType = liveResp?.videoDetails?.musicVideoType;
+    if (
+      liveResp?.videoDetails?.videoId === videoId &&
+      (liveType === "MUSIC_VIDEO_TYPE_OMV" || liveType === "MUSIC_VIDEO_TYPE_UGC")
+    ) {
+      return videoId;
+    }
+
+    try {
+      const next = await callInnerTube({
+        endpoint: "/youtubei/v1/next",
+        body: { videoId },
+      });
+      const contents =
+        next?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+          ?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+          ?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents;
+      const fromNext = extractCounterpartFromItems(contents, videoId);
+      if (fromNext) return fromNext;
+    } catch (_err) {}
+
+    return null;
+  }
+
+  async function fetchMusicVideoForTrack(videoId) {
+    const mvId = await findMusicVideoId(videoId);
+    if (!mvId) return { url: null, videoId: null };
+
+    try {
+      const api = getPlayerApi();
+      const liveResp =
+        api && typeof api.getPlayerResponse === "function" ? api.getPlayerResponse() : null;
+      if (liveResp?.videoDetails?.videoId === mvId) {
+        const url = pickDirectVideoFormatUrl(liveResp);
+        if (url) return { url, videoId: mvId };
+      }
+    } catch (_err) {}
+
+    for (const override of [
+      { clientName: "IOS", clientVersion: "20.10.4" },
+      { clientName: "ANDROID_MUSIC", clientVersion: "7.12.5" },
+      null,
+    ]) {
+      try {
+        const resp = await callInnerTube({
+          endpoint: "/youtubei/v1/player",
+          body: { videoId: mvId },
+          clientOverride: override,
+        });
+        const url = pickDirectVideoFormatUrl(resp);
+        if (url) return { url, videoId: mvId };
+      } catch (_err) {}
+    }
+    return { url: null, videoId: mvId };
+  }
+
   function pickDirectAudioFormatUrl(playerResponse) {
     const formats = playerResponse?.streamingData?.adaptiveFormats;
     if (!Array.isArray(formats)) return null;
@@ -1709,7 +1830,15 @@
         ?.textContent?.match(/\d+/);
       if (preview) skipInSec = Number(preview[0]);
     }
-    const ad = { title, author, durationMs, progressMs, skippable, skipInSec };
+    const thumbEl = document.querySelector(
+      ".ytp-ad-avatar-lockup-card img, .ytp-ad-image img, .ytp-ad-player-overlay-instream-info img, .ytp-title-channel-logo",
+    );
+    const adVideoId = data && typeof data.video_id === "string" && data.video_id ? data.video_id : "";
+    const thumbnailUrl =
+      (thumbEl && typeof thumbEl.src === "string" && thumbEl.src.startsWith("https://")
+        ? thumbEl.src
+        : null) || (adVideoId ? "https://i.ytimg.com/vi/" + adVideoId + "/hqdefault.jpg" : null);
+    const ad = { title, author, durationMs, progressMs, skippable, skipInSec, thumbnailUrl };
     const key = JSON.stringify(ad);
     if (key !== lastAdKey) {
       lastAdKey = key;

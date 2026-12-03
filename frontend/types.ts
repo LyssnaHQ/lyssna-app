@@ -109,6 +109,7 @@ export interface AdInfo {
   progress_ms: number;
   skippable: boolean;
   skip_in_sec?: number | null;
+  thumbnail_url?: string | null;
 }
 export interface Playback {
   item?: Track;

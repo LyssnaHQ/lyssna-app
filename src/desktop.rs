@@ -1192,6 +1192,40 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 });
                             }
                             let _ = inner.commands.send(Command::FetchLyrics(track.clone()));
+                            let mv_inner = inner.clone();
+                            let mv_app = app.clone();
+                            let mv_uri = track.uri.clone();
+                            let mv_vid = details.video_id.clone();
+                            thread::spawn(move || {
+                                if let Ok(data) = mv_inner.ytm_bridge.rpc(
+                                    "getMusicVideo",
+                                    json!({ "videoId": mv_vid }),
+                                    Duration::from_secs(12),
+                                ) && let Some(url) = data.get("url").and_then(Value::as_str)
+                                    && let Ok(parsed) = reqwest::Url::parse(url)
+                                    && parsed.scheme() == "https"
+                                    && parsed.host_str().is_some_and(|host| {
+                                        host == "googlevideo.com"
+                                            || host.ends_with(".googlevideo.com")
+                                    })
+                                    && let Ok(mut snap) = mv_inner.snapshot.lock()
+                                    && snap
+                                        .playback
+                                        .item
+                                        .as_ref()
+                                        .is_some_and(|item| item.uri == mv_uri)
+                                {
+                                    snap.canvas_url = Some(url.to_owned());
+                                    let _ = mv_app.emit(
+                                        "lyssna",
+                                        json!({
+                                            "type": "canvas",
+                                            "uri": mv_uri,
+                                            "url": url,
+                                        }),
+                                    );
+                                }
+                            });
                         }
                         emit_ytm_single_fact(
                             &app,

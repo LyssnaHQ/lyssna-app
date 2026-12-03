@@ -1898,8 +1898,66 @@ function DJLyricsPage({
     </section>
   );
 }
+function AdLyricsPage({
+  state,
+  onPlayer,
+  children,
+}: {
+  state: AppState;
+  onPlayer: (request: PlayerRequest) => void;
+  children?: ReactNode;
+}) {
+  const [page, narrow] = useNarrowLyrics();
+  const ad = state.playback.ad!;
+  return (
+    <section
+      ref={page}
+      className={`lyrics-page ad-view ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""}`}
+    >
+      {children}
+      {ad.thumbnail_url && (
+        <Ambience
+          image={ad.thumbnail_url}
+          reduceMotion={state.settings.reduce_motion}
+          animate={state.playback.is_playing}
+        />
+      )}
+      <div className="lyrics-body ad-lyrics-message" role="status">
+        {ad.thumbnail_url ? (
+          <img
+            className="ad-lyrics-thumb"
+            src={ad.thumbnail_url}
+            alt={ad.title || "Advertisement"}
+          />
+        ) : (
+          <div className="ad-lyrics-placeholder">AD</div>
+        )}
+        <span className="ad-lyrics-pill">Advertisement</span>
+        <h2>{ad.title || "Advertisement"}</h2>
+        <p>{ad.author || "YouTube Music"}</p>
+        {ad.skippable ? (
+          <button
+            type="button"
+            className="pill outline ad-lyrics-skip"
+            onClick={() => onPlayer({ command: "skip_ad" })}
+          >
+            Skip ad
+          </button>
+        ) : ad.skip_in_sec != null && ad.skip_in_sec > 0 ? (
+          <span className="player-ad-countdown">
+            Skip in {ad.skip_in_sec}s
+          </span>
+        ) : null}
+      </div>
+    </section>
+  );
+}
 export function LyricsPage(props: Parameters<typeof SongLyricsPage>[0]) {
-  return props.state.narrating ? (
+  return props.state.playback.ad ? (
+    <AdLyricsPage state={props.state} onPlayer={props.onPlayer}>
+      {props.children}
+    </AdLyricsPage>
+  ) : props.state.narrating ? (
     <DJLyricsPage state={props.state}>{props.children}</DJLyricsPage>
   ) : (
     <SongLyricsPage {...props} />

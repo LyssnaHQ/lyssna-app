@@ -7883,9 +7883,19 @@ function PlayerBar({
       <div className="player-song">
         {state.playback.ad ? (
           <>
-            <div className="player-ad-badge" aria-label="Advertisement">
-              AD
-            </div>
+            {state.playback.ad.thumbnail_url ? (
+              <div className="player-ad-thumb">
+                <img
+                  src={state.playback.ad.thumbnail_url}
+                  alt={state.playback.ad.title || "Advertisement"}
+                />
+                <span className="player-ad-pill">AD</span>
+              </div>
+            ) : (
+              <div className="player-ad-badge" aria-label="Advertisement">
+                AD
+              </div>
+            )}
             <div className="player-ad-meta">
               <strong className="player-ad-title">
                 {state.playback.ad.title || "Advertisement"}

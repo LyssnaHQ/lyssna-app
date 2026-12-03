@@ -747,7 +747,7 @@
   position: fixed;
   right: 24px;
   bottom: 64px;
-  z-index: 70;
+  z-index: 90;
   display: grid;
   gap: 8px;
   width: min(380px, calc(100vw - 88px));

@@ -248,6 +248,12 @@ pub struct AdInfo {
     pub skippable: bool,
     #[serde(default, alias = "skipInSec", skip_serializing_if = "Option::is_none")]
     pub skip_in_sec: Option<u32>,
+    #[serde(
+        default,
+        alias = "thumbnailUrl",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub thumbnail_url: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
