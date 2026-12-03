@@ -15,9 +15,10 @@ pub mod ytm;
 
 /// Supported music streaming providers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ProviderId {
+    #[serde(rename = "spotify")]
     Spotify,
+    #[serde(rename = "youtube_music")]
     YouTubeMusic,
 }
 
@@ -498,6 +499,26 @@ mod tests {
         assert_eq!(
             route_from_uri("spotify:album:0123456789abcdefghijkl").as_deref(),
             Some("album:0123456789abcdefghijkl")
+        );
+    }
+
+    #[test]
+    fn provider_id_serializes_with_canonical_wire_names() {
+        assert_eq!(
+            serde_json::to_string(&ProviderId::Spotify).unwrap(),
+            "\"spotify\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ProviderId::YouTubeMusic).unwrap(),
+            "\"youtube_music\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ProviderId>("\"youtube_music\"").unwrap(),
+            ProviderId::YouTubeMusic
+        );
+        assert_eq!(
+            serde_json::from_str::<ProviderId>("\"spotify\"").unwrap(),
+            ProviderId::Spotify
         );
     }
 }

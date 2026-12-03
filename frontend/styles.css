@@ -5939,19 +5939,26 @@ input[type="range"]:hover {
   font-size: 16px;
   font-weight: 700;
 }
+.setup-dialog .setup-sign-in + .setup-sign-in {
+  margin-top: 12px;
+}
 .setup-dialog .pill.primary.setup-sign-in {
   background: #1ed760;
   color: #000;
 }
 /* Hover only lightens: growing the full-width button overflowed the
    column and brought up its scrollbar. */
-.setup-dialog .pill.primary.setup-sign-in:hover {
+.setup-dialog .pill.setup-sign-in:hover {
   transform: none;
 }
 .setup-dialog .pill.primary.setup-sign-in:hover:not(:disabled) {
   background: #3be477;
 }
-.setup-dialog .pill.primary.setup-sign-in:disabled {
+.setup-dialog .pill.outline.setup-sign-in:hover:not(:disabled) {
+  background: light-dark(#00000010, #ffffff14);
+  border-color: light-dark(#00000055, #ffffff70);
+}
+.setup-dialog .pill.setup-sign-in:disabled {
   opacity: 0.6;
 }
 .setup-mode {
