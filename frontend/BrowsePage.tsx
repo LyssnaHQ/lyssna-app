@@ -133,11 +133,16 @@ function CategoryPage({
   };
   if (error) return <p className="browse-message">{error}</p>;
   if (!page) return <LoaderCircle className="spin browse-loading" size={26} />;
+  const tileColor = categoriesCache?.find((cat) => cat.id === id)?.color;
+  const heroColor =
+    page.color && page.color !== "#282828" && page.color !== "#535353"
+      ? page.color
+      : (tileColor ?? page.color);
   return (
     <div className="browse-category">
       <header
         className="browse-category-hero"
-        style={{ "--tile": page.color } as CSSProperties}
+        style={{ "--tile": heroColor } as CSSProperties}
       >
         <h1>{page.title}</h1>
       </header>

@@ -1245,6 +1245,7 @@ function App() {
   }, [state.toast]);
   const updateSettings = useCallback(
     (changes: Partial<Settings>) => {
+      if (!stateRef.current.booted) return;
       const previous = stateRef.current.settings;
       const settings = { ...previous, ...changes };
       stateRef.current = { ...stateRef.current, settings };

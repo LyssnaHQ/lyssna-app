@@ -850,6 +850,10 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             snapshot.settings.ytm_connected = true;
                             let _ = snapshot.settings.save();
                         }
+                        let saved_vol = snapshot.settings.volume_percent.min(100);
+                        let _ = inner
+                            .ytm_bridge
+                            .send_command("setVolume", vec![json!(saved_vol)]);
                         let unlocking = snapshot.profile.is_none();
                         if unlocking {
                             snapshot.profile = Some(profile.clone());
@@ -872,6 +876,65 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                     "status": snapshot.native_status,
                                 }),
                             );
+                            if snapshot.home.is_none()
+                                && let Some(page) = crate::library_cache::home(&profile.id)
+                            {
+                                snapshot.home = Some(page.clone());
+                                let _ = app.emit("lyssna", json!({ "type": "home", "page": page }));
+                            }
+                            if let Some(value) = crate::resume::load(&profile.id) {
+                                restore_playback(&mut snapshot, value);
+                                if !inner
+                                    .providers
+                                    .is_connected(crate::providers::ProviderId::Spotify)
+                                    || snapshot
+                                        .playback
+                                        .item
+                                        .as_ref()
+                                        .is_some_and(|t| t.uri.starts_with("ytm:"))
+                                {
+                                    snapshot.playback.device = Device {
+                                        id: Some("ytm".into()),
+                                        name: "YouTube Music".into(),
+                                        is_active: true,
+                                        volume_percent: Some(saved_vol),
+                                        kind: "Computer".into(),
+                                        platform: "YouTube Music".into(),
+                                        ..Device::default()
+                                    };
+                                }
+                                let _ = app.emit(
+                                    "lyssna",
+                                    json!({
+                                        "type": "playback",
+                                        "playback": snapshot.playback,
+                                        "observed_at": snapshot.observed_at,
+                                        "changed": true,
+                                    }),
+                                );
+                                if let Some(track) = snapshot.playback.item.clone() {
+                                    snapshot.details.artists = track.artists.clone();
+                                    let _ = app.emit(
+                                        "lyssna",
+                                        json!({
+                                            "type": "playing_details",
+                                            "uri": track.uri,
+                                            "details": snapshot.details,
+                                        }),
+                                    );
+                                    if let Some(primary_artist) = track.artists.first().cloned()
+                                        && track.uri.starts_with("ytm:")
+                                    {
+                                        spawn_ytm_artist_about(
+                                            inner.clone(),
+                                            app.clone(),
+                                            track.uri.clone(),
+                                            primary_artist,
+                                        );
+                                    }
+                                    let _ = inner.commands.send(Command::FetchLyrics(track));
+                                }
+                            }
                         }
                         if !inner
                             .providers
@@ -881,7 +944,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 id: Some("ytm".into()),
                                 name: "YouTube Music".into(),
                                 is_active: true,
-                                volume_percent: Some(inner.ytm_bridge.snapshot().volume),
+                                volume_percent: Some(saved_vol),
                                 kind: "Computer".into(),
                                 platform: "YouTube Music".into(),
                                 ..Device::default()
@@ -926,7 +989,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             id: Some("ytm".into()),
                             name: "YouTube Music".into(),
                             is_active: true,
-                            volume_percent: Some(inner.ytm_bridge.snapshot().volume),
+                            volume_percent: Some(snapshot.settings.volume_percent.min(100)),
                             kind: "Computer".into(),
                             platform: "YouTube Music".into(),
                             ..Device::default()
@@ -1089,8 +1152,16 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     if let Ok(mut snapshot) = inner.snapshot.lock() {
                         snapshot.playback.repeat_state = queue.repeat_mode.to_lyssna_str().into();
                         snapshot.playback.shuffle_state = queue.shuffle_enabled;
+                        let saved_vol = snapshot.settings.volume_percent.min(100);
+                        // Keep Lyssna's saved volume authoritative so a fresh hidden YTM WebView
+                        // starting at 100% never clobbers the user's persisted volume level.
                         snapshot.playback.device.volume_percent =
-                            Some(if muted { 0 } else { volume });
+                            Some(if muted { 0 } else { saved_vol });
+                        if !muted && volume != saved_vol {
+                            let _ = inner
+                                .ytm_bridge
+                                .send_command("setVolume", vec![json!(saved_vol)]);
+                        }
                         if !mixed {
                             let start = queue.selected_index.map(|i| i + 1).unwrap_or(0);
                             let upcoming: Vec<Track> = queue
@@ -2946,6 +3017,7 @@ impl Desktop {
         if let Ok(mut snapshot) = self.0.snapshot.lock() {
             // A remote speaker's level is not this computer's volume.
             if snapshot.playback.device.name == native::device_name()
+                || snapshot.playback.device.id.as_deref() == Some("ytm")
                 || (snapshot.settings.soloist
                     && snapshot.playback.device.name == crate::soloist::DEVICE_NAME)
             {
@@ -2961,6 +3033,7 @@ impl Desktop {
         if let Ok(snapshot) = self.0.snapshot.lock()
             && let Some(profile) = &snapshot.profile
             && (snapshot.playback.device.name == crate::soloist::DEVICE_NAME
+                || snapshot.playback.device.id.as_deref() == Some("ytm")
                 || self
                     .0
                     .last_native
@@ -4412,6 +4485,28 @@ fn player(
             anyhow::bail!("Connect Spotify in Settings to use Spotify DJ.");
         }
         let mut action = request.action()?;
+        // If the user hits Play on a restored YTM track before `ytm-engine` has loaded any video,
+        // start that track (with its saved playlist context if available) instead of sending a
+        // no-op `playVideo()` to an empty player.
+        if matches!(action, PlayerAction::Play(None))
+            && state.0.ytm_bridge.snapshot().video.is_none()
+            && let Some(track) = snapshot.playback.item.as_ref()
+            && track.uri.starts_with("ytm:track:")
+        {
+            action = if let Some(ctx) = snapshot
+                .playback
+                .context
+                .as_ref()
+                .filter(|c| c.starts_with("ytm:playlist:"))
+            {
+                PlayerAction::PlayContext {
+                    context: ctx.clone(),
+                    offset: Some(track.uri.clone()),
+                }
+            } else {
+                PlayerAction::Play(Some(track.uri.clone()))
+            };
+        }
         // Resolve bare YTM album/artist context plays (`play_home`) into track URIs
         // because YTM's `watchEndpoint` takes a videoId/playlistId rather than `MPREb_`/`UC` browseIds.
         if let PlayerAction::PlayContext {
@@ -5838,11 +5933,14 @@ fn refresh(app: tauri::AppHandle, state: State<'_, Desktop>) -> std::result::Res
     }
     if !has_spotify {
         if has_ytm {
+            let saved_vol = lock(&state.0.snapshot)
+                .map(|s| s.settings.volume_percent.min(100))
+                .unwrap_or(100);
             let ytm_device = Device {
                 id: Some("ytm".into()),
                 name: "YouTube Music".into(),
                 is_active: true,
-                volume_percent: Some(state.0.ytm_bridge.snapshot().volume),
+                volume_percent: Some(saved_vol),
                 kind: "Computer".into(),
                 platform: "YouTube Music".into(),
                 ..Device::default()

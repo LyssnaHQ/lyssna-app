@@ -1895,6 +1895,25 @@ pub fn parse_explore_sections(value: &Value) -> Vec<crate::home::HomeSection> {
     sections
 }
 
+static YTM_CATEGORY_COLORS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, String>>,
+> = std::sync::OnceLock::new();
+
+fn remember_category_color(params: &str, color: &str) {
+    let map =
+        YTM_CATEGORY_COLORS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        guard.insert(params.to_owned(), color.to_owned());
+    }
+}
+
+fn cached_category_color(params: &str) -> Option<String> {
+    YTM_CATEGORY_COLORS
+        .get()
+        .and_then(|map| map.lock().ok())
+        .and_then(|guard| guard.get(params).cloned())
+}
+
 fn parse_nav_button_category(button: &Value) -> Option<crate::browse::Category> {
     let title = text_runs(&button["buttonText"]);
     if title.is_empty() {
@@ -1918,6 +1937,7 @@ fn parse_nav_button_category(button: &Value) -> Option<crate::browse::Category> 
         .and_then(Value::as_u64)
         .map(|argb| format!("#{:06x}", argb & 0x00FF_FFFF))
         .unwrap_or_else(|| "#535353".into());
+    remember_category_color(params, &color);
     Some(crate::browse::Category {
         id: format!("ytm:{params}"),
         title,
@@ -1960,7 +1980,7 @@ pub fn parse_moods_and_genres(value: &Value) -> Vec<crate::browse::Category> {
 }
 
 /// Parses a `FEmusic_moods_and_genres_category` page into Lyssna's `BrowsePage`.
-pub fn parse_category_page(value: &Value) -> crate::browse::BrowsePage {
+pub fn parse_category_page(value: &Value, color: Option<&str>) -> crate::browse::BrowsePage {
     let title = value
         .pointer("/header/musicHeaderRenderer/title")
         .map(text_runs)
@@ -2010,9 +2030,13 @@ pub fn parse_category_page(value: &Value) -> crate::browse::BrowsePage {
             }
         }
     }
+    let banner_color = color
+        .filter(|c| !c.is_empty())
+        .unwrap_or("#282828")
+        .to_owned();
     crate::browse::BrowsePage {
         title,
-        color: "#282828".into(),
+        color: banner_color,
         sections,
         categories: Vec::new(),
         next: None,
@@ -2048,7 +2072,8 @@ pub fn browse_category_page(bridge: &YtmBridge, params: &str) -> Result<crate::b
             }),
         )
         .context("Failed to load YouTube Music category")?;
-    Ok(parse_category_page(&value))
+    let color = cached_category_color(params);
+    Ok(parse_category_page(&value, color.as_deref()))
 }
 
 pub fn home_feed(bridge: &YtmBridge, account: &str) -> Result<crate::home::HomePage> {
@@ -3432,5 +3457,12 @@ mod tests {
         assert_eq!(moods[0].id, "ytm:ggMPOg1uX1JOQWZFeDByc2Jm");
         assert_eq!(moods[0].title, "J-Pop");
         assert_eq!(moods[0].color, "#ff5700");
+
+        let cat_page = parse_category_page(
+            &json!({ "header": { "musicHeaderRenderer": { "title": { "runs": [{ "text": "J-Pop" }] } } } }),
+            cached_category_color("ggMPOg1uX1JOQWZFeDByc2Jm").as_deref(),
+        );
+        assert_eq!(cat_page.title, "J-Pop");
+        assert_eq!(cat_page.color, "#ff5700");
     }
 }

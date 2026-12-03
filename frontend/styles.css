@@ -1257,6 +1257,7 @@ small {
 .browse-scroll {
   height: 100%;
   overflow: auto;
+  overflow-anchor: none;
   padding-bottom: 42px;
   scrollbar-gutter: stable;
 }

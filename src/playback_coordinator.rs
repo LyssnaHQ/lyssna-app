@@ -38,6 +38,9 @@ pub enum YtmCommand {
         playlist_id: Option<String>,
     },
     PlayQueueIndex(usize),
+    PlayQueueVideo {
+        video_id: String,
+    },
     QueueAdd {
         video_id: String,
         playlist_id: Option<String>,
@@ -434,7 +437,20 @@ impl PlaybackCoordinator {
                     };
                 }
                 match ProviderId::from_uri(uri) {
-                    Some(ProviderId::YouTubeMusic) => self.play_single_uri(uri, None),
+                    Some(ProviderId::YouTubeMusic) => {
+                        let Some(video_id) = strip_ytm_track_uri(uri) else {
+                            return Vec::new();
+                        };
+                        let mut commands = Vec::new();
+                        if self.active_provider == Some(ProviderId::Spotify) {
+                            commands.push(ProviderCommand::PauseProvider(ProviderId::Spotify));
+                        }
+                        self.active_provider = Some(ProviderId::YouTubeMusic);
+                        commands.push(ProviderCommand::Ytm(YtmCommand::PlayQueueVideo {
+                            video_id: video_id.to_owned(),
+                        }));
+                        commands
+                    }
                     _ => vec![ProviderCommand::Spotify(action.clone())],
                 }
             }
@@ -603,6 +619,9 @@ pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
             bridge.send_command("navigate", vec![json!({ "watchEndpoint": watch })])
         }
         YtmCommand::PlayQueueIndex(idx) => bridge.send_command("playQueueIndex", vec![json!(idx)]),
+        YtmCommand::PlayQueueVideo { video_id } => {
+            bridge.send_command("playQueueVideo", vec![json!(video_id)])
+        }
         YtmCommand::QueueAdd {
             video_id,
             playlist_id,
@@ -622,6 +641,24 @@ mod tests {
     const SP2: &str = "spotify:track:0000000000000000000002";
     const YTM1: &str = "ytm:track:dQw4w9WgXcQ";
     const YTM2: &str = "ytm:track:9bZkp7q19f0";
+
+    #[test]
+    fn ytm_skip_to_preserves_queue_via_play_queue_video() {
+        let mut coord = PlaybackCoordinator::new(65, false, "off".into());
+        let _ = coord.plan_action(
+            &PlayerAction::PlayContext {
+                context: "ytm:playlist:PL123".into(),
+                offset: Some(YTM1.into()),
+            },
+            None,
+        );
+        let skip_cmds = coord.plan_action(&PlayerAction::SkipTo(YTM2.into()), Some(YTM1));
+        assert_eq!(coord.active_provider(), Some(ProviderId::YouTubeMusic));
+        assert!(skip_cmds.iter().any(|cmd| matches!(
+            cmd,
+            ProviderCommand::Ytm(YtmCommand::PlayQueueVideo { video_id }) if video_id == "9bZkp7q19f0"
+        )));
+    }
 
     #[test]
     fn exclusive_handoff_pauses_previous_provider_and_syncs_volume() {

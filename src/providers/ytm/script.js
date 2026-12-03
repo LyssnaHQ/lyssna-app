@@ -456,12 +456,34 @@
     return null;
   }
 
+  // Remember the most recent requested volume so a startup sync arriving before
+  // `playerApi` attaches is applied the instant the player is ready.
+  let pendingVolume = null;
+
+  function dispatchNavigate(endpoint) {
+    if (!endpoint || typeof endpoint !== "object") return;
+    const app = document.querySelector("ytmusic-app");
+    const target = app || document;
+    target.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, detail: { endpoint } }));
+  }
+
   function executeCommand(command, args) {
     if (command === "navigate") {
-      if (args[0] && typeof args[0] === "object") {
-        const app = document.querySelector("ytmusic-app");
-        const target = app || document;
-        target.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, detail: { endpoint: args[0] } }));
+      dispatchNavigate(args[0]);
+      return;
+    }
+    if (command === "setVolume") {
+      const vol = Math.max(0, Math.min(100, Math.round(Number(args[0]))));
+      if (Number.isFinite(vol)) {
+        pendingVolume = vol;
+        const playerApi = getPlayerApi();
+        const ytmStore = getStore();
+        if (playerApi && typeof playerApi.setVolume === "function") {
+          playerApi.setVolume(vol);
+        }
+        if (ytmStore) {
+          ytmStore.dispatch({ type: "SET_VOLUME", payload: vol });
+        }
       }
       return;
     }
@@ -492,14 +514,6 @@
           playerApi.seekTo(Math.max(0, args[0]));
         }
         break;
-      case "setVolume": {
-        const vol = Math.max(0, Math.min(100, Math.round(Number(args[0]))));
-        if (Number.isFinite(vol)) {
-          playerApi.setVolume(vol);
-          if (ytmStore) ytmStore.dispatch({ type: "SET_VOLUME", payload: vol });
-        }
-        break;
-      }
       case "mute":
         playerApi.mute();
         if (ytmStore) ytmStore.dispatch({ type: "SET_MUTED", payload: true });
@@ -525,7 +539,7 @@
         break;
       case "playQueueIndex": {
         let index = Number(args[0]);
-        const queue = ytmStore.getState().queue;
+        const queue = ytmStore && ytmStore.getState().queue;
         if (!queue || !Number.isInteger(index) || index < 0) break;
         const items = Array.isArray(queue.items) ? queue.items : [];
         const automix = Array.isArray(queue.automixItems) ? queue.automixItems : [];
@@ -533,9 +547,41 @@
         const renderer = unwrapQueueRenderer(song);
         const watchEndpoint = renderer && renderer.navigationEndpoint && renderer.navigationEndpoint.watchEndpoint;
         if (watchEndpoint) {
-          document.dispatchEvent(
-            new CustomEvent("yt-navigate", { detail: { endpoint: { watchEndpoint } } }),
-          );
+          dispatchNavigate({ watchEndpoint });
+        }
+        break;
+      }
+      case "playQueueVideo": {
+        const videoId = typeof args[0] === "string" ? args[0] : "";
+        if (!videoId) break;
+        const queue = ytmStore && ytmStore.getState().queue;
+        const items = Array.isArray(queue?.items) ? queue.items : [];
+        const automix = Array.isArray(queue?.automixItems) ? queue.automixItems : [];
+        const unwrappedItems = items.map(unwrapQueueRenderer);
+        const selectedIdx = unwrappedItems.findIndex((r) => r && r.selected);
+        let chosen = null;
+        // Prefer the next occurrence after the currently playing index so duplicate
+        // entries inside a playlist jump forward rather than back to the top.
+        for (let i = Math.max(0, selectedIdx + 1); i < unwrappedItems.length; i++) {
+          if (unwrappedItems[i] && unwrappedItems[i].videoId === videoId) {
+            chosen = unwrappedItems[i];
+            break;
+          }
+        }
+        if (!chosen) {
+          chosen = unwrappedItems.find((r) => r && r.videoId === videoId) || null;
+        }
+        if (!chosen) {
+          chosen = automix.map(unwrapQueueRenderer).find((r) => r && r.videoId === videoId) || null;
+        }
+        const watchEndpoint = chosen && chosen.navigationEndpoint && chosen.navigationEndpoint.watchEndpoint;
+        if (watchEndpoint) {
+          dispatchNavigate({ watchEndpoint });
+        } else {
+          const playlistId =
+            typeof playerApi.getPlaylistId === "function" ? playerApi.getPlaylistId() || null : null;
+          const fallbackWatch = playlistId ? { videoId, playlistId } : { videoId };
+          dispatchNavigate({ watchEndpoint: fallbackWatch });
         }
         break;
       }
@@ -832,6 +878,9 @@
     try {
       if (typeof ytmStore.dispatch === "function") {
         ytmStore.dispatch({ type: "SET_CAST_AVAILABLE", payload: false });
+        if (pendingVolume !== null) {
+          ytmStore.dispatch({ type: "SET_VOLUME", payload: pendingVolume });
+        }
       }
     } catch (_err) {}
 
@@ -842,6 +891,18 @@
   function attachPlayerObservers(playerApi) {
     if (playerAttached || !playerApi || typeof playerApi.addEventListener !== "function") return;
     playerAttached = true;
+
+    if (pendingVolume !== null) {
+      try {
+        if (typeof playerApi.setVolume === "function") {
+          playerApi.setVolume(pendingVolume);
+        }
+        const ytmStore = getStore();
+        if (ytmStore && typeof ytmStore.dispatch === "function") {
+          ytmStore.dispatch({ type: "SET_VOLUME", payload: pendingVolume });
+        }
+      } catch (_err) {}
+    }
 
     function sendVideoDetails() {
       try {
