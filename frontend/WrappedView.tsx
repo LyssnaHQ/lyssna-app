@@ -1083,7 +1083,12 @@ function YearTimeline({
     setShown(at);
     const song = years[at].song;
     cancel.current();
-    if (song) cancel.current = playClip(song, onPlay, onPlayAt);
+    if (!song) return;
+    // Clicking through years would ask Spotify for a key per year.
+    const timer = window.setTimeout(() => {
+      cancel.current = playClip(song, onPlay, onPlayAt);
+    }, SETTLE_MS);
+    cancel.current = () => window.clearTimeout(timer);
   };
   const year = years[shown];
   return (
