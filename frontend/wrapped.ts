@@ -157,6 +157,11 @@ export function warmClips(songs: WrappedSong[]) {
   }
 }
 
+/** Drops songs not yet lined up, as when Wrapped closes. */
+export function stopWarming() {
+  warming.length = 0;
+}
+
 /** Songs a story can play when tapped: its picks' first songs and its
  * years' songs. */
 export function storyChoices(story: WrappedStory) {

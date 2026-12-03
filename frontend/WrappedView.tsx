@@ -31,6 +31,7 @@ import {
   clipStart,
   artistVideo,
   warmClips,
+  stopWarming,
   storyChoices,
   type Wrapped,
   type WrappedCard,
@@ -167,13 +168,18 @@ export function WrappedView({
       live = false;
     };
   }, [song]);
+  // Only what is about to play: each lined-up song costs an audio key, and
+  // Spotify stalls playback when asked for many.
   useEffect(() => {
-    const ahead = stories.slice(index + 1, index + 4);
+    stopWarming();
     warmClips([
-      ...ahead.flatMap((item) => storySong(item) ?? []),
-      ...stories.slice(index, index + 2).flatMap(storyChoices),
+      ...stories
+        .slice(index + 1, index + 3)
+        .flatMap((item) => storySong(item) ?? []),
+      ...(stories[index] ? storyChoices(stories[index]) : []),
     ]);
   }, [stories, index]);
+  useEffect(() => stopWarming, []);
 
   // A quiz waits for its answer, and a timeline or the summary for the
   // listener to move on.
