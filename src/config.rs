@@ -422,6 +422,8 @@ pub struct Settings {
     pub spotify_plus: SpotifyPlus,
     /// Preferred default music service when multiple providers are connected.
     pub preferred_provider: Option<crate::providers::ProviderId>,
+    /// Which service Home and Your Library show when both are connected.
+    pub browse_provider: Option<crate::providers::ProviderId>,
     /// Whether YouTube Music was connected and should auto-restore on launch.
     pub ytm_connected: bool,
 }
@@ -559,6 +561,7 @@ impl Default for Settings {
             song_sorts: Default::default(),
             spotify_plus: SpotifyPlus::default(),
             preferred_provider: None,
+            browse_provider: None,
             ytm_connected: false,
             lyrics_animator: LyricsAnimator::default(),
         }

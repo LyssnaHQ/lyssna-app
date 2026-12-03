@@ -499,3 +499,23 @@
 .liquid-glass .settings-build-menu > .lyrics-settings-group {
   background: light-dark(#ffffff40, #ffffff0a);
 }
+
+/* The service switch is a glass pill like Home, with a brighter glass
+   bead for the picked service. */
+.liquid-glass .service-switch {
+  --service-switch-bg: transparent;
+  background: light-dark(#00000014, #ffffff14);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: 0 1px 0 #ffffff1f inset;
+}
+.liquid-glass .service-switch-thumb {
+  background: light-dark(#ffffffb3, #ffffff2e);
+  box-shadow:
+    0 1px 0 #ffffff59 inset,
+    0 0 0 1px #ffffff1a inset,
+    0 2px 8px #00000040;
+}
+.liquid-glass .service-switch-option {
+  --service-switch-ink: light-dark(#e6e6e6, #2a2a2e);
+}

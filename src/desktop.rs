@@ -3862,6 +3862,7 @@ async fn motion_cover(
 #[tauri::command]
 async fn home(
     timezone: String,
+    browse: Option<crate::providers::ProviderId>,
     app: tauri::AppHandle,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
@@ -3886,6 +3887,19 @@ async fn home(
             // The frontend retries Home when a provider becomes ready.
             return Ok(());
         }
+        // With both connected, Home shows the one service the top bar picks.
+        let (has_spotify, has_ytm) = if has_spotify && has_ytm {
+            let browse = browse
+                .or(snapshot.settings.browse_provider)
+                .or(snapshot.settings.preferred_provider)
+                .unwrap_or(crate::providers::ProviderId::Spotify);
+            (
+                browse == crate::providers::ProviderId::Spotify,
+                browse == crate::providers::ProviderId::YouTubeMusic,
+            )
+        } else {
+            (has_spotify, has_ytm)
+        };
         if timezone.len() > 100 || timezone.chars().any(char::is_control) {
             return Err("Invalid time zone".into());
         }

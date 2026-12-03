@@ -164,6 +164,7 @@ export interface Folder {
   show_in_picker: boolean;
 }
 export interface Settings {
+  browse_provider?: ProviderId | null;
   library_order?: Record<string, import("./library-order").LibraryOrder>;
   client_id: string;
   last_view: string;

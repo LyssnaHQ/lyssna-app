@@ -294,6 +294,8 @@ import {
 import { SOLOIST_DEVICE } from "./soloist-settings";
 import { creatorTransport } from "./creator-player";
 import type { SearchEntry } from "./search-results";
+import { ServiceSwitch } from "./service-switch";
+import type { ProviderId } from "./types";
 
 const SOLOIST_BOOT_LIMIT = 90_000;
 /** Lyrics use Inter unless the user picks a lyrics font. */
@@ -1482,6 +1484,7 @@ function App() {
     if (!current.profile || !ready) return;
     void call("home", {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      browse: current.settings.browse_provider ?? null,
     });
   }, [call]);
   useEffect(() => {
@@ -2841,8 +2844,22 @@ function App() {
       ),
     );
   const hideDJ = soloistOn || !spotifyConnected;
+  // With both services connected, Home and Your Library show one at a time.
+  const bothServices =
+    (state.connected_providers?.filter((p) => p.state === "connected")
+      .length ?? 0) >= 2;
+  const browseService: ProviderId | null = bothServices
+    ? (state.settings.browse_provider ?? state.preferred_provider ?? "spotify")
+    : null;
+  const inBrowse = (id?: string, uri?: string) =>
+    !browseService ||
+    (browseService === "youtube_music") ===
+      (!!id?.startsWith("ytm:") || !!uri?.startsWith("ytm:"));
   const visibleLibrary = libraryItems(state)
     .filter((playlist) => !hideDJ || playlist.id !== DJ_ID)
+    .filter(
+      (playlist) => playlist.id === LOCAL_FILES || inBrowse(playlist.id),
+    )
     .filter((playlist) =>
       playlist.name.toLowerCase().includes(libraryQuery.toLowerCase()),
     )
@@ -2948,6 +2965,7 @@ function App() {
   )[] = [
     ...(libraryFilter !== "artists" && showingCollection
       ? (savedCollection?.albums ?? [])
+          .filter((album) => inBrowse(album.id, album.uri))
           .filter((album) =>
             `${album.name} ${(album.artists ?? []).map((artist) => artist.name).join(" ")}`
               .toLowerCase()
@@ -2964,6 +2982,7 @@ function App() {
     libraryFilter !== "downloaded" &&
     showingCollection
       ? (savedCollection?.artists ?? [])
+          .filter((artist) => inBrowse(artist.id, artist.uri))
           .filter((artist) =>
             artist.name.toLowerCase().includes(libraryQuery.toLowerCase()),
           )
@@ -3889,6 +3908,15 @@ function App() {
           >
             <HistoryChevron back={false} />
           </button>
+          {browseService && (
+            <ServiceSwitch
+              value={browseService}
+              onChange={(service) => {
+                updateSettings({ browse_provider: service });
+                refreshHome();
+              }}
+            />
+          )}
         </div>
         <div className="search-group">
           <button
@@ -4368,6 +4396,7 @@ function App() {
               hidden={
                 !!openFolder ||
                 !showingPlaylists ||
+                browseService === "youtube_music" ||
                 (libraryFilter === "downloaded" &&
                   !inDownloads(downloads.status, likedUri))
               }
