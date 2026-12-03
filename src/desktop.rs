@@ -6805,6 +6805,7 @@ fn apply_settings(
         settings.client_id = snapshot.settings.client_id.clone();
         settings.last_view = snapshot.route.clone();
         settings.volume_percent = snapshot.settings.volume_percent;
+        settings.webview_mixer_volume = snapshot.settings.webview_mixer_volume;
         settings.offline_location = snapshot.settings.offline_location.clone();
         // The player keeps these; the settings window may hold old ones.
         settings.shuffle = snapshot.settings.shuffle;
@@ -10540,6 +10541,26 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
             app.manage(Desktop::start(app.handle().clone())?);
+            #[cfg(windows)]
+            {
+                let reader = app.state::<Desktop>().0.clone();
+                let writer = reader.clone();
+                crate::mixer::keep_webview_level(
+                    move || {
+                        reader
+                            .snapshot
+                            .lock()
+                            .ok()
+                            .and_then(|snapshot| snapshot.settings.webview_mixer_volume)
+                    },
+                    move |level| {
+                        if let Ok(mut snapshot) = writer.snapshot.lock() {
+                            snapshot.settings.webview_mixer_volume = Some(level);
+                            let _ = snapshot.settings.save();
+                        }
+                    },
+                );
+            }
             // The Stream Deck plugin's local control; the app runs without it.
             if let Err(error) = stream_deck::start(app.handle().clone()) {
                 eprintln!("Stream Deck control unavailable: {error}");

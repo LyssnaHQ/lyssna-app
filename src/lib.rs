@@ -44,6 +44,8 @@ pub mod mac_bundle;
 mod macos_audio;
 #[cfg(feature = "desktop")]
 pub mod media;
+#[cfg(windows)]
+pub mod mixer;
 pub mod model;
 pub mod motion_cover;
 pub mod native;

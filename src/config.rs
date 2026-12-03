@@ -377,6 +377,8 @@ pub struct Settings {
     pub ui_zoom_percent: u16,
     pub lyric_font: String,
     pub volume_percent: u8,
+    /// Windows mixer level of YouTube Music's WebView2 audio, 0 to 1.
+    pub webview_mixer_volume: Option<f32>,
     pub audio_output: Option<String>,
     pub auto_download_updates: bool,
     /// Builds to follow: "stable" or "nightly" (built from source).
@@ -535,6 +537,7 @@ impl Default for Settings {
             ui_zoom_percent: 110,
             lyric_font: String::new(),
             volume_percent: 100,
+            webview_mixer_volume: None,
             audio_output: None,
             auto_download_updates: true,
             update_channel: "stable".into(),
