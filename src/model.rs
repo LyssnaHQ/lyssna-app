@@ -234,6 +234,22 @@ pub struct Device {
     pub platform: String,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AdInfo {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default, alias = "durationMs")]
+    pub duration_ms: u64,
+    #[serde(default, alias = "progressMs")]
+    pub progress_ms: u64,
+    #[serde(default)]
+    pub skippable: bool,
+    #[serde(default, alias = "skipInSec", skip_serializing_if = "Option::is_none")]
+    pub skip_in_sec: Option<u32>,
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Playback {
     pub item: Option<Track>,
@@ -250,6 +266,8 @@ pub struct Playback {
     /// The Web API sends `{"uri": ...}` or null; snapshots carry the string.
     #[serde(default, deserialize_with = "context_uri")]
     pub context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ad: Option<AdInfo>,
 }
 
 fn context_uri<'de, D: serde::Deserializer<'de>>(

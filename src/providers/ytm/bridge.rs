@@ -75,6 +75,7 @@ pub enum YtmBridgeEvent {
         levels: [u8; 3],
         spectrum: [u8; crate::audio::SPECTRUM_BARS],
     },
+    AdChanged(Option<crate::model::AdInfo>),
     Disconnected,
 }
 
@@ -415,6 +416,13 @@ impl YtmBridge {
                     levels: lvl,
                     spectrum: spec,
                 });
+            }
+            InboundMessage::AdState { ad } => {
+                if let Ok(mut live) = self.inner.state.lock() {
+                    live.ad_playing = ad.is_some();
+                    live.last_updated = Some(Instant::now());
+                }
+                self.broadcast(YtmBridgeEvent::AdChanged(ad));
             }
         }
     }

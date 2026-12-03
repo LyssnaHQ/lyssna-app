@@ -539,6 +539,10 @@ pub enum InboundMessage {
         #[serde(default)]
         spectrum: Vec<u8>,
     },
+    AdState {
+        #[serde(default)]
+        ad: Option<crate::model::AdInfo>,
+    },
 }
 
 /// Messages sent from Rust to `script.js` inside `https://music.youtube.com`.

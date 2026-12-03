@@ -422,6 +422,7 @@ fn playback_from_state(
         }
         .into(),
         context: (!state.context_uri.is_empty()).then(|| state.context_uri.clone()),
+        ad: None,
     }
 }
 

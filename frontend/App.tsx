@@ -7701,6 +7701,7 @@ function SeekRow({
   state: AppState;
   onPlayer: (request: PlayerRequest) => void;
 }) {
+  const ad = state.playback.ad;
   const track = state.playback.item;
   // Every frame would restyle and lay out the page 240 times a second on
   // fast displays; the bar moves well under a pixel in this step.
@@ -7716,7 +7717,28 @@ function SeekRow({
       setSeeking(null);
     }
   };
-  useEffect(() => setSeeking(null), [track?.uri]);
+  useEffect(() => setSeeking(null), [track?.uri, ad?.title]);
+  if (ad) {
+    const duration = Math.max(1, ad.duration_ms || 1);
+    const progress = Math.min(duration, ad.progress_ms || 0);
+    return (
+      <div className="seek-row is-ad">
+        <time>{formatTime(progress)}</time>
+        <div className="seek-track">
+          <input
+            aria-label="Advertisement progress"
+            type="range"
+            min="0"
+            max={duration}
+            value={progress}
+            disabled
+            style={{ "--range": `${(progress / duration) * 100}%` } as CSSProperties}
+          />
+        </div>
+        <time>{formatTime(ad.duration_ms || 0)}</time>
+      </div>
+    );
+  }
   return (
     <div className="seek-row">
       <time>{formatTime(seeking ?? current)}</time>
@@ -7859,7 +7881,35 @@ function PlayerBar({
       inert={!state.profile}
     >
       <div className="player-song">
-        {state.narrating ? (
+        {state.playback.ad ? (
+          <>
+            <div className="player-ad-badge" aria-label="Advertisement">
+              AD
+            </div>
+            <div className="player-ad-meta">
+              <strong className="player-ad-title">
+                {state.playback.ad.title || "Advertisement"}
+              </strong>
+              <span className="player-ad-author">
+                {state.playback.ad.author || "YouTube Music"}
+              </span>
+            </div>
+            {state.playback.ad.skippable ? (
+              <button
+                type="button"
+                className="pill outline player-ad-skip"
+                onClick={() => onPlayer({ command: "skip_ad" })}
+              >
+                Skip ad
+              </button>
+            ) : state.playback.ad.skip_in_sec != null &&
+              state.playback.ad.skip_in_sec > 0 ? (
+              <span className="player-ad-countdown">
+                Skip in {state.playback.ad.skip_in_sec}s
+              </span>
+            ) : null}
+          </>
+        ) : state.narrating ? (
           <DJPresentation playing={state.playback.is_playing} />
         ) : track ? (
           <>
@@ -7913,6 +7963,7 @@ function PlayerBar({
           <button
             className={`icon-button ${state.playback.shuffle_state ? "active" : ""}`}
             title="Shuffle"
+            disabled={!!state.playback.ad}
             onClick={() =>
               onPlayer({
                 command: "shuffle",
@@ -7925,6 +7976,7 @@ function PlayerBar({
           <button
             className="icon-button"
             title="Previous song"
+            disabled={!!state.playback.ad}
             onClick={() => onPlayer({ command: "previous" })}
           >
             <PreviousIcon size={16.5} />
@@ -7938,7 +7990,7 @@ function PlayerBar({
               aria-label={state.playback.is_playing ? "Pause" : "Play"}
               title="Play / pause · Space"
               onClick={onToggle}
-              disabled={!track}
+              disabled={!track && !state.playback.ad}
             >
               {state.pending ? (
                 <LoaderCircle className="spin" size={18} />
@@ -7952,6 +8004,7 @@ function PlayerBar({
           <button
             className="icon-button"
             title="Next song"
+            disabled={!!state.playback.ad}
             onClick={() => onPlayer({ command: "next" })}
           >
             <NextIcon size={16.5} />
@@ -7959,6 +8012,7 @@ function PlayerBar({
           <button
             className={`icon-button ${state.playback.repeat_state !== "off" && state.playback.repeat_state ? "active" : ""}`}
             title="Repeat"
+            disabled={!!state.playback.ad}
             onClick={() =>
               onPlayer({
                 command: "repeat",

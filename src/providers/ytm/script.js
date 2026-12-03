@@ -651,6 +651,13 @@
       stopActiveClip();
       return;
     }
+    if (command === "skipAd") {
+      const btn = document.querySelector(
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern",
+      );
+      if (btn && typeof btn.click === "function") btn.click();
+      return;
+    }
     if (command === "setVolume") {
       const vol = Math.max(0, Math.min(100, Math.round(Number(args[0]))));
       if (Number.isFinite(vol)) {
@@ -1070,7 +1077,9 @@
         const likeCount = getLikeCount(state);
         const volume = typeof state.player?.volume === "number" ? Math.round(state.player.volume) : 100;
         const muted = Boolean(state.player?.muted);
-        const adPlaying = Boolean(state.player?.adPlaying);
+        const adPlaying =
+          Boolean(state.player?.adPlaying) ||
+          Boolean(document.querySelector(".html5-video-player.ad-showing"));
 
         const rawItems = Array.isArray(state.queue?.items) ? state.queue.items : [];
         const rawAutomix = Array.isArray(state.queue?.automixItems) ? state.queue.automixItems : [];
@@ -1341,7 +1350,9 @@
     try {
       const video = findActiveVideo();
       const ytmStore = getStore();
-      const adPlaying = Boolean(ytmStore && ytmStore.getState()?.player?.adPlaying);
+      const adPlaying =
+        Boolean(ytmStore && ytmStore.getState()?.player?.adPlaying) ||
+        Boolean(document.querySelector(".html5-video-player.ad-showing"));
       const isPlaying = Boolean(video && !video.paused && !video.ended && video.readyState >= 2 && !adPlaying);
       if (!isPlaying) {
         if (!lastMetersZero) {
@@ -1643,6 +1654,69 @@
     source.start(now, startSec, durSec);
   }
 
+  let lastAdKey = "null";
+  function pollAdState() {
+    const store = getStore();
+    const playerEl = document.querySelector(".html5-video-player.ad-showing");
+    const adPlaying = Boolean(store?.getState()?.player?.adPlaying) || Boolean(playerEl);
+    if (!adPlaying) {
+      if (lastAdKey !== "null") {
+        lastAdKey = "null";
+        postToHost({ type: "adState", ad: null });
+      }
+      return;
+    }
+    const video = findActiveVideo();
+    const playerApi = getPlayerApi();
+    const data =
+      playerApi && typeof playerApi.getVideoData === "function"
+        ? playerApi.getVideoData()
+        : null;
+    const durationMs =
+      video && Number.isFinite(video.duration) && video.duration > 0
+        ? Math.round(video.duration * 1000)
+        : 0;
+    const progressMs =
+      video && Number.isFinite(video.currentTime) && video.currentTime >= 0
+        ? Math.round(video.currentTime * 1000)
+        : 0;
+    const title =
+      document
+        .querySelector(".ytp-ad-player-overlay-instream-info .ytp-ad-text, .ytp-title-link, .ytp-title-text")
+        ?.textContent?.trim() ||
+      data?.title?.trim() ||
+      "Advertisement";
+    const author =
+      document
+        .querySelector(".ytp-ad-visit-advertiser-button, .ytp-ad-advertiser-site-link, .ytp-title-channel-name")
+        ?.textContent?.trim() ||
+      data?.author?.trim() ||
+      "YouTube Music";
+    const skipBtn = document.querySelector(
+      ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern",
+    );
+    const skippable = Boolean(
+      skipBtn &&
+        !skipBtn.disabled &&
+        skipBtn.offsetParent !== null &&
+        getComputedStyle(skipBtn).visibility !== "hidden" &&
+        getComputedStyle(skipBtn).opacity !== "0",
+    );
+    let skipInSec = null;
+    if (!skippable) {
+      const preview = document
+        .querySelector(".ytp-ad-preview-text, .ytp-preview-ad__text, .ytp-ad-preview-text-modern")
+        ?.textContent?.match(/\d+/);
+      if (preview) skipInSec = Number(preview[0]);
+    }
+    const ad = { title, author, durationMs, progressMs, skippable, skipInSec };
+    const key = JSON.stringify(ad);
+    if (key !== lastAdKey) {
+      lastAdKey = key;
+      postToHost({ type: "adState", ad });
+    }
+  }
+
   // Report auth readiness as soon as ytcfg or document load completes, without blocking
   // on playerApi.isReady() (which may stay false on Home until playback starts).
   let readySent = false;
@@ -1676,6 +1750,7 @@
           attachPlayerObservers(playerApi);
         }
       }
+      pollAdState();
     } catch (_err) {}
   }, 250);
 })();

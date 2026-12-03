@@ -310,6 +310,7 @@ fn soloist_playback(state: crate::soloist_link::State) -> crate::model::Playback
             ..Device::default()
         },
         context: state.context,
+        ad: None,
     }
 }
 
@@ -1286,7 +1287,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     like_count,
                     volume,
                     muted,
-                    ..
+                    ad_playing,
                 } => {
                     let (accepts, mixed) = inner
                         .coordinator
@@ -1302,6 +1303,9 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         continue;
                     }
                     if let Ok(mut snapshot) = inner.snapshot.lock() {
+                        if !ad_playing && snapshot.playback.ad.is_some() {
+                            snapshot.playback.ad = None;
+                        }
                         snapshot.playback.repeat_state = queue.repeat_mode.to_lyssna_str().into();
                         snapshot.playback.shuffle_state = queue.shuffle_enabled;
                         let saved_vol = snapshot.settings.volume_percent.min(100);
@@ -1386,6 +1390,30 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         apply_providers_snapshot(&mut snapshot, ps, &app);
                     }
                     let _ = app.emit("lyssna", json!({ "type": "notice", "message": message }));
+                }
+                crate::providers::ytm::YtmBridgeEvent::AdChanged(ad) => {
+                    let accepts = inner
+                        .coordinator
+                        .lock()
+                        .is_ok_and(|c| c.accepts_event(crate::providers::ProviderId::YouTubeMusic));
+                    if !accepts {
+                        continue;
+                    }
+                    if let Ok(mut snapshot) = inner.snapshot.lock()
+                        && snapshot.playback.ad != ad
+                    {
+                        snapshot.playback.ad = ad;
+                        snapshot.observed_at = now_ms();
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "playback",
+                                "playback": snapshot.playback,
+                                "observed_at": snapshot.observed_at,
+                                "changed": false,
+                            }),
+                        );
+                    }
                 }
                 crate::providers::ytm::YtmBridgeEvent::AudioMeters { levels, spectrum } => {
                     let accepts = inner
@@ -4662,6 +4690,10 @@ fn player(
     let result = || -> Result<()> {
         let mut snapshot = lock(&state.0.snapshot)?;
         ensure!(snapshot.profile.is_some(), "Sign in first");
+        if request.command == "skip_ad" {
+            let _ = state.0.ytm_bridge.send_command("skipAd", vec![]);
+            return Ok(());
+        }
         if request.command == "dj"
             && !state
                 .0

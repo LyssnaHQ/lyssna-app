@@ -102,6 +102,14 @@ export interface TrackFacts {
   genres: string[];
   release_date: string;
 }
+export interface AdInfo {
+  title: string;
+  author: string;
+  duration_ms: number;
+  progress_ms: number;
+  skippable: boolean;
+  skip_in_sec?: number | null;
+}
 export interface Playback {
   item?: Track;
   is_playing: boolean;
@@ -111,6 +119,7 @@ export interface Playback {
   device: Device;
   /** URI of the playlist, album, artist or Liked Songs playing. */
   context?: string | null;
+  ad?: AdInfo | null;
 }
 export interface Profile {
   images?: Artwork[];
