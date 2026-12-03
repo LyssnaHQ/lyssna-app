@@ -2758,6 +2758,20 @@ impl Desktop {
                     {
                         continue;
                     }
+                    // A mixed Spotify and YouTube Music queue gives Spotify one
+                    // song at a time, so its end must start the next one here.
+                    if matches!(message.event, NativeEvent::Ended) {
+                        let planned = pump
+                            .coordinator
+                            .lock()
+                            .map(|mut c| c.on_provider_ended(crate::providers::ProviderId::Spotify))
+                            .unwrap_or_default();
+                        if !planned.is_empty() {
+                            let _ = execute_ytm_plan_commands(&pump, &planned);
+                            sync_mixed_queue_details(&pump, &app, &[]);
+                        }
+                        continue;
+                    }
                     let Ok(mut snapshot) = pump.snapshot.lock() else {
                         return;
                     };
@@ -2765,6 +2779,7 @@ impl Desktop {
                         continue;
                     }
                     match message.event {
+                        NativeEvent::Ended => {}
                         NativeEvent::Stopped => {
                             if snapshot.playback.device.name == native::device_name() {
                                 snapshot.playback.is_playing = false;

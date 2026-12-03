@@ -109,6 +109,8 @@ pub enum NativeEvent {
     Reconnecting(u64),
     Ready(String),
     Stopped,
+    /// A song played to its end, for queues Lyssna drives itself.
+    Ended,
     QueueChanged,
     /// Spotify changed the Jam this account is in; whether this computer
     /// still plays along with it.
@@ -3098,6 +3100,7 @@ async fn run(
                     Some(PlayerEvent::SessionConnected { .. }) => active = true,
                     Some(PlayerEvent::SessionDisconnected { .. }) => {diagnostic("Spotify made this computer inactive");active=false;paused_position=None;loaded.store(false,Ordering::Release);},
                     Some(PlayerEvent::Stopped{..})=>{loaded.store(false,Ordering::Release);audio_playing=false;paused_position=None;intent.reset();emit(NativeEvent::Stopped);},
+                    Some(PlayerEvent::EndOfTrack{..})=>emit(NativeEvent::Ended),
                     Some(event @ PlayerEvent::TrackChanged { .. }) => {load_due=None;loaded.store(true,Ordering::Release);pending_seek=None;paused_position=None;if let Some(track)=public_track_change(&event) {if !jam_following{intent.track_loading(track.uri.clone(),std::time::Instant::now());} emit(NativeEvent::Track(Box::new(track))); } },
                     Some(PlayerEvent::Playing { track_id, position_ms, .. }) => {
                         let uri = track_id.to_uri();
