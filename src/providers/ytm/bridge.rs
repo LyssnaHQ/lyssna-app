@@ -260,12 +260,14 @@ impl YtmBridge {
     /// Processes a raw host message coming from the WebView, enforcing origin allowlisting.
     pub fn on_message(&self, source_url: &str, raw_json: &str) {
         if !is_allowed_message_origin(source_url) {
+            crate::native::diagnostic("ytm bridge ignored message from disallowed origin");
             log::warn!("YTM bridge ignored message from disallowed origin");
             return;
         }
         let message: InboundMessage = match serde_json::from_str(raw_json) {
             Ok(message) => message,
             Err(error) => {
+                crate::native::diagnostic(&format!("ytm bridge parse error: {error}"));
                 log::warn!("YTM bridge failed to parse message: {error}");
                 return;
             }
@@ -276,6 +278,7 @@ impl YtmBridge {
     fn handle_inbound(&self, message: InboundMessage) {
         match message {
             InboundMessage::Ready { signed_in } => {
+                crate::native::diagnostic(&format!("ytm bridge ready signed_in={signed_in}"));
                 if let Ok(mut state) = self.inner.state.lock() {
                     state.ready = true;
                     state.signed_in = signed_in;
@@ -284,6 +287,9 @@ impl YtmBridge {
                 self.broadcast(YtmBridgeEvent::Ready { signed_in });
             }
             InboundMessage::AuthChanged { signed_in } => {
+                crate::native::diagnostic(&format!(
+                    "ytm bridge auth_changed signed_in={signed_in}"
+                ));
                 if let Ok(mut state) = self.inner.state.lock() {
                     state.signed_in = signed_in;
                     state.last_updated = Some(Instant::now());
@@ -381,11 +387,14 @@ impl YtmBridge {
                     let _ = sender.send(result);
                 }
             }
-            InboundMessage::Log { level, message } => match level.as_str() {
-                "error" => log::error!("ytm-webview: {message}"),
-                "warn" => log::warn!("ytm-webview: {message}"),
-                _ => log::debug!("ytm-webview: {message}"),
-            },
+            InboundMessage::Log { level, message } => {
+                crate::native::diagnostic(&format!("ytm-script [{level}]: {message}"));
+                match level.as_str() {
+                    "error" => log::error!("ytm-webview: {message}"),
+                    "warn" => log::warn!("ytm-webview: {message}"),
+                    _ => log::debug!("ytm-webview: {message}"),
+                }
+            }
         }
     }
 

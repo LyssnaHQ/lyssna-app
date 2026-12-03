@@ -369,10 +369,34 @@
   }
 
   // --- Command & RPC handlers ---
+  function getStore() {
+    if (ytmStateStore && ytmStateStore.store) return ytmStateStore.store;
+    const app = document.querySelector("ytmusic-app");
+    if (app && app.store) return app.store;
+    return null;
+  }
+
+  function getPlayerApi() {
+    if (ytmPlayerController && ytmPlayerController.playerApi) return ytmPlayerController.playerApi;
+    const player = document.querySelector("ytmusic-player");
+    if (player && player.playerApi) return player.playerApi;
+    const movie = document.getElementById("movie_player");
+    if (movie && typeof movie.playVideo === "function") return movie;
+    return null;
+  }
+
   function executeCommand(command, args) {
-    if (!ytmPlayerController || !ytmStateStore) return;
-    const ytmStore = ytmStateStore.store;
-    const playerApi = ytmPlayerController.playerApi;
+    if (command === "navigate") {
+      if (args[0] && typeof args[0] === "object") {
+        const app = document.querySelector("ytmusic-app");
+        const target = app || document;
+        target.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, detail: { endpoint: args[0] } }));
+      }
+      return;
+    }
+
+    const ytmStore = getStore();
+    const playerApi = getPlayerApi();
     if (!ytmStore || !playerApi) return;
 
     switch (command) {
@@ -602,15 +626,23 @@
   window.__LYSSNA_YTM_RECEIVE__ = handleHostMessage;
 
   // --- Player & Store observers (adapted from ytmdesktop playerstatestore.ts) ---
-  function attachObservers() {
-    const ytmStore = ytmStateStore.store;
-    const playerApi = ytmPlayerController.playerApi;
+  let storeAttached = false;
+  let playerAttached = false;
+  let sendStoreStateFn = null;
+
+  function attachStoreObservers(ytmStore) {
+    if (storeAttached || !ytmStore || typeof ytmStore.getState !== "function") return;
+    storeAttached = true;
     let lastStoreKey = "";
 
     function sendStoreState() {
       try {
         const state = ytmStore.getState();
-        const videoId = playerApi.getPlayerResponse()?.videoDetails?.videoId || "";
+        const playerApi = getPlayerApi();
+        const videoId =
+          (playerApi && typeof playerApi.getPlayerResponse === "function"
+            ? playerApi.getPlayerResponse()?.videoDetails?.videoId
+            : "") || "";
         const likeStatus = getLikeStatus(state, videoId);
         const volume = typeof state.player?.volume === "number" ? Math.round(state.player.volume) : 100;
         const muted = Boolean(state.player?.muted);
@@ -647,13 +679,38 @@
       }
     }
 
+    sendStoreStateFn = sendStoreState;
+    if (typeof ytmStore.subscribe === "function") {
+      ytmStore.subscribe(() => {
+        sendStoreState();
+      });
+    }
+
+    // Hide Chromecast state just like ytmdesktop.
+    try {
+      if (typeof ytmStore.dispatch === "function") {
+        ytmStore.dispatch({ type: "SET_CAST_AVAILABLE", payload: false });
+      }
+    } catch (_err) {}
+
+    sendStoreState();
+    logHost("info", "YTM store observers attached");
+  }
+
+  function attachPlayerObservers(playerApi) {
+    if (playerAttached || !playerApi || typeof playerApi.addEventListener !== "function") return;
+    playerAttached = true;
+
     function sendVideoDetails() {
       try {
-        const state = ytmStore.getState();
-        const response = playerApi.getPlayerResponse();
+        const ytmStore = getStore();
+        const state = ytmStore ? ytmStore.getState() : {};
+        const response =
+          typeof playerApi.getPlayerResponse === "function" ? playerApi.getPlayerResponse() : null;
         if (!response || !response.videoDetails || !response.videoDetails.videoId) return;
         const vd = response.videoDetails;
-        const playlistId = typeof playerApi.getPlaylistId === "function" ? playerApi.getPlaylistId() || null : null;
+        const playlistId =
+          typeof playerApi.getPlaylistId === "function" ? playerApi.getPlaylistId() || null : null;
 
         let title = String(vd.title || "");
         let author = String(vd.author || "");
@@ -726,66 +783,63 @@
           }
           if (event.type === "dataloaded" || event.type === "dataupdated") {
             sendVideoDetails();
-            sendStoreState();
+            if (sendStoreStateFn) sendStoreStateFn();
           }
         }
       } catch (_err) {}
     });
 
-    ytmStore.subscribe(() => {
-      sendStoreState();
-    });
-
-    // Hide Chromecast state just like ytmdesktop.
     try {
-      ytmStore.dispatch({ type: "SET_CAST_AVAILABLE", payload: false });
-    } catch (_err) {}
-
-    // Initial hydration.
-    postToHost({ type: "ready", signed_in: isSignedIn() });
-    sendStoreState();
-    try {
-      const progressState = playerApi.getProgressState();
+      const progressState =
+        typeof playerApi.getProgressState === "function" ? playerApi.getProgressState() : null;
       if (progressState && typeof progressState.current === "number") {
         postToHost({ type: "progress", progressSeconds: progressState.current });
       }
-      postToHost({
-        type: "playerState",
-        state: mapVideoState(playerApi.getPlayerState()),
-        progressSeconds: progressState ? progressState.current : null,
-      });
-      sendVideoDetails();
-    } catch (_err) {}
-  }
-
-  // Wait for YTM's DI hook + playerApi readiness.
-  window.addEventListener("load", () => {
-    let attempts = 0;
-    const poll = setInterval(() => {
-      attempts += 1;
-      try {
-        if (
-          ytmPlayerController &&
-          ytmStateStore &&
-          ytmStateStore.store &&
-          ytmPlayerController.playerApi &&
-          typeof ytmPlayerController.playerApi.isReady === "function" &&
-          ytmPlayerController.playerApi.isReady()
-        ) {
-          clearInterval(poll);
-          attachObservers();
-          return;
-        }
-      } catch (_err) {}
-      if (attempts >= 240) {
-        // 60s timeout
-        clearInterval(poll);
+      if (typeof playerApi.getPlayerState === "function") {
         postToHost({
-          type: "signal",
-          signal: "HOOK_ERROR",
-          message: "Timed out waiting for YouTube Music player hooks",
+          type: "playerState",
+          state: mapVideoState(playerApi.getPlayerState()),
+          progressSeconds: progressState ? progressState.current : null,
         });
       }
-    }, 250);
-  });
+      sendVideoDetails();
+    } catch (_err) {}
+    logHost("info", "YTM player observers attached");
+  }
+
+  // Report auth readiness as soon as ytcfg or document load completes, without blocking
+  // on playerApi.isReady() (which may stay false on Home until playback starts).
+  let readySent = false;
+  let lastSignedIn = null;
+  logHost("info", "YTM script initialized on music.youtube.com");
+
+  setInterval(() => {
+    try {
+      const hasCfg = Boolean(
+        window.ytcfg &&
+          typeof window.ytcfg.get === "function" &&
+          window.ytcfg.get("INNERTUBE_API_KEY"),
+      );
+      const signedIn = isSignedIn();
+      if (!readySent && (hasCfg || document.readyState === "complete")) {
+        readySent = true;
+        lastSignedIn = signedIn;
+        postToHost({ type: "ready", signed_in: signedIn });
+      } else if (readySent && signedIn !== lastSignedIn) {
+        lastSignedIn = signedIn;
+        postToHost({ type: "authChanged", signed_in: signedIn });
+      }
+
+      if (!storeAttached) {
+        const store = getStore();
+        if (store) attachStoreObservers(store);
+      }
+      if (!playerAttached) {
+        const playerApi = getPlayerApi();
+        if (playerApi && (typeof playerApi.isReady !== "function" || playerApi.isReady())) {
+          attachPlayerObservers(playerApi);
+        }
+      }
+    } catch (_err) {}
+  }, 250);
 })();
