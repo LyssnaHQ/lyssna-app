@@ -872,4 +872,61 @@ describe("queue across song changes", () => {
     expect(loaded.tracks[0].alternates).toHaveLength(1);
     expect(loaded.tracks[0].alternates?.[0].uri).toBe("ytm:track:4NRXx6U8ABQ");
   });
+  it("reverts optimistic playback on play_failed", () => {
+    const playing: Track = {
+      ...track,
+      uri: "ytm:track:07xkAINJS44",
+      name: "Currently Playing",
+    };
+    const failed: Track = {
+      ...track,
+      uri: "spotify:track:9999999999999999999999",
+      name: "Failed Song",
+    };
+    const active = {
+      ...emptyState,
+      playback: {
+        ...emptyState.playback,
+        item: playing,
+        is_playing: true,
+        progress_ms: 42_000,
+      },
+    };
+    const requested = reducer(active, { type: "play_requested", track: failed });
+    expect(requested.playback.item?.uri).toBe(failed.uri);
+    const reverted = reducer(requested, { type: "play_failed" });
+    expect(reverted.playback.item?.uri).toBe(playing.uri);
+    expect(reverted.playback.is_playing).toBe(true);
+    expect(reverted.playback.progress_ms).toBe(42_000);
+    expect(reverted.pending).toBeUndefined();
+  });
+  it("accepts cross-provider resolved playback immediately", () => {
+    const spTrack: Track = {
+      ...track,
+      uri: "spotify:track:1111111111111111111111",
+      name: "Lone Digger",
+    };
+    const ytmTrack: Track = {
+      ...track,
+      uri: "ytm:track:07xkAINJS44",
+      name: "Lone Digger",
+    };
+    const requested = reducer(emptyState, {
+      type: "play_requested",
+      track: spTrack,
+    });
+    const resolved = reducer(requested, {
+      type: "playback",
+      changed: true,
+      observed_at: Date.now(),
+      playback: {
+        ...emptyState.playback,
+        item: ytmTrack,
+        is_playing: true,
+        progress_ms: 0,
+      },
+    });
+    expect(resolved.playback.item?.uri).toBe(ytmTrack.uri);
+    expect(resolved.pending).toBeUndefined();
+  });
 });

@@ -602,34 +602,34 @@ pub fn lrc_red(
     track: &Track,
 ) -> Result<Lyrics> {
     ensure!(!track.is_local, "lrc.red needs a streaming song");
-    let isrc = if track.uri.starts_with("ytm:track:") {
-        crate::local_isrc::resolve_non_spotify(client, track)
-            .context("lrc.red needs the song's ISRC")?
+    let isrcs: Vec<String> = if track.uri.starts_with("ytm:track:") {
+        crate::local_isrc::resolve_non_spotify_all(client, track)
     } else {
-        native
-            .isrc(&track.uri)?
-            .context("lrc.red needs the song's ISRC")?
+        native.isrc(&track.uri)?.into_iter().collect()
     };
-    let response = client
-        .get(format!("https://lrc.red/s/{isrc}.ttml"))
-        .header(reqwest::header::USER_AGENT, LRC_RED_AGENT)
-        .send()
-        .context("lrc.red is unreachable")?;
-    ensure!(
-        response.status() != reqwest::StatusCode::NOT_FOUND,
-        "lrc.red has no lyrics for this song"
-    );
-    ensure!(
-        response.status().is_success(),
-        "lrc.red answered {}",
-        response.status()
-    );
-    let mut lyrics = crate::lyrics::parse_ttml(
-        &response.text().context("lrc.red returned invalid data")?,
-        track.duration_ms,
-    )?;
-    lyrics.source = "lrc.red".into();
-    Ok(lyrics)
+    ensure!(!isrcs.is_empty(), "lrc.red needs the song's ISRC");
+    for isrc in isrcs.iter().take(4) {
+        let response = client
+            .get(format!("https://lrc.red/s/{isrc}.ttml"))
+            .header(reqwest::header::USER_AGENT, LRC_RED_AGENT)
+            .send()
+            .context("lrc.red is unreachable")?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            continue;
+        }
+        ensure!(
+            response.status().is_success(),
+            "lrc.red answered {}",
+            response.status()
+        );
+        let mut lyrics = crate::lyrics::parse_ttml(
+            &response.text().context("lrc.red returned invalid data")?,
+            track.duration_ms,
+        )?;
+        lyrics.source = "lrc.red".into();
+        return Ok(lyrics);
+    }
+    anyhow::bail!("lrc.red has no lyrics for this song")
 }
 
 /// Looks the song up through the Netease proxy the fork uses.

@@ -591,6 +591,144 @@ fn execute_ytm_plan_commands(
     Ok(())
 }
 
+fn spawn_ytm_artist_about(
+    inner: Arc<Inner>,
+    app: tauri::AppHandle,
+    track_uri: String,
+    artist: crate::model::Artist,
+) {
+    let artist_id = artist.id.clone().unwrap_or_default();
+    let artist_name = crate::local_isrc::clean_ytm_artist(&artist.name);
+    if artist_id.is_empty() && artist_name.is_empty() {
+        return;
+    }
+    thread::spawn(move || {
+        let mut raw_channel = artist
+            .id
+            .as_deref()
+            .and_then(crate::providers::strip_ytm_id)
+            .map(str::to_owned);
+        let mut loaded = raw_channel.as_deref().and_then(|cid| {
+            crate::providers::ytm::innertube::artist_page(&inner.ytm_bridge, cid).ok()
+        });
+
+        // If the video's uploader channel wasn't a canonical YTM artist page (e.g. a Topic
+        // or UGC channel with no bio/listeners/banner), resolve the canonical artist via search.
+        let needs_fallback = loaded.as_ref().is_none_or(|(info, _)| {
+            let ov = info.overview.as_ref();
+            ov.is_none_or(|o| {
+                o.biography.is_empty() && o.monthly_listeners.is_none() && o.header_image.is_none()
+            })
+        });
+        if needs_fallback
+            && !artist_name.is_empty()
+            && let Ok(search) =
+                crate::providers::ytm::innertube::search_catalogue(&inner.ytm_bridge, &artist_name)
+            && let Some(found) = search.artists.into_iter().next()
+            && let Some(cid) = found.id.as_deref().and_then(crate::providers::strip_ytm_id)
+            && let Ok(page) = crate::providers::ytm::innertube::artist_page(&inner.ytm_bridge, cid)
+        {
+            raw_channel = Some(cid.to_owned());
+            loaded = Some(page);
+        }
+
+        let Some((info, _)) = loaded else {
+            return;
+        };
+        let Some(overview) = info.overview else {
+            return;
+        };
+        let resolved_id = if !artist_id.is_empty() {
+            artist_id
+        } else if let Some(cid) = raw_channel.as_deref() {
+            crate::providers::ytm_entity_id(cid)
+        } else {
+            return;
+        };
+        let image = overview
+            .header_image
+            .clone()
+            .or_else(|| overview.avatar_image.clone())
+            .or_else(|| info.images.last().map(|img| img.url.clone()));
+        let header = overview.header_image.clone().or_else(|| image.clone());
+        let gallery = header.clone();
+        let listeners = overview.monthly_listeners;
+        let followers = overview.followers;
+        let biography = overview.biography;
+
+        let _ = app.emit(
+            "lyssna",
+            json!({
+                "type": "artist_about",
+                "id": resolved_id,
+                "about": {
+                    "about_loaded": true,
+                    "gallery_image": gallery,
+                    "header_image": header,
+                    "monthly_listeners": listeners,
+                    "verified": overview.verified,
+                    "biography": biography,
+                    "image": image,
+                },
+            }),
+        );
+        if let Ok(mut snapshot) = inner.snapshot.lock()
+            && snapshot
+                .playback
+                .item
+                .as_ref()
+                .is_some_and(|t| t.uri == track_uri)
+        {
+            for item in &mut snapshot.details.artists {
+                if item.id.as_deref() == Some(resolved_id.as_str())
+                    || (item.id.is_none() && item.name == artist.name)
+                {
+                    if item.id.is_none() {
+                        item.id = Some(resolved_id.clone());
+                    }
+                    if let Some(cid) = raw_channel.as_deref()
+                        && item.uri.is_empty()
+                    {
+                        item.uri = format!("ytm:artist:{cid}");
+                    }
+                    if listeners.is_some() {
+                        item.monthly_listeners = listeners;
+                    }
+                    if let Some(total) = followers {
+                        item.followers = Some(crate::model::Followers { total });
+                    }
+                    if !biography.is_empty() {
+                        item.biography = biography.clone();
+                    }
+                    if let Some(url) = &header {
+                        item.header_image = url.clone();
+                    }
+                    if let Some(url) = &gallery {
+                        item.gallery_image = url.clone();
+                    }
+                    if item.images.is_empty()
+                        && let Some(url) = &image
+                    {
+                        item.images = vec![crate::model::Artwork {
+                            url: url.clone(),
+                            width: None,
+                        }];
+                    }
+                    item.about_loaded = true;
+                }
+            }
+            let _ = app.emit(
+                "lyssna",
+                json!({
+                    "type": "playing_details",
+                    "uri": track_uri,
+                    "details": snapshot.details,
+                }),
+            );
+        }
+    });
+}
+
 fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
     let rx = inner.ytm_bridge.subscribe();
     thread::spawn(move || {
@@ -741,6 +879,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             snapshot.canvas_url = None;
                             snapshot.lyrics = None;
                             snapshot.lyric_error.clear();
+                            snapshot.details.artists = track.artists.clone();
                             if let Some(profile) = snapshot.profile.as_ref() {
                                 let _ = crate::resume::save(
                                     &profile.id,
@@ -749,6 +888,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                     true,
                                 );
                             }
+                        } else if snapshot.details.artists.is_empty() && !track.artists.is_empty() {
+                            snapshot.details.artists = track.artists.clone();
                         }
                         let _ = app.emit(
                             "lyssna",
@@ -760,6 +901,22 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             }),
                         );
                         if changed {
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({
+                                    "type": "playing_details",
+                                    "uri": track.uri,
+                                    "details": snapshot.details,
+                                }),
+                            );
+                            if let Some(primary_artist) = track.artists.first().cloned() {
+                                spawn_ytm_artist_about(
+                                    inner.clone(),
+                                    app.clone(),
+                                    track.uri.clone(),
+                                    primary_artist,
+                                );
+                            }
                             let _ = inner.commands.send(Command::FetchLyrics(track));
                         }
                     }
@@ -1257,8 +1414,11 @@ impl Desktop {
         {
             let lyrics_bridge = ytm_bridge.clone();
             crate::lyric_sources::register_ytm_fetcher(move |track| {
+                let video_id =
+                    crate::providers::strip_ytm_track_uri(&track.uri).unwrap_or_default();
                 crate::providers::ytm::innertube::fetch_timed_lyrics(
                     &lyrics_bridge,
+                    video_id,
                     track.duration_ms,
                 )
             });
@@ -3982,6 +4142,21 @@ fn player(
         // because YTM's `watchEndpoint` takes a videoId/playlistId rather than `MPREb_`/`UC` browseIds.
         if let PlayerAction::PlayContext {
             ref context,
+            ref offset,
+        } = action
+            && context.starts_with("ytm:album:")
+            && let Some(offset_uri) = offset.as_deref()
+            && !snapshot.tracks.is_empty()
+            && let Some(idx) = snapshot.tracks.iter().position(|t| t.uri == offset_uri)
+        {
+            action = PlayerAction::PlayUris {
+                uris: snapshot.tracks.iter().map(|t| t.uri.clone()).collect(),
+                offset: idx,
+                context: Some(context.clone()),
+            };
+        }
+        if let PlayerAction::PlayContext {
+            ref context,
             offset: None,
         } = action
             && (context.starts_with("ytm:album:") || context.starts_with("ytm:artist:"))
@@ -4121,6 +4296,10 @@ fn player(
                 PlayerAction::Play(Some(uri)) if uri.starts_with("spotify:track:") => {
                     Some(uri.clone())
                 }
+                PlayerAction::Resume { uris, offset, .. } => uris
+                    .get(*offset)
+                    .filter(|u| u.starts_with("spotify:track:"))
+                    .cloned(),
                 PlayerAction::PlayUris { uris, offset, .. } => uris
                     .get(*offset)
                     .filter(|u| u.starts_with("spotify:track:"))
@@ -4130,54 +4309,109 @@ fn player(
                 } if uri.starts_with("spotify:track:") => Some(uri.clone()),
                 _ => None,
             };
-            if let Some(sp_uri) = requested_sp_uri {
-                let candidate = snapshot
-                    .tracks
-                    .iter()
-                    .chain(snapshot.playback.item.iter())
-                    .chain(snapshot.details.queue.iter())
-                    .find(|t| t.uri == sp_uri)
-                    .cloned();
-                if let Some(sp_track) = candidate {
-                    let query = format!(
-                        "{} {}",
-                        sp_track.name,
-                        sp_track
-                            .artists
-                            .first()
-                            .map(|a| a.name.as_str())
-                            .unwrap_or_default()
-                    )
-                    .trim()
-                    .to_owned();
-                    let inner = state.0.clone();
-                    let app = app.clone();
-                    thread::spawn(move || {
-                        let matched = crate::providers::ytm::innertube::search_catalogue(
-                            &inner.ytm_bridge,
-                            &query,
-                        )
-                        .ok()
-                        .and_then(|res| res.tracks.into_iter().next());
-                        if let Some(ytm_track) = matched {
-                            let play_action = PlayerAction::Play(Some(ytm_track.uri));
-                            if let Ok(mut coord) = inner.coordinator.lock() {
-                                let planned = coord.plan_action(&play_action, None);
-                                drop(coord);
-                                let _ = execute_ytm_plan_commands(&inner, &planned);
-                            }
-                        } else {
-                            let _ = app.emit(
-                                "lyssna",
-                                json!({
-                                    "type": "notice",
-                                    "message": "No YouTube Music match found for that song.",
-                                }),
-                            );
-                        }
+            let requested_sp_context = match &action {
+                PlayerAction::PlayContext {
+                    context,
+                    offset: None,
+                } if context.starts_with("spotify:") => Some(context.clone()),
+                _ => None,
+            };
+            let candidate_query = if let Some(ref sp_uri) = requested_sp_uri {
+                let candidate = request
+                    .track
+                    .clone()
+                    .filter(|t| !t.name.trim().is_empty())
+                    .or_else(|| {
+                        snapshot
+                            .tracks
+                            .iter()
+                            .chain(snapshot.playback.item.iter())
+                            .chain(snapshot.details.queue.iter())
+                            .find(|t| t.uri == *sp_uri)
+                            .cloned()
                     });
-                    return Ok(());
-                }
+                candidate
+                    .map(|sp_track| {
+                        format!(
+                            "{} {}",
+                            sp_track.name,
+                            sp_track
+                                .artists
+                                .first()
+                                .map(|a| a.name.as_str())
+                                .unwrap_or_default()
+                        )
+                        .trim()
+                        .to_owned()
+                    })
+                    .filter(|q| !q.is_empty())
+            } else if requested_sp_context.is_some() {
+                snapshot
+                    .browse_info
+                    .as_ref()
+                    .map(|info| {
+                        let artist = info
+                            .album
+                            .as_ref()
+                            .and_then(|a| a.artists.first())
+                            .map(|a| a.name.as_str())
+                            .unwrap_or_default();
+                        format!("{} {artist}", info.title).trim().to_owned()
+                    })
+                    .filter(|q| !q.is_empty())
+            } else {
+                None
+            };
+            if requested_sp_uri.is_some() || candidate_query.is_some() {
+                let sp_uri_fallback = requested_sp_uri.clone();
+                let inner = state.0.clone();
+                let app = app.clone();
+                thread::spawn(move || {
+                    let query = candidate_query.or_else(|| {
+                        let sp_id = sp_uri_fallback
+                            .as_deref()
+                            .and_then(|u| u.strip_prefix("spotify:track:"))?;
+                        // Public unauthenticated Spotify oEmbed fallback for bare Spotify track URIs.
+                        let client = crate::auth::http_client().ok()?;
+                        let resp: serde_json::Value = client
+                            .get("https://open.spotify.com/oembed")
+                            .query(&[("url", format!("https://open.spotify.com/track/{sp_id}"))])
+                            .timeout(std::time::Duration::from_secs(5))
+                            .send()
+                            .ok()?
+                            .json()
+                            .ok()?;
+                        resp.get("title")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                    });
+                    let matched = query.and_then(|q| {
+                        crate::providers::ytm::innertube::search_catalogue(&inner.ytm_bridge, &q)
+                            .ok()
+                            .and_then(|res| res.tracks.into_iter().next())
+                    });
+                    if let Some(ytm_track) = matched {
+                        let play_action = PlayerAction::Play(Some(ytm_track.uri));
+                        if let Ok(mut coord) = inner.coordinator.lock() {
+                            let planned = coord.plan_action(&play_action, None);
+                            drop(coord);
+                            let _ = execute_ytm_plan_commands(&inner, &planned);
+                        }
+                    } else {
+                        let _ = app.emit("lyssna", json!({ "type": "play_failed" }));
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "notice",
+                                "message": "No YouTube Music match found for that song.",
+                                "error": true,
+                            }),
+                        );
+                    }
+                });
+                return Ok(());
             }
             anyhow::bail!("Connect Spotify in Settings to use this Spotify-only action.");
         }
@@ -5356,25 +5590,167 @@ fn save_item(
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
     if let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) {
-        let bridge = state.0.ytm_bridge.clone();
+        let inner = state.0.clone();
         let uri_clone = uri.clone();
         thread::spawn(move || {
-            match crate::providers::ytm::innertube::set_like_status(&bridge, &video_id, saved) {
+            match crate::providers::ytm::innertube::set_like_status(
+                &inner.ytm_bridge,
+                &video_id,
+                saved,
+            ) {
                 Ok(()) => {
                     let _ = app.emit(
                         "lyssna",
                         json!({ "type": "saved", "uri": uri_clone, "saved": saved }),
                     );
-                }
-                Err(err) => {
                     let _ = app.emit(
                         "lyssna",
-                        json!({ "type": "error", "message": err.to_string() }),
+                        json!({
+                            "type": "notice",
+                            "message": if saved { "Saved to Liked Songs" } else { "Removed from Liked Songs" },
+                            "error": false,
+                        }),
+                    );
+                    // Refresh open Liked Songs page if it's currently visible.
+                    let reload_gen = inner
+                        .snapshot
+                        .lock()
+                        .ok()
+                        .and_then(|snap| (snap.route == "liked").then_some(snap.generation));
+                    if let Some(generation) = reload_gen
+                        && let Ok(tracks) =
+                            crate::providers::ytm::innertube::liked_tracks(&inner.ytm_bridge)
+                    {
+                        apply_merged_liked(
+                            &inner,
+                            &app,
+                            generation,
+                            crate::providers::ProviderId::YouTubeMusic,
+                            tracks,
+                            false,
+                        );
+                    }
+                }
+                Err(err) => {
+                    crate::native::diagnostic(&format!(
+                        "ytm save_item {uri_clone} failed: {err:#}"
+                    ));
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({ "type": "saved", "uri": uri_clone, "saved": !saved }),
+                    );
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't update YouTube Music likes: {err}"),
+                            "error": true,
+                        }),
                     );
                 }
             }
         });
         return Ok(());
+    }
+    let has_spotify = state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::Spotify);
+    let has_ytm = state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::YouTubeMusic);
+    if !has_spotify && has_ytm && uri.starts_with("spotify:track:") {
+        let query = lock(&state.0.snapshot).ok().and_then(|snap| {
+            snap.tracks
+                .iter()
+                .chain(snap.playback.item.iter())
+                .find(|t| t.uri == uri)
+                .map(|t| {
+                    format!(
+                        "{} {}",
+                        t.name,
+                        t.artists
+                            .first()
+                            .map(|a| a.name.as_str())
+                            .unwrap_or_default()
+                    )
+                    .trim()
+                    .to_owned()
+                })
+                .filter(|q| !q.is_empty())
+        });
+        if let Some(q) = query {
+            let inner = state.0.clone();
+            let uri_clone = uri.clone();
+            thread::spawn(move || {
+                let matched_vid =
+                    crate::providers::ytm::innertube::search_catalogue(&inner.ytm_bridge, &q)
+                        .ok()
+                        .and_then(|res| res.tracks.into_iter().next())
+                        .and_then(|t| {
+                            crate::providers::strip_ytm_track_uri(&t.uri).map(str::to_owned)
+                        });
+                let Some(video_id) = matched_vid else {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({ "type": "saved", "uri": uri_clone, "saved": !saved }),
+                    );
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": "No YouTube Music match found to save.",
+                            "error": true,
+                        }),
+                    );
+                    return;
+                };
+                match crate::providers::ytm::innertube::set_like_status(
+                    &inner.ytm_bridge,
+                    &video_id,
+                    saved,
+                ) {
+                    Ok(()) => {
+                        let ytm_uri = crate::providers::ytm_track_uri(&video_id);
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({ "type": "saved", "uri": uri_clone, "saved": saved }),
+                        );
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({ "type": "saved", "uri": ytm_uri, "saved": saved }),
+                        );
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "notice",
+                                "message": if saved { "Saved to Liked Songs" } else { "Removed from Liked Songs" },
+                                "error": false,
+                            }),
+                        );
+                    }
+                    Err(err) => {
+                        crate::native::diagnostic(&format!(
+                            "ytm save_item (from spotify) {uri_clone} failed: {err:#}"
+                        ));
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({ "type": "saved", "uri": uri_clone, "saved": !saved }),
+                        );
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "notice",
+                                "message": format!("Couldn't update YouTube Music likes: {err}"),
+                                "error": true,
+                            }),
+                        );
+                    }
+                }
+            });
+            return Ok(());
+        }
     }
     if !crate::collection::supports(&uri) {
         return Err("Choose a song, album or artist".into());
@@ -7744,6 +8120,16 @@ async fn search_page(
     kind: String,
     offset: usize,
 ) -> std::result::Result<crate::search::SearchPage, String> {
+    let has_spotify = state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::Spotify);
+    if !has_spotify {
+        return Ok(crate::search::SearchPage {
+            results: crate::search::SearchResults::default(),
+            more: false,
+        });
+    }
     let account = lock(&state.0.snapshot)
         .map_err(error)?
         .profile
@@ -7984,6 +8370,13 @@ fn offline_songs(state: State<'_, Desktop>) -> std::result::Result<Vec<String>, 
 }
 #[tauri::command]
 async fn search_warm(state: State<'_, Desktop>, query: String) -> std::result::Result<(), String> {
+    if !state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::Spotify)
+    {
+        return Ok(());
+    }
     let controls = signed_in_controls(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         controls.run(async |session| crate::search::catalogue(session, &query).await)
@@ -7998,9 +8391,45 @@ async fn search_suggestions(
     state: State<'_, Desktop>,
     query: String,
 ) -> std::result::Result<crate::search::Suggestions, String> {
+    let has_spotify = state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::Spotify);
+    let has_ytm = state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::YouTubeMusic);
+    if !has_spotify && has_ytm {
+        let bridge = state.0.ytm_bridge.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::providers::ytm::innertube::search_suggestions(&bridge, &query)
+        })
+        .await
+        .map_err(error)?
+        .map_err(|_| "Search suggestions are unavailable right now.".to_owned());
+    }
     let controls = signed_in_controls(&state)?;
+    let ytm_bridge = has_ytm.then(|| state.0.ytm_bridge.clone());
+    let preferred = state.0.providers.effective_preferred();
     tauri::async_runtime::spawn_blocking(move || {
-        controls.run(async |session| crate::search::suggest(session, &query).await)
+        let mut sp = controls.run(async |session| crate::search::suggest(session, &query).await)?;
+        if let Some(bridge) = ytm_bridge
+            && let Ok(ytm) = crate::providers::ytm::innertube::search_suggestions(&bridge, &query)
+        {
+            for term in ytm.terms {
+                if !sp.terms.iter().any(|t| t.eq_ignore_ascii_case(&term)) {
+                    sp.terms.push(term);
+                }
+            }
+            sp.results = crate::providers::aggregate::aggregate_search(
+                vec![
+                    (crate::providers::ProviderId::Spotify, sp.results),
+                    (crate::providers::ProviderId::YouTubeMusic, ytm.results),
+                ],
+                preferred,
+            );
+        }
+        Ok::<_, anyhow::Error>(sp)
     })
     .await
     .map_err(error)?

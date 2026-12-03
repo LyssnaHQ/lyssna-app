@@ -367,6 +367,16 @@ const newerJam = (shown: Jam | null, next: Jam | null) =>
     ? shown
     : next;
 
+function routeToContextUri(route: string): string {
+  for (const kind of ["playlist", "album", "artist"] as const) {
+    const prefix = `${kind}:ytm:`;
+    if (route.startsWith(prefix)) {
+      return `ytm:${kind}:${route.slice(prefix.length)}`;
+    }
+  }
+  return `spotify:${route}`;
+}
+
 function App() {
   const [djRequest, setDJRequest] = useState(false);
   const [entityMenu, setEntityMenu] = useState<EntityMenu | null>(null);
@@ -1575,14 +1585,15 @@ function App() {
       if (request.track)
         dispatch({ type: "play_requested", track: request.track });
       if (request.command === "dj") dispatch({ type: "dj_requested" });
-      rpc("player", { request, target }).catch((error) =>
+      rpc("player", { request, target }).catch((error) => {
+        if (request.track) dispatch({ type: "play_failed" });
         dispatch({
           type: "notice",
           message: String(error),
           error: true,
           stalled: true,
-        }),
-      );
+        });
+      });
     },
     [target, updateSettings],
   );
@@ -2710,7 +2721,7 @@ function App() {
       )
         play({
           command: "play_context",
-          context: `spotify:${current.route}`,
+          context: routeToContextUri(current.route),
           uri: track.uri,
           track: complete,
         });
@@ -2726,7 +2737,7 @@ function App() {
             ...(likedRoute
               ? { context: "liked" }
               : current.route.startsWith("playlist:")
-                ? { context: `spotify:${current.route}` }
+                ? { context: routeToContextUri(current.route) }
                 : {}),
             track: complete,
           });
@@ -4846,7 +4857,7 @@ function App() {
                         onClick={() =>
                           play({
                             command: "play_home",
-                            context: `spotify:${state.route}`,
+                            context: routeToContextUri(state.route),
                           })
                         }
                       >
@@ -5034,7 +5045,7 @@ function App() {
                             if (state.route.startsWith("artist:"))
                               play({
                                 command: "play_context",
-                                context: `spotify:${state.route}`,
+                                context: routeToContextUri(state.route),
                               });
                             else {
                               const index = displayTracks.findIndex(playable);
@@ -6558,7 +6569,7 @@ function App() {
                     ? { command: "dj" }
                     : {
                         command: "play_home",
-                        context: `spotify:${menu.kind}:${menu.id}`,
+                        context: routeToContextUri(`${menu.kind}:${menu.id}`),
                       },
                 ),
             });

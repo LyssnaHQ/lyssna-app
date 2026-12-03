@@ -310,16 +310,33 @@ impl PlaybackCoordinator {
             }
             PlayerAction::PlayContext { context, offset } => {
                 self.mixed_queue = None;
-                let target = ProviderId::from_uri(context).unwrap_or(ProviderId::Spotify);
+                // Normalize any legacy `spotify:<kind>:ytm:<id>` context URIs and honor YTM offsets.
+                let normalized_ctx = context
+                    .strip_prefix("spotify:playlist:ytm:")
+                    .map(|id| format!("ytm:playlist:{id}"))
+                    .or_else(|| {
+                        context
+                            .strip_prefix("spotify:album:ytm:")
+                            .map(|id| format!("ytm:album:{id}"))
+                    })
+                    .or_else(|| {
+                        context
+                            .strip_prefix("spotify:artist:ytm:")
+                            .map(|id| format!("ytm:artist:{id}"))
+                    });
+                let ctx = normalized_ctx.as_deref().unwrap_or(context.as_str());
+                let target = offset
+                    .as_deref()
+                    .and_then(ProviderId::from_uri)
+                    .or_else(|| ProviderId::from_uri(ctx))
+                    .unwrap_or(ProviderId::Spotify);
                 match target {
                     ProviderId::YouTubeMusic => {
-                        if context.starts_with("ytm:track:") {
-                            return self.play_single_uri(context, None);
+                        if ctx.starts_with("ytm:track:") {
+                            return self.play_single_uri(ctx, None);
                         }
-                        let playlist_id = context
-                            .strip_prefix("ytm:playlist:")
-                            .or_else(|| context.strip_prefix("ytm:album:"))
-                            .map(str::to_owned);
+                        // Only pass `playlistId` for actual YTM playlists (not `MPREb_` album browse IDs).
+                        let playlist_id = ctx.strip_prefix("ytm:playlist:").map(str::to_owned);
                         if let Some(offset_uri) = offset.as_deref() {
                             self.play_single_uri(offset_uri, playlist_id)
                         } else if let Some(pid) = playlist_id {

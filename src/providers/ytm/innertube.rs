@@ -568,6 +568,62 @@ pub fn parse_two_row_playlist(item: &Value) -> Option<Playlist> {
     })
 }
 
+fn push_search_list_item(item: &Value, heading: &str, results: &mut SearchResults) {
+    if heading.contains("song") || heading.contains("video") {
+        if let Some(track) = parse_list_item_track(item)
+            && !results.tracks.iter().any(|t| t.uri == track.uri)
+        {
+            results.tracks.push(track);
+        }
+    } else if heading.contains("album") {
+        if let Some(album) = parse_list_item_album(item)
+            && !results.albums.iter().any(|a| a.uri == album.uri)
+        {
+            results.albums.push(album);
+        }
+    } else if heading.contains("artist") {
+        if let Some(artist) = parse_list_item_artist(item)
+            && !results.artists.iter().any(|a| a.uri == artist.uri)
+        {
+            results.artists.push(artist);
+        }
+    } else if heading.contains("playlist") {
+        if let Some(playlist) = parse_list_item_playlist(item)
+            && !results.playlists.iter().any(|p| p.id == playlist.id)
+        {
+            results.playlists.push(playlist);
+        }
+    } else if let Some(track) = parse_list_item_track(item) {
+        if !results.tracks.iter().any(|t| t.uri == track.uri) {
+            results.tracks.push(track);
+        }
+    } else if let Some(album) = parse_list_item_album(item) {
+        if !results.albums.iter().any(|a| a.uri == album.uri) {
+            results.albums.push(album);
+        }
+    } else if let Some(artist) = parse_list_item_artist(item) {
+        if !results.artists.iter().any(|a| a.uri == artist.uri) {
+            results.artists.push(artist);
+        }
+    } else if let Some(playlist) = parse_list_item_playlist(item)
+        && !results.playlists.iter().any(|p| p.id == playlist.id)
+    {
+        results.playlists.push(playlist);
+    }
+}
+
+fn parse_shelf_into_results(shelf: &Value, results: &mut SearchResults) {
+    let heading = text_runs(&shelf["title"]).to_lowercase();
+    let Some(contents) = shelf.get("contents").and_then(Value::as_array) else {
+        return;
+    };
+    for entry in contents {
+        if let Some(item) = entry.get("musicResponsiveListItemRenderer") {
+            push_search_list_item(item, &heading, results);
+        }
+    }
+}
+
 /// Parses `/youtubei/v1/search` JSON into Lyssna's `SearchResults`.
 pub fn parse_search_response(value: &Value) -> SearchResults {
     let mut results = SearchResults::default();
@@ -589,11 +645,42 @@ pub fn parse_search_response(value: &Value) -> SearchResults {
             {
                 let title = text_runs(&card["title"]);
                 let subtitle = text_runs(&card["subtitle"]);
-                let artist_name = subtitle
-                    .split('•')
-                    .map(str::trim)
-                    .find(|p| !p.is_empty() && !matches!(*p, "Song" | "Video"))
-                    .unwrap_or_default();
+                let mut artists = Vec::new();
+                if let Some(runs) = card.pointer("/subtitle/runs").and_then(Value::as_array) {
+                    for run in runs {
+                        let text = run.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                        if let Some(nav) = run.get("navigationEndpoint")
+                            && matches!(
+                                browse_page_type(nav),
+                                Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL")
+                            )
+                            && !text.is_empty()
+                        {
+                            let cid = browse_id(nav);
+                            artists.push(Artist {
+                                id: cid.map(ytm_entity_id),
+                                uri: cid.map(|id| format!("ytm:artist:{id}")).unwrap_or_default(),
+                                name: text.to_owned(),
+                                provider: Some(ProviderId::YouTubeMusic),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                }
+                if artists.is_empty() {
+                    let artist_name = subtitle
+                        .split('•')
+                        .map(str::trim)
+                        .find(|p| !p.is_empty() && !matches!(*p, "Song" | "Video"))
+                        .unwrap_or_default();
+                    if !artist_name.is_empty() {
+                        artists.push(Artist {
+                            name: artist_name.to_owned(),
+                            provider: Some(ProviderId::YouTubeMusic),
+                            ..Default::default()
+                        });
+                    }
+                }
                 let duration_ms = subtitle
                     .split('•')
                     .map(parse_duration_ms)
@@ -605,15 +692,7 @@ pub fn parse_search_response(value: &Value) -> SearchResults {
                     id: Some(ytm_entity_id(vid)),
                     uri,
                     name: title,
-                    artists: if artist_name.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![Artist {
-                            name: artist_name.to_owned(),
-                            provider: Some(ProviderId::YouTubeMusic),
-                            ..Default::default()
-                        }]
-                    },
+                    artists,
                     album: Album {
                         images: thumbnails(&card["thumbnail"]),
                         provider: Some(ProviderId::YouTubeMusic),
@@ -658,10 +737,8 @@ pub fn parse_search_response(value: &Value) -> SearchResults {
             }
             if let Some(contents) = card.get("contents").and_then(Value::as_array) {
                 for entry in contents {
-                    if let Some(item) = entry.get("musicResponsiveListItemRenderer")
-                        && let Some(track) = parse_list_item_track(item)
-                    {
-                        results.tracks.push(track);
+                    if let Some(item) = entry.get("musicResponsiveListItemRenderer") {
+                        push_search_list_item(item, "", &mut results);
                     }
                 }
             }
@@ -669,60 +746,82 @@ pub fn parse_search_response(value: &Value) -> SearchResults {
 
         // Standard shelves (`musicShelfRenderer`)
         if let Some(shelf) = section.get("musicShelfRenderer") {
-            let heading = text_runs(&shelf["title"]).to_lowercase();
-            let Some(contents) = shelf.get("contents").and_then(Value::as_array) else {
-                continue;
-            };
-            for entry in contents {
-                let Some(item) = entry.get("musicResponsiveListItemRenderer") else {
-                    continue;
-                };
-                if heading.contains("song") || heading.contains("video") {
-                    if let Some(track) = parse_list_item_track(item)
-                        && !results.tracks.iter().any(|t| t.uri == track.uri)
-                    {
-                        results.tracks.push(track);
-                    }
-                } else if heading.contains("album") {
-                    if let Some(album) = parse_list_item_album(item)
-                        && !results.albums.iter().any(|a| a.uri == album.uri)
-                    {
-                        results.albums.push(album);
-                    }
-                } else if heading.contains("artist") {
-                    if let Some(artist) = parse_list_item_artist(item)
-                        && !results.artists.iter().any(|a| a.uri == artist.uri)
-                    {
-                        results.artists.push(artist);
-                    }
-                } else if heading.contains("playlist") {
-                    if let Some(playlist) = parse_list_item_playlist(item)
-                        && !results.playlists.iter().any(|p| p.id == playlist.id)
-                    {
-                        results.playlists.push(playlist);
-                    }
-                } else if let Some(track) = parse_list_item_track(item) {
-                    if !results.tracks.iter().any(|t| t.uri == track.uri) {
-                        results.tracks.push(track);
-                    }
-                } else if let Some(album) = parse_list_item_album(item) {
-                    if !results.albums.iter().any(|a| a.uri == album.uri) {
-                        results.albums.push(album);
-                    }
-                } else if let Some(artist) = parse_list_item_artist(item) {
-                    if !results.artists.iter().any(|a| a.uri == artist.uri) {
-                        results.artists.push(artist);
-                    }
-                } else if let Some(playlist) = parse_list_item_playlist(item)
-                    && !results.playlists.iter().any(|p| p.id == playlist.id)
-                {
-                    results.playlists.push(playlist);
+            parse_shelf_into_results(shelf, &mut results);
+        }
+
+        // Flat / wrapped result sections (`itemSectionRenderer`, standard in 2026 YTM search)
+        if let Some(items) = section
+            .pointer("/itemSectionRenderer/contents")
+            .and_then(Value::as_array)
+        {
+            for entry in items {
+                if let Some(item) = entry.get("musicResponsiveListItemRenderer") {
+                    push_search_list_item(item, "", &mut results);
+                } else if let Some(shelf) = entry.get("musicShelfRenderer") {
+                    parse_shelf_into_results(shelf, &mut results);
                 }
             }
         }
     }
 
     results
+}
+
+/// Parses `/youtubei/v1/music/get_search_suggestions` into Lyssna's `Suggestions`.
+pub fn parse_search_suggestions(value: &Value) -> crate::search::Suggestions {
+    let mut terms = Vec::new();
+    let mut results = SearchResults::default();
+    if let Some(contents) = value.get("contents").and_then(Value::as_array) {
+        for section in contents {
+            let Some(items) = section
+                .pointer("/searchSuggestionsSectionRenderer/contents")
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            for entry in items {
+                if let Some(sugg) = entry.get("searchSuggestionRenderer") {
+                    let text = sugg
+                        .pointer("/navigationEndpoint/searchEndpoint/query")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| text_runs(&sugg["suggestion"]));
+                    if !text.is_empty()
+                        && !terms.iter().any(|t: &String| t.eq_ignore_ascii_case(&text))
+                    {
+                        terms.push(text);
+                    }
+                } else if let Some(item) = entry.get("musicResponsiveListItemRenderer") {
+                    let prev_counts = (
+                        results.tracks.len(),
+                        results.albums.len(),
+                        results.artists.len(),
+                        results.playlists.len(),
+                    );
+                    push_search_list_item(item, "", &mut results);
+                    if results.tracks.len() > prev_counts.0 {
+                        results
+                            .top_results
+                            .push(results.tracks.last().unwrap().uri.clone());
+                    } else if results.albums.len() > prev_counts.1 {
+                        results
+                            .top_results
+                            .push(results.albums.last().unwrap().uri.clone());
+                    } else if results.artists.len() > prev_counts.2 {
+                        results
+                            .top_results
+                            .push(results.artists.last().unwrap().uri.clone());
+                    } else if results.playlists.len() > prev_counts.3 {
+                        let pid = &results.playlists.last().unwrap().id;
+                        results.top_results.push(format!("playlist:{pid}"));
+                    }
+                }
+            }
+        }
+    }
+    crate::search::Suggestions { terms, results }
 }
 
 /// Parses `FEmusic_liked_playlists` browse JSON into Lyssna `Playlist` entries.
@@ -844,6 +943,14 @@ pub fn search_catalogue(bridge: &YtmBridge, query: &str) -> Result<SearchResults
     Ok(parse_search_response(&response))
 }
 
+pub fn search_suggestions(bridge: &YtmBridge, query: &str) -> Result<crate::search::Suggestions> {
+    let response = bridge.innertube(
+        "/youtubei/v1/music/get_search_suggestions",
+        json!({ "input": query }),
+    )?;
+    Ok(parse_search_suggestions(&response))
+}
+
 pub fn library_playlists(bridge: &YtmBridge) -> Result<Vec<Playlist>> {
     let response = bridge.innertube(
         "/youtubei/v1/browse",
@@ -904,80 +1011,120 @@ fn browse_playlist_all(
 }
 
 pub fn set_like_status(bridge: &YtmBridge, video_id: &str, saved: bool) -> Result<()> {
-    let endpoint = if saved {
-        "/youtubei/v1/like/like"
-    } else {
-        "/youtubei/v1/like/removelike"
-    };
-    bridge.innertube(endpoint, json!({ "target": { "videoId": video_id } }))?;
+    bridge.rpc(
+        "setLikeStatus",
+        json!({
+            "videoId": video_id,
+            "status": if saved { "LIKE" } else { "INDIFFERENT" },
+        }),
+        crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
+    )?;
     Ok(())
 }
 
-/// Parses YouTube Music's `ANDROID_MUSIC` timed lyrics response (adapted from `ytmdesktop` `extras.ts`)
-/// into Lyssna's `Lyrics` model.
+/// Parses YouTube Music's `ANDROID_MUSIC` timed lyrics response (adapted from `ytmdesktop` `extras.ts`),
+/// falling back to plain `musicDescriptionShelfRenderer` lyrics when timed lyrics are absent.
 pub fn parse_timed_lyrics(value: &Value, duration_ms: u64) -> Result<crate::lyrics::Lyrics> {
-    let data = value
-        .pointer("/contents/elementRenderer/newElement/type/componentType/model/timedLyricsModel/lyricsData")
-        .context("No YouTube Music timed lyrics available")?;
-    let rows = data
-        .get("timedLyricsData")
-        .and_then(Value::as_array)
-        .context("YouTube Music returned no timed lyric lines")?;
-    let mut lines = Vec::with_capacity(rows.len());
-    for row in rows {
-        let text = row
-            .get("lyricLine")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim();
-        if text.is_empty() {
-            continue;
+    if let Some(data) = value.pointer(
+        "/contents/elementRenderer/newElement/type/componentType/model/timedLyricsModel/lyricsData",
+    ) && let Some(rows) = data.get("timedLyricsData").and_then(Value::as_array)
+    {
+        let mut lines = Vec::with_capacity(rows.len());
+        for row in rows {
+            let text = row
+                .get("lyricLine")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            if text.is_empty() {
+                continue;
+            }
+            let start_ms = row
+                .pointer("/cueRange/startTimeMilliseconds")
+                .and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .or_else(|| v.as_u64())
+                })
+                .unwrap_or(0);
+            let end_ms = row
+                .pointer("/cueRange/endTimeMilliseconds")
+                .and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .or_else(|| v.as_u64())
+                })
+                .unwrap_or(duration_ms.max(start_ms + 3_000));
+            lines.push(crate::lyrics::Line {
+                start_ms,
+                end_ms: end_ms.max(start_ms),
+                text: text.to_owned(),
+                ..Default::default()
+            });
         }
-        let start_ms = row
-            .pointer("/cueRange/startTimeMilliseconds")
-            .and_then(|v| {
-                v.as_str()
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .or_else(|| v.as_u64())
-            })
-            .unwrap_or(0);
-        let end_ms = row
-            .pointer("/cueRange/endTimeMilliseconds")
-            .and_then(|v| {
-                v.as_str()
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .or_else(|| v.as_u64())
-            })
-            .unwrap_or(duration_ms.max(start_ms + 3_000));
-        lines.push(crate::lyrics::Line {
-            start_ms,
-            end_ms: end_ms.max(start_ms),
-            text: text.to_owned(),
-            ..Default::default()
-        });
+        if !lines.is_empty() {
+            let source = data
+                .get("sourceMessage")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("YouTube Music ({s})"))
+                .unwrap_or_else(|| "YouTube Music".to_owned());
+            return Ok(crate::lyrics::Lyrics {
+                lines,
+                source,
+                synced: true,
+                instrumental: false,
+                ..Default::default()
+            });
+        }
     }
-    anyhow::ensure!(!lines.is_empty(), "YouTube Music timed lyrics were empty");
-    let source = data
-        .get("sourceMessage")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("YouTube Music ({s})"))
-        .unwrap_or_else(|| "YouTube Music".to_owned());
-    Ok(crate::lyrics::Lyrics {
-        lines,
-        source,
-        synced: true,
-        instrumental: false,
-        ..Default::default()
-    })
+
+    // Fallback: plain lyrics in `musicDescriptionShelfRenderer` (common for older/UGC tracks).
+    if let Some(shelf) = value
+        .pointer("/contents/sectionListRenderer/contents/0/musicDescriptionShelfRenderer")
+        .or_else(|| value.pointer("/contents/musicDescriptionShelfRenderer"))
+    {
+        let raw_text = text_runs(&shelf["description"]);
+        let lines: Vec<crate::lyrics::Line> = raw_text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .take(2_000)
+            .map(|line| crate::lyrics::Line {
+                text: line.chars().take(500).collect(),
+                ..Default::default()
+            })
+            .collect();
+        if !lines.is_empty() {
+            let footer = text_runs(&shelf["footer"]);
+            let source = if footer.is_empty() {
+                "YouTube Music".to_owned()
+            } else {
+                format!("YouTube Music ({footer})")
+            };
+            return Ok(crate::lyrics::Lyrics {
+                lines,
+                source,
+                synced: false,
+                instrumental: false,
+                ..Default::default()
+            });
+        }
+    }
+
+    anyhow::bail!("No YouTube Music timed lyrics available")
 }
 
-/// Fetches timed lyrics for the currently playing YouTube Music track via `YtmBridge`.
-pub fn fetch_timed_lyrics(bridge: &YtmBridge, duration_ms: u64) -> Result<crate::lyrics::Lyrics> {
+/// Fetches timed (or plain fallback) lyrics for a YouTube Music track via `YtmBridge`.
+pub fn fetch_timed_lyrics(
+    bridge: &YtmBridge,
+    video_id: &str,
+    duration_ms: u64,
+) -> Result<crate::lyrics::Lyrics> {
     let raw = bridge.rpc(
         "getTimedLyrics",
-        json!({}),
+        json!({ "videoId": video_id }),
         crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
     )?;
     anyhow::ensure!(
@@ -1391,6 +1538,29 @@ pub fn album_page(bridge: &YtmBridge, raw_browse_id: &str) -> Result<(BrowseInfo
     Ok(parse_album_page(raw_browse_id, &value))
 }
 
+/// Parses compact YouTube Music audience/subscriber counts like `"6.33M monthly audience"`,
+/// `"1.83M"`, `"12.5K"`, or `"45,200"` into an approximate integer count.
+pub fn parse_count_label(text: &str) -> Option<u64> {
+    let token = text
+        .split_whitespace()
+        .find(|part| part.chars().any(|c| c.is_ascii_digit()))?;
+    let cleaned = token.replace(',', "");
+    let (num_str, mult) = if let Some(s) = cleaned.strip_suffix(['B', 'b']) {
+        (s, 1_000_000_000.0_f64)
+    } else if let Some(s) = cleaned.strip_suffix(['M', 'm']) {
+        (s, 1_000_000.0_f64)
+    } else if let Some(s) = cleaned.strip_suffix(['K', 'k']) {
+        (s, 1_000.0_f64)
+    } else {
+        (cleaned.as_str(), 1.0_f64)
+    };
+    let value: f64 = num_str.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    Some((value * mult).round() as u64)
+}
+
 /// Parses a YouTube Music artist channel page (`UC...`) into `(BrowseInfo, Vec<Track>)`.
 pub fn parse_artist_page(raw_channel_id: &str, value: &Value) -> (BrowseInfo, Vec<Track>) {
     let id = ytm_entity_id(raw_channel_id);
@@ -1404,6 +1574,11 @@ pub fn parse_artist_page(raw_channel_id: &str, value: &Value) -> (BrowseInfo, Ve
 
     let title = text_runs(&header["title"]);
     let biography = text_runs(&header["description"]);
+    let monthly_listeners = parse_count_label(&text_runs(&header["monthlyListenerCount"]));
+    let subscribers = header
+        .pointer("/subscriptionButton/subscribeButtonRenderer/subscriberCountText")
+        .map(text_runs)
+        .and_then(|s| parse_count_label(&s));
     let images = thumbnails(&header["thumbnail"])
         .into_iter()
         .chain(thumbnails(&header["foregroundThumbnail"]))
@@ -1489,9 +1664,11 @@ pub fn parse_artist_page(raw_channel_id: &str, value: &Value) -> (BrowseInfo, Ve
 
     let overview = crate::artist::ArtistOverview {
         avatar_image: header_image.clone(),
-        header_image,
+        header_image: header_image.clone(),
+        monthly_listeners,
+        followers: subscribers,
         details_loaded: true,
-        biography,
+        biography: biography.clone(),
         popular,
         sections,
         discography,
@@ -1504,6 +1681,12 @@ pub fn parse_artist_page(raw_channel_id: &str, value: &Value) -> (BrowseInfo, Ve
         uri: artist_uri,
         name: title.clone(),
         images: images.clone(),
+        followers: subscribers.map(|total| crate::model::Followers { total }),
+        monthly_listeners,
+        biography,
+        header_image: header_image.clone().unwrap_or_default(),
+        gallery_image: header_image.unwrap_or_default(),
+        about_loaded: true,
         provider: Some(ProviderId::YouTubeMusic),
         ..Default::default()
     };
@@ -2232,5 +2415,128 @@ mod tests {
         let history = parse_history_tracks(&history_fixture);
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].uri, "ytm:track:dQw4w9WgXcQ");
+    }
+
+    #[test]
+    fn parses_2026_item_section_search_results_and_counts() {
+        let fixture = json!({
+            "contents": {
+                "tabbedSearchResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {
+                                            "musicCardShelfRenderer": {
+                                                "title": { "runs": [{
+                                                    "text": "Lone Digger",
+                                                    "navigationEndpoint": { "watchEndpoint": { "videoId": "UbQgXeY_zi4" } }
+                                                }]},
+                                                "subtitle": { "runs": [
+                                                    { "text": "Video" },
+                                                    { "text": " • " },
+                                                    {
+                                                        "text": "Caravan Palace",
+                                                        "navigationEndpoint": {
+                                                            "browseEndpoint": {
+                                                                "browseId": "UCsTrW47mJCkgGMM1PzP2FlA",
+                                                                "browseEndpointContextSupportedConfigs": {
+                                                                    "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    { "text": " • " },
+                                                    { "text": "2:51" }
+                                                ]}
+                                            }
+                                        },
+                                        {
+                                            "itemSectionRenderer": {
+                                                "contents": [{
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "playlistItemData": { "videoId": "07xkAINJS44" },
+                                                        "flexColumns": [
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Lone Digger" }] }}},
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Caravan Palace" }, { "text": " • " }, { "text": "3:50" }] }}}
+                                                        ]
+                                                    }
+                                                }]
+                                            }
+                                        },
+                                        {
+                                            "itemSectionRenderer": {
+                                                "contents": [{
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "navigationEndpoint": {
+                                                            "browseEndpoint": {
+                                                                "browseId": "UCsTrW47mJCkgGMM1PzP2FlA",
+                                                                "browseEndpointContextSupportedConfigs": {
+                                                                    "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                                                }
+                                                            }
+                                                        },
+                                                        "flexColumns": [
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Caravan Palace" }] }}}
+                                                        ]
+                                                    }
+                                                }]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let res = parse_search_response(&fixture);
+        assert_eq!(res.tracks.len(), 2);
+        assert_eq!(
+            res.tracks[0].artists[0].id.as_deref(),
+            Some("ytm:UCsTrW47mJCkgGMM1PzP2FlA")
+        );
+        assert_eq!(res.tracks[1].uri, "ytm:track:07xkAINJS44");
+        assert_eq!(res.artists.len(), 1);
+        assert_eq!(res.artists[0].name, "Caravan Palace");
+
+        assert_eq!(parse_count_label("6.33M monthly audience"), Some(6_330_000));
+        assert_eq!(parse_count_label("1.83M"), Some(1_830_000));
+        assert_eq!(parse_count_label("12.5K subscribers"), Some(12_500));
+        assert_eq!(parse_count_label("45,200"), Some(45_200));
+        assert_eq!(parse_count_label(""), None);
+    }
+
+    #[test]
+    fn parses_search_suggestions_terms_and_items() {
+        let fixture = json!({
+            "contents": [{
+                "searchSuggestionsSectionRenderer": {
+                    "contents": [
+                        {
+                            "searchSuggestionRenderer": {
+                                "suggestion": { "runs": [{ "text": "lone digger caravan palace" }] },
+                                "navigationEndpoint": { "searchEndpoint": { "query": "lone digger caravan palace" } }
+                            }
+                        },
+                        {
+                            "musicResponsiveListItemRenderer": {
+                                "playlistItemData": { "videoId": "07xkAINJS44" },
+                                "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Lone Digger" }] }}},
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Caravan Palace" }] }}}
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }]
+        });
+        let sugg = parse_search_suggestions(&fixture);
+        assert_eq!(sugg.terms, vec!["lone digger caravan palace"]);
+        assert_eq!(sugg.results.tracks.len(), 1);
+        assert_eq!(sugg.results.top_results, vec!["ytm:track:07xkAINJS44"]);
     }
 }

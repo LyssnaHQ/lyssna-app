@@ -154,6 +154,12 @@ struct Resolved {
 }
 
 #[derive(Deserialize)]
+struct CatalogueSong {
+    #[serde(default)]
+    has_lyrics: bool,
+}
+
+#[derive(Deserialize)]
 struct CatalogueTrack {
     #[serde(default)]
     title: String,
@@ -165,6 +171,8 @@ struct CatalogueTrack {
     duration_ms: Option<u64>,
     #[serde(default)]
     isrcs: Vec<String>,
+    #[serde(default)]
+    song: Option<CatalogueSong>,
 }
 
 /// Lyssna's catalogue: a Spotify link, an ISRC or words.
@@ -326,6 +334,237 @@ fn save_match(uri: &str, saved: Saved) -> Result<()> {
 /// Each search's answer and when it ends, by the file's details.
 type Found = HashMap<String, (Option<String>, Instant)>;
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+type FoundAll = HashMap<String, (Vec<String>, Instant)>;
+static FOUND_ALL: Mutex<Option<FoundAll>> = Mutex::new(None);
+
+const YTM_NOISE_TAGS: &[&str] = &[
+    "official music video",
+    "official lyric video",
+    "official audio",
+    "official video",
+    "music video",
+    "lyric video",
+    "audio only",
+    "official visualizer",
+    "visualizer",
+    "visualiser",
+    "lyrics",
+    "audio",
+    "hd",
+    "4k",
+    "hq",
+    "explicit",
+    "clean",
+];
+
+fn alnum_words(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn strip_quotes(text: &str) -> &str {
+    text.trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '“' | '”' | '‘' | '’'))
+        .trim()
+}
+
+/// Cleans a YouTube Music channel/artist label (e.g. `"Artist - Topic"`, `"ArtistVEVO"`).
+pub(crate) fn clean_ytm_artist(raw: &str) -> String {
+    let trimmed = raw.trim();
+    for suffix in [" - Topic", " - topic", " VEVO", "VEVO", " - Official"] {
+        if let Some(head) = trimmed.strip_suffix(suffix) {
+            let head = head.trim();
+            if !head.is_empty() {
+                return head.to_owned();
+            }
+        }
+    }
+    trimmed.to_owned()
+}
+
+/// Produces cleaned title candidates for a YouTube Music track or video title
+/// (stripping video/audio noise tags, quotes, `"Artist - Title"`, and subtitle suffixes).
+pub(crate) fn ytm_title_candidates(raw_title: &str, raw_artist: &str) -> Vec<String> {
+    let mut cleaned = String::with_capacity(raw_title.len());
+    let chars: Vec<char> = raw_title.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '(' || chars[i] == '[' {
+            let close = if chars[i] == '(' { ')' } else { ']' };
+            if let Some(end) = chars[i + 1..].iter().position(|&c| c == close) {
+                let inner: String = chars[i + 1..i + 1 + end].iter().collect();
+                let words = alnum_words(&inner);
+                let is_noise = YTM_NOISE_TAGS.iter().any(|&tag| words == tag)
+                    || words.starts_with("feat ")
+                    || words.starts_with("ft ")
+                    || words.starts_with("featuring ")
+                    || words.starts_with("official ");
+                if is_noise {
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+        cleaned.push(chars[i]);
+        i += 1;
+    }
+
+    let artist_norm = alnum_words(&clean_ytm_artist(raw_artist));
+    let mut out = Vec::new();
+    let mut push = |candidate: &str| {
+        let s = strip_quotes(candidate);
+        if !s.is_empty() && !out.iter().any(|old: &String| old.eq_ignore_ascii_case(s)) {
+            out.push(s.to_owned());
+        }
+    };
+
+    push(&cleaned);
+    for sep in [" - ", " – ", " — ", " | "] {
+        if let Some((head, tail)) = cleaned.split_once(sep) {
+            let head_clean = strip_quotes(head);
+            let tail_clean = strip_quotes(tail);
+            if !artist_norm.is_empty() && alnum_words(head_clean) == artist_norm {
+                push(tail_clean);
+            } else {
+                push(head_clean);
+            }
+        }
+    }
+    out
+}
+
+fn ytm_artist_matches(candidate_artists: &[&str], target_artist: &str) -> bool {
+    let target = alnum_words(target_artist);
+    if target.is_empty() {
+        return false;
+    }
+    candidate_artists.iter().any(|name| {
+        let norm = alnum_words(name);
+        !norm.is_empty() && (norm == target || norm.contains(&target) || target.contains(&norm))
+    })
+}
+
+fn pick_best_ytm_catalogue_isrcs(
+    items: &[CatalogueTrack],
+    title_norms: &[String],
+    artist: &str,
+    duration_ms: u64,
+) -> Vec<String> {
+    const STRICT_SLACK_MS: u64 = 3_000;
+    const VIDEO_SLACK_MS: u64 = 30_000;
+
+    let mut matches: Vec<(bool, bool, u64, Vec<String>)> = Vec::new();
+    for item in items {
+        let title_norm = alnum_words(&item.title);
+        if !title_norms.iter().any(|t| t == &title_norm) {
+            continue;
+        }
+        let artists: Vec<&str> = item.artists.iter().map(String::as_str).collect();
+        if !ytm_artist_matches(&artists, artist) {
+            continue;
+        }
+        let diff = match (duration_ms, item.duration_ms) {
+            (d, Some(item_d)) if d > 0 && item_d > 0 => d.abs_diff(item_d),
+            _ => 0,
+        };
+        if duration_ms > 0 && item.duration_ms.is_some() && diff > VIDEO_SLACK_MS {
+            continue;
+        }
+        let mut codes: Vec<String> = item.isrcs.iter().filter_map(|c| normalize(c)).collect();
+        codes.sort();
+        codes.dedup();
+        if codes.is_empty() {
+            continue;
+        }
+        let has_lyrics = item.song.as_ref().is_some_and(|s| s.has_lyrics);
+        let strict_len = diff <= STRICT_SLACK_MS;
+        matches.push((strict_len, has_lyrics, diff, codes));
+    }
+
+    // Prefer exact-duration studio matches, then tracks with lyrics on Lyssna, then closest length.
+    matches.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    matches
+        .into_iter()
+        .next()
+        .map(|(_, _, _, codes)| codes)
+        .unwrap_or_default()
+}
+
+fn search_ytm_isrcs(client: &Client, track: &Track) -> Vec<String> {
+    let Some(raw_artist) = track.artists.first().map(|a| a.name.trim()) else {
+        return Vec::new();
+    };
+    let artist = clean_ytm_artist(raw_artist);
+    let titles = ytm_title_candidates(&track.name, &artist);
+    if titles.is_empty() || artist.is_empty() {
+        return Vec::new();
+    }
+    let title_norms: Vec<String> = titles.iter().map(|t| alnum_words(t)).collect();
+
+    for title in &titles {
+        let query = format!("{title} {artist}");
+        if let Ok(items) = catalogue(client, &query) {
+            let codes =
+                pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, track.duration_ms);
+            if !codes.is_empty() {
+                return codes;
+            }
+        }
+    }
+
+    // Fallback to MusicBrainz with cleaned title/artist.
+    for title in &titles {
+        if let Ok(recs) = musicbrainz(client, title, &artist) {
+            let mut best: Option<(u64, Vec<String>)> = None;
+            for rec in recs {
+                let rec_title = alnum_words(&rec.title);
+                if !title_norms.iter().any(|t| t == &rec_title) {
+                    continue;
+                }
+                let artists: Vec<&str> = rec
+                    .credit
+                    .iter()
+                    .flat_map(|c| {
+                        [
+                            Some(c.name.as_str()),
+                            c.artist.as_ref().map(|a| a.name.as_str()),
+                        ]
+                    })
+                    .flatten()
+                    .collect();
+                if !ytm_artist_matches(&artists, &artist) {
+                    continue;
+                }
+                let diff = match (track.duration_ms, rec.length) {
+                    (d, Some(len)) if d > 0 && len > 0 => d.abs_diff(len),
+                    _ => 0,
+                };
+                if track.duration_ms > 0 && rec.length.is_some() && diff > 30_000 {
+                    continue;
+                }
+                let mut codes: Vec<String> =
+                    rec.isrcs.iter().filter_map(|c| normalize(c)).collect();
+                codes.sort();
+                codes.dedup();
+                if !codes.is_empty() && best.as_ref().is_none_or(|(d, _)| diff < *d) {
+                    best = Some((diff, codes));
+                }
+            }
+            if let Some((_, codes)) = best {
+                return codes;
+            }
+        }
+    }
+
+    Vec::new()
+}
 
 /// The ISRC Lyssna knows a local file by, if it can be told.
 pub fn isrc(client: &Client, track: &Track) -> Option<String> {
@@ -335,13 +574,46 @@ pub fn isrc(client: &Client, track: &Track) -> Option<String> {
     resolve_for_track(client, track)
 }
 
+/// Resolves all matching ISRCs for any non-Spotify track (local files, YouTube Music, or future
+/// providers). For YouTube Music tracks, normalizes YouTube-formatted video/channel names and
+/// returns all regional ISRCs of the matched recording.
+pub fn resolve_non_spotify_all(client: &Client, track: &Track) -> Vec<String> {
+    if !track.is_local && track.uri.starts_with("spotify:track:") {
+        return Vec::new();
+    }
+    if let Some(tagged) = track.isrc.as_deref().and_then(normalize) {
+        return vec![tagged];
+    }
+    if !track.uri.starts_with("ytm:track:") {
+        return resolve_for_track(client, track).into_iter().collect();
+    }
+    let cache_key = format!(
+        "ytm\u{1f}{}\u{1f}{}\u{1f}{}",
+        track.uri,
+        comparable(&track.name),
+        track.duration_ms / 1000
+    );
+    if let Ok(found) = FOUND_ALL.lock()
+        && let Some((codes, until)) = found.as_ref().and_then(|map| map.get(&cache_key))
+        && Instant::now() < *until
+    {
+        return codes.clone();
+    }
+    let codes = search_ytm_isrcs(client, track);
+    if let Ok(mut found) = FOUND_ALL.lock() {
+        let map = found.get_or_insert_with(HashMap::new);
+        let now = Instant::now();
+        map.retain(|_, (_, until)| now < *until);
+        let keep = if codes.is_empty() { MISS_FOR } else { FIND_FOR };
+        map.insert(cache_key, (codes.clone(), now + keep));
+    }
+    codes
+}
+
 /// Resolves an ISRC for any non-Spotify track (local files, YouTube Music, or future
 /// providers) by embedded tag, saved match, Lyssna catalogue, or MusicBrainz agreement.
 pub fn resolve_non_spotify(client: &Client, track: &Track) -> Option<String> {
-    if !track.is_local && track.uri.starts_with("spotify:track:") {
-        return None;
-    }
-    resolve_for_track(client, track)
+    resolve_non_spotify_all(client, track).into_iter().next()
 }
 
 fn resolve_for_track(client: &Client, track: &Track) -> Option<String> {
@@ -543,5 +815,33 @@ mod tests {
             spotify_track_id("https://open.spotify.com/album/55PZSFcKQxXH5BOOcDA6yI"),
             None
         );
+    }
+
+    #[test]
+    fn resolves_ytm_music_video_titles_with_multiple_isrcs() {
+        let artist = clean_ytm_artist("CaptainSparklez - Topic");
+        assert_eq!(artist, "CaptainSparklez");
+
+        let titles = ytm_title_candidates(
+            "\"Revenge\" - A Minecraft Parody of Usher's DJ Got Us Fallin' in Love (Music Video)",
+            &artist,
+        );
+        assert!(titles.iter().any(|t| t == "Revenge"));
+
+        let title_norms: Vec<String> = titles.iter().map(|t| alnum_words(t)).collect();
+        let items = vec![CatalogueTrack {
+            title: "Revenge".into(),
+            artists: vec!["Captainsparklez".into(), "Tryhardninja".into()],
+            album: Some("Revenge".into()),
+            duration_ms: Some(220_208),
+            isrcs: vec![
+                "QZES72218029".into(),
+                "TCACK1581159".into(),
+                "USHM81124957".into(),
+            ],
+            song: Some(CatalogueSong { has_lyrics: true }),
+        }];
+        let codes = pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, 240_000);
+        assert_eq!(codes, vec!["QZES72218029", "TCACK1581159", "USHM81124957"]);
     }
 }

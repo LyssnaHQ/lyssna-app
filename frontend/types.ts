@@ -590,6 +590,7 @@ export type AppEvent =
   | { type: "canvas"; uri: string; url?: string }
   | { type: "canvas_prefetch"; uri: string; url: string }
   | { type: "artist_about"; id: string; about: ArtistAbout }
+  | { type: "play_failed" }
   | { type: "page_prefetch"; key: string; tracks: Track[]; more: boolean }
   | { type: "info_prefetch"; info: BrowseInfo }
   | { type: "session"; profile: Profile; can_follow: boolean }

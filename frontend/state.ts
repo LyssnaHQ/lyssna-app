@@ -4,6 +4,8 @@ import type {
   BrowseInfo,
   Device,
   Jam,
+  Lyrics,
+  Playback,
   Snapshot,
   PlayingDetails,
   Track,
@@ -109,6 +111,16 @@ export interface AppState extends Snapshot {
   saved: Record<string, boolean>;
   toast?: { message: string; error: boolean; serial: number };
   pending?: { uri: string; at: number };
+  /** Prior playback snapshot before an optimistic `play_requested`, restored on `play_failed`. */
+  previous_playback?: {
+    playback: Playback;
+    observed_at: number;
+    details: PlayingDetails;
+    lyrics?: Lyrics;
+    lyrics_uri?: string;
+    lyric_error: string;
+    canvas_url?: string;
+  };
   pageError: string;
   clock_revision: number;
   playback_rate?: number;
@@ -702,6 +714,16 @@ export function reducer(state: AppState, action: Action): AppState {
     case "play_requested":
       return {
         ...state,
+        previous_playback:
+          state.previous_playback ?? {
+            playback: state.playback,
+            observed_at: state.observed_at,
+            details: state.details,
+            lyrics: state.lyrics,
+            lyrics_uri: state.lyrics_uri,
+            lyric_error: state.lyric_error,
+            canvas_url: state.canvas_url,
+          },
         canvas_url: state.canvases[action.track.uri],
         pending: { uri: action.track.uri, at: Date.now() },
         playback: {
@@ -718,10 +740,33 @@ export function reducer(state: AppState, action: Action): AppState {
             ? state.details
             : advanceDetails(state.details, state.playback.item, action.track),
       };
+    case "play_failed":
+      if (!state.previous_playback) {
+        return { ...state, pending: undefined };
+      }
+      return {
+        ...state,
+        playback: state.previous_playback.playback,
+        observed_at: state.previous_playback.observed_at,
+        details: state.previous_playback.details,
+        lyrics: state.previous_playback.lyrics,
+        lyrics_uri: state.previous_playback.lyrics_uri,
+        lyric_error: state.previous_playback.lyric_error,
+        canvas_url: state.previous_playback.canvas_url,
+        pending: undefined,
+        previous_playback: undefined,
+      };
     case "playback": {
+      const resolvedCrossProvider =
+        !!action.changed &&
+        !!state.pending &&
+        !!action.playback.item &&
+        action.playback.item.uri.startsWith("ytm:") !==
+          state.pending.uri.startsWith("ytm:");
       if (
         state.pending &&
         !action.loading &&
+        !resolvedCrossProvider &&
         action.playback.item?.uri !== state.pending.uri &&
         Date.now() - state.pending.at < 8000
       )
@@ -729,6 +774,7 @@ export function reducer(state: AppState, action: Action): AppState {
       const changed = state.playback.item?.uri !== action.playback.item?.uri;
       return {
         ...state,
+        previous_playback: undefined,
         clock_revision: state.clock_revision + (action.loading ? 1 : 0),
         playback: action.playback,
         settings:
@@ -748,7 +794,7 @@ export function reducer(state: AppState, action: Action): AppState {
         pending:
           action.loading && action.playback.item
             ? { uri: action.playback.item.uri, at: Date.now() }
-            : action.playback.is_playing
+            : action.playback.is_playing || resolvedCrossProvider
               ? undefined
               : state.pending,
         lyrics: changed ? undefined : state.lyrics,

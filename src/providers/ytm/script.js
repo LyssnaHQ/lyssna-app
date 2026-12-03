@@ -247,17 +247,32 @@
     return match ? decodeURIComponent(match[1]) : null;
   }
 
-  async function buildSapisidHash() {
-    const sapisid = getCookie("__Secure-3PAPISID") || getCookie("SAPISID");
-    if (!sapisid) return null;
-    const ts = Math.floor(Date.now() / 1000);
-    const origin = "https://music.youtube.com";
-    const data = new TextEncoder().encode(`${ts} ${sapisid} ${origin}`);
-    const digest = await crypto.subtle.digest("SHA-1", data);
-    const hex = Array.from(new Uint8Array(digest))
+  async function sha1Hex(text) {
+    const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
-    return `SAPISIDHASH ${ts}_${hex}`;
+  }
+
+  async function buildSapisidHash() {
+    const ts = Math.floor(Date.now() / 1000);
+    const origin = "https://music.youtube.com";
+    const sapisid = getCookie("SAPISID");
+    const sapisid1p = getCookie("__Secure-1PAPISID");
+    const sapisid3p = getCookie("__Secure-3PAPISID");
+    const parts = [];
+    if (sapisid) {
+      parts.push(`SAPISIDHASH ${ts}_${await sha1Hex(`${ts} ${sapisid} ${origin}`)}`);
+    } else if (sapisid3p) {
+      parts.push(`SAPISIDHASH ${ts}_${await sha1Hex(`${ts} ${sapisid3p} ${origin}`)}`);
+    }
+    if (sapisid1p) {
+      parts.push(`SAPISID1PHASH ${ts}_${await sha1Hex(`${ts} ${sapisid1p} ${origin}`)}`);
+    }
+    if (sapisid3p) {
+      parts.push(`SAPISID3PHASH ${ts}_${await sha1Hex(`${ts} ${sapisid3p} ${origin}`)}`);
+    }
+    return parts.length > 0 ? parts.join(" ") : null;
   }
 
   async function callInnerTube(params) {
@@ -296,6 +311,18 @@
         if (pageId) {
           headers["X-Goog-PageId"] = String(pageId);
         }
+        const visitorId = ytcfg.get("VISITOR_DATA");
+        if (visitorId) {
+          headers["X-Goog-Visitor-Id"] = String(visitorId);
+        }
+        const clientName = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_NAME");
+        if (clientName !== undefined && clientName !== null) {
+          headers["X-Youtube-Client-Name"] = String(clientName);
+        }
+        const clientVersion = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_VERSION");
+        if (clientVersion) {
+          headers["X-Youtube-Client-Version"] = String(clientVersion);
+        }
         if (ytcfg.get("LOGGED_IN")) {
           headers["X-Youtube-Bootstrap-Logged-In"] = "true";
         }
@@ -310,6 +337,11 @@
       body: JSON.stringify(body),
     });
     if (!response.ok) {
+      let detail = "";
+      try {
+        detail = (await response.text()).slice(0, 180);
+      } catch (_err) {}
+      logHost("warn", `InnerTube ${endpoint} HTTP ${response.status}: ${detail}`);
       throw new Error(`InnerTube ${endpoint} returned HTTP ${response.status}`);
     }
     return await response.json();
@@ -565,13 +597,57 @@
               : null,
           };
           break;
+        case "setLikeStatus": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const status = params && typeof params.status === "string" ? params.status : "LIKE";
+          if (!videoId) throw new Error("Missing videoId");
+          const endpoint =
+            status === "LIKE" ? "/youtubei/v1/like/like" : "/youtubei/v1/like/removelike";
+          const app = document.querySelector("ytmusic-app");
+          let dispatched = false;
+          if (app) {
+            try {
+              const ret = dispatchYtAction("yt-service-request", [
+                app,
+                {
+                  likeEndpoint: {
+                    status,
+                    target: { videoId },
+                  },
+                },
+              ]);
+              if (ret[0] && ret[0].ajaxPromise) {
+                await ret[0].ajaxPromise;
+                dispatched = true;
+              }
+            } catch (err) {
+              logHost("warn", "yt-service-request likeEndpoint failed, falling back to fetch: " + err);
+            }
+          }
+          if (!dispatched) {
+            await callInnerTube({ endpoint, body: { target: { videoId } } });
+          }
+          data = { ok: true, videoId, status };
+          break;
+        }
         case "getTimedLyrics": {
-          const state = ytmStateStore && ytmStateStore.store ? ytmStateStore.store.getState() : null;
-          const tabs = state && state.playerPage && Array.isArray(state.playerPage.playerPageTabs)
-            ? state.playerPage.playerPageTabs
-            : [];
+          const ytmStore = getStore();
+          const state = ytmStore ? ytmStore.getState() : null;
+          const playerApi = getPlayerApi();
+          const currentVideoId =
+            playerApi && typeof playerApi.getPlayerResponse === "function"
+              ? playerApi.getPlayerResponse()?.videoDetails?.videoId || ""
+              : "";
+          const requestedVideoId =
+            params && typeof params.videoId === "string" && params.videoId
+              ? params.videoId
+              : currentVideoId;
           let browseId = params && typeof params.browseId === "string" ? params.browseId : null;
-          if (!browseId) {
+          if (!browseId && (!requestedVideoId || requestedVideoId === currentVideoId)) {
+            const tabs =
+              state && state.playerPage && Array.isArray(state.playerPage.playerPageTabs)
+                ? state.playerPage.playerPageTabs
+                : [];
             for (const tab of tabs) {
               const idCandidate = tab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
               if (typeof idCandidate === "string" && idCandidate.startsWith("MPLY")) {
@@ -579,6 +655,24 @@
                 break;
               }
             }
+          }
+          if (!browseId && requestedVideoId) {
+            try {
+              const nextResp = await callInnerTube({
+                endpoint: "/youtubei/v1/next",
+                body: { videoId: requestedVideoId },
+              });
+              const nextTabs =
+                nextResp?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+                  ?.watchNextTabbedResultsRenderer?.tabs || [];
+              for (const tab of nextTabs) {
+                const idCandidate = tab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
+                if (typeof idCandidate === "string" && idCandidate.startsWith("MPLY")) {
+                  browseId = idCandidate;
+                  break;
+                }
+              }
+            } catch (_err) {}
           }
           if (!browseId) {
             data = null;
@@ -716,6 +810,7 @@
 
         let title = String(vd.title || "");
         let author = String(vd.author || "");
+        let channelId = vd.channelId ? String(vd.channelId) : null;
         let thumbnails = mapThumbnails(vd.thumbnail);
         let album = null;
         let hasFullMetadata = false;
@@ -729,6 +824,23 @@
           const fullThumbs = mapThumbnails(selectedItem.thumbnail);
           if (fullThumbs.length > 0) thumbnails = fullThumbs;
           album = extractAlbumFromByline(selectedItem);
+          const runs =
+            (selectedItem.longBylineText && selectedItem.longBylineText.runs) ||
+            (selectedItem.shortBylineText && selectedItem.shortBylineText.runs) ||
+            [];
+          for (const run of runs) {
+            const browse = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint;
+            const pageType =
+              browse &&
+              browse.browseEndpointContextSupportedConfigs &&
+              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig &&
+              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType;
+            if (pageType === "MUSIC_PAGE_TYPE_ARTIST" && browse.browseId) {
+              channelId = String(browse.browseId);
+              if (run.text && run.text.trim()) author = run.text.trim();
+              break;
+            }
+          }
         }
 
         const likeStatus = getLikeStatus(state, vd.videoId);
@@ -738,7 +850,7 @@
             videoId: String(vd.videoId),
             title,
             author,
-            channelId: vd.channelId ? String(vd.channelId) : null,
+            channelId,
             album,
             lengthSeconds: Number(vd.lengthSeconds) || 0,
             thumbnails,

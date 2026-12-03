@@ -1527,9 +1527,7 @@ fn fetch_sources(
                     &client,
                     || {
                         if track.is_local || is_ytm {
-                            crate::local_isrc::resolve_non_spotify(&client, &track)
-                                .into_iter()
-                                .collect()
+                            crate::local_isrc::resolve_non_spotify_all(&client, &track)
                         } else {
                             native.isrcs(&track.uri).unwrap_or_default()
                         }
@@ -1574,13 +1572,13 @@ fn fetch_sources(
             // Renamed when background brackets parsing changed, and again
             // when line-by-line Apple Music lyrics stopped being credited.
             "lyssna" => cache.get("lyssna-3", &|| {
-                crate::lyssna_lyrics::fetch(
+                crate::lyssna_lyrics::fetch_with_isrcs(
                     &client,
                     || {
                         if track.is_local || is_ytm {
-                            crate::local_isrc::resolve_non_spotify(&client, &track)
+                            crate::local_isrc::resolve_non_spotify_all(&client, &track)
                         } else {
-                            native.isrc(&track.uri).ok().flatten()
+                            native.isrc(&track.uri).ok().flatten().into_iter().collect()
                         }
                     },
                     &track,
