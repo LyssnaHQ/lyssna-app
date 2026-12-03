@@ -4108,17 +4108,44 @@ function App() {
             current={state.profile?.id}
             loadAccounts={loadAccounts}
             onSwitch={(id) => void call("switch_account", { id })}
-            onAddAccount={() => void call("switch_account", { id: null })}
+            onAddAccount={() => {
+              const hasSpotify = Boolean(
+                state.connected_providers?.some(
+                  (p) => p.id === "spotify" && p.state === "connected",
+                ),
+              );
+              if (!hasSpotify) {
+                setSettingsTab("General");
+              } else {
+                void call("switch_account", { id: null });
+              }
+            }}
             onRemoveAccount={removeAccount}
             onAction={(action) => {
-              if (action === "account")
-                void call("open_link", {
-                  url: "https://www.spotify.com/account/overview/",
-                });
-              else if (action === "profile" && state.profile) {
-                profileTrail.current = [];
-                setProfileView({ user: state.profile.id, hint: state.profile });
-                setCenter("profile");
+              const hasSpotify = Boolean(
+                state.connected_providers?.some(
+                  (p) => p.id === "spotify" && p.state === "connected",
+                ),
+              );
+              if (action === "account") {
+                if (!hasSpotify) {
+                  setSettingsTab("General");
+                } else {
+                  void call("open_link", {
+                    url: "https://www.spotify.com/account/overview/",
+                  });
+                }
+              } else if (action === "profile" && state.profile) {
+                if (state.profile.id.startsWith("ytm:")) {
+                  setSettingsTab("General");
+                } else {
+                  profileTrail.current = [];
+                  setProfileView({
+                    user: state.profile.id,
+                    hint: state.profile,
+                  });
+                  setCenter("profile");
+                }
               } else if (action === "recents") navigate("recent");
               else if (action === "settings")
                 setSettingsTab(
@@ -7634,6 +7661,7 @@ function PlayerBar({
   const elsewhere =
     !!state.playback.device.name &&
     state.playback.device.is_active &&
+    state.playback.device.id !== "ytm" &&
     state.playback.device.name !== state.local_device_name &&
     !(state.settings.soloist && state.playback.device.name === SOLOIST_DEVICE);
   // The playback state lacks the platform; the device list has it.

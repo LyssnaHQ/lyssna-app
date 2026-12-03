@@ -741,7 +741,10 @@ export function reducer(state: AppState, action: Action): AppState {
                 volume_percent: action.playback.device.volume_percent,
               }
             : state.settings,
-        observed_at: action.observed_at,
+        observed_at:
+          typeof action.observed_at === "number" && Number.isFinite(action.observed_at)
+            ? action.observed_at
+            : Date.now(),
         pending:
           action.loading && action.playback.item
             ? { uri: action.playback.item.uri, at: Date.now() }
@@ -772,7 +775,10 @@ export function reducer(state: AppState, action: Action): AppState {
           progress_ms: action.position_ms,
           is_playing: action.playing ?? state.playback.is_playing,
         },
-        observed_at: action.observed_at,
+        observed_at:
+          typeof action.observed_at === "number" && Number.isFinite(action.observed_at)
+            ? action.observed_at
+            : Date.now(),
         // Any play or pause report for this song settles the load, so a
         // start that failed into a pause no longer spins forever.
         pending:

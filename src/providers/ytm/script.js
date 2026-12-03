@@ -399,7 +399,7 @@
 
     const ytmStore = getStore();
     const playerApi = getPlayerApi();
-    if (!ytmStore || !playerApi) return;
+    if (!playerApi) return;
 
     switch (command) {
       case "playPause":
@@ -427,25 +427,25 @@
         const vol = Math.max(0, Math.min(100, Math.round(Number(args[0]))));
         if (Number.isFinite(vol)) {
           playerApi.setVolume(vol);
-          ytmStore.dispatch({ type: "SET_VOLUME", payload: vol });
+          if (ytmStore) ytmStore.dispatch({ type: "SET_VOLUME", payload: vol });
         }
         break;
       }
       case "mute":
         playerApi.mute();
-        ytmStore.dispatch({ type: "SET_MUTED", payload: true });
+        if (ytmStore) ytmStore.dispatch({ type: "SET_MUTED", payload: true });
         break;
       case "unmute":
         playerApi.unMute();
-        ytmStore.dispatch({ type: "SET_MUTED", payload: false });
+        if (ytmStore) ytmStore.dispatch({ type: "SET_MUTED", payload: false });
         break;
       case "repeatMode":
-        if (args[0] === "NONE" || args[0] === "ALL" || args[0] === "ONE") {
+        if (ytmStore && (args[0] === "NONE" || args[0] === "ALL" || args[0] === "ONE")) {
           ytmStore.dispatch({ type: "SET_REPEAT", payload: args[0] });
         }
         break;
       case "shuffle":
-        if (ytmPlayerController.queue && typeof ytmPlayerController.queue.shuffle === "function") {
+        if (ytmPlayerController && ytmPlayerController.queue && typeof ytmPlayerController.queue.shuffle === "function") {
           ytmPlayerController.queue.shuffle();
         }
         break;

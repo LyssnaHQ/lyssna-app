@@ -252,6 +252,11 @@ impl PlaybackCoordinator {
         action: &PlayerAction,
         current_uri: Option<&str>,
     ) -> Vec<ProviderCommand> {
+        if self.active_provider.is_none()
+            && let Some(provider) = current_uri.and_then(ProviderId::from_uri)
+        {
+            self.active_provider = Some(provider);
+        }
         match action {
             PlayerAction::Play(Some(uri)) => {
                 self.mixed_queue = None;
@@ -726,5 +731,24 @@ mod tests {
             c,
             ProviderCommand::Ytm(YtmCommand::PlayVideo { video_id, .. }) if video_id == "9bZkp7q19f0"
         )));
+    }
+
+    #[test]
+    fn adopts_ytm_active_provider_from_hydrated_current_uri() {
+        let mut coord = PlaybackCoordinator::new(80, false, "off".into());
+        assert_eq!(coord.active_provider(), None);
+
+        let pause_cmds = coord.plan_action(&PlayerAction::Pause, Some(YTM1));
+        assert_eq!(coord.active_provider(), Some(ProviderId::YouTubeMusic));
+        assert!(matches!(
+            pause_cmds.as_slice(),
+            [ProviderCommand::Ytm(YtmCommand::Pause)]
+        ));
+
+        let seek_cmds = coord.plan_action(&PlayerAction::Seek(42_500), Some(YTM1));
+        assert!(matches!(
+            seek_cmds.as_slice(),
+            [ProviderCommand::Ytm(YtmCommand::SeekSeconds(s))] if (*s - 42.5).abs() < 0.01
+        ));
     }
 }
