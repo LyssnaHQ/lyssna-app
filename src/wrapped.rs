@@ -170,6 +170,10 @@ pub fn is_preview(url: &str) -> bool {
 pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<u32>> {
     anyhow::ensure!(is_preview(preview), "Not a Spotify preview");
     let key = format!("{uri} {preview}");
+    // Lining up needs the song's audio key. While Spotify refuses keys for
+    // coming too fast, every further request prolongs it, so the story plays
+    // its song from the top instead.
+    let throttled = librespot_playback::player::keys_throttled();
     if let Some(found) = CLIP_STARTS.lock().ok().and_then(|mut cache| {
         cache
             .get_or_insert_with(saved_clip_starts)
@@ -178,6 +182,7 @@ pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<
     }) {
         return Ok(found);
     }
+    anyhow::ensure!(!throttled, "Spotify is limiting audio keys");
     use std::io::Read;
     let mut clip = Vec::new();
     crate::auth::http_client()?

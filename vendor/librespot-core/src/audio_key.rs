@@ -82,8 +82,13 @@ impl AudioKeyManager {
         Ok(())
     }
 
+    /// A key already granted this session, without asking Spotify.
+    pub fn known(&self, track: SpotifyId, file: FileId) -> Option<AudioKey> {
+        self.lock(|inner| inner.known.get(&(track, file)).copied())
+    }
+
     pub async fn request(&self, track: SpotifyId, file: FileId) -> Result<AudioKey, Error> {
-        if let Some(key) = self.lock(|inner| inner.known.get(&(track, file)).copied()) {
+        if let Some(key) = self.known(track, file) {
             return Ok(key);
         }
         let key = self.fetch(track, file).await?;

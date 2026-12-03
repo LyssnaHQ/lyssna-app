@@ -526,7 +526,9 @@ fn fetch(
             match known {
                 Some(sealed) => anyhow::Ok(sealed),
                 None => {
-                    let key = session.audio_key().request(audio_id, file_id).await?;
+                    let key =
+                        librespot_playback::player::paced_audio_key(session, audio_id, file_id)
+                            .await?;
                     crate::offline::seal_key(&key.0)
                 }
             }

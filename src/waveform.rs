@@ -223,9 +223,9 @@ fn open_track(session: &Session, uri: &str) -> Result<(impl AudioDecoder, u32)> 
             })?;
         let (file, key) = tokio::join!(
             AudioFile::open(session, file_id, rate),
-            session.audio_key().request(track_id, file_id),
+            librespot_playback::player::paced_audio_key(session, track_id, file_id),
         );
-        anyhow::Ok((file?, key.ok(), item.duration_ms, format))
+        anyhow::Ok((file?, Some(key?), item.duration_ms, format))
     })?;
     drop(runtime);
     let length = file.get_stream_loader_controller()?.len();

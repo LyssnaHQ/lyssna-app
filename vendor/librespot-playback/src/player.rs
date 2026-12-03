@@ -167,11 +167,27 @@ pub fn keys_rate_limited() -> bool {
         && REFUSED_KEYS.load(Ordering::Relaxed) > 0
 }
 
-async fn paced_audio_key(
+/// Spotify refused the last key for coming too fast, or the backoff after
+/// it has not run out: a good time not to ask for keys that can wait.
+pub fn keys_throttled() -> bool {
+    LAST_KEY_ERROR.load(Ordering::Acquire) == RATE_LIMITED
+        || KEY_BACKOFF
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|until| until > Instant::now())
+}
+
+/// Lyssna: every audio key request goes through here, the player's or not,
+/// so one pace and one backoff cover them all.
+pub async fn paced_audio_key(
     session: &Session,
     track: SpotifyId,
     file: crate::core::FileId,
 ) -> Result<crate::core::audio_key::AudioKey, Error> {
+    // A key already granted needs no turn, so it never waits out a backoff.
+    if let Some(key) = session.audio_key().known(track, file) {
+        return Ok(key);
+    }
     let mut attempt = 0;
     loop {
         let result = {
