@@ -454,27 +454,27 @@
 .wrapped-now.with-lyrics .wrapped-now-song {
   border-top: 1px solid #ffffff14;
 }
-.wrapped-now img {
+.wrapped-now-song img {
   width: 40px;
   height: 40px;
   border-radius: 6px;
   object-fit: cover;
 }
-.wrapped-now span {
+.wrapped-now-song span {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.wrapped-now strong,
-.wrapped-now small {
+.wrapped-now-song strong,
+.wrapped-now-song small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wrapped-now strong {
+.wrapped-now-song strong {
   font-size: 14px;
 }
-.wrapped-now small {
+.wrapped-now-song small {
   color: #ffffffb3;
   font-size: 12px;
 }
