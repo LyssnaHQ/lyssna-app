@@ -446,6 +446,8 @@ export interface Snapshot {
   login_issue?: { message: string; retry_saved: boolean } | null;
   narrating: boolean;
   home?: HomePage;
+  /** Each service's last Home, so the top-bar switch swaps without waiting. */
+  home_cache?: Partial<Record<ProviderId, HomePage>>;
   home_loading: boolean;
   home_error: string;
   canvas_url?: string;
@@ -596,9 +598,14 @@ export type AppEvent =
       action: "toggle" | "play" | "pause" | "next" | "previous" | "seek";
       position_ms?: number | null;
     }
-  | { type: "home"; page: HomePage }
-  | { type: "home_loading"; account: string }
-  | { type: "home_error"; account: string; message: string }
+  | { type: "home"; page: HomePage; provider?: ProviderId | null }
+  | { type: "home_loading"; account: string; provider?: ProviderId | null }
+  | {
+      type: "home_error";
+      account: string;
+      message: string;
+      provider?: ProviderId | null;
+    }
   | { type: "track_facts"; facts: Record<string, TrackFacts> }
   | { type: "canvas"; uri: string; url?: string }
   | { type: "canvas_prefetch"; uri: string; url: string }

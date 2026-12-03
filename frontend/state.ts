@@ -1,5 +1,6 @@
 import type {
   AppEvent,
+  ProviderId,
   ArtistAbout,
   BrowseInfo,
   Device,
@@ -340,6 +341,10 @@ export function advanceDetails(
     queued: at >= 0 ? Math.max(0, queued - at - 1) : keep ? queued : 0,
   };
 }
+export function browseService(state: AppState): ProviderId {
+  return state.settings.browse_provider ?? state.preferred_provider ?? "spotify";
+}
+
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "narration":
@@ -478,6 +483,10 @@ export function reducer(state: AppState, action: Action): AppState {
         narrating: state.profile?.id === action.profile.id && state.narrating,
         home:
           state.home?.account === action.profile.id ? state.home : undefined,
+        home_cache:
+          state.home?.account === action.profile.id
+            ? state.home_cache
+            : undefined,
         home_loading: false,
         home_error: "",
         profile: action.profile,
@@ -503,15 +512,29 @@ export function reducer(state: AppState, action: Action): AppState {
         restoring_session: !!action.restoring,
       };
     case "home_loading":
-      return action.account === state.profile?.id
+      return action.account === state.profile?.id &&
+        (!action.provider || action.provider === browseService(state))
         ? { ...state, home_loading: true, home_error: "" }
         : state;
-    case "home":
-      return action.page.account === state.profile?.id
-        ? { ...state, home: action.page, home_loading: false, home_error: "" }
-        : state;
+    case "home": {
+      if (action.page.account !== state.profile?.id) return state;
+      const home_cache = action.provider
+        ? { ...state.home_cache, [action.provider]: action.page }
+        : state.home_cache;
+      // A prefetch of the other service is kept for the switch, not shown.
+      return action.provider && action.provider !== browseService(state)
+        ? { ...state, home_cache }
+        : {
+            ...state,
+            home: action.page,
+            home_cache,
+            home_loading: false,
+            home_error: "",
+          };
+    }
     case "home_error":
-      return action.account === state.profile?.id
+      return action.account === state.profile?.id &&
+        (!action.provider || action.provider === browseService(state))
         ? { ...state, home_loading: false, home_error: action.message }
         : state;
     case "login_pending":
@@ -923,8 +946,15 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case "saved_many":
       return { ...state, saved: { ...state.saved, ...action.items } };
-    case "settings":
-      return { ...state, settings: action.settings };
+    case "settings": {
+      const next = { ...state, settings: action.settings };
+      const service = browseService(next);
+      if (service === browseService(state)) return next;
+      const cached = next.home_cache?.[service];
+      return cached?.account === state.profile?.id
+        ? { ...next, home: cached, home_error: "" }
+        : { ...next, home: undefined, home_error: "" };
+    }
     case "provider_configured":
       return {
         ...state,

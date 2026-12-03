@@ -109,6 +109,7 @@ import { playingRoute } from "./playing-context";
 import { keys, shortcutFor, type Shortcut } from "./shortcuts";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import {
+  browseService as shownService,
   emptyState,
   reducer,
   formatTime,
@@ -1482,10 +1483,17 @@ function App() {
         ),
       );
     if (!current.profile || !ready) return;
-    void call("home", {
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-      browse: current.settings.browse_provider ?? null,
-    });
+    const timezone =
+      Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const shown = shownService(current);
+    void call("home", { timezone, browse: shown });
+    // The other service's Home loads too, so the switch shows it at once.
+    const both =
+      (current.connected_providers?.filter((p) => p.state === "connected")
+        .length ?? 0) >= 2;
+    const other = shown === "spotify" ? "youtube_music" : "spotify";
+    if (both && current.home_cache?.[other]?.account !== current.profile.id)
+      void call("home", { timezone, browse: other });
   }, [call]);
   useEffect(() => {
     if (

@@ -103,6 +103,8 @@ struct Inner {
     dj_requests: crate::dj::requests::Requests,
     dj_voice: crate::dj::voice::VoiceCapture,
     home_generation: std::sync::atomic::AtomicU64,
+    /// YouTube Music's Home loads beside Spotify's, so it is superseded separately.
+    home_generation_ytm: std::sync::atomic::AtomicU64,
     snapshot: Mutex<Snapshot>,
     providers: crate::providers::ProviderRegistry,
     coordinator: Mutex<crate::playback_coordinator::PlaybackCoordinator>,
@@ -1827,6 +1829,7 @@ impl Desktop {
         ));
         let inner = Arc::new(Inner {
             home_generation: std::sync::atomic::AtomicU64::new(0),
+            home_generation_ytm: std::sync::atomic::AtomicU64::new(0),
             dj_requests: crate::dj::requests::Requests::default(),
             dj_voice: crate::dj::voice::VoiceCapture::default(),
             providers,
@@ -2181,6 +2184,7 @@ impl Desktop {
                                 snapshot.home_loading = false;
                                 snapshot.home_error.clear();
                                 pump.home_generation.fetch_add(1, Ordering::SeqCst);
+                                pump.home_generation_ytm.fetch_add(1, Ordering::SeqCst);
                             }
                             // Soloist restarts in the new account's own folder.
                             if crate::soloist::set_account(&profile.id) && snapshot.settings.soloist
@@ -3867,7 +3871,7 @@ async fn home(
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
     let inner = state.0.clone();
-    let (account, generation, has_spotify, has_ytm) = {
+    let (account, generation, has_spotify, has_ytm, only) = {
         let mut snapshot = lock(&inner.snapshot).map_err(error)?;
         let account = snapshot
             .profile
@@ -3888,6 +3892,12 @@ async fn home(
             return Ok(());
         }
         // With both connected, Home shows the one service the top bar picks.
+        let only = (has_spotify && has_ytm).then(|| {
+            browse
+                .or(snapshot.settings.browse_provider)
+                .or(snapshot.settings.preferred_provider)
+                .unwrap_or(crate::providers::ProviderId::Spotify)
+        });
         let (has_spotify, has_ytm) = if has_spotify && has_ytm {
             let browse = browse
                 .or(snapshot.settings.browse_provider)
@@ -3907,12 +3917,16 @@ async fn home(
         snapshot.home_error.clear();
         (
             account,
-            inner.home_generation.fetch_add(1, Ordering::SeqCst) + 1,
+            home_generation(&inner, only).fetch_add(1, Ordering::SeqCst) + 1,
             has_spotify,
             has_ytm,
+            only,
         )
     };
-    let _ = app.emit("lyssna", json!({"type":"home_loading","account":account}));
+    let _ = app.emit(
+        "lyssna",
+        json!({"type":"home_loading","account":account,"provider":only}),
+    );
     let controls = if has_spotify {
         inner.controls.scoped(&account).ok()
     } else {
@@ -3947,7 +3961,7 @@ async fn home(
     })
     .await;
     let mut snapshot = lock(&inner.snapshot).map_err(error)?;
-    if inner.home_generation.load(Ordering::SeqCst) != generation
+    if home_generation(&inner, only).load(Ordering::SeqCst) != generation
         || snapshot.profile.as_ref().map(|profile| &profile.id) != Some(&account)
     {
         return Ok(());
@@ -3955,18 +3969,36 @@ async fn home(
     snapshot.home_loading = false;
     match result {
         Ok(Ok(page)) if page.account == account => {
-            snapshot.home = Some(page.clone());
-            let _ = app.emit("lyssna", json!({"type":"home","page":page}));
+            let shown = snapshot
+                .settings
+                .browse_provider
+                .or(snapshot.settings.preferred_provider)
+                .unwrap_or(crate::providers::ProviderId::Spotify);
+            if only.is_none_or(|provider| provider == shown) {
+                snapshot.home = Some(page.clone());
+            }
+            let _ = app.emit("lyssna", json!({"type":"home","page":page,"provider":only}));
         }
         _ => {
             snapshot.home_error = "Personalized Home could not load. Try refreshing.".into();
             let _ = app.emit(
                 "lyssna",
-                json!({"type":"home_error","account":account,"message":snapshot.home_error}),
+                json!({"type":"home_error","account":account,"message":snapshot.home_error,"provider":only}),
             );
         }
     }
     Ok(())
+}
+
+fn home_generation(
+    inner: &Inner,
+    only: Option<crate::providers::ProviderId>,
+) -> &std::sync::atomic::AtomicU64 {
+    if only == Some(crate::providers::ProviderId::YouTubeMusic) {
+        &inner.home_generation_ytm
+    } else {
+        &inner.home_generation
+    }
 }
 #[tauri::command]
 fn browse(
