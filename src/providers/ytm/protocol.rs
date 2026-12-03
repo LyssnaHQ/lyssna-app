@@ -248,7 +248,11 @@ pub fn is_allowed_ytm_navigation(url: &Url) -> bool {
     };
     if matches!(
         host,
-        "music.youtube.com" | "consent.youtube.com" | "accounts.youtube.com"
+        "music.youtube.com"
+            | "consent.youtube.com"
+            | "accounts.youtube.com"
+            | "consent.google.com"
+            | "gds.google.com"
     ) {
         return true;
     }

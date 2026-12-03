@@ -1326,9 +1326,12 @@ impl Desktop {
             if let Ok(mut snapshot) = inner.snapshot.lock() {
                 apply_providers_snapshot(&mut snapshot, ps, &app);
             }
-            if let Err(err) = inner.ytm_webview.ensure_started(false) {
-                log::warn!("YouTube Music startup restore failed: {err:#}");
-            }
+            let ytm_wv = inner.ytm_webview.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = ytm_wv.ensure_started(false) {
+                    log::warn!("YouTube Music startup restore failed: {err:#}");
+                }
+            });
         }
         inner.commands.send(Command::NativeLogin {
             restoring: true,
@@ -2960,7 +2963,7 @@ fn remove_account(id: String, state: State<'_, Desktop>) -> std::result::Result<
     result().map_err(error)
 }
 #[tauri::command]
-fn connect_provider(
+async fn connect_provider(
     app: tauri::AppHandle,
     provider: crate::providers::ProviderId,
     state: State<'_, Desktop>,
@@ -3003,7 +3006,7 @@ fn connect_provider(
 }
 
 #[tauri::command]
-fn disconnect_provider(
+async fn disconnect_provider(
     app: tauri::AppHandle,
     provider: crate::providers::ProviderId,
     state: State<'_, Desktop>,

@@ -108,6 +108,7 @@ impl YtmWebView {
         .visible(show_for_login)
         .skip_taskbar(!show_for_login)
         .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(0x12, 0x12, 0x12, 0xff))
         .on_navigation(move |url| {
             if is_premium_region_redirect(url) {
                 if let Some(window) = app_for_nav.get_webview_window(YTM_WINDOW_LABEL)
