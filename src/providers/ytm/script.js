@@ -652,6 +652,10 @@
       return;
     }
     if (command === "skipAd") {
+      const api = getPlayerApi();
+      if (api && typeof api.skipAd === "function") {
+        try { api.skipAd(); } catch (_err) {}
+      }
       const btn = document.querySelector(
         ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern",
       );
@@ -1023,6 +1027,21 @@
           const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
           if (!videoId) throw new Error("Missing videoId");
           data = await fetchMusicVideoForTrack(videoId);
+          break;
+        }
+        case "getSkipAdPoint": {
+          const btn = document.querySelector(
+            ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern",
+          );
+          if (!btn || btn.disabled) {
+            data = null;
+            break;
+          }
+          const rect = btn.getBoundingClientRect();
+          data =
+            rect.width > 0 && rect.height > 0
+              ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+              : null;
           break;
         }
         case "ping":
@@ -1778,7 +1797,9 @@
   let lastAdKey = "null";
   function pollAdState() {
     const store = getStore();
-    const playerEl = document.querySelector(".html5-video-player.ad-showing");
+    const playerEl = document.querySelector(
+      ".html5-video-player.ad-showing, .html5-video-player.ad-interrupting",
+    );
     const adPlaying = Boolean(store?.getState()?.player?.adPlaying) || Boolean(playerEl);
     if (!adPlaying) {
       if (lastAdKey !== "null") {

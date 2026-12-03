@@ -1196,18 +1196,24 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             let mv_app = app.clone();
                             let mv_uri = track.uri.clone();
                             let mv_vid = details.video_id.clone();
+                            let is_video_native = details.video_type
+                                != crate::providers::ytm::protocol::YtmVideoType::MusicAudio;
                             thread::spawn(move || {
-                                if let Ok(data) = mv_inner.ytm_bridge.rpc(
-                                    "getMusicVideo",
-                                    json!({ "videoId": mv_vid }),
-                                    Duration::from_secs(12),
-                                ) && let Some(url) = data.get("url").and_then(Value::as_str)
-                                    && let Ok(parsed) = reqwest::Url::parse(url)
-                                    && parsed.scheme() == "https"
-                                    && parsed.host_str().is_some_and(|host| {
-                                        host == "googlevideo.com"
-                                            || host.ends_with(".googlevideo.com")
-                                    })
+                                let counterpart = mv_inner
+                                    .ytm_bridge
+                                    .rpc(
+                                        "getMusicVideo",
+                                        json!({ "videoId": mv_vid }),
+                                        Duration::from_secs(6),
+                                    )
+                                    .ok()
+                                    .and_then(|d| {
+                                        d.get("videoId").and_then(Value::as_str).map(str::to_owned)
+                                    });
+                                let target_vid = counterpart.or(is_video_native.then_some(mv_vid));
+                                if let Some(vid) = target_vid
+                                    && let Some(proxy_url) =
+                                        crate::providers::ytm::innertube::resolve_music_video(&vid)
                                     && let Ok(mut snap) = mv_inner.snapshot.lock()
                                     && snap
                                         .playback
@@ -1215,13 +1221,13 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                         .as_ref()
                                         .is_some_and(|item| item.uri == mv_uri)
                                 {
-                                    snap.canvas_url = Some(url.to_owned());
+                                    snap.canvas_url = Some(proxy_url.clone());
                                     let _ = mv_app.emit(
                                         "lyssna",
                                         json!({
                                             "type": "canvas",
                                             "uri": mv_uri,
-                                            "url": url,
+                                            "url": proxy_url,
                                         }),
                                     );
                                 }
@@ -1431,7 +1437,15 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     let accepts = inner
                         .coordinator
                         .lock()
-                        .is_ok_and(|c| c.accepts_event(crate::providers::ProviderId::YouTubeMusic));
+                        .map(|mut c| {
+                            if c.active_provider().is_none() {
+                                c.set_active_provider(Some(
+                                    crate::providers::ProviderId::YouTubeMusic,
+                                ));
+                            }
+                            c.accepts_event(crate::providers::ProviderId::YouTubeMusic)
+                        })
+                        .unwrap_or(false);
                     if !accepts {
                         continue;
                     }
@@ -4728,7 +4742,21 @@ fn player(
         let mut snapshot = lock(&state.0.snapshot)?;
         ensure!(snapshot.profile.is_some(), "Sign in first");
         if request.command == "skip_ad" {
-            let _ = state.0.ytm_bridge.send_command("skipAd", vec![]);
+            let inner = state.0.clone();
+            thread::spawn(move || {
+                if let Ok(point) =
+                    inner
+                        .ytm_bridge
+                        .rpc("getSkipAdPoint", json!({}), Duration::from_secs(2))
+                    && let (Some(x), Some(y)) = (
+                        point.get("x").and_then(Value::as_f64),
+                        point.get("y").and_then(Value::as_f64),
+                    )
+                {
+                    inner.ytm_webview.click_at(x, y);
+                }
+                let _ = inner.ytm_bridge.send_command("skipAd", vec![]);
+            });
             return Ok(());
         }
         if request.command == "dj"
@@ -10380,6 +10408,41 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .body(Vec::new())
                             .unwrap_or_default(),
                     });
+                });
+            },
+        )
+        .register_asynchronous_uri_scheme_protocol(
+            crate::providers::ytm::innertube::YTM_VIDEO_SCHEME,
+            |_, request, responder| {
+                let vid = request.uri().path().trim_start_matches('/').to_owned();
+                let range = request
+                    .headers()
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                tauri::async_runtime::spawn_blocking(move || {
+                    let resp = match crate::providers::ytm::innertube::fetch_video_range(
+                        &vid,
+                        range.as_deref(),
+                    ) {
+                        Some(v) => {
+                            let mut b = tauri::http::Response::builder()
+                                .status(v.status)
+                                .header("Content-Type", v.content_type)
+                                .header("Accept-Ranges", "bytes")
+                                .header("Access-Control-Allow-Origin", "*");
+                            if let Some(cr) = v.content_range {
+                                b = b.header("Content-Range", cr);
+                            }
+                            b.body(v.bytes).unwrap_or_default()
+                        }
+                        None => tauri::http::Response::builder()
+                            .status(404)
+                            .header("Access-Control-Allow-Origin", "*")
+                            .body(Vec::new())
+                            .unwrap_or_default(),
+                    };
+                    responder.respond(resp);
                 });
             },
         )

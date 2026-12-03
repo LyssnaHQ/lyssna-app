@@ -15,6 +15,11 @@ export const PEOPLE = [
     name: "DemonQueenIshino",
     role: "Volume and normalisation",
   },
+  {
+    login: "Toxic-Cookie",
+    name: "Toxic_Cookie",
+    role: "YouTube Music integration",
+  },
 ] as const;
 
 /** Who Lyssna builds on, and under which licence. Shown in Settings and

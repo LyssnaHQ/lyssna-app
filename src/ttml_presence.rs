@@ -127,7 +127,7 @@ fn show_listening(client: &mut DiscordIpcClient, presence: &ListeningPresence) -
         &presence.artists
     });
     let large_text = clip(if presence.album.trim().is_empty() {
-        "YouTube Music · Lyssna"
+        "Listening on Lyssna"
     } else {
         &presence.album
     });

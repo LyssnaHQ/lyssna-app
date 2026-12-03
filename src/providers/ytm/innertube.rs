@@ -3380,6 +3380,215 @@ pub fn history_tracks(bridge: &YtmBridge) -> Result<Vec<Track>> {
     Ok(parse_history_tracks(&value))
 }
 
+pub const YTM_VIDEO_SCHEME: &str = "ytmvideo";
+
+pub fn ytm_video_url(video_id: &str) -> String {
+    if cfg!(windows) {
+        format!("http://{YTM_VIDEO_SCHEME}.localhost/{video_id}")
+    } else {
+        format!("{YTM_VIDEO_SCHEME}://localhost/{video_id}")
+    }
+}
+
+struct CachedVideo {
+    url: String,
+    user_agent: &'static str,
+}
+
+fn video_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, CachedVideo>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, CachedVideo>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn is_valid_video_id(id: &str) -> bool {
+    (8..=20).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn pick_mp4_video_url(response: &Value) -> Option<String> {
+    let mut best: Option<(i64, String)> = None;
+    for key in ["adaptiveFormats", "formats"] {
+        let Some(formats) = response
+            .pointer(&format!("/streamingData/{key}"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for fmt in formats {
+            let Some(url) = fmt.get("url").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(mime) = fmt.get("mimeType").and_then(Value::as_str) else {
+                continue;
+            };
+            if !url.starts_with("https://") || !mime.starts_with("video/") || url.contains("ump=1")
+            {
+                continue;
+            }
+            let Ok(parsed) = reqwest::Url::parse(url) else {
+                continue;
+            };
+            let Some(host) = parsed.host_str() else {
+                continue;
+            };
+            if host != "googlevideo.com" && !host.ends_with(".googlevideo.com") {
+                continue;
+            }
+            let h = fmt.get("height").and_then(Value::as_i64).unwrap_or(0);
+            let mp4 = if mime.contains("video/mp4") { 1000 } else { 0 };
+            let avc = if mime.contains("avc1") { 500 } else { 0 };
+            let res = if (360..=720).contains(&h) {
+                300 - (720 - h).abs()
+            } else if h > 720 {
+                200 - (h - 720).min(800) / 4
+            } else {
+                h
+            };
+            let score = mp4 + avc + res;
+            if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                best = Some((score, url.to_owned()));
+            }
+        }
+    }
+    best.map(|(_, url)| url)
+}
+
+/// Resolves a direct `googlevideo.com` MP4 stream for a YouTube video ID and
+/// caches it for the local `ytmvideo://` proxy protocol.
+pub fn resolve_music_video(video_id: &str) -> Option<String> {
+    if !is_valid_video_id(video_id) {
+        return None;
+    }
+    if video_cache()
+        .lock()
+        .ok()
+        .is_some_and(|c| c.contains_key(video_id))
+    {
+        return Some(ytm_video_url(video_id));
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()?;
+    let clients: [(&str, &str, &str, &str); 2] = [
+        (
+            "IOS",
+            "20.10.4",
+            "5",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        ),
+        (
+            "ANDROID_VR",
+            "1.60.19",
+            "28",
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        ),
+    ];
+    for (name, version, id_num, ua) in clients {
+        let body = json!({
+            "videoId": video_id,
+            "context": {
+                "client": {
+                    "clientName": name,
+                    "clientVersion": version,
+                    "hl": "en",
+                    "gl": "US",
+                }
+            },
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        });
+        let Ok(resp) = client
+            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("User-Agent", ua)
+            .header("X-YouTube-Client-Name", id_num)
+            .header("X-YouTube-Client-Version", version)
+            .json(&body)
+            .send()
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(json_body) = resp.json::<Value>() else {
+            continue;
+        };
+        if let Some(url) = pick_mp4_video_url(&json_body) {
+            if let Ok(mut cache) = video_cache().lock() {
+                if cache.len() >= 16 {
+                    cache.clear();
+                }
+                cache.insert(
+                    video_id.to_owned(),
+                    CachedVideo {
+                        url,
+                        user_agent: ua,
+                    },
+                );
+            }
+            return Some(ytm_video_url(video_id));
+        }
+    }
+    None
+}
+
+pub struct ProxiedVideo {
+    pub status: u16,
+    pub content_type: String,
+    pub content_range: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+pub fn fetch_video_range(video_id: &str, range: Option<&str>) -> Option<ProxiedVideo> {
+    if !is_valid_video_id(video_id) {
+        return None;
+    }
+    let (url, ua) = {
+        let cache = video_cache().lock().ok()?;
+        let entry = cache.get(video_id)?;
+        (entry.url.clone(), entry.user_agent)
+    };
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .ok()?;
+    let mut req = client.get(&url).header("User-Agent", ua);
+    if let Some(r) = range {
+        req = req.header("Range", r);
+    } else {
+        // Cap unbounded initial fetches to 2 MB so WebView2 gets fast startup + moov atom.
+        req = req.header("Range", "bytes=0-2097151");
+    }
+    let resp = req.send().ok()?;
+    let status = resp.status().as_u16();
+    if status != 200 && status != 206 {
+        return None;
+    }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("video/mp4")
+        .to_owned();
+    let content_range = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let bytes = resp.bytes().ok()?.to_vec();
+    Some(ProxiedVideo {
+        status,
+        content_type,
+        content_range,
+        bytes,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

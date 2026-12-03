@@ -206,6 +206,39 @@ impl YtmWebView {
             let _ = window.destroy();
         }
     }
+
+    pub fn click_at(&self, x: f64, y: f64) {
+        #[cfg(windows)]
+        if let Some(window) = self.app.get_webview_window(YTM_WINDOW_LABEL) {
+            let _ = window.with_webview(move |webview| unsafe {
+                use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+                use windows::core::{HSTRING, w};
+
+                let Ok(core) = webview.controller().CoreWebView2() else {
+                    return;
+                };
+                for kind in ["mousePressed", "mouseReleased"] {
+                    let params = serde_json::json!({
+                        "type": kind,
+                        "x": x,
+                        "y": y,
+                        "button": "left",
+                        "clickCount": 1,
+                    })
+                    .to_string();
+                    let done =
+                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = core.CallDevToolsProtocolMethod(
+                        w!("Input.dispatchMouseEvent"),
+                        &HSTRING::from(params),
+                        &done,
+                    );
+                }
+            });
+        }
+        #[cfg(not(windows))]
+        let _ = (x, y);
+    }
 }
 
 fn make_host_transport(window: WebviewWindow) -> HostTransport {

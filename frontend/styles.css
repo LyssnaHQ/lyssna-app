@@ -8713,3 +8713,27 @@ button.contributor-avatar {
 .ad-lyrics-skip {
   margin-top: 6px;
 }
+
+.lyrics-page.ytm-fullscreen-video {
+  grid-template-columns: 1fr;
+}
+.lyrics-page.ytm-fullscreen-video .lyrics-body {
+  display: none;
+}
+.lyrics-page.ytm-fullscreen-video .lyrics-album {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  padding: 0;
+}
+.lyrics-page.ytm-fullscreen-video .lyrics-canvas {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.lyrics-page.ytm-fullscreen-video .lyrics-canvas video {
+  object-fit: cover;
+}
