@@ -8592,12 +8592,11 @@ button.contributor-avatar {
   width: 56px;
   height: 56px;
   border-radius: 6px;
-  background: light-dark(#e8b92329, #f5c45124);
-  border: 1px solid light-dark(#b889004d, #f5c45152);
-  color: light-dark(#8a6500, #f5c451);
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  background: light-dark(#0000000f, #ffffff12);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 .player-ad-meta {
   display: grid;

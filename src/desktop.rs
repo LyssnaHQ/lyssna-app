@@ -1192,6 +1192,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 });
                             }
                             let _ = inner.commands.send(Command::FetchLyrics(track.clone()));
+                        }
+                        if changed || snapshot.canvas_url.is_none() {
                             let mv_inner = inner.clone();
                             let mv_app = app.clone();
                             let mv_uri = track.uri.clone();
@@ -1221,6 +1223,9 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                         .as_ref()
                                         .is_some_and(|item| item.uri == mv_uri)
                                 {
+                                    crate::native::diagnostic(&format!(
+                                        "ytm music video ready: {vid}"
+                                    ));
                                     snap.canvas_url = Some(proxy_url.clone());
                                     let _ = mv_app.emit(
                                         "lyssna",

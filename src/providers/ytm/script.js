@@ -1826,14 +1826,14 @@
       document
         .querySelector(".ytp-ad-player-overlay-instream-info .ytp-ad-text, .ytp-title-link, .ytp-title-text")
         ?.textContent?.trim() ||
-      data?.title?.trim() ||
       "Advertisement";
+    const rawAuthor = document
+      .querySelector(".ytp-ad-visit-advertiser-button, .ytp-ad-advertiser-site-link")
+      ?.textContent?.trim();
     const author =
-      document
-        .querySelector(".ytp-ad-visit-advertiser-button, .ytp-ad-advertiser-site-link, .ytp-title-channel-name")
-        ?.textContent?.trim() ||
-      data?.author?.trim() ||
-      "YouTube Music";
+      rawAuthor && !/^visit advertiser$/i.test(rawAuthor)
+        ? rawAuthor
+        : "YouTube Music";
     const skipBtn = document.querySelector(
       ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern",
     );
@@ -1852,13 +1852,12 @@
       if (preview) skipInSec = Number(preview[0]);
     }
     const thumbEl = document.querySelector(
-      ".ytp-ad-avatar-lockup-card img, .ytp-ad-image img, .ytp-ad-player-overlay-instream-info img, .ytp-title-channel-logo",
+      ".ytp-ad-avatar-lockup-card img, .ytp-ad-image img, .ytp-ad-player-overlay-instream-info img",
     );
-    const adVideoId = data && typeof data.video_id === "string" && data.video_id ? data.video_id : "";
     const thumbnailUrl =
-      (thumbEl && typeof thumbEl.src === "string" && thumbEl.src.startsWith("https://")
+      thumbEl && typeof thumbEl.src === "string" && thumbEl.src.startsWith("https://")
         ? thumbEl.src
-        : null) || (adVideoId ? "https://i.ytimg.com/vi/" + adVideoId + "/hqdefault.jpg" : null);
+        : null;
     const ad = { title, author, durationMs, progressMs, skippable, skipInSec, thumbnailUrl };
     const key = JSON.stringify(ad);
     if (key !== lastAdKey) {

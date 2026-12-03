@@ -3558,12 +3558,25 @@ pub fn fetch_video_range(video_id: &str, range: Option<&str>) -> Option<ProxiedV
         .build()
         .ok()?;
     let mut req = client.get(&url).header("User-Agent", ua);
-    if let Some(r) = range {
-        req = req.header("Range", r);
-    } else {
-        // Cap unbounded initial fetches to 2 MB so WebView2 gets fast startup + moov atom.
-        req = req.header("Range", "bytes=0-2097151");
-    }
+    const CHUNK: u64 = 2 * 1024 * 1024;
+    let bounded_range = match range.and_then(|r| r.strip_prefix("bytes=")) {
+        Some(spec) => {
+            if let Some((start_s, end_s)) = spec.split_once('-') {
+                let start = start_s.trim().parse::<u64>().unwrap_or(0);
+                let end = end_s
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+                    .map(|e| e.min(start.saturating_add(CHUNK - 1)))
+                    .unwrap_or_else(|| start.saturating_add(CHUNK - 1));
+                format!("bytes={start}-{end}")
+            } else {
+                format!("bytes=0-{}", CHUNK - 1)
+            }
+        }
+        None => format!("bytes=0-{}", CHUNK - 1),
+    };
+    req = req.header("Range", bounded_range);
     let resp = req.send().ok()?;
     let status = resp.status().as_u16();
     if status != 200 && status != 206 {

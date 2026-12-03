@@ -1923,18 +1923,19 @@ function AdLyricsPage({
         />
       )}
       <div className="lyrics-body ad-lyrics-message" role="status">
-        {ad.thumbnail_url ? (
+        {ad.thumbnail_url && (
           <img
             className="ad-lyrics-thumb"
             src={ad.thumbnail_url}
             alt={ad.title || "Advertisement"}
           />
-        ) : (
-          <div className="ad-lyrics-placeholder">AD</div>
         )}
-        <span className="ad-lyrics-pill">Advertisement</span>
         <h2>{ad.title || "Advertisement"}</h2>
-        <p>{ad.author || "YouTube Music"}</p>
+        <p>
+          {ad.author && ad.author !== "YouTube Music"
+            ? `Advertisement · ${ad.author}`
+            : "Advertisement · Lyrics return when the song resumes."}
+        </p>
         {ad.skippable ? (
           <button
             type="button"
@@ -2320,7 +2321,8 @@ function SongLyricsPage({
   const canvas = !!(
     track &&
     canvasUrl &&
-    state.settings.canvas_lyrics &&
+    (state.settings.canvas_lyrics ||
+      (state.canvas_url && track.uri.startsWith("ytm:track:"))) &&
     motionAllowed
   );
   const visibleCanvas =
