@@ -215,3 +215,81 @@ test("Dual-provider prompt switches default music service and unified search exp
     )
     .toBeTruthy();
 });
+
+test("YTM-only sign-in unlocks cleanly with session, providers, library, playback, and playing_details events", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await startWithSnapshot(page, {
+    ...emptyState,
+    profile: undefined,
+    login_pending: false,
+  });
+
+  await expect(
+    page.getByRole("button", { name: /Sign in with YouTube Music/i }),
+  ).toBeVisible();
+
+  // Simulate the exact event stream watch_ytm emits upon detecting a signed-in YTM session.
+  await page.evaluate((track) => {
+    const emit = (window as any).__ytmTest.emit;
+    const profile = {
+      id: "ytm:gio",
+      display_name: "Gio",
+      images: [],
+      provider: "youtube_music",
+    };
+    emit({ type: "session", profile, can_follow: false });
+    emit({
+      type: "providers",
+      connected_providers: [
+        { id: "spotify", state: "disconnected" },
+        { id: "youtube_music", state: "connected", profile },
+      ],
+      preferred_provider: "youtube_music",
+      prompt_default_provider: null,
+    });
+    emit({
+      type: "library",
+      playlists: [
+        {
+          id: "ytm:PLroadtrip99",
+          name: "Road Trip",
+          images: [],
+          owner: { id: "ytm:gio", display_name: "Gio" },
+          collaborative: false,
+          provider: "youtube_music",
+        },
+      ],
+    });
+    emit({
+      type: "playback",
+      playback: {
+        item: track,
+        is_playing: false,
+        progress_ms: 0,
+        shuffle_state: false,
+        repeat_state: "off",
+        device: {
+          id: "ytm",
+          name: "YouTube Music",
+          is_active: true,
+          volume_percent: 100,
+        },
+      },
+      observed_at: Date.now(),
+      changed: true,
+    });
+    emit({
+      type: "playing_details",
+      uri: track.uri,
+      details: { artists: track.artists, queue: [track], queued: 0 },
+    });
+  }, ytmAlternate);
+
+  await expect(page.getByText("Road Trip").first()).toBeVisible();
+  await expect(page.getByText("Blinding Lights").first()).toBeVisible();
+  expect(errors).toEqual([]);
+});

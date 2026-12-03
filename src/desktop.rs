@@ -829,10 +829,18 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 .collect();
                             snapshot.details.queue = upcoming;
                             snapshot.details.queued = 0;
-                            let _ = app.emit(
-                                "lyssna",
-                                json!({ "type": "details", "details": snapshot.details }),
-                            );
+                            if let Some(uri) =
+                                snapshot.playback.item.as_ref().map(|t| t.uri.clone())
+                            {
+                                let _ = app.emit(
+                                    "lyssna",
+                                    json!({
+                                        "type": "playing_details",
+                                        "uri": uri,
+                                        "details": snapshot.details,
+                                    }),
+                                );
+                            }
                         }
                         if let Some(track) = snapshot.playback.item.as_ref()
                             && matches!(
@@ -3560,7 +3568,7 @@ fn browse(
                 thread::spawn(move || {
                     match crate::providers::ytm::innertube::liked_tracks(&inner.ytm_bridge) {
                         Ok(tracks) => {
-                            let saved_pairs: Vec<(String, bool)> =
+                            let saved_map: std::collections::HashMap<String, bool> =
                                 tracks.iter().map(|t| (t.uri.clone(), true)).collect();
                             apply_merged_liked(
                                 &inner,
@@ -3570,10 +3578,10 @@ fn browse(
                                 tracks,
                                 false,
                             );
-                            if !saved_pairs.is_empty() {
+                            if !saved_map.is_empty() {
                                 let _ = app.emit(
                                     "lyssna",
-                                    json!({ "type": "saved_many", "items": saved_pairs }),
+                                    json!({ "type": "saved_many", "items": saved_map }),
                                 );
                             }
                         }

@@ -902,6 +902,8 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     case "nightly":
       return { ...state, nightly: action.report };
+    default:
+      return state;
   }
 }
 export function position(
