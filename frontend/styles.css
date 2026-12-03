@@ -8764,6 +8764,10 @@ button.contributor-avatar {
   border: 0;
   transition: opacity 0.3s ease;
 }
+.youtube-embed-host {
+  position: absolute;
+  inset: 0;
+}
 .youtube-embed > img {
   position: absolute;
   inset: 0;

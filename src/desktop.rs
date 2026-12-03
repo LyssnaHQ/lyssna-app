@@ -10359,8 +10359,9 @@ pub const QUIT_ARG: &str = "--quit";
 /// YouTube's own frame, which the page's styles can't reach.
 const YOUTUBE_EMBED_STYLE: &str = r#"(() => {
   if (location.hostname !== "www.youtube-nocookie.com" || !location.pathname.startsWith("/embed/")) return;
-  // Everything in the player except the video itself is YouTube's overlay.
-  const css = ".html5-video-player>:not(.html5-video-container),.ytp-bezel,.ytp-bezel-text-wrapper,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-watermark,.ytp-large-play-button,.ytp-pause-overlay,.ytp-spinner{display:none!important}html,body{background:#000!important}";
+  // YouTube's controls, titles, captions and play/pause flashes move between
+  // player versions; hiding everything but the video itself survives that.
+  const css = "body *{visibility:hidden!important}video{visibility:visible!important}html,body{background:#000!important}";
   const add = () => {
     const style = document.createElement("style");
     style.textContent = css;

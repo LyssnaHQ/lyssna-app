@@ -36,6 +36,9 @@ function LyricsEmbed({
   onActive,
 }: LyricsCanvasProps & { id: string }) {
   const cover = useRef<HTMLDivElement>(null);
+  // Beside lyrics the video fills the Canvas column like a Spotify Canvas;
+  // without lyrics the whole frame shows.
+  const [whole, setWhole] = useState(false);
   useEffect(() => {
     // A cross-origin frame can't be sampled, so the blurred backdrop stays off.
     const canvas = backdrop.current;
@@ -44,11 +47,7 @@ function LyricsEmbed({
     const root = element?.closest<HTMLElement>(".lyrics-page");
     if (!element || !root) return;
     const resize = () => {
-      element.style.aspectRatio = root.classList.contains(
-        "ytm-fullscreen-video",
-      )
-        ? ""
-        : "16/9";
+      setWhole(root.classList.contains("ytm-fullscreen-video"));
       root.style.setProperty(
         "--canvas-sharp-edge",
         `${element.getBoundingClientRect().width}px`,
@@ -58,8 +57,11 @@ function LyricsEmbed({
     const observer = new ResizeObserver(resize);
     observer.observe(root);
     observer.observe(element);
+    const classes = new MutationObserver(resize);
+    classes.observe(root, { attributes: true, attributeFilter: ["class"] });
     return () => {
       observer.disconnect();
+      classes.disconnect();
       if (canvas) canvas.style.display = "";
     };
   }, [backdrop, id]);
@@ -70,7 +72,7 @@ function LyricsEmbed({
         poster={poster}
         playing={playing}
         syncTimeMs={syncTimeMs}
-        fit="contain"
+        fit={whole ? "contain" : "cover"}
         onActive={onActive}
       />
     </div>
