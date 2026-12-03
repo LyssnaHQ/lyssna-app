@@ -2989,7 +2989,7 @@ export function toTtml(
     section = sectionFrom(line) ?? section;
     if (!lineSpan(line, true)) continue;
     const last = paragraphs.at(-1);
-    if (line.background && last && !section) last.backgrounds.push(line);
+    if (line.background && last?.lead && !section) last.backgrounds.push(line);
     else if (line.background) paragraphs.push({ backgrounds: [line], section });
     else paragraphs.push({ lead: line, backgrounds: [], section });
     section = undefined;
@@ -3036,22 +3036,23 @@ export function toTtml(
       sungBy !== lineVoice
         ? sungBy
         : undefined;
-    if (paragraph.lead && hasWordRoman(paragraph.lead))
+    const standaloneBackground = !paragraph.lead;
+    if (hasWordRoman(first))
       readings.push(
-        `<text for="L${index + 1}">${spans(paragraph.lead, true)}</text>`,
+        `<text for="L${index + 1}">${spans(first, true)}</text>`,
       );
-    const lead = paragraph.lead
-      ? spans(paragraph.lead, false, (unit) => own(unit.sungBy)) +
-        extras(paragraph.lead)
+    const lead =
+      spans(first, false, (unit) => own(unit.sungBy)) + extras(first);
+    const backgrounds = paragraph.lead
+      ? paragraph.backgrounds
+          .map((line) => {
+            const span = lineSpan(line, true)!;
+            const voice = own(line.sungBy);
+            return `<span ttm:role="x-bg" begin="${formatTime(span.start)}" end="${formatTime(span.end)}"${voice ? ` lyssna:voice="${escape(voice)}"` : ""}>${spans(line, false, (unit) => (unit.sungBy && unit.sungBy !== line.sungBy ? own(unit.sungBy) : undefined))}</span>`;
+          })
+          .join("")
       : "";
-    const backgrounds = paragraph.backgrounds
-      .map((line) => {
-        const span = lineSpan(line, true)!;
-        const voice = own(line.sungBy);
-        return `<span ttm:role="x-bg" begin="${formatTime(span.start)}" end="${formatTime(span.end)}"${voice ? ` lyssna:voice="${escape(voice)}"` : ""}>${spans(line, false, (unit) => (unit.sungBy && unit.sungBy !== line.sungBy ? own(unit.sungBy) : undefined))}</span>`;
-      })
-      .join("");
-    const p = `<p begin="${formatTime(begin)}" end="${formatTime(finish)}" ttm:agent="${agent}"${lineVoice ? ` lyssna:voice="${escape(lineVoice)}"` : ""} itunes:key="L${index + 1}">${lead}${backgrounds}</p>`;
+    const p = `<p begin="${formatTime(begin)}" end="${formatTime(finish)}" ttm:agent="${agent}"${lineVoice ? ` lyssna:voice="${escape(lineVoice)}"` : ""}${standaloneBackground ? ' lyssna:background="true"' : ""} itunes:key="L${index + 1}">${lead}${backgrounds}</p>`;
     const last = sections.at(-1);
     if (!last || paragraph.section)
       sections.push({
@@ -3113,7 +3114,7 @@ export function toTtml(
       : "",
   ].join("");
   const duration = Math.max(end, meta.durationMs ?? 0);
-  return `<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:amll="http://www.example.com/ns/amll" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"${lines.some((line) => line.part && line.singer) || readings.some((reading) => reading.includes("lyssna:pieces")) || body.includes("lyssna:voice") ? ` xmlns:lyssna="${LYSSNA_NS}"` : ""} itunes:timing="Word"><head><metadata>${metadata}</metadata></head><body dur="${formatTime(duration)}">${body}</body></tt>`;
+  return `<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:amll="http://www.example.com/ns/amll" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"${lines.some((line) => line.part && line.singer) || readings.some((reading) => reading.includes("lyssna:pieces")) || body.includes("lyssna:voice") || body.includes("lyssna:background") ? ` xmlns:lyssna="${LYSSNA_NS}"` : ""} itunes:timing="Word"><head><metadata>${metadata}</metadata></head><body dur="${formatTime(duration)}">${body}</body></tt>`;
 }
 
 export function fileName(meta: SongMeta): string {

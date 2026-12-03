@@ -319,9 +319,17 @@ pub fn parse_lrc(source: &str, duration_ms: u64) -> Result<Lyrics> {
     })
 }
 
+const LYSSNA_NS: &str = "https://lyssna.org/ns/ttml";
+
 fn attribute<'a>(node: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     node.attributes()
         .find(|attribute| attribute.name() == name)
+        .map(|attribute| attribute.value())
+}
+
+fn lyssna_attribute<'a>(node: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
+    node.attributes()
+        .find(|attribute| attribute.namespace() == Some(LYSSNA_NS) && attribute.name() == name)
         .map(|attribute| attribute.value())
 }
 
@@ -493,6 +501,20 @@ fn node_text(node: roxmltree::Node<'_, '_>, skip_annotations: bool) -> String {
                     .ancestors()
                     .take_while(|parent| *parent != node)
                     .any(annotation)
+        })
+        .filter_map(|child| child.text())
+        .collect::<String>()
+}
+
+fn paragraph_text(paragraph: roxmltree::Node<'_, '_>) -> String {
+    paragraph
+        .descendants()
+        .filter(|child| child.is_text())
+        .filter(|child| {
+            !child
+                .ancestors()
+                .take_while(|parent| *parent != paragraph)
+                .any(|parent| annotation(parent) || attribute(parent, "role") == Some("x-bg"))
         })
         .filter_map(|child| child.text())
         .collect::<String>()
@@ -843,8 +865,9 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
         let mut line = Line {
             start_ms,
             end_ms,
-            text: node_text(paragraph, true).trim().to_owned(),
-            background: attribute(paragraph, "role") == Some("x-bg"),
+            text: paragraph_text(paragraph).trim().to_owned(),
+            background: attribute(paragraph, "role") == Some("x-bg")
+                || lyssna_attribute(paragraph, "background") == Some("true"),
             opposite,
             sung_by: sung_by.clone(),
             section,
@@ -988,7 +1011,10 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             }
             fit_to_words(target);
         }
-        if broken_end && line.words.is_empty() {
+        if broken_end
+            && line.words.is_empty()
+            && backgrounds.iter().all(|(_, bg)| bg.words.is_empty())
+        {
             continue;
         }
         if let Some(key) = attribute(paragraph, "key") {
@@ -1016,6 +1042,9 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             .unwrap_or(start_ms);
         if !line.text.is_empty() || !line.romanization.is_empty() {
             lines.push((group_start, line));
+        } else if let Some((_, first_bg)) = backgrounds.first_mut() {
+            first_bg.section = line.section;
+            first_bg.section_singer = line.section_singer;
         }
         for (_, background) in backgrounds {
             if !background.text.is_empty() {
@@ -1753,6 +1782,28 @@ mod tests {
                 ("Rewind, rewind", true)
             ]
         );
+    }
+
+    #[test]
+    fn ttml_standalone_background_paragraph_is_not_duplicated() {
+        let text = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"><body><div itunes:songPart="Intro"><p begin="00:01.000" end="00:02.000"><span ttm:role="x-bg" begin="00:01.000" end="00:02.000"><span begin="00:01.000" end="00:02.000">Fresh</span></span></p></div></body></tt>"#;
+        let lyrics = parse_ttml(text, 10_000).unwrap();
+        assert_eq!(lyrics.lines.len(), 1);
+        assert_eq!(lyrics.lines[0].text, "Fresh");
+        assert!(lyrics.lines[0].background);
+        assert_eq!(lyrics.lines[0].section.as_deref(), Some("Intro"));
+    }
+
+    #[test]
+    fn ttml_lyssna_background_attribute_marks_line_as_background() {
+        let text = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:lyssna="https://lyssna.org/ns/ttml"><body><div><p begin="00:01.000" end="00:02.000" ttm:agent="v1" lyssna:background="true"><span begin="00:01.000" end="00:02.000">Fresh</span></p><p begin="00:03.000" end="00:04.000" ttm:agent="v1"><span begin="00:03.000" end="00:04.000">Let's go</span></p></div></body></tt>"#;
+        let lyrics = parse_ttml(text, 10_000).unwrap();
+        let texts: Vec<_> = lyrics
+            .lines
+            .iter()
+            .map(|line| (line.text.as_str(), line.background))
+            .collect();
+        assert_eq!(texts, [("Fresh", true), ("Let's go", false)]);
     }
 
     #[test]

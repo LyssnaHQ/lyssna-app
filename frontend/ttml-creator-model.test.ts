@@ -767,6 +767,22 @@ describe("TTML Creator model", () => {
     expect(ttml.match(/<p /g)).toHaveLength(1);
   });
 
+  it("exports leading background vocals as lyssna:background paragraphs for cross-app compatibility", () => {
+    const lines = timeAll("(Fresh)\n(Yeah)\nLet's go\n(back)");
+    const ttml = toTtml(lines, meta);
+    expect(ttml).toContain('xmlns:lyssna="https://lyssna.org/ns/ttml"');
+    expect(ttml).toContain(
+      '<p begin="00:01.000" end="00:01.400" ttm:agent="v1" lyssna:background="true" itunes:key="L1"><span begin="00:01.000" end="00:01.400">Fresh</span></p>',
+    );
+    expect(ttml).toContain(
+      '<p begin="00:01.400" end="00:01.800" ttm:agent="v1" lyssna:background="true" itunes:key="L2"><span begin="00:01.400" end="00:01.800">Yeah</span></p>',
+    );
+    expect(ttml).toContain(
+      '<span begin="00:01.800" end="00:02.200">Let\'s</span> <span begin="00:02.200" end="00:02.600">go</span><span ttm:role="x-bg" begin="00:02.600"',
+    );
+    expect(ttml.match(/<p /g)).toHaveLength(3);
+  });
+
   it("previews only timed words, with spaces between words", () => {
     const lines = timeAll("a b|c");
     const preview = toLyrics(lines);
