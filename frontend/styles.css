@@ -8762,6 +8762,14 @@ button.contributor-avatar {
   height: 100%;
   translate: -50% -50%;
   border: 0;
+  transition: opacity 0.3s ease;
+}
+.youtube-embed > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .canvas-artwork > img {
   display: block;

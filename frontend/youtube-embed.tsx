@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const EMBED_PREFIX = "https://www.youtube-nocookie.com/embed/";
 const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
@@ -6,6 +6,9 @@ const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
 // reporting lag, not a real gap.
 const DRIFT_S = 1.2;
 const SEEK_COOLDOWN_MS = 2500;
+// YouTube draws its title bar and "Watch on YouTube" button inside these
+// strips; the player is made taller and the strips are clipped away.
+const CHROME_PX = 72;
 
 export function youtubeEmbedId(url: string | undefined): string | undefined {
   if (!url?.startsWith(EMBED_PREFIX)) return undefined;
@@ -33,6 +36,7 @@ export function YouTubeVideo({
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
+  const [shown, setShown] = useState(false);
   const clock = useRef({ time: 0, at: 0, state: -1 });
   const lastSeek = useRef(0);
   const latest = useRef({ playing, syncTimeMs });
@@ -73,6 +77,7 @@ export function YouTubeVideo({
   useEffect(() => {
     setFailed(false);
     setReady(false);
+    setShown(false);
     clock.current = { time: 0, at: 0, state: -1 };
     lastSeek.current = 0;
     onActive?.(false);
@@ -109,7 +114,10 @@ export function YouTubeVideo({
         }
         if (typeof info.playerState === "number") {
           next.state = info.playerState;
-          if (info.playerState === 1) onActive?.(true);
+          if (info.playerState === 1) {
+            setShown(true);
+            onActive?.(true);
+          }
         }
         clock.current = next;
       }
@@ -127,14 +135,20 @@ export function YouTubeVideo({
   useEffect(() => {
     const element = box.current;
     const iframe = frame.current;
-    if (!element || !iframe || fit === "contain") return;
-    // Crop a 16:9 player to fill any box, like object-fit: cover.
+    if (!element || !iframe) return;
     const resize = () => {
       const { width, height } = element.getBoundingClientRect();
       if (!width || !height) return;
-      const wide = width / height > 16 / 9;
-      iframe.style.width = `${wide ? width : (height * 16) / 9}px`;
-      iframe.style.height = `${wide ? (width * 9) / 16 : height}px`;
+      if (fit === "contain") {
+        iframe.style.width = `${width}px`;
+        iframe.style.height = `${height + 2 * CHROME_PX}px`;
+        return;
+      }
+      // Like object-fit: cover, with the chrome strips kept outside the box.
+      const tall = height + 2 * CHROME_PX;
+      const videoHeight = Math.max(tall, (width * 9) / 16);
+      iframe.style.width = `${(videoHeight * 16) / 9}px`;
+      iframe.style.height = `${videoHeight}px`;
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -142,26 +156,33 @@ export function YouTubeVideo({
     return () => observer.disconnect();
   }, [fit, id, failed]);
 
+  // Built once per video: any change to the address reloads the player.
+  const src = useMemo(() => {
+    const params = new URLSearchParams({
+      autoplay: latest.current.playing ? "1" : "0",
+      mute: "1",
+      controls: "0",
+      disablekb: "1",
+      fs: "0",
+      iv_load_policy: "3",
+      playsinline: "1",
+      rel: "0",
+      enablejsapi: "1",
+      origin: window.location.origin,
+      start: String(Math.floor((latest.current.syncTimeMs ?? 0) / 1000)),
+    });
+    return `${EMBED_PREFIX}${id}?${params}`;
+  }, [id]);
+
   if (failed) return poster ? <img src={poster} alt="Album artwork" /> : null;
-  const params = new URLSearchParams({
-    autoplay: playing ? "1" : "0",
-    mute: "1",
-    controls: "0",
-    disablekb: "1",
-    fs: "0",
-    iv_load_policy: "3",
-    playsinline: "1",
-    rel: "0",
-    enablejsapi: "1",
-    origin: window.location.origin,
-    start: String(Math.floor((syncTimeMs ?? 0) / 1000)),
-  });
   return (
     <div ref={box} className={`youtube-embed youtube-embed-${fit}`}>
+      {poster && !shown && <img src={poster} alt="" />}
       <iframe
         key={id}
         ref={frame}
-        src={`${EMBED_PREFIX}${id}?${params}`}
+        src={src}
+        style={{ opacity: shown ? 1 : 0 }}
         title="Music video"
         allow="autoplay; encrypted-media"
         referrerPolicy="strict-origin-when-cross-origin"
