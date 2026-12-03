@@ -150,3 +150,16 @@ it("pins Local Files within the pin limit without listing it as a playlist", () 
   expect(() => togglePlaylistPin(order, playlists[2])).toThrow();
   expect(toggleLocalPin(order).pinned).not.toContain(LOCAL_FILES);
 });
+it("pins and tracks YouTube Music playlists alongside Spotify playlists", () => {
+  const ytmPlaylist = {
+    id: "ytm:PLabc1234567890",
+    name: "YTM Mix",
+    images: [],
+    owner: { id: "ytm:user" },
+    collaborative: false,
+  };
+  let order = togglePlaylistPin(emptyOrder(), ytmPlaylist);
+  expect(order.pinned).toEqual(["ytm:PLabc1234567890"]);
+  order = recordPlayed(order, "ytm:playlist:PLabc1234567890", 999);
+  expect(order.played?.["ytm:playlist:PLabc1234567890"]).toBe(999);
+});

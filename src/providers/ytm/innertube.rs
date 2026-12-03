@@ -1022,6 +1022,215 @@ pub fn set_like_status(bridge: &YtmBridge, video_id: &str, saved: bool) -> Resul
     Ok(())
 }
 
+/// Saves or removes a YouTube Music playlist in the user's library.
+pub fn set_playlist_saved(bridge: &YtmBridge, raw_playlist_id: &str, saved: bool) -> Result<()> {
+    let raw = normalize_playlist_id(raw_playlist_id);
+    let endpoint = if saved {
+        "/youtubei/v1/like/like"
+    } else {
+        "/youtubei/v1/like/removelike"
+    };
+    bridge.innertube(endpoint, json!({ "target": { "playlistId": raw } }))?;
+    Ok(())
+}
+
+/// Deletes an owned YouTube Music playlist, falling back to unsaving if it is a saved
+/// third-party playlist.
+pub fn delete_or_unsave_playlist(bridge: &YtmBridge, raw_playlist_id: &str) -> Result<bool> {
+    let raw = normalize_playlist_id(raw_playlist_id);
+    if bridge
+        .innertube("/youtubei/v1/playlist/delete", json!({ "playlistId": raw }))
+        .is_ok()
+    {
+        return Ok(true);
+    }
+    set_playlist_saved(bridge, raw, false)?;
+    Ok(false)
+}
+
+/// Creates a private YouTube Music playlist and returns its raw playlist ID.
+pub fn create_playlist(bridge: &YtmBridge, title: &str, video_ids: &[String]) -> Result<String> {
+    let mut body = json!({
+        "title": title.trim(),
+        "privacyStatus": "PRIVATE",
+    });
+    if !video_ids.is_empty() {
+        body["videoIds"] = json!(video_ids);
+    }
+    let resp = bridge
+        .innertube("/youtubei/v1/playlist/create", body)
+        .context("Failed to create YouTube Music playlist")?;
+    let id = resp
+        .get("playlistId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .context("YouTube Music did not return a playlist ID")?;
+    Ok(id)
+}
+
+/// Appends one or more video IDs to an existing YouTube Music playlist.
+pub fn add_playlist_videos(
+    bridge: &YtmBridge,
+    raw_playlist_id: &str,
+    video_ids: &[String],
+) -> Result<()> {
+    if video_ids.is_empty() {
+        return Ok(());
+    }
+    let raw = normalize_playlist_id(raw_playlist_id);
+    let actions: Vec<Value> = video_ids
+        .iter()
+        .map(|vid| {
+            json!({
+                "action": "ACTION_ADD_VIDEO",
+                "addedVideoId": vid,
+            })
+        })
+        .collect();
+    bridge
+        .innertube(
+            "/youtubei/v1/playlist/edit_playlist",
+            json!({ "playlistId": raw, "actions": actions }),
+        )
+        .context("Failed to add songs to YouTube Music playlist")?;
+    Ok(())
+}
+
+/// Finds the `playlistSetVideoId` for a track inside a YTM playlist so it can be removed.
+fn extract_set_video_id(value: &Value, video_id: &str, index_hint: usize) -> Option<String> {
+    let shelf = value
+        .pointer("/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicPlaylistShelfRenderer")
+        .or_else(|| value.pointer("/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer"))
+        .or_else(|| value.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicPlaylistShelfRenderer"))
+        .or_else(|| value.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicShelfRenderer"))?;
+    let contents = shelf.get("contents").and_then(Value::as_array)?;
+    let mut fallback = None;
+    for (idx, entry) in contents.iter().enumerate() {
+        let Some(item) = entry.get("musicResponsiveListItemRenderer") else {
+            continue;
+        };
+        let vid = extract_video_id_from_list_item(item);
+        if vid.as_deref() != Some(video_id) {
+            continue;
+        }
+        let set_id = item
+            .pointer("/playlistItemData/playlistSetVideoId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if idx == index_hint && set_id.is_some() {
+            return set_id;
+        }
+        if fallback.is_none() {
+            fallback = set_id;
+        }
+    }
+    fallback
+}
+
+/// Removes one track from an owned YouTube Music playlist.
+pub fn remove_playlist_video(
+    bridge: &YtmBridge,
+    raw_playlist_id: &str,
+    video_id: &str,
+    index_hint: usize,
+) -> Result<()> {
+    let raw = normalize_playlist_id(raw_playlist_id);
+    let browse_id = if raw.starts_with("VL") || raw.starts_with("FE") {
+        raw.to_owned()
+    } else {
+        format!("VL{raw}")
+    };
+    let page = bridge
+        .innertube("/youtubei/v1/browse", json!({ "browseId": browse_id }))
+        .context("Failed to inspect YouTube Music playlist")?;
+    let set_video_id = extract_set_video_id(&page, video_id, index_hint)
+        .context("Could not find that song inside the YouTube Music playlist")?;
+    bridge
+        .innertube(
+            "/youtubei/v1/playlist/edit_playlist",
+            json!({
+                "playlistId": raw,
+                "actions": [{
+                    "action": "ACTION_REMOVE_VIDEO",
+                    "videoId": video_id,
+                    "setVideoId": set_video_id,
+                }],
+            }),
+        )
+        .context("Failed to remove song from YouTube Music playlist")?;
+    Ok(())
+}
+
+/// Renames or updates the description of an owned YouTube Music playlist.
+pub fn edit_playlist_metadata(
+    bridge: &YtmBridge,
+    raw_playlist_id: &str,
+    name: &str,
+    description: &str,
+) -> Result<()> {
+    let raw = normalize_playlist_id(raw_playlist_id);
+    bridge
+        .innertube(
+            "/youtubei/v1/playlist/edit_playlist",
+            json!({
+                "playlistId": raw,
+                "actions": [
+                    { "action": "ACTION_SET_PLAYLIST_NAME", "playlistName": name.trim() },
+                    { "action": "ACTION_SET_PLAYLIST_DESCRIPTION", "playlistDescription": description.trim() },
+                ],
+            }),
+        )
+        .context("Failed to update YouTube Music playlist details")?;
+    Ok(())
+}
+
+/// Subscribes to or unsubscribes from a YouTube Music artist channel.
+pub fn set_channel_subscription(
+    bridge: &YtmBridge,
+    raw_channel_id: &str,
+    subscribe: bool,
+) -> Result<()> {
+    let endpoint = if subscribe {
+        "/youtubei/v1/subscription/subscribe"
+    } else {
+        "/youtubei/v1/subscription/unsubscribe"
+    };
+    bridge
+        .innertube(endpoint, json!({ "channelIds": [raw_channel_id] }))
+        .context("Failed to update YouTube Music artist subscription")?;
+    Ok(())
+}
+
+/// Resolves a list of Lyssna tracks from any provider into YouTube Music video IDs,
+/// automatically searching YouTube Music for non-YTM tracks (e.g. Spotify or local tracks).
+pub fn resolve_tracks_to_ytm_video_ids(bridge: &YtmBridge, tracks: &[Track]) -> Vec<String> {
+    let mut out = Vec::with_capacity(tracks.len());
+    for track in tracks {
+        if let Some(vid) = crate::providers::strip_ytm_track_uri(&track.uri) {
+            out.push(vid.to_owned());
+            continue;
+        }
+        let artist = track
+            .artists
+            .first()
+            .map(|a| a.name.as_str())
+            .unwrap_or_default();
+        let query = format!("{} {artist}", track.name).trim().to_owned();
+        if query.is_empty() {
+            continue;
+        }
+        if let Ok(found) = search_catalogue(bridge, &query)
+            && let Some(first) = found.tracks.into_iter().next()
+            && let Some(vid) = crate::providers::strip_ytm_track_uri(&first.uri)
+        {
+            out.push(vid.to_owned());
+        }
+    }
+    out
+}
+
 /// Parses YouTube Music's `ANDROID_MUSIC` timed lyrics response (adapted from `ytmdesktop` `extras.ts`),
 /// falling back to plain `musicDescriptionShelfRenderer` lyrics when timed lyrics are absent.
 pub fn parse_timed_lyrics(value: &Value, duration_ms: u64) -> Result<crate::lyrics::Lyrics> {

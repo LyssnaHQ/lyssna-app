@@ -368,7 +368,7 @@ export function SearchPage({
             role="status"
             aria-label="Searching Spotify"
           >
-            <LoaderCircle className="spin" size={22} /> Searching Spotify…
+            <LoaderCircle className="spin" size={22} /> Searching…
           </div>
         ) : null}
         {message && (

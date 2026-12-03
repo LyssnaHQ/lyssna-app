@@ -53,8 +53,10 @@ export function groupRecents(tracks: Track[], now = new Date()): RecentDay[] {
 /** Maps a context URI to the in-app route, if Lyssna can open it. */
 export function contextRoute(context: string) {
   if (/^spotify:user:[^:]+:collection$/.test(context)) return "liked";
-  const match = /^spotify:(album|artist|playlist):([A-Za-z0-9]{22})$/.exec(
+  const sp = /^spotify:(album|artist|playlist):([A-Za-z0-9]{22})$/.exec(context);
+  if (sp) return `${sp[1]}:${sp[2]}`;
+  const ytm = /^ytm:(album|artist|playlist):([A-Za-z0-9_-]{2,128})$/.exec(
     context,
   );
-  return match ? `${match[1]}:${match[2]}` : undefined;
+  return ytm ? `${ytm[1]}:ytm:${ytm[2]}` : undefined;
 }

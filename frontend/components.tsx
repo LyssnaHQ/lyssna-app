@@ -3245,7 +3245,9 @@ export function NowPlaying({
                             artist.uri ?? `spotify:artist:${artist.id}`
                           ]
                             ? "Following"
-                            : state.can_follow
+                            : artist.id?.startsWith("ytm:") ||
+                                artist.uri?.startsWith("ytm:") ||
+                                state.can_follow
                               ? "Follow"
                               : "Enable following"}
                         </button>

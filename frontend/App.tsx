@@ -377,6 +377,27 @@ function routeToContextUri(route: string): string {
   return `spotify:${route}`;
 }
 
+function splitRoute(route: string): [string, string] {
+  const idx = route.indexOf(":");
+  return idx < 0 ? [route, ""] : [route.slice(0, idx), route.slice(idx + 1)];
+}
+
+function entityIdFromUri(uri: string | undefined): string {
+  if (!uri) return "";
+  const parts = uri.split(":");
+  if (parts[0] === "ytm" && parts.length >= 3) return `ytm:${parts.slice(2).join(":")}`;
+  return parts[2] ?? "";
+}
+
+function isOwnedPlaylist(playlist: Playlist, state: AppState): boolean {
+  if (playlist.owner.id === state.profile?.id) return true;
+  return Boolean(
+    state.connected_providers?.some(
+      (p) => p.state === "connected" && p.profile?.id && p.profile.id === playlist.owner.id,
+    ),
+  );
+}
+
 function App() {
   const [djRequest, setDJRequest] = useState(false);
   const [entityMenu, setEntityMenu] = useState<EntityMenu | null>(null);
@@ -1223,12 +1244,18 @@ function App() {
   }, [state.toast]);
   const updateSettings = useCallback(
     (changes: Partial<Settings>) => {
-      const settings = { ...stateRef.current.settings, ...changes };
+      const previous = stateRef.current.settings;
+      const settings = { ...previous, ...changes };
       stateRef.current = { ...stateRef.current, settings };
       dispatch({ type: "settings", settings });
-      void call("save_settings", { settings });
+      void rpc("save_settings", { settings }).catch((error) => {
+        // Revert rejected settings so one invalid field cannot poison later saves.
+        stateRef.current = { ...stateRef.current, settings: previous };
+        dispatch({ type: "settings", settings: previous });
+        notify(String(error), true);
+      });
     },
-    [call],
+    [notify],
   );
   // The TTML Creator takes the room of Now playing and a full library, and
   // gives back whatever layout was there before it opened. That layout is
@@ -1347,8 +1374,9 @@ function App() {
   );
   const ownPlaylistId = (id: string | undefined) =>
     id &&
+    !id.startsWith("ytm:") &&
     state.playlists.some(
-      (item) => item.id === id && item.owner.id === state.profile?.id,
+      (item) => item.id === id && isOwnedPlaylist(item, state),
     )
       ? id
       : undefined;
@@ -1615,7 +1643,7 @@ function App() {
   // Spotify sends the rest of the page (about half a second for artists).
   const openCard = useCallback(
     (route: string, item?: HomeItem) => {
-      const [kind, id] = route.split(":");
+      const [kind, id] = splitRoute(route);
       if (
         item &&
         id &&
@@ -1848,7 +1876,7 @@ function App() {
   );
   const openAlbum = useCallback(
     (album: Album) => {
-      const id = album.id || album.uri?.split(":")[2];
+      const id = album.id || entityIdFromUri(album.uri);
       if (id) navigate(`album:${id}`);
       else {
         const current = stateRef.current,
@@ -1858,7 +1886,7 @@ function App() {
         if (track)
           void call("resolve_album", { uri: track.uri }).then((value) => {
             const resolved = value as Album | undefined;
-            const id = resolved?.id || resolved?.uri?.split(":")[2];
+            const id = resolved?.id || entityIdFromUri(resolved?.uri);
             if (id) navigate(`album:${id}`);
           });
         else if (album.name) setQuery(album.name);
@@ -1868,7 +1896,7 @@ function App() {
   );
   const openArtist = useCallback(
     (artist: Artist) => {
-      const id = artist.id || artist.uri?.split(":")[2];
+      const id = artist.id || entityIdFromUri(artist.uri);
       if (id) {
         const known =
           stateRef.current.details.artists.find(
@@ -1893,14 +1921,16 @@ function App() {
   const follow = useCallback(
     (artist: Artist) => {
       if (!artist.id) return;
-      if (!stateRef.current.can_follow) {
+      const isYtm =
+        artist.id.startsWith("ytm:") || Boolean(artist.uri?.startsWith("ytm:"));
+      if (!isYtm && !stateRef.current.can_follow) {
         setSettingsTab("General");
         notify(
           "Enable artist following by updating Spotify permissions in Settings.",
         );
         return;
       }
-      const uri = artist.uri || `spotify:artist:${artist.id}`;
+      const uri = artist.uri || routeToContextUri(`artist:${artist.id}`);
       void call("save_item", { uri, saved: !stateRef.current.saved[uri] });
     },
     [call, notify],
@@ -2676,8 +2706,7 @@ function App() {
 
   const ownPlaylist = state.playlists.find(
     (item) =>
-      `playlist:${item.id}` === state.route &&
-      item.owner.id === state.profile?.id,
+      `playlist:${item.id}` === state.route && isOwnedPlaylist(item, state),
   );
   // Rows drag into place only in the playlist's own order, unfiltered.
   const reorderable =
@@ -2685,7 +2714,8 @@ function App() {
     state.playlists.some(
       (item) =>
         `playlist:${item.id}` === state.route &&
-        (item.owner.id === state.profile?.id || item.collaborative),
+        !item.id.startsWith("ytm:") &&
+        (isOwnedPlaylist(item, state) || item.collaborative),
     );
   // Spotify's offline mode: only downloaded songs (and local files) play.
   const offline = state.native_status.startsWith("Offline");
@@ -3301,7 +3331,7 @@ function App() {
           () =>
             play({
               command: "play_home",
-              context: `spotify:playlist:${playlist.id}`,
+              context: routeToContextUri(`playlist:${playlist.id}`),
             }),
           `playlist:${playlist.id}`,
         )}
@@ -3718,20 +3748,21 @@ function App() {
           setEntityMenu(null);
           return;
         }
-        const match = /^(playlist|album|artist|track):([A-Za-z0-9]{22})$/.exec(
-          route,
-        );
+        const match =
+          /^(playlist|album|artist|track):([A-Za-z0-9]{22}|ytm:[A-Za-z0-9_-]{2,128})$/.exec(
+            route,
+          );
         if (match?.[1] === "track") {
           const current = stateRef.current,
+            trackId = match[2],
+            trackUri = trackId.startsWith("ytm:")
+              ? `ytm:track:${trackId.slice(4)}`
+              : `spotify:track:${trackId}`,
             track = [
               ...current.tracks,
               ...current.details.queue,
               ...(current.playback.item ? [current.playback.item] : []),
-            ].find(
-              (item) =>
-                item.id === match[2] ||
-                item.uri === `spotify:track:${match[2]}`,
-            );
+            ].find((item) => item.id === trackId || item.uri === trackUri);
           if (track) {
             setEntityMenu(null);
             setSongMenu({
@@ -5086,6 +5117,57 @@ function App() {
                             tracks={state.tracks.map((track) => track.uri)}
                           />
                         )}
+                        {state.route.startsWith("playlist:") &&
+                          (() => {
+                            const [, playlistId] = splitRoute(state.route);
+                            const inLibrary = state.playlists.some(
+                              (item) => item.id === playlistId,
+                            );
+                            const playlistUri = routeToContextUri(state.route);
+                            return (
+                              <button
+                                className={`icon-button action-icon save-track ${inLibrary ? "is-saved" : ""}`}
+                                title={
+                                  inLibrary
+                                    ? "Remove from Your Library"
+                                    : "Add to Your Library"
+                                }
+                                aria-label={
+                                  inLibrary
+                                    ? `Remove ${title} from Your Library`
+                                    : `Add ${title} to Your Library`
+                                }
+                                onClick={() => {
+                                  if (inLibrary) {
+                                    const entry = state.playlists.find(
+                                      (item) => item.id === playlistId,
+                                    );
+                                    if (entry)
+                                      setRemoveDialog({
+                                        id: entry.id,
+                                        name: entry.name,
+                                        own: isOwnedPlaylist(entry, state),
+                                      });
+                                  } else {
+                                    void call("save_item", {
+                                      uri: playlistUri,
+                                      saved: true,
+                                    });
+                                  }
+                                }}
+                              >
+                                {inLibrary ? (
+                                  <CircleCheck
+                                    size={26}
+                                    fill="currentColor"
+                                    stroke="#000"
+                                  />
+                                ) : (
+                                  <CirclePlus size={26} />
+                                )}
+                              </button>
+                            );
+                          })()}
                         {/^(playlist|album):/.test(state.route) && (
                           <button
                             className="icon-button action-icon"
@@ -5095,7 +5177,7 @@ function App() {
                             onClick={(event) => {
                               const rect =
                                 event.currentTarget.getBoundingClientRect();
-                              const [kind, id] = state.route.split(":");
+                              const [kind, id] = splitRoute(state.route);
                               setSongMenu(null);
                               setEntityMenu({
                                 kind: kind as EntityMenu["kind"],
@@ -6473,7 +6555,7 @@ function App() {
                     Copy,
                     () =>
                       copyText(
-                        songMenu.track.id || songMenu.track.uri.split(":")[2],
+                        songMenu.track.id || entityIdFromUri(songMenu.track.uri),
                         "Song ID copied.",
                       ),
                   ],
@@ -6484,7 +6566,7 @@ function App() {
                   copyText(
                     embedCode(
                       "track",
-                      songMenu.track.id || songMenu.track.uri.split(":")[2],
+                      songMenu.track.id || entityIdFromUri(songMenu.track.uri),
                     ),
                     "Embed code copied.",
                   ),
@@ -6594,8 +6676,8 @@ function App() {
                   setFolderPicker({ playlist: saved.id, x: menu.x, y: menu.y }),
               });
             if (saved) {
-              const own = saved.owner.id === current.profile?.id;
-              const known = own ? privacy[saved.id] : undefined;
+              const own = isOwnedPlaylist(saved, current);
+              const known = own && !saved.id.startsWith("ytm:") ? privacy[saved.id] : undefined;
               if (known && !known.private)
                 actions.push({
                   label: known.on_profile ? "Remove from profile" : "Add to profile",
@@ -6632,19 +6714,30 @@ function App() {
                 run: () =>
                   setRemoveDialog({ id: saved.id, name: saved.name, own }),
               });
-            }
-            if (menu.kind === "artist")
+            } else if (menu.kind === "playlist" && menu.id !== DJ_ID) {
               actions.push({
-                label: current.saved[`spotify:artist:${menu.id}`]
+                label: "Add to Your Library",
+                run: () =>
+                  void call("save_item", {
+                    uri: routeToContextUri(`playlist:${menu.id}`),
+                    saved: true,
+                  }),
+              });
+            }
+            if (menu.kind === "artist") {
+              const artistUri = routeToContextUri(`artist:${menu.id}`);
+              actions.push({
+                label: current.saved[artistUri]
                   ? "Unfollow artist"
                   : "Follow artist",
                 run: () =>
                   follow({
                     id: menu.id,
                     name: menu.name,
-                    uri: `spotify:artist:${menu.id}`,
+                    uri: artistUri,
                   }),
               });
+            }
             actions.push({
               label: `Copy link to ${menu.kind}`,
               run: () =>
@@ -6730,8 +6823,7 @@ function App() {
             playlists={inChosenFolders(
               state.playlists.filter(
                 (playlist) =>
-                  playlist.owner.id === state.profile?.id ||
-                  playlist.collaborative,
+                  isOwnedPlaylist(playlist, state) || playlist.collaborative,
               ),
               plus.playlist_folders,
             )}

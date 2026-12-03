@@ -51,7 +51,7 @@ export function searchEntries(data: {
     })),
     ...data.search_artists.map((artist): SearchEntry => ({
       uri: artist.uri || `spotify:artist:${artist.id}`,
-      route: `artist:${artist.id || artist.uri?.split(":")[2]}`,
+      route: `artist:${artist.id || (artist.uri?.startsWith("ytm:artist:") ? `ytm:${artist.uri.slice("ytm:artist:".length)}` : artist.uri?.split(":")[2])}`,
       name: artist.name,
       subtitle: "Artist",
       kind: "Artist",
@@ -70,7 +70,7 @@ export function searchEntries(data: {
     })),
     ...data.search_albums.map((album): SearchEntry => ({
       uri: album.uri || `spotify:album:${album.id}`,
-      route: `album:${album.id || album.uri?.split(":")[2]}`,
+      route: `album:${album.id || (album.uri?.startsWith("ytm:album:") ? `ytm:${album.uri.slice("ytm:album:".length)}` : album.uri?.split(":")[2])}`,
       name: album.name,
       subtitle: (album.artists ?? []).map((artist) => artist.name).join(", "),
       kind: "Album",

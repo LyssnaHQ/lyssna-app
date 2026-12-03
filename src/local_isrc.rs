@@ -454,7 +454,8 @@ fn pick_best_ytm_catalogue_isrcs(
     duration_ms: u64,
 ) -> Vec<String> {
     const STRICT_SLACK_MS: u64 = 3_000;
-    const VIDEO_SLACK_MS: u64 = 30_000;
+    // Music videos (e.g. official videos with skits/outros) can differ from studio cuts by 30-60s.
+    const VIDEO_SLACK_MS: u64 = 90_000;
     const MAX_ISRCS: usize = 4;
 
     let mut matches: Vec<(bool, bool, bool, u64, Vec<String>)> = Vec::new();
@@ -874,7 +875,7 @@ mod tests {
                 song: Some(CatalogueSong { has_lyrics: true }),
             },
         ];
-        let codes = pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, 240_000);
+        let codes = pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, 265_000);
         assert_eq!(
             codes,
             vec![

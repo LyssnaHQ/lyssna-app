@@ -26,7 +26,7 @@ const PLAYED_LIMIT = 64;
 export const playedKey = (key: string) =>
   key === LOCAL_FILES ||
   (key.length <= 128 &&
-    key.startsWith("spotify:") &&
+    (key.startsWith("spotify:") || key.startsWith("ytm:")) &&
     !key.includes("..") &&
     /^[A-Za-z0-9:._-]+$/.test(key));
 /** Remembers that `context` started playing at `at`, newest 64 kept. */
@@ -129,10 +129,14 @@ export function playlistForManualPlay(
     !["play_context", "play_home", "play_uris", "dj"].includes(request.command)
   )
     return;
+  const spId = request.context?.match(
+    /^spotify:playlist:([A-Za-z0-9]{22})$/,
+  )?.[1];
+  const ytmRaw = request.context?.match(
+    /^ytm:playlist:([A-Za-z0-9_-]{2,128})$/,
+  )?.[1];
   const id =
-    request.command === "dj"
-      ? DJ_ID
-      : request.context?.match(/^spotify:playlist:([A-Za-z0-9]{22})$/)?.[1];
+    request.command === "dj" ? DJ_ID : (spId ?? (ytmRaw ? `ytm:${ytmRaw}` : undefined));
   if (!id) return;
   const existing = libraryItems(state).find((item) => item.id === id);
   if (existing) return existing;

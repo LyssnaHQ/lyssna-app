@@ -404,9 +404,32 @@ fn refresh_ytm_library(inner: Arc<Inner>, app: tauri::AppHandle) {
     {
         return;
     }
+    let ytm_profile = inner
+        .providers
+        .snapshot()
+        .connected_providers
+        .into_iter()
+        .find(|p| p.id == crate::providers::ProviderId::YouTubeMusic)
+        .and_then(|p| p.profile);
     thread::spawn(move || {
         match crate::providers::ytm::innertube::library_playlists(&inner.ytm_bridge) {
-            Ok(lists) => {
+            Ok(mut lists) => {
+                if let Some(profile) = ytm_profile.as_ref() {
+                    let me_name = profile.display_name.as_deref().unwrap_or_default().trim();
+                    for pl in &mut lists {
+                        let owner_label =
+                            pl.owner.display_name.as_deref().unwrap_or_default().trim();
+                        let looks_owned = owner_label.is_empty()
+                            || owner_label.eq_ignore_ascii_case("You")
+                            || (!me_name.is_empty() && owner_label.eq_ignore_ascii_case(me_name));
+                        if looks_owned {
+                            pl.owner.id = profile.id.clone();
+                            if pl.owner.display_name.is_none() {
+                                pl.owner.display_name = profile.display_name.clone();
+                            }
+                        }
+                    }
+                }
                 if let Ok(mut slot) = inner.ytm_playlists.lock() {
                     *slot = lists;
                 }
@@ -3700,6 +3723,35 @@ fn browse(
             });
             return Ok(());
         }
+        // Queue page when only YouTube Music is connected: serve the active YTM queue directly.
+        if offset == 0
+            && key == "queue"
+            && !state
+                .0
+                .providers
+                .is_connected(crate::providers::ProviderId::Spotify)
+            && state
+                .0
+                .providers
+                .is_connected(crate::providers::ProviderId::YouTubeMusic)
+        {
+            let tracks = snapshot.details.queue.clone();
+            snapshot.tracks = tracks.clone();
+            snapshot.loading = false;
+            snapshot.more = false;
+            let _ = app.emit(
+                "lyssna",
+                json!({
+                    "type": "tracks",
+                    "key": "queue",
+                    "generation": generation,
+                    "offset": 0,
+                    "tracks": tracks,
+                    "more": false,
+                }),
+            );
+            return Ok(());
+        }
         // Unified Recently Played across Spotify + YouTube Music (or YTM-only).
         if offset == 0 && key == "recent" {
             let has_spotify = state
@@ -5652,6 +5704,131 @@ fn save_item(
         });
         return Ok(());
     }
+    // Save/remove a YouTube Music playlist in Your Library (falling back to cloning tracks
+    // into a personal playlist if YTM refuses to bookmark an auto-generated mix).
+    if let Some(raw_playlist) = uri
+        .strip_prefix("ytm:playlist:")
+        .or_else(|| uri.strip_prefix("spotify:playlist:ytm:"))
+        .filter(|raw| crate::providers::is_valid_ytm_entity_id(raw))
+        .map(str::to_owned)
+    {
+        let fallback_title = lock(&state.0.snapshot)
+            .ok()
+            .and_then(|s| s.browse_info.as_ref().map(|i| i.title.clone()))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "Saved Playlist".to_owned());
+        let fallback_tracks = lock(&state.0.snapshot)
+            .ok()
+            .map(|s| s.tracks.clone())
+            .unwrap_or_default();
+        let inner = state.0.clone();
+        let uri_clone = uri.clone();
+        thread::spawn(move || {
+            let outcome = crate::providers::ytm::innertube::set_playlist_saved(
+                &inner.ytm_bridge,
+                &raw_playlist,
+                saved,
+            )
+            .or_else(|err| {
+                if saved && !fallback_tracks.is_empty() {
+                    let vids = crate::providers::ytm::innertube::resolve_tracks_to_ytm_video_ids(
+                        &inner.ytm_bridge,
+                        &fallback_tracks,
+                    );
+                    if !vids.is_empty() {
+                        crate::providers::ytm::innertube::create_playlist(
+                            &inner.ytm_bridge,
+                            &fallback_title,
+                            &vids,
+                        )
+                        .map(|_| ())
+                    } else {
+                        Err(err)
+                    }
+                } else {
+                    Err(err)
+                }
+            });
+            match outcome {
+                Ok(()) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({ "type": "saved", "uri": uri_clone, "saved": saved }),
+                    );
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": if saved { "Added to Your Library" } else { "Removed from Your Library" },
+                            "error": false,
+                        }),
+                    );
+                    refresh_ytm_library(inner, app);
+                }
+                Err(err) => {
+                    crate::native::diagnostic(&format!(
+                        "ytm save playlist {uri_clone} failed: {err:#}"
+                    ));
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't update Your Library: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
+    }
+    // Follow / unfollow a YouTube Music artist channel.
+    if let Some(raw_channel) = uri
+        .strip_prefix("ytm:artist:")
+        .or_else(|| uri.strip_prefix("spotify:artist:ytm:"))
+        .filter(|raw| crate::providers::is_valid_ytm_entity_id(raw))
+        .map(str::to_owned)
+    {
+        let inner = state.0.clone();
+        let uri_clone = uri.clone();
+        thread::spawn(move || {
+            match crate::providers::ytm::innertube::set_channel_subscription(
+                &inner.ytm_bridge,
+                &raw_channel,
+                saved,
+            ) {
+                Ok(()) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({ "type": "saved", "uri": uri_clone, "saved": saved }),
+                    );
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": if saved { "Following artist" } else { "Unfollowed artist" },
+                            "error": false,
+                        }),
+                    );
+                }
+                Err(err) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({ "type": "saved", "uri": uri_clone, "saved": !saved }),
+                    );
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't update artist subscription: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
+    }
     let has_spotify = state
         .0
         .providers
@@ -5660,6 +5837,56 @@ fn save_item(
         .0
         .providers
         .is_connected(crate::providers::ProviderId::YouTubeMusic);
+    // Saving a Spotify playlist while only YouTube Music is connected: auto-match its songs
+    // and create a matching playlist in YouTube Music so any playlist works seamlessly.
+    if !has_spotify && has_ytm && uri.starts_with("spotify:playlist:") && saved {
+        let (title, tracks) = lock(&state.0.snapshot)
+            .map(|s| {
+                let title = s
+                    .browse_info
+                    .as_ref()
+                    .map(|i| i.title.clone())
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| "Saved Playlist".to_owned());
+                (title, s.tracks.clone())
+            })
+            .unwrap_or_else(|_| ("Saved Playlist".to_owned(), Vec::new()));
+        let inner = state.0.clone();
+        thread::spawn(move || {
+            let vids = crate::providers::ytm::innertube::resolve_tracks_to_ytm_video_ids(
+                &inner.ytm_bridge,
+                &tracks,
+            );
+            match crate::providers::ytm::innertube::create_playlist(
+                &inner.ytm_bridge,
+                &title,
+                &vids,
+            ) {
+                Ok(_) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Added \"{title}\" to Your Library"),
+                            "error": false,
+                        }),
+                    );
+                    refresh_ytm_library(inner, app);
+                }
+                Err(err) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't save playlist: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
+    }
     if !has_spotify && has_ytm && uri.starts_with("spotify:track:") {
         let query = lock(&state.0.snapshot).ok().and_then(|snap| {
             snap.tracks
@@ -7002,11 +7229,94 @@ fn delete_saved_lyrics(key: String, state: State<'_, Desktop>) -> std::result::R
 }
 #[tauri::command]
 fn add_tracks(
+    app: tauri::AppHandle,
     playlist: Playlist,
     tracks: Vec<Track>,
     again: Option<bool>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
+    if let Some(raw_playlist) = crate::providers::strip_ytm_id(&playlist.id).map(str::to_owned) {
+        let inner = state.0.clone();
+        let name = playlist.name.clone();
+        let route_key = format!("playlist:{}", playlist.id);
+        thread::spawn(move || {
+            let vids = crate::providers::ytm::innertube::resolve_tracks_to_ytm_video_ids(
+                &inner.ytm_bridge,
+                &tracks,
+            );
+            if vids.is_empty() {
+                let _ = app.emit(
+                    "lyssna",
+                    json!({
+                        "type": "notice",
+                        "message": "No YouTube Music match found for those songs.",
+                        "error": true,
+                    }),
+                );
+                return;
+            }
+            match crate::providers::ytm::innertube::add_playlist_videos(
+                &inner.ytm_bridge,
+                &raw_playlist,
+                &vids,
+            ) {
+                Ok(()) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Added to {name}"),
+                            "error": false,
+                        }),
+                    );
+                    let open_gen = inner
+                        .snapshot
+                        .lock()
+                        .ok()
+                        .and_then(|s| (s.route == route_key).then_some(s.generation));
+                    if let Some(generation) = open_gen
+                        && let Ok((info, updated_tracks)) =
+                            crate::providers::ytm::innertube::playlist_tracks(
+                                &inner.ytm_bridge,
+                                &raw_playlist,
+                            )
+                        && let Ok(mut snap) = inner.snapshot.lock()
+                        && snap.generation == generation
+                        && snap.route == route_key
+                    {
+                        snap.browse_info = Some(info.clone());
+                        snap.tracks = updated_tracks.clone();
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({ "type": "browse_info", "generation": generation, "info": info }),
+                        );
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "tracks",
+                                "key": route_key,
+                                "generation": generation,
+                                "offset": 0,
+                                "tracks": updated_tracks,
+                                "more": false,
+                            }),
+                        );
+                    }
+                }
+                Err(err) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't add to {name}: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
+    }
     state
         .0
         .commands
@@ -7026,6 +7336,24 @@ async fn playlists_holding(
     if playlists.len() > 1000 || uris.len() > 500 {
         return Err("Too many songs or playlists".into());
     }
+    if !state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::Spotify)
+    {
+        return Ok(Vec::new());
+    }
+    let sp_playlists: Vec<String> = playlists
+        .into_iter()
+        .filter(|id| !id.starts_with("ytm:"))
+        .collect();
+    let sp_uris: Vec<String> = uris
+        .into_iter()
+        .filter(|uri| uri.starts_with("spotify:track:"))
+        .collect();
+    if sp_playlists.is_empty() || sp_uris.is_empty() {
+        return Ok(Vec::new());
+    }
     let account = lock(&state.0.snapshot)
         .map_err(error)?
         .profile
@@ -7035,10 +7363,12 @@ async fn playlists_holding(
         .id
         .clone();
     let controls = state.0.controls.scoped(&account).map_err(error)?;
-    tauri::async_runtime::spawn_blocking(move || controls.playlists_holding(&playlists, &uris))
-        .await
-        .map_err(error)?
-        .map_err(error)
+    tauri::async_runtime::spawn_blocking(move || {
+        controls.playlists_holding(&sp_playlists, &sp_uris)
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)
 }
 #[tauri::command]
 fn saved_status(uris: Vec<String>, state: State<'_, Desktop>) -> std::result::Result<(), String> {
@@ -7112,6 +7442,7 @@ fn delete_folder(id: String, state: State<'_, Desktop>) -> std::result::Result<(
 }
 #[tauri::command]
 fn edit_playlist(
+    app: tauri::AppHandle,
     playlist: Playlist,
     name: String,
     description: String,
@@ -7121,6 +7452,40 @@ fn edit_playlist(
     use base64::{Engine, engine::general_purpose::STANDARD};
     if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
         return Err("Sign in first".into());
+    }
+    if let Some(raw_playlist) = crate::providers::strip_ytm_id(&playlist.id).map(str::to_owned) {
+        let inner = state.0.clone();
+        thread::spawn(move || {
+            match crate::providers::ytm::innertube::edit_playlist_metadata(
+                &inner.ytm_bridge,
+                &raw_playlist,
+                &name,
+                &description,
+            ) {
+                Ok(()) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": "Updated playlist details",
+                            "error": false,
+                        }),
+                    );
+                    refresh_ytm_library(inner, app);
+                }
+                Err(err) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't update playlist: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
     }
     // The window sends the cropped JPEG as base64; 4 MB of image at most.
     let cover = cover
@@ -7153,6 +7518,9 @@ fn move_playlist_song(
     if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
         return Err("Sign in first".into());
     }
+    if playlist.id.starts_with("ytm:") {
+        return Err("Reordering YouTube Music playlists is not supported yet.".into());
+    }
     state
         .0
         .commands
@@ -7166,6 +7534,7 @@ fn move_playlist_song(
 }
 #[tauri::command]
 fn remove_from_playlist(
+    app: tauri::AppHandle,
     playlist: Playlist,
     index: usize,
     uri: String,
@@ -7173,6 +7542,43 @@ fn remove_from_playlist(
 ) -> std::result::Result<(), String> {
     if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
         return Err("Sign in first".into());
+    }
+    if let Some(raw_playlist) = crate::providers::strip_ytm_id(&playlist.id).map(str::to_owned) {
+        let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) else {
+            return Err("Invalid YouTube Music track URI".into());
+        };
+        let inner = state.0.clone();
+        let name = playlist.name.clone();
+        thread::spawn(move || {
+            match crate::providers::ytm::innertube::remove_playlist_video(
+                &inner.ytm_bridge,
+                &raw_playlist,
+                &video_id,
+                index,
+            ) {
+                Ok(()) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Removed from {name}"),
+                            "error": false,
+                        }),
+                    );
+                }
+                Err(err) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't remove song from {name}: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
     }
     state
         .0
@@ -7186,12 +7592,56 @@ fn remove_from_playlist(
 }
 #[tauri::command]
 fn remove_playlist(
+    app: tauri::AppHandle,
     id: String,
     name: String,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
     if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
         return Err("Sign in first".into());
+    }
+    if let Some(raw_playlist) = crate::providers::strip_ytm_id(&id).map(str::to_owned) {
+        let inner = state.0.clone();
+        let full_id = id.clone();
+        thread::spawn(move || {
+            match crate::providers::ytm::innertube::delete_or_unsave_playlist(
+                &inner.ytm_bridge,
+                &raw_playlist,
+            ) {
+                Ok(deleted) => {
+                    if let Ok(mut ytm) = inner.ytm_playlists.lock() {
+                        ytm.retain(|p| p.id != full_id);
+                    }
+                    publish_unified_library(&inner, &app);
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": if deleted {
+                                format!("Deleted {name}")
+                            } else {
+                                format!("Removed {name} from Your Library")
+                            },
+                            "error": false,
+                        }),
+                    );
+                }
+                Err(err) => {
+                    crate::native::diagnostic(&format!(
+                        "ytm remove_playlist {full_id} failed: {err:#}"
+                    ));
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't remove {name}: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
     }
     state
         .0
@@ -7201,6 +7651,7 @@ fn remove_playlist(
 }
 #[tauri::command]
 fn create_playlist(
+    app: tauri::AppHandle,
     name: String,
     tracks: Vec<Track>,
     state: State<'_, Desktop>,
@@ -7210,6 +7661,51 @@ fn create_playlist(
     }
     if tracks.len() > 10_000 {
         return Err("Choose fewer songs".into());
+    }
+    let has_spotify = state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::Spotify);
+    let has_ytm = state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::YouTubeMusic);
+    let preferred = state.0.providers.effective_preferred();
+    let create_on_ytm =
+        has_ytm && (!has_spotify || preferred == Some(crate::providers::ProviderId::YouTubeMusic));
+    if create_on_ytm {
+        let inner = state.0.clone();
+        thread::spawn(move || {
+            let vids = crate::providers::ytm::innertube::resolve_tracks_to_ytm_video_ids(
+                &inner.ytm_bridge,
+                &tracks,
+            );
+            match crate::providers::ytm::innertube::create_playlist(&inner.ytm_bridge, &name, &vids)
+            {
+                Ok(_) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Created {name}"),
+                            "error": false,
+                        }),
+                    );
+                    refresh_ytm_library(inner, app);
+                }
+                Err(err) => {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't create playlist: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
     }
     state
         .0

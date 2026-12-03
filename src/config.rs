@@ -777,6 +777,14 @@ impl Settings {
             .audio_output
             .filter(|name| crate::audio_output::valid_name(name));
         clean_song_sorts(&mut settings.song_sorts);
+        for order in settings.library_order.values_mut() {
+            order
+                .pinned
+                .retain(|id| id == LOCAL_FILES || library_id(id));
+            order.recent.retain(|id| library_id(id));
+            order.items.retain(|item| library_id(&item.id));
+            order.played.retain(|key, _| played_key(key));
+        }
         settings.lyrics_animator.clean();
         Ok(settings)
     }
