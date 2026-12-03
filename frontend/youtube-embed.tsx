@@ -2,10 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 const EMBED_PREFIX = "https://www.youtube-nocookie.com/embed/";
 const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
-// The embed reports its time about four times a second; smaller drifts are
-// reporting lag, not a real gap.
-const DRIFT_S = 1.2;
-const SEEK_COOLDOWN_MS = 2500;
+const DRIFT_S = 0.35;
+const SEEK_COOLDOWN_MS = 2000;
+const CHECK_MS = 500;
 // YouTube draws its title bar and "Watch on YouTube" button inside these
 // strips; the player is made taller and the strips are clipped away.
 const CHROME_PX = 72;
@@ -41,6 +40,15 @@ export function YouTubeVideo({
   const lastSeek = useRef(0);
   const latest = useRef({ playing, syncTimeMs });
   latest.current = { playing, syncTimeMs };
+  // Parents re-render on their own schedule, so the song time is carried
+  // forward from when it was last given.
+  const song = useRef({ ms: syncTimeMs, at: performance.now() });
+  const songNow = () => {
+    const { ms, at } = song.current;
+    if (ms === undefined) return undefined;
+    return latest.current.playing ? ms + performance.now() - at : ms;
+  };
+  const wanted = useRef<"play" | "pause" | null>(null);
 
   const send = (func: string, args: unknown[] = []) =>
     frame.current?.contentWindow?.postMessage(
@@ -55,7 +63,8 @@ export function YouTubeVideo({
     );
 
   const sync = (force = false) => {
-    const { playing: on, syncTimeMs: ms } = latest.current;
+    const on = latest.current.playing;
+    const ms = songNow();
     if (ms === undefined) return;
     const target = ms / 1000;
     const { time, at, state } = clock.current;
@@ -70,14 +79,22 @@ export function YouTubeVideo({
       clock.current = { time: target, at: now, state };
       send("seekTo", [target, true]);
     }
-    if (on && state !== 1 && state !== 3) send("playVideo");
-    if (!on && state === 1) send("pauseVideo");
+    // Each play or pause flashes YouTube's icon, so send only real changes.
+    if (on && state !== 1 && state !== 3 && wanted.current !== "play") {
+      wanted.current = "play";
+      send("playVideo");
+    }
+    if (!on && state === 1 && wanted.current !== "pause") {
+      wanted.current = "pause";
+      send("pauseVideo");
+    }
   };
 
   useEffect(() => {
     setFailed(false);
     setReady(false);
     setShown(false);
+    wanted.current = null;
     clock.current = { time: 0, at: 0, state: -1 };
     lastSeek.current = 0;
     onActive?.(false);
@@ -117,6 +134,12 @@ export function YouTubeVideo({
         }
         if (typeof info.playerState === "number") {
           next.state = info.playerState;
+          if (
+            (info.playerState === 1 && wanted.current === "play") ||
+            (info.playerState === 2 && wanted.current === "pause")
+          ) {
+            wanted.current = null;
+          }
           if (info.playerState === 1) {
             setShown(true);
             onActive?.(true);
@@ -132,7 +155,14 @@ export function YouTubeVideo({
   }, [id]);
 
   useEffect(() => {
-    if (ready) sync();
+    song.current = { ms: syncTimeMs, at: performance.now() };
+  }, [syncTimeMs, playing]);
+
+  useEffect(() => {
+    if (!ready) return;
+    sync();
+    const timer = window.setInterval(() => sync(), CHECK_MS);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, playing, syncTimeMs]);
 

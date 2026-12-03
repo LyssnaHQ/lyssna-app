@@ -2599,7 +2599,7 @@ function SongLyricsPage({
                 poster={imageOf(track.album.images)}
                 playing={state.playback.is_playing}
                 syncTimeMs={
-                  track.uri.startsWith("ytm:track:") ? current : undefined
+                  track.uri.startsWith("ytm:track:") ? songTime - wait : undefined
                 }
                 backdrop={backdrop}
                 onActive={setCanvasShown}
