@@ -73,6 +73,7 @@ pub fn run(start_hidden: bool) -> Result<()> {
                             volume,
                             muted,
                             ad_playing,
+                            ..
                         } => {
                             println!(
                                 "[ytm-spike] STORE queue_len={} selected={:?} repeat={:?} shuffle={} like={:?} vol={} muted={} ad={}",
@@ -89,6 +90,7 @@ pub fn run(start_hidden: bool) -> Result<()> {
                         YtmBridgeEvent::Signal { signal, message } => {
                             println!("[ytm-spike] SIGNAL {signal:?} {message:?}");
                         }
+                        YtmBridgeEvent::AudioMeters { .. } => {}
                         YtmBridgeEvent::Disconnected => {
                             println!("[ytm-spike] DISCONNECTED");
                         }

@@ -62,6 +62,7 @@ pub enum YtmBridgeEvent {
     StoreChanged {
         queue: Box<YtmQueueSnapshot>,
         like_status: YtmLikeStatus,
+        like_count: Option<u64>,
         volume: u8,
         muted: bool,
         ad_playing: bool,
@@ -69,6 +70,10 @@ pub enum YtmBridgeEvent {
     Signal {
         signal: YtmSignal,
         message: Option<String>,
+    },
+    AudioMeters {
+        levels: [u8; 3],
+        spectrum: [u8; crate::audio::SPECTRUM_BARS],
     },
     Disconnected,
 }
@@ -329,6 +334,7 @@ impl YtmBridge {
             InboundMessage::StoreState {
                 queue,
                 like_status,
+                like_count,
                 volume,
                 muted,
                 ad_playing,
@@ -347,6 +353,7 @@ impl YtmBridge {
                 self.broadcast(YtmBridgeEvent::StoreChanged {
                     queue: Box::new(queue),
                     like_status,
+                    like_count,
                     volume,
                     muted,
                     ad_playing,
@@ -394,6 +401,20 @@ impl YtmBridge {
                     "warn" => log::warn!("ytm-webview: {message}"),
                     _ => log::debug!("ytm-webview: {message}"),
                 }
+            }
+            InboundMessage::AudioMeters { levels, spectrum } => {
+                let mut lvl = [0u8; 3];
+                for (dst, src) in lvl.iter_mut().zip(levels.iter().copied()) {
+                    *dst = src;
+                }
+                let mut spec = [0u8; crate::audio::SPECTRUM_BARS];
+                for (dst, src) in spec.iter_mut().zip(spectrum.iter().copied()) {
+                    *dst = src;
+                }
+                self.broadcast(YtmBridgeEvent::AudioMeters {
+                    levels: lvl,
+                    spectrum: spec,
+                });
             }
         }
     }

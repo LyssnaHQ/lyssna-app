@@ -604,8 +604,9 @@ function App() {
   // The device list can lag a handoff from a phone; playback moving to
   // this computer wins, or seeks go to the phone that gave it up.
   const here =
-    !!state.local_device_name &&
-    state.playback.device.name === state.local_device_name;
+    (!!state.local_device_name &&
+      state.playback.device.name === state.local_device_name) ||
+    state.playback.device.id === "ytm";
   const playingHere = here && state.playback.is_playing;
   useEffect(() => {
     if (here) setTarget("native");
@@ -2692,11 +2693,19 @@ function App() {
   const listenerPlays =
     !!collection &&
     state.tracks.some((track) => track.listener_plays != null);
-  const showPlays = collectionPlays && !listenerPlays;
-  // Spotify's generated lists (Your Top Songs, Blends) have no added dates.
+  const hasTrackPlays =
+    !!collection &&
+    state.tracks.some((track) => state.facts[track.uri]?.plays != null);
+  const showPlays = (collectionPlays || hasTrackPlays) && !listenerPlays;
+  // Spotify's generated lists (Your Top Songs, Blends) and YouTube Music lists have no added dates.
   const dated =
     !!collection &&
-    !(collectionPlays && !state.tracks.some((track) => !!track.added_at));
+    !(
+      (collectionPlays ||
+        state.route.startsWith("playlist:ytm:") ||
+        (likedRoute && hasTrackPlays)) &&
+      !state.tracks.some((track) => !!track.added_at)
+    );
   const filtering = !!(
     songQuery.trim() ||
     songAge ||
@@ -2802,10 +2811,18 @@ function App() {
   };
   const librarySort = state.settings.library_sort ?? "recents";
   const libraryView = state.settings.library_view ?? "list";
-  // DJ only plays in Lyssna's own player, so Soloist leaves it out.
+  // DJ only plays in Lyssna's own Spotify player, so Soloist and non-Spotify sessions leave it out.
   const soloistOn = !!state.settings.soloist;
+  const spotifyConnected =
+    state.native_ready ||
+    Boolean(
+      state.connected_providers?.some(
+        (p) => p.id === "spotify" && p.state === "connected",
+      ),
+    );
+  const hideDJ = soloistOn || !spotifyConnected;
   const visibleLibrary = libraryItems(state)
-    .filter((playlist) => !soloistOn || playlist.id !== DJ_ID)
+    .filter((playlist) => !hideDJ || playlist.id !== DJ_ID)
     .filter((playlist) =>
       playlist.name.toLowerCase().includes(libraryQuery.toLowerCase()),
     )
@@ -4799,7 +4816,7 @@ function App() {
                     `artist:${state.route.slice("discography:".length)}`
                   ]?.info?.title ?? "Discography"
                 }
-                ready={state.native_ready}
+                ready={anyProviderReady}
                 onOpenAlbum={openAlbum}
                 onPlay={(context, uri) =>
                   play({ command: "play_home", context, uri })
@@ -4812,7 +4829,7 @@ function App() {
                 route={state.route}
                 navigate={homeNavigate}
                 play={homePlay}
-                ready={state.native_ready}
+                ready={anyProviderReady}
               />
             </div>
           ) : state.route === "recent" ? (
@@ -4856,14 +4873,14 @@ function App() {
             <div className="browse-scroll" ref={mainScroll}>
               {state.route === "home" ? (
                 <HomePage
-                  data={soloistOn ? withoutDJ(state.home) : state.home}
+                  data={hideDJ ? withoutDJ(state.home) : state.home}
                   playlists={state.playlists}
                   loading={state.home_loading}
                   error={state.home_error}
                   ready={anyProviderReady}
                   navigate={homeNavigate}
                   play={homePlay}
-                  dj={soloistOn ? undefined : startDJ}
+                  dj={hideDJ ? undefined : startDJ}
                   wrapped={hasWrapped ? () => setCenter("wrapped") : undefined}
                   refresh={refreshHome}
                   saved={state.saved}
@@ -5548,7 +5565,7 @@ function App() {
                                 {entity?.album ? (
                                   <span
                                     className="track-streams"
-                                    title="Spotify play count"
+                                    title="Play count"
                                   >
                                     {entity.album_details?.streams[
                                       track.uri
@@ -5598,8 +5615,8 @@ function App() {
                                     className="track-streams"
                                     title={
                                       state.facts[track.uri]?.plays == null
-                                        ? "Spotify play count unavailable"
-                                        : "Spotify play count"
+                                        ? "Play count unavailable"
+                                        : "Play count"
                                     }
                                   >
                                     {state.facts[

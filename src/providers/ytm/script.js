@@ -231,6 +231,43 @@
     return "UNKNOWN";
   }
 
+  function parseCompactCount(text) {
+    if (typeof text !== "string") return null;
+    const match = text.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*([KMB])?/i);
+    if (!match) return null;
+    const num = Number.parseFloat(match[1]);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const suffix = (match[2] || "").toUpperCase();
+    const mult = suffix === "B" ? 1e9 : suffix === "M" ? 1e6 : suffix === "K" ? 1e3 : 1;
+    return Math.round(num * mult);
+  }
+
+  function getLikeCount(state) {
+    try {
+      const overlay =
+        state && state.playerPage && state.playerPage.playerOverlay && state.playerPage.playerOverlay.playerOverlayRenderer;
+      if (!overlay) return null;
+      if (overlay.actions && overlay.actions[0] && overlay.actions[0].likeButtonRenderer) {
+        const lbr = overlay.actions[0].likeButtonRenderer;
+        const text = lbr.likeCountText?.simpleText || textRuns(lbr.likeCountText);
+        const parsed = parseCompactCount(text);
+        if (parsed != null) return parsed;
+      }
+      if (overlay.videoActionBar && overlay.videoActionBar.videoActionBarViewModel) {
+        const btn = overlay.videoActionBar.videoActionBarViewModel.buttons && overlay.videoActionBar.videoActionBarViewModel.buttons[0];
+        const seg = btn && btn.buttonViewModel && btn.buttonViewModel.segmentedLikeDislikeButtonViewModel;
+        const toggle = seg?.likeButtonViewModel?.likeButtonViewModel?.toggleButtonViewModel?.toggleButtonViewModel;
+        const title =
+          toggle?.defaultButtonViewModel?.buttonViewModel?.title ||
+          toggle?.toggledButtonViewModel?.buttonViewModel?.title ||
+          "";
+        const parsed = parseCompactCount(title);
+        if (parsed != null) return parsed;
+      }
+    } catch (_err) {}
+    return null;
+  }
+
   function isSignedIn() {
     try {
       if (window.ytcfg && typeof window.ytcfg.get === "function") {
@@ -747,6 +784,7 @@
             ? playerApi.getPlayerResponse()?.videoDetails?.videoId
             : "") || "";
         const likeStatus = getLikeStatus(state, videoId);
+        const likeCount = getLikeCount(state);
         const volume = typeof state.player?.volume === "number" ? Math.round(state.player.volume) : 100;
         const muted = Boolean(state.player?.muted);
         const adPlaying = Boolean(state.player?.adPlaying);
@@ -769,6 +807,7 @@
             shuffleEnabled: Boolean(state.queue?.shuffleEnabled),
           },
           likeStatus,
+          likeCount,
           volume,
           muted,
           adPlaying,
@@ -851,6 +890,9 @@
         }
 
         const likeStatus = getLikeStatus(state, vd.videoId);
+        const likeCount = getLikeCount(state);
+        const parsedViews = Number.parseInt(String(vd.viewCount || "").replace(/[^\d]/g, ""), 10);
+        const viewCount = Number.isFinite(parsedViews) && parsedViews > 0 ? parsedViews : null;
         postToHost({
           type: "videoDetails",
           details: {
@@ -866,6 +908,8 @@
             likeStatus,
             hasFullMetadata,
             isLive: Boolean(vd.isLive),
+            viewCount,
+            likeCount,
           },
         });
       } catch (err) {
@@ -927,6 +971,136 @@
     } catch (_err) {}
     logHost("info", "YTM player observers attached");
   }
+
+  // --- Live Web Audio FFT visualizer tap (48 log spectrum bars + 3 level bars) ---
+  const SPECTRUM_BARS = 48;
+  const attachedVideos = new WeakMap();
+  let audioCtx = null;
+  let audioAnalyser = null;
+  let freqDbBuf = null;
+  let lastMetersZero = true;
+
+  function findActiveVideo() {
+    const videos = document.querySelectorAll("video");
+    for (const v of videos) {
+      if (v && (v.currentSrc || v.src)) return v;
+    }
+    return videos[0] || null;
+  }
+
+  function ensureAudioAnalyser(video) {
+    if (!video) return null;
+    const src = String(video.currentSrc || video.src || "");
+    // Only tap same-origin MSE blob streams so a non-CORS external URL can never be muted.
+    if (!src.startsWith("blob:")) return null;
+    const existing = attachedVideos.get(video);
+    if (existing) {
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return existing;
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) {
+        audioCtx = new Ctx();
+      }
+      if (!audioAnalyser) {
+        audioAnalyser = audioCtx.createAnalyser();
+        audioAnalyser.fftSize = 2048;
+        audioAnalyser.smoothingTimeConstant = 0.55;
+        freqDbBuf = new Float32Array(audioAnalyser.frequencyBinCount);
+        audioAnalyser.connect(audioCtx.destination);
+      }
+      const source = audioCtx.createMediaElementSource(video);
+      source.connect(audioAnalyser);
+      attachedVideos.set(video, audioAnalyser);
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      logHost("info", "YTM Web Audio visualiser analyser attached");
+      return audioAnalyser;
+    } catch (err) {
+      logHost("warn", "YTM visualiser analyser attach failed: " + err);
+      return null;
+    }
+  }
+
+  function sampleAudioMeters() {
+    try {
+      const video = findActiveVideo();
+      const ytmStore = getStore();
+      const adPlaying = Boolean(ytmStore && ytmStore.getState()?.player?.adPlaying);
+      const isPlaying = Boolean(video && !video.paused && !video.ended && video.readyState >= 2 && !adPlaying);
+      if (!isPlaying) {
+        if (!lastMetersZero) {
+          lastMetersZero = true;
+          postToHost({ type: "audioMeters", levels: [0, 0, 0], spectrum: new Array(SPECTRUM_BARS).fill(0) });
+        }
+        return;
+      }
+      const analyser = ensureAudioAnalyser(video);
+      if (!analyser || !freqDbBuf || !audioCtx) return;
+
+      const v = typeof video.volume === "number" && Number.isFinite(video.volume) ? video.volume : 1;
+      const linearGain = video.muted ? 0 : v * v * v;
+      if (linearGain <= 0.0005) {
+        if (!lastMetersZero) {
+          lastMetersZero = true;
+          postToHost({ type: "audioMeters", levels: [0, 0, 0], spectrum: new Array(SPECTRUM_BARS).fill(0) });
+        }
+        return;
+      }
+      // Compensate for the cubic HTMLMediaElement volume curve so the visualiser
+      // responds consistently at any listening volume (just like native PCM metering).
+      const volCompDb = Math.min(48, Math.max(0, -20 * Math.log10(linearGain)));
+
+      analyser.getFloatFrequencyData(freqDbBuf);
+      const sampleRate = audioCtx.sampleRate || 48000;
+      const hzPerBin = sampleRate / analyser.fftSize;
+      const lowHz = 40;
+      const highHz = 16000;
+      const spectrum = new Array(SPECTRUM_BARS);
+      let anySignal = false;
+      for (let i = 0; i < SPECTRUM_BARS; i++) {
+        const f0 = lowHz * Math.pow(highHz / lowHz, i / SPECTRUM_BARS);
+        const f1 = lowHz * Math.pow(highHz / lowHz, (i + 1) / SPECTRUM_BARS);
+        const from = Math.max(1, Math.floor(f0 / hzPerBin));
+        const to = Math.min(freqDbBuf.length, Math.max(from + 1, Math.ceil(f1 / hzPerBin)));
+        let peakDb = -120;
+        for (let b = from; b < to; b++) {
+          if (freqDbBuf[b] > peakDb) peakDb = freqDbBuf[b];
+        }
+        const octaves = Math.log2(f0 / lowHz);
+        const db = peakDb + volCompDb + 3.0 * octaves;
+        const bar = Math.round(Math.max(0, Math.min(1, (db + 72.0) / 80.0)) * 255);
+        spectrum[i] = bar;
+        if (bar > 0) anySignal = true;
+      }
+
+      function bandLevel(minHz, maxHz, liftDb) {
+        const from = Math.max(1, Math.floor(minHz / hzPerBin));
+        const to = Math.min(freqDbBuf.length, Math.max(from + 1, Math.ceil(maxHz / hzPerBin)));
+        let peakDb = -120;
+        for (let b = from; b < to; b++) {
+          if (freqDbBuf[b] > peakDb) peakDb = freqDbBuf[b];
+        }
+        return Math.round(Math.max(0, Math.min(1, (peakDb + volCompDb + liftDb + 72.0) / 72.0)) * 255);
+      }
+      const levels = [
+        bandLevel(20, 200, 0),
+        bandLevel(200, 2500, 6),
+        bandLevel(2500, 16000, 14),
+      ];
+      if (anySignal || levels[0] > 0 || levels[1] > 0 || levels[2] > 0 || !lastMetersZero) {
+        lastMetersZero = !(anySignal || levels[0] > 0 || levels[1] > 0 || levels[2] > 0);
+        postToHost({ type: "audioMeters", levels, spectrum });
+      }
+    } catch (_err) {}
+  }
+
+  setInterval(sampleAudioMeters, 33);
 
   // Report auth readiness as soon as ytcfg or document load completes, without blocking
   // on playerApi.isReady() (which may stay false on Home until playback starts).

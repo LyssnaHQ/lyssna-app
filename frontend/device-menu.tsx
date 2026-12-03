@@ -153,7 +153,10 @@ export function DeviceMenu({
             <strong>{current.name}</strong>
           </div>
           {playing ? (
-            <LevelBars className="device-bars" live={current === local} />
+            <LevelBars
+              className="device-bars"
+              live={current === local || current.key === "ytm"}
+            />
           ) : (
             <Check size={18} />
           )}

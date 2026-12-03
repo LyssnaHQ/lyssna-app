@@ -65,7 +65,7 @@ function BrowseAll({ open }: { open: (id: string) => void }) {
     let live = true;
     rpc<BrowseCategory[]>("browse_categories")
       .then((all) => {
-        categoriesCache = all;
+        if (all.length > 0) categoriesCache = all;
         if (live) setCategories(all);
       })
       .catch((reason) => live && setError(String(reason)));

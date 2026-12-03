@@ -386,10 +386,24 @@ export function reducer(state: AppState, action: Action): AppState {
       return state.dj_pending
         ? { ...state, dj_pending: false, narrating: false }
         : state;
-    case "track_facts":
-      return state.profile
-        ? { ...state, facts: { ...state.facts, ...action.facts } }
-        : state;
+    case "track_facts": {
+      if (!state.profile) return state;
+      const merged = { ...state.facts };
+      for (const [uri, incoming] of Object.entries(action.facts)) {
+        const prev = merged[uri];
+        merged[uri] = prev
+          ? {
+              ...prev,
+              ...incoming,
+              plays: incoming.plays ?? prev.plays,
+              likes: incoming.likes ?? prev.likes,
+              genres: incoming.genres?.length ? incoming.genres : prev.genres,
+              release_date: incoming.release_date || prev.release_date,
+            }
+          : incoming;
+      }
+      return { ...state, facts: merged };
+    }
     case "artist_about": {
       const kept = { ...state.artist_about };
       delete kept[action.id];

@@ -422,6 +422,10 @@ pub struct YtmVideoDetails {
     pub has_full_metadata: bool,
     #[serde(default)]
     pub is_live: bool,
+    #[serde(default)]
+    pub view_count: Option<u64>,
+    #[serde(default)]
+    pub like_count: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -498,6 +502,8 @@ pub enum InboundMessage {
         queue: YtmQueueSnapshot,
         #[serde(default, rename = "likeStatus")]
         like_status: YtmLikeStatus,
+        #[serde(default, rename = "likeCount")]
+        like_count: Option<u64>,
         #[serde(default)]
         volume: u8,
         #[serde(default)]
@@ -524,6 +530,12 @@ pub enum InboundMessage {
     Log {
         level: String,
         message: String,
+    },
+    AudioMeters {
+        #[serde(default)]
+        levels: Vec<u8>,
+        #[serde(default)]
+        spectrum: Vec<u8>,
     },
 }
 

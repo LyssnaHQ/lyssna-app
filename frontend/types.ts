@@ -98,6 +98,7 @@ export interface Device {
 }
 export interface TrackFacts {
   plays?: number;
+  likes?: number;
   genres: string[];
   release_date: string;
 }

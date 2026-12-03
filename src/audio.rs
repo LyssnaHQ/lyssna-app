@@ -704,6 +704,27 @@ pub fn levels() -> [u8; 3] {
     [low, mid, high]
 }
 
+/// Feeds externally analysed audio meters (for example, from the YouTube Music
+/// WebView's Web Audio `AnalyserNode`) into the shared statics polled by
+/// `levels()` and `spectrum()`.
+pub fn set_external_meters(levels: [u8; 3], spectrum: [u8; SPECTRUM_BARS]) {
+    LEVELS.store(
+        u32::from_le_bytes([levels[0], levels[1], levels[2], 0]),
+        Ordering::Relaxed,
+    );
+    if let Ok(mut bars) = SPECTRUM.lock() {
+        *bars = spectrum;
+    }
+}
+
+/// Zeroes the shared audio meters when external playback pauses, ends, or disconnects.
+pub fn clear_external_meters() {
+    LEVELS.store(0, Ordering::Relaxed);
+    if let Ok(mut bars) = SPECTRUM.lock() {
+        *bars = [0; SPECTRUM_BARS];
+    }
+}
+
 fn band_levels(samples: &[f32]) -> u32 {
     let frames = samples.len() / usize::from(CHANNELS);
     if frames == 0 {

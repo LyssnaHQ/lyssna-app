@@ -929,4 +929,36 @@ describe("queue across song changes", () => {
     expect(resolved.playback.item?.uri).toBe(ytmTrack.uri);
     expect(resolved.pending).toBeUndefined();
   });
+  it("merges plays and likes per URI in track_facts without clobbering", () => {
+    const signedIn = {
+      ...emptyState,
+      profile: { id: "ytm:test", display_name: "Test" },
+    };
+    const withPlays = reducer(signedIn, {
+      type: "track_facts",
+      facts: {
+        "ytm:track:07xkAINJS44": {
+          plays: 12_500_000,
+          genres: ["electro swing"],
+          release_date: "2015",
+        },
+      },
+    });
+    const withLikes = reducer(withPlays, {
+      type: "track_facts",
+      facts: {
+        "ytm:track:07xkAINJS44": {
+          likes: 450_000,
+          genres: [],
+          release_date: "",
+        },
+      },
+    });
+    expect(withLikes.facts["ytm:track:07xkAINJS44"]).toEqual({
+      plays: 12_500_000,
+      likes: 450_000,
+      genres: ["electro swing"],
+      release_date: "2015",
+    });
+  });
 });

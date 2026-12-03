@@ -3170,6 +3170,22 @@ export function NowPlaying({
                 >
                   <ArtistLinks artists={track.artists} onArtist={onArtist} />
                 </Marquee>
+                {(() => {
+                  const facts = state.facts[track.uri];
+                  if (!facts || (facts.plays == null && facts.likes == null)) {
+                    return null;
+                  }
+                  const parts: string[] = [];
+                  if (facts.plays != null) {
+                    parts.push(
+                      `${facts.plays.toLocaleString()} ${track.provider === "youtube_music" ? "views" : "plays"}`,
+                    );
+                  }
+                  if (facts.likes != null) {
+                    parts.push(`${facts.likes.toLocaleString()} likes`);
+                  }
+                  return <p className="now-track-stats">{parts.join(" · ")}</p>;
+                })()}
               </div>
               <button
                 className={`icon-button save-track ${saved ? "is-saved" : ""}`}

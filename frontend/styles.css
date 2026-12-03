@@ -2925,6 +2925,12 @@ small {
   margin-top: 7px;
   line-height: 1.5;
 }
+.now-track-stats {
+  font-size: 13px;
+  color: light-dark(#595959, #a7a7a7);
+  margin: 4px 0 0;
+  line-height: 1.4;
+}
 .artist-link {
   white-space: nowrap;
 }
