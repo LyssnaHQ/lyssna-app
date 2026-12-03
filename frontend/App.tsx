@@ -2724,8 +2724,12 @@ function App() {
   const listenerPlays =
     !!collection &&
     state.tracks.some((track) => track.listener_plays != null);
+  // YouTube Music's view counts make a column only in lists of its own
+  // songs; Spotify's Liked Songs and playlists have none.
   const hasTrackPlays =
     !!collection &&
+    state.tracks.length > 0 &&
+    state.tracks.every((track) => track.uri.startsWith("ytm:")) &&
     state.tracks.some((track) => state.facts[track.uri]?.plays != null);
   const showPlays = (collectionPlays || hasTrackPlays) && !listenerPlays;
   // Spotify's generated lists (Your Top Songs, Blends) and YouTube Music lists have no added dates.
@@ -5698,11 +5702,7 @@ function App() {
                                 {showPlays && (
                                   <span
                                     className="track-streams"
-                                    title={
-                                      state.facts[track.uri]?.plays == null
-                                        ? "Play count unavailable"
-                                        : "Play count"
-                                    }
+                                    title={`${track.uri.startsWith("ytm:") ? "YouTube Music view count" : "Spotify play count"}${state.facts[track.uri]?.plays == null ? " unavailable" : ""}`}
                                   >
                                     {state.facts[
                                       track.uri

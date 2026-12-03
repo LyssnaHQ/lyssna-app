@@ -3317,15 +3317,16 @@ export function NowPlaying({
                   <ArtistLinks artists={track.artists} onArtist={onArtist} />
                 </Marquee>
                 {(() => {
+                  // YouTube Music shows views and likes here; Spotify's Now
+                  // playing has no counts.
+                  if (!track.uri.startsWith("ytm:")) return null;
                   const facts = state.facts[track.uri];
                   if (!facts || (facts.plays == null && facts.likes == null)) {
                     return null;
                   }
                   const parts: string[] = [];
                   if (facts.plays != null) {
-                    parts.push(
-                      `${facts.plays.toLocaleString()} ${track.provider === "youtube_music" ? "views" : "plays"}`,
-                    );
+                    parts.push(`${facts.plays.toLocaleString()} views`);
                   }
                   if (facts.likes != null) {
                     parts.push(`${facts.likes.toLocaleString()} likes`);

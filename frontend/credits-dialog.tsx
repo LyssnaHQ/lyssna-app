@@ -84,7 +84,9 @@ export function CreditsDialog({
           {!credits && !failed && <p className="credits-note">Loading…</p>}
           {failed && (
             <p className="credits-note">
-              No credits available for this song.
+              {track.uri.startsWith("ytm:")
+                ? "YouTube Music has no credits for this song."
+                : "Spotify has no credits for this song."}
             </p>
           )}
           {credits?.groups.map((group) => (
