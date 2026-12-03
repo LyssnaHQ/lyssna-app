@@ -9,9 +9,9 @@ use std::time::Duration;
 use windows::Win32::{
     Foundation::{CloseHandle, RPC_E_CHANGED_MODE},
     Media::Audio::{
-        AudioSessionStateExpired, DEVICE_STATE_ACTIVE, IAudioSessionControl2,
-        IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
-        eRender,
+        AudioSessionStateExpired, DEVICE_STATE_ACTIVE, IAudioSessionControl, IAudioSessionControl2,
+        IAudioSessionManager2, IAudioSessionNotification, IAudioSessionNotification_Impl,
+        IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eRender,
     },
     System::{
         Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree},
@@ -21,8 +21,10 @@ use windows::Win32::{
         },
     },
 };
-use windows::core::Interface;
+use windows::core::{Interface, Ref, implement};
 
+// New sessions are caught by notification at once; the poll notices level
+// changes made in the mixer.
 const POLL: Duration = Duration::from_secs(2);
 const SAME_LEVEL: f32 = 0.005;
 
@@ -39,12 +41,60 @@ pub fn keep_webview_level(
             if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
                 return;
             }
+            let (created, wake) = std::sync::mpsc::channel();
+            // Kept alive so their notifications keep arriving.
+            let _managers = watch_new_sessions(created);
             let mut seen = HashMap::new();
             loop {
                 let _ = sweep(&load, &save, &mut seen);
-                std::thread::sleep(POLL);
+                let _ = wake.recv_timeout(POLL);
+                while wake.try_recv().is_ok() {}
             }
         });
+}
+
+#[implement(IAudioSessionNotification)]
+struct SessionCreated(std::sync::mpsc::Sender<()>);
+
+impl IAudioSessionNotification_Impl for SessionCreated_Impl {
+    fn OnSessionCreated(
+        &self,
+        _session: Ref<'_, IAudioSessionControl>,
+    ) -> windows::core::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+
+/// A WebView2 session starts at Windows' remembered level, often full volume,
+/// so it is caught as it is created rather than at the next poll.
+fn watch_new_sessions(created: std::sync::mpsc::Sender<()>) -> Vec<IAudioSessionManager2> {
+    let mut managers = Vec::new();
+    let notification: IAudioSessionNotification = SessionCreated(created).into();
+    unsafe {
+        let Ok(devices) =
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return managers;
+        };
+        let Ok(endpoints) = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return managers;
+        };
+        for index in 0..endpoints.GetCount().unwrap_or(0) {
+            let Ok(manager) = endpoints
+                .Item(index)
+                .and_then(|endpoint| endpoint.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+            else {
+                continue;
+            };
+            // Windows only sends notifications after a first enumeration.
+            let _ = manager.GetSessionEnumerator();
+            if manager.RegisterSessionNotification(&notification).is_ok() {
+                managers.push(manager);
+            }
+        }
+    }
+    managers
 }
 
 fn sweep(
