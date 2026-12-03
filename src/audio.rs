@@ -19,7 +19,7 @@ use std::{
 
 const CHANNELS: u16 = 2;
 const SAMPLE_RATE: u32 = 44_100;
-const MAX_SAMPLES: usize = SAMPLE_RATE as usize * CHANNELS as usize * 250 / 1000;
+const MAX_SAMPLES: usize = SAMPLE_RATE as usize * CHANNELS as usize * 500 / 1000;
 /// How long a playing output may take no samples before it counts as stuck.
 const OUTPUT_STALL: Duration = Duration::from_secs(2);
 const REOPEN_AFTER_PAUSE: Duration = Duration::from_secs(30);
@@ -828,7 +828,7 @@ impl Iterator for QueuedPacket {
                 }
                 LEVELS.store(self.levels, Ordering::Relaxed);
                 if let Some(bars) = self.spectrum.take()
-                    && let Ok(mut shown) = SPECTRUM.lock()
+                    && let Ok(mut shown) = SPECTRUM.try_lock()
                 {
                     *shown = bars;
                 }

@@ -9,7 +9,7 @@ use rodio::{
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const DEFAULT_PROBE_INTERVAL: Duration = Duration::from_millis(250);
+const DEFAULT_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) enum OutputStream {
     Cpal(CpalStream),
@@ -52,15 +52,32 @@ pub(crate) struct CpalStream {
     stream: cpal::Stream,
 }
 
+#[cfg(windows)]
+fn elevate_audio_thread() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    };
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+}
+
 fn feed<T: cpal::SizedSample + cpal::FromSample<f32>>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut source: MixerSource,
     on_error: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    #[cfg(windows)]
+    let mut elevated = false;
     device.build_output_stream::<T, _, _>(
         config,
         move |data: &mut [T], _| {
+            #[cfg(windows)]
+            if !elevated {
+                elevate_audio_thread();
+                elevated = true;
+            }
             for sample in data.iter_mut() {
                 *sample = T::from_sample(source.next().unwrap_or(0.0));
             }
