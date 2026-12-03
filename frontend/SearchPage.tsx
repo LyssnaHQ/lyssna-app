@@ -15,6 +15,7 @@ import {
   prefetchPage,
 } from "./components";
 import { Shelf } from "./HomePage";
+import { AlternatePicker } from "./alternate-picker";
 import type { AppState } from "./state";
 import type {
   Album,
@@ -84,6 +85,13 @@ export function SearchPage({
   const preview = entries.slice(1, 6);
   const previewUris = new Set([top?.uri, ...preview.map((entry) => entry.uri)]);
   const busy = state.loading || state.search_playlists_loading;
+  const playbackReady =
+    state.native_ready ||
+    Boolean(
+      state.connected_providers?.some(
+        (p) => p.id === "youtube_music" && p.state === "connected",
+      ),
+    );
   const message = state.search_playlists_error || state.pageError;
   const asItem = (entry: SearchEntry): HomeItem => ({
     ...entry,
@@ -205,6 +213,54 @@ export function SearchPage({
         </div>
         {!featured && <span className="search-result-kind">{entry.kind}</span>}
         <div className="search-result-actions">
+          {entry.track?.alternates && entry.track.alternates.length > 0 && (
+            <AlternatePicker
+              label={entry.name}
+              primary={{
+                item: entry.track,
+                provider: entry.track.provider,
+                uri: entry.track.uri,
+              }}
+              alternates={entry.track.alternates.map((alt) => ({
+                item: alt,
+                provider: alt.provider,
+                uri: alt.uri,
+              }))}
+              onSelect={(picked) => playTrack(picked)}
+            />
+          )}
+          {entry.album?.alternates && entry.album.alternates.length > 0 && (
+            <AlternatePicker
+              label={entry.name}
+              primary={{
+                item: entry.album,
+                provider: entry.album.provider,
+                uri: entry.album.uri,
+              }}
+              alternates={entry.album.alternates.map((alt) => ({
+                item: alt,
+                provider: alt.provider,
+                uri: alt.uri,
+              }))}
+              onSelect={(picked) => openAlbum(picked)}
+            />
+          )}
+          {entry.artist?.alternates && entry.artist.alternates.length > 0 && (
+            <AlternatePicker
+              label={entry.name}
+              primary={{
+                item: entry.artist,
+                provider: entry.artist.provider,
+                uri: entry.artist.uri,
+              }}
+              alternates={entry.artist.alternates.map((alt) => ({
+                item: alt,
+                provider: alt.provider,
+                uri: alt.uri,
+              }))}
+              onSelect={(picked) => openArtist(picked)}
+            />
+          )}
           {entry.track && (
             <button
               className={`icon-button search-save ${saved ? "saved" : ""}`}
@@ -235,7 +291,7 @@ export function SearchPage({
               className="primary-play search-result-play"
               onClick={() => start(entry)}
               aria-label={`Play ${entry.name}`}
-              disabled={!state.native_ready}
+              disabled={!playbackReady}
             >
               <Play size={24} fill="currentColor" />
             </button>
@@ -262,7 +318,7 @@ export function SearchPage({
             if (entry) open(entry);
           }}
           play={play}
-          ready={state.native_ready}
+          ready={playbackReady}
           defaultExpanded={category !== "All"}
         />
       </div>
@@ -312,7 +368,7 @@ export function SearchPage({
             role="status"
             aria-label="Searching Spotify"
           >
-            <LoaderCircle className="spin" size={22} /> Searching Spotify…
+            <LoaderCircle className="spin" size={22} /> Searching…
           </div>
         ) : null}
         {message && (

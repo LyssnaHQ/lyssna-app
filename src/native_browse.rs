@@ -1561,6 +1561,7 @@ fn rootlist_page(
             collaborative: attributes.collaborative(),
             folders: open.clone(),
             added_at: item.attributes.get_or_default().timestamp(),
+            provider: Some(crate::providers::ProviderId::Spotify),
         });
     }
     Ok(contents.items.len())

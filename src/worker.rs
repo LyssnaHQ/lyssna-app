@@ -1747,16 +1747,19 @@ impl Backend {
             Command::FetchLyrics(track) => {
                 // Saved lyrics show before the token request and the sources.
                 let _ = self.lyrics.send(LyricCommand::Cached(track.clone()));
-                let api = self.api()?;
-                let token = if crate::provider::requires_spotify_token() {
-                    api.provider_token()?
+                let token = if !track.uri.starts_with("ytm:")
+                    && crate::provider::requires_spotify_token()
+                {
+                    self.api()?.provider_token()?
                 } else {
                     String::new()
                 };
                 let _ = self.lyrics.send(LyricCommand::Fetch(track, token));
             }
             Command::SourceLyrics(track, reply) => {
-                let token = if crate::provider::requires_spotify_token() {
+                let token = if !track.uri.starts_with("ytm:")
+                    && crate::provider::requires_spotify_token()
+                {
                     self.api()?.provider_token()?
                 } else {
                     String::new()

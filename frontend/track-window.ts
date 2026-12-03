@@ -91,7 +91,9 @@ export function useRowWindow(
   view: string,
 ) {
   const windowed = count > WINDOW_MIN_ROWS;
-  const rowHeight = useRef(56);
+  const defaultHeight = view.endsWith(":true") ? 40 : 61;
+  const [measuredHeight, setMeasuredHeight] = useState(defaultHeight);
+  const rowHeight = useRef(defaultHeight);
   const [range, setRange] = useState<[number, number]>([0, 64]);
   useLayoutEffect(() => {
     const scroll = scroller.current;
@@ -101,9 +103,12 @@ export function useRowWindow(
     const update = () => {
       frame = 0;
       if (!scroll.isConnected || !list.isConnected) return;
-      rowHeight.current =
-        list.querySelector<HTMLElement>(".track-row")?.offsetHeight ||
-        rowHeight.current;
+      const sample = list.querySelector<HTMLElement>(".track-row");
+      const exact = sample?.getBoundingClientRect().height || sample?.offsetHeight || 0;
+      if (exact > 0 && Math.abs(exact - rowHeight.current) > 0.05) {
+        rowHeight.current = exact;
+        setMeasuredHeight(exact);
+      }
       const next = rowRange(
         scroll.scrollTop,
         scroll.clientHeight,
@@ -129,10 +134,11 @@ export function useRowWindow(
     };
   }, [scroller, table, windowed, count, view]);
   const [start, end] = windowed ? range : [0, count];
+  const height = measuredHeight > 0 ? measuredHeight : defaultHeight;
   return {
     start,
     end: Math.min(end, count),
-    before: windowed ? start * rowHeight.current : 0,
-    after: windowed ? Math.max(0, count - end) * rowHeight.current : 0,
+    before: windowed ? Math.round(start * height) : 0,
+    after: windowed ? Math.round(Math.max(0, count - end) * height) : 0,
   };
 }

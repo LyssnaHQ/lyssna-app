@@ -234,6 +234,7 @@ import { WhatsNewPanel } from "./whats-new-panel";
 import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications } from "./lyssna-notifications";
 import { DiscographyPage } from "./discography-page";
+import { AlternatePicker } from "./alternate-picker";
 import {
   addedLabel,
   collectionQueue,
@@ -366,6 +367,37 @@ const newerJam = (shown: Jam | null, next: Jam | null) =>
   next.timestamp < shown.timestamp
     ? shown
     : next;
+
+function routeToContextUri(route: string): string {
+  for (const kind of ["playlist", "album", "artist"] as const) {
+    const prefix = `${kind}:ytm:`;
+    if (route.startsWith(prefix)) {
+      return `ytm:${kind}:${route.slice(prefix.length)}`;
+    }
+  }
+  return `spotify:${route}`;
+}
+
+function splitRoute(route: string): [string, string] {
+  const idx = route.indexOf(":");
+  return idx < 0 ? [route, ""] : [route.slice(0, idx), route.slice(idx + 1)];
+}
+
+function entityIdFromUri(uri: string | undefined): string {
+  if (!uri) return "";
+  const parts = uri.split(":");
+  if (parts[0] === "ytm" && parts.length >= 3) return `ytm:${parts.slice(2).join(":")}`;
+  return parts[2] ?? "";
+}
+
+function isOwnedPlaylist(playlist: Playlist, state: AppState): boolean {
+  if (playlist.owner.id === state.profile?.id) return true;
+  return Boolean(
+    state.connected_providers?.some(
+      (p) => p.state === "connected" && p.profile?.id && p.profile.id === playlist.owner.id,
+    ),
+  );
+}
 
 function App() {
   const [djRequest, setDJRequest] = useState(false);
@@ -573,8 +605,9 @@ function App() {
   // The device list can lag a handoff from a phone; playback moving to
   // this computer wins, or seeks go to the phone that gave it up.
   const here =
-    !!state.local_device_name &&
-    state.playback.device.name === state.local_device_name;
+    (!!state.local_device_name &&
+      state.playback.device.name === state.local_device_name) ||
+    state.playback.device.id === "ytm";
   const playingHere = here && state.playback.is_playing;
   useEffect(() => {
     if (here) setTarget("native");
@@ -1224,12 +1257,19 @@ function App() {
   }, [state.toast]);
   const updateSettings = useCallback(
     (changes: Partial<Settings>) => {
-      const settings = { ...stateRef.current.settings, ...changes };
+      if (!stateRef.current.booted) return;
+      const previous = stateRef.current.settings;
+      const settings = { ...previous, ...changes };
       stateRef.current = { ...stateRef.current, settings };
       dispatch({ type: "settings", settings });
-      void call("save_settings", { settings });
+      void rpc("save_settings", { settings }).catch((error) => {
+        // Revert rejected settings so one invalid field cannot poison later saves.
+        stateRef.current = { ...stateRef.current, settings: previous };
+        dispatch({ type: "settings", settings: previous });
+        notify(String(error), true);
+      });
     },
-    [call],
+    [notify],
   );
   // The TTML Creator takes the room of Now playing and a full library, and
   // gives back whatever layout was there before it opened. That layout is
@@ -1348,8 +1388,9 @@ function App() {
   );
   const ownPlaylistId = (id: string | undefined) =>
     id &&
+    !id.startsWith("ytm:") &&
     state.playlists.some(
-      (item) => item.id === id && item.owner.id === state.profile?.id,
+      (item) => item.id === id && isOwnedPlaylist(item, state),
     )
       ? id
       : undefined;
@@ -1422,9 +1463,23 @@ function App() {
       window.removeEventListener("keydown", close);
     };
   }, [entityMenu, songMenu, menuWaiting]);
+  const ytmConnected = Boolean(
+    state.connected_providers?.some(
+      (p) => p.id === "youtube_music" && p.state === "connected",
+    ),
+  );
+  const anyProviderReady = state.native_ready || ytmConnected;
   const toggleIntent = useRef<ToggleIntent | undefined>(undefined);
   const refreshHome = useCallback(() => {
-    if (!stateRef.current.profile || !stateRef.current.native_ready) return;
+    const current = stateRef.current;
+    const ready =
+      current.native_ready ||
+      Boolean(
+        current.connected_providers?.some(
+          (p) => p.id === "youtube_music" && p.state === "connected",
+        ),
+      );
+    if (!current.profile || !ready) return;
     void call("home", {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     });
@@ -1432,14 +1487,21 @@ function App() {
   useEffect(() => {
     if (
       state.profile &&
-      state.native_ready &&
+      anyProviderReady &&
       center === "browse" &&
       state.route === "home"
     )
       refreshHome();
     // Home refreshes on entry and return, as Spotify's does; skipping songs
     // while it is open no longer reloads its shelves.
-  }, [state.profile?.id, state.native_ready, center, state.route, refreshHome]);
+  }, [
+    state.profile?.id,
+    anyProviderReady,
+    ytmConnected,
+    center,
+    state.route,
+    refreshHome,
+  ]);
   // Custom animator tuning sits beside full screen lyrics; Settings and the
   // Cinema window both open it.
   const manageAnimator = useRef(() => {});
@@ -1565,14 +1627,15 @@ function App() {
       if (request.track)
         dispatch({ type: "play_requested", track: request.track });
       if (request.command === "dj") dispatch({ type: "dj_requested" });
-      rpc("player", { request, target }).catch((error) =>
+      rpc("player", { request, target }).catch((error) => {
+        if (request.track) dispatch({ type: "play_failed" });
         dispatch({
           type: "notice",
           message: String(error),
           error: true,
           stalled: true,
-        }),
-      );
+        });
+      });
     },
     [target, updateSettings],
   );
@@ -1594,7 +1657,7 @@ function App() {
   // Spotify sends the rest of the page (about half a second for artists).
   const openCard = useCallback(
     (route: string, item?: HomeItem) => {
-      const [kind, id] = route.split(":");
+      const [kind, id] = splitRoute(route);
       if (
         item &&
         id &&
@@ -1825,29 +1888,9 @@ function App() {
     }),
     [],
   );
-  const openAlbum = useCallback(
-    (album: Album) => {
-      const id = album.id || album.uri?.split(":")[2];
-      if (id) navigate(`album:${id}`);
-      else {
-        const current = stateRef.current,
-          track = [current.playback.item, ...current.tracks].find(
-            (track) => track?.album === album,
-          );
-        if (track)
-          void call("resolve_album", { uri: track.uri }).then((value) => {
-            const resolved = value as Album | undefined;
-            const id = resolved?.id || resolved?.uri?.split(":")[2];
-            if (id) navigate(`album:${id}`);
-          });
-        else if (album.name) setQuery(album.name);
-      }
-    },
-    [navigate, call],
-  );
   const openArtist = useCallback(
     (artist: Artist) => {
-      const id = artist.id || artist.uri?.split(":")[2];
+      const id = artist.id || entityIdFromUri(artist.uri);
       if (id) {
         const known =
           stateRef.current.details.artists.find(
@@ -1869,17 +1912,46 @@ function App() {
     },
     [navigate],
   );
+  const openAlbum = useCallback(
+    (album: Album) => {
+      const id = album.id || entityIdFromUri(album.uri);
+      if (id) navigate(`album:${id}`);
+      else {
+        const current = stateRef.current,
+          track = [current.playback.item, ...current.tracks].find(
+            (track) => track?.album === album,
+          );
+        if (track)
+          void call("resolve_album", { uri: track.uri }).then((value) => {
+            const resolved = value as Album | undefined;
+            const resolvedId = resolved?.id || entityIdFromUri(resolved?.uri);
+            if (resolvedId) navigate(`album:${resolvedId}`);
+            else if (
+              track.artists[0] &&
+              (track.artists[0].id || entityIdFromUri(track.artists[0].uri))
+            )
+              openArtist(track.artists[0]);
+            else if (album.name || track.name)
+              setQuery(album.name || track.name);
+          });
+        else if (album.name) setQuery(album.name);
+      }
+    },
+    [navigate, call, openArtist],
+  );
   const follow = useCallback(
     (artist: Artist) => {
       if (!artist.id) return;
-      if (!stateRef.current.can_follow) {
+      const isYtm =
+        artist.id.startsWith("ytm:") || Boolean(artist.uri?.startsWith("ytm:"));
+      if (!isYtm && !stateRef.current.can_follow) {
         setSettingsTab("General");
         notify(
           "Enable artist following by updating Spotify permissions in Settings.",
         );
         return;
       }
-      const uri = artist.uri || `spotify:artist:${artist.id}`;
+      const uri = artist.uri || routeToContextUri(`artist:${artist.id}`);
       void call("save_item", { uri, saved: !stateRef.current.saved[uri] });
     },
     [call, notify],
@@ -2641,11 +2713,19 @@ function App() {
   const listenerPlays =
     !!collection &&
     state.tracks.some((track) => track.listener_plays != null);
-  const showPlays = collectionPlays && !listenerPlays;
-  // Spotify's generated lists (Your Top Songs, Blends) have no added dates.
+  const hasTrackPlays =
+    !!collection &&
+    state.tracks.some((track) => state.facts[track.uri]?.plays != null);
+  const showPlays = (collectionPlays || hasTrackPlays) && !listenerPlays;
+  // Spotify's generated lists (Your Top Songs, Blends) and YouTube Music lists have no added dates.
   const dated =
     !!collection &&
-    !(collectionPlays && !state.tracks.some((track) => !!track.added_at));
+    !(
+      (collectionPlays ||
+        state.route.startsWith("playlist:ytm:") ||
+        (likedRoute && hasTrackPlays)) &&
+      !state.tracks.some((track) => !!track.added_at)
+    );
   const filtering = !!(
     songQuery.trim() ||
     songAge ||
@@ -2655,8 +2735,7 @@ function App() {
 
   const ownPlaylist = state.playlists.find(
     (item) =>
-      `playlist:${item.id}` === state.route &&
-      item.owner.id === state.profile?.id,
+      `playlist:${item.id}` === state.route && isOwnedPlaylist(item, state),
   );
   // Rows drag into place only in the playlist's own order, unfiltered.
   const reorderable =
@@ -2664,7 +2743,8 @@ function App() {
     state.playlists.some(
       (item) =>
         `playlist:${item.id}` === state.route &&
-        (item.owner.id === state.profile?.id || item.collaborative),
+        !item.id.startsWith("ytm:") &&
+        (isOwnedPlaylist(item, state) || item.collaborative),
     );
   // Spotify's offline mode: only downloaded songs (and local files) play.
   const offline = state.native_status.startsWith("Offline");
@@ -2700,7 +2780,7 @@ function App() {
       )
         play({
           command: "play_context",
-          context: `spotify:${current.route}`,
+          context: routeToContextUri(current.route),
           uri: track.uri,
           track: complete,
         });
@@ -2716,7 +2796,7 @@ function App() {
             ...(likedRoute
               ? { context: "liked" }
               : current.route.startsWith("playlist:")
-                ? { context: `spotify:${current.route}` }
+                ? { context: routeToContextUri(current.route) }
                 : {}),
             track: complete,
           });
@@ -2751,10 +2831,18 @@ function App() {
   };
   const librarySort = state.settings.library_sort ?? "recents";
   const libraryView = state.settings.library_view ?? "list";
-  // DJ only plays in Lyssna's own player, so Soloist leaves it out.
+  // DJ only plays in Lyssna's own Spotify player, so Soloist and non-Spotify sessions leave it out.
   const soloistOn = !!state.settings.soloist;
+  const spotifyConnected =
+    state.native_ready ||
+    Boolean(
+      state.connected_providers?.some(
+        (p) => p.id === "spotify" && p.state === "connected",
+      ),
+    );
+  const hideDJ = soloistOn || !spotifyConnected;
   const visibleLibrary = libraryItems(state)
-    .filter((playlist) => !soloistOn || playlist.id !== DJ_ID)
+    .filter((playlist) => !hideDJ || playlist.id !== DJ_ID)
     .filter((playlist) =>
       playlist.name.toLowerCase().includes(libraryQuery.toLowerCase()),
     )
@@ -2800,7 +2888,7 @@ function App() {
   // Loaded with every view: its play times order playlists too. A new
   // context reloads it so Spotify's play history moves what was played.
   useEffect(() => {
-    if (!state.profile || !state.native_ready) return;
+    if (!state.profile || !anyProviderReady) return;
     let active = true;
     rpc<{ albums: Album[]; artists: Artist[]; recency: Recency }>(
       "library_items",
@@ -2818,7 +2906,8 @@ function App() {
     };
   }, [
     state.profile?.id,
-    state.native_ready,
+    anyProviderReady,
+    ytmConnected,
     collectionKey,
     collectionReload,
     state.playback.context,
@@ -3279,7 +3368,7 @@ function App() {
           () =>
             play({
               command: "play_home",
-              context: `spotify:playlist:${playlist.id}`,
+              context: routeToContextUri(`playlist:${playlist.id}`),
             }),
           `playlist:${playlist.id}`,
         )}
@@ -3696,20 +3785,21 @@ function App() {
           setEntityMenu(null);
           return;
         }
-        const match = /^(playlist|album|artist|track):([A-Za-z0-9]{22})$/.exec(
-          route,
-        );
+        const match =
+          /^(playlist|album|artist|track):([A-Za-z0-9]{22}|ytm:[A-Za-z0-9_-]{2,128})$/.exec(
+            route,
+          );
         if (match?.[1] === "track") {
           const current = stateRef.current,
+            trackId = match[2],
+            trackUri = trackId.startsWith("ytm:")
+              ? `ytm:track:${trackId.slice(4)}`
+              : `spotify:track:${trackId}`,
             track = [
               ...current.tracks,
               ...current.details.queue,
               ...(current.playback.item ? [current.playback.item] : []),
-            ].find(
-              (item) =>
-                item.id === match[2] ||
-                item.uri === `spotify:track:${match[2]}`,
-            );
+            ].find((item) => item.id === trackId || item.uri === trackUri);
           if (track) {
             setEntityMenu(null);
             setSongMenu({
@@ -4097,17 +4187,44 @@ function App() {
             current={state.profile?.id}
             loadAccounts={loadAccounts}
             onSwitch={(id) => void call("switch_account", { id })}
-            onAddAccount={() => void call("switch_account", { id: null })}
+            onAddAccount={() => {
+              const hasSpotify = Boolean(
+                state.connected_providers?.some(
+                  (p) => p.id === "spotify" && p.state === "connected",
+                ),
+              );
+              if (!hasSpotify) {
+                setSettingsTab("General");
+              } else {
+                void call("switch_account", { id: null });
+              }
+            }}
             onRemoveAccount={removeAccount}
             onAction={(action) => {
-              if (action === "account")
-                void call("open_link", {
-                  url: "https://www.spotify.com/account/overview/",
-                });
-              else if (action === "profile" && state.profile) {
-                profileTrail.current = [];
-                setProfileView({ user: state.profile.id, hint: state.profile });
-                setCenter("profile");
+              const hasSpotify = Boolean(
+                state.connected_providers?.some(
+                  (p) => p.id === "spotify" && p.state === "connected",
+                ),
+              );
+              if (action === "account") {
+                if (!hasSpotify) {
+                  setSettingsTab("General");
+                } else {
+                  void call("open_link", {
+                    url: "https://www.spotify.com/account/overview/",
+                  });
+                }
+              } else if (action === "profile" && state.profile) {
+                if (state.profile.id.startsWith("ytm:")) {
+                  setSettingsTab("General");
+                } else {
+                  profileTrail.current = [];
+                  setProfileView({
+                    user: state.profile.id,
+                    hint: state.profile,
+                  });
+                  setCenter("profile");
+                }
               } else if (action === "recents") navigate("recent");
               else if (action === "settings")
                 setSettingsTab(
@@ -4711,7 +4828,10 @@ function App() {
           ) : state.route.startsWith("artist-shelf:") ? (
             <div className="browse-scroll" ref={mainScroll}>
               {(() => {
-                const [, artist, index] = state.route.split(":");
+                const rest = state.route.slice("artist-shelf:".length);
+                const sep = rest.lastIndexOf(":");
+                const artist = sep >= 0 ? rest.slice(0, sep) : rest;
+                const index = sep >= 0 ? rest.slice(sep + 1) : "0";
                 const section =
                   state.pages[`artist:${artist}`]?.info?.overview?.sections?.[
                     Number(index)
@@ -4723,7 +4843,7 @@ function App() {
                       section={section}
                       navigate={openCard}
                       play={homePlay}
-                      ready={state.native_ready}
+                      ready={anyProviderReady}
                       defaultExpanded
                       page
                     />
@@ -4744,7 +4864,7 @@ function App() {
                     `artist:${state.route.slice("discography:".length)}`
                   ]?.info?.title ?? "Discography"
                 }
-                ready={state.native_ready}
+                ready={anyProviderReady}
                 onOpenAlbum={openAlbum}
                 onPlay={(context, uri) =>
                   play({ command: "play_home", context, uri })
@@ -4757,7 +4877,7 @@ function App() {
                 route={state.route}
                 navigate={homeNavigate}
                 play={homePlay}
-                ready={state.native_ready}
+                ready={anyProviderReady}
               />
             </div>
           ) : state.route === "recent" ? (
@@ -4801,14 +4921,14 @@ function App() {
             <div className="browse-scroll" ref={mainScroll}>
               {state.route === "home" ? (
                 <HomePage
-                  data={soloistOn ? withoutDJ(state.home) : state.home}
+                  data={hideDJ ? withoutDJ(state.home) : state.home}
                   playlists={state.playlists}
                   loading={state.home_loading}
                   error={state.home_error}
-                  ready={state.native_ready}
+                  ready={anyProviderReady}
                   navigate={homeNavigate}
                   play={homePlay}
-                  dj={soloistOn ? undefined : startDJ}
+                  dj={hideDJ ? undefined : startDJ}
                   wrapped={hasWrapped ? () => setCenter("wrapped") : undefined}
                   refresh={refreshHome}
                   saved={state.saved}
@@ -4833,7 +4953,7 @@ function App() {
                         onClick={() =>
                           play({
                             command: "play_home",
-                            context: `spotify:${state.route}`,
+                            context: routeToContextUri(state.route),
                           })
                         }
                       >
@@ -5021,7 +5141,7 @@ function App() {
                             if (state.route.startsWith("artist:"))
                               play({
                                 command: "play_context",
-                                context: `spotify:${state.route}`,
+                                context: routeToContextUri(state.route),
                               });
                             else {
                               const index = displayTracks.findIndex(playable);
@@ -5062,6 +5182,57 @@ function App() {
                             tracks={state.tracks.map((track) => track.uri)}
                           />
                         )}
+                        {state.route.startsWith("playlist:") &&
+                          (() => {
+                            const [, playlistId] = splitRoute(state.route);
+                            const inLibrary = state.playlists.some(
+                              (item) => item.id === playlistId,
+                            );
+                            const playlistUri = routeToContextUri(state.route);
+                            return (
+                              <button
+                                className={`icon-button action-icon save-track ${inLibrary ? "is-saved" : ""}`}
+                                title={
+                                  inLibrary
+                                    ? "Remove from Your Library"
+                                    : "Add to Your Library"
+                                }
+                                aria-label={
+                                  inLibrary
+                                    ? `Remove ${title} from Your Library`
+                                    : `Add ${title} to Your Library`
+                                }
+                                onClick={() => {
+                                  if (inLibrary) {
+                                    const entry = state.playlists.find(
+                                      (item) => item.id === playlistId,
+                                    );
+                                    if (entry)
+                                      setRemoveDialog({
+                                        id: entry.id,
+                                        name: entry.name,
+                                        own: isOwnedPlaylist(entry, state),
+                                      });
+                                  } else {
+                                    void call("save_item", {
+                                      uri: playlistUri,
+                                      saved: true,
+                                    });
+                                  }
+                                }}
+                              >
+                                {inLibrary ? (
+                                  <CircleCheck
+                                    size={26}
+                                    fill="currentColor"
+                                    stroke="#000"
+                                  />
+                                ) : (
+                                  <CirclePlus size={26} />
+                                )}
+                              </button>
+                            );
+                          })()}
                         {/^(playlist|album):/.test(state.route) && (
                           <button
                             className="icon-button action-icon"
@@ -5071,7 +5242,7 @@ function App() {
                             onClick={(event) => {
                               const rect =
                                 event.currentTarget.getBoundingClientRect();
-                              const [kind, id] = state.route.split(":");
+                              const [kind, id] = splitRoute(state.route);
                               setSongMenu(null);
                               setEntityMenu({
                                 kind: kind as EntityMenu["kind"],
@@ -5442,7 +5613,7 @@ function App() {
                                 {entity?.album ? (
                                   <span
                                     className="track-streams"
-                                    title="Spotify play count"
+                                    title="Play count"
                                   >
                                     {entity.album_details?.streams[
                                       track.uri
@@ -5492,8 +5663,8 @@ function App() {
                                     className="track-streams"
                                     title={
                                       state.facts[track.uri]?.plays == null
-                                        ? "Spotify play count unavailable"
-                                        : "Spotify play count"
+                                        ? "Play count unavailable"
+                                        : "Play count"
                                     }
                                   >
                                     {state.facts[
@@ -5502,6 +5673,30 @@ function App() {
                                   </span>
                                 )}
                                 <div className="row-end">
+                                  {track.alternates &&
+                                    track.alternates.length > 0 && (
+                                      <AlternatePicker
+                                        label={track.name}
+                                        primary={{
+                                          item: track,
+                                          provider: track.provider,
+                                          uri: track.uri,
+                                        }}
+                                        alternates={track.alternates.map(
+                                          (alt) => ({
+                                            item: alt,
+                                            provider: alt.provider,
+                                            uri: alt.uri,
+                                          }),
+                                        )}
+                                        onSelect={(chosen) =>
+                                          play({
+                                            command: "play",
+                                            uri: chosen.uri,
+                                          })
+                                        }
+                                      />
+                                    )}
                                   <span>
                                     {track.duration_ms > 0
                                       ? formatTime(track.duration_ms)
@@ -5737,7 +5932,7 @@ function App() {
                         section={section}
                         navigate={openCard}
                         play={homePlay}
-                        ready={state.native_ready}
+                        ready={anyProviderReady}
                         onShowAll={() =>
                           navigate(
                             `artist-shelf:${artistId}:${sections.indexOf(section)}`,
@@ -6425,7 +6620,7 @@ function App() {
                     Copy,
                     () =>
                       copyText(
-                        songMenu.track.id || songMenu.track.uri.split(":")[2],
+                        songMenu.track.id || entityIdFromUri(songMenu.track.uri),
                         "Song ID copied.",
                       ),
                   ],
@@ -6436,7 +6631,7 @@ function App() {
                   copyText(
                     embedCode(
                       "track",
-                      songMenu.track.id || songMenu.track.uri.split(":")[2],
+                      songMenu.track.id || entityIdFromUri(songMenu.track.uri),
                     ),
                     "Embed code copied.",
                   ),
@@ -6521,7 +6716,7 @@ function App() {
                     ? { command: "dj" }
                     : {
                         command: "play_home",
-                        context: `spotify:${menu.kind}:${menu.id}`,
+                        context: routeToContextUri(`${menu.kind}:${menu.id}`),
                       },
                 ),
             });
@@ -6546,8 +6741,8 @@ function App() {
                   setFolderPicker({ playlist: saved.id, x: menu.x, y: menu.y }),
               });
             if (saved) {
-              const own = saved.owner.id === current.profile?.id;
-              const known = own ? privacy[saved.id] : undefined;
+              const own = isOwnedPlaylist(saved, current);
+              const known = own && !saved.id.startsWith("ytm:") ? privacy[saved.id] : undefined;
               if (known && !known.private)
                 actions.push({
                   label: known.on_profile ? "Remove from profile" : "Add to profile",
@@ -6584,19 +6779,30 @@ function App() {
                 run: () =>
                   setRemoveDialog({ id: saved.id, name: saved.name, own }),
               });
-            }
-            if (menu.kind === "artist")
+            } else if (menu.kind === "playlist" && menu.id !== DJ_ID) {
               actions.push({
-                label: current.saved[`spotify:artist:${menu.id}`]
+                label: "Add to Your Library",
+                run: () =>
+                  void call("save_item", {
+                    uri: routeToContextUri(`playlist:${menu.id}`),
+                    saved: true,
+                  }),
+              });
+            }
+            if (menu.kind === "artist") {
+              const artistUri = routeToContextUri(`artist:${menu.id}`);
+              actions.push({
+                label: current.saved[artistUri]
                   ? "Unfollow artist"
                   : "Follow artist",
                 run: () =>
                   follow({
                     id: menu.id,
                     name: menu.name,
-                    uri: `spotify:artist:${menu.id}`,
+                    uri: artistUri,
                   }),
               });
+            }
             actions.push({
               label: `Copy link to ${menu.kind}`,
               run: () =>
@@ -6682,8 +6888,7 @@ function App() {
             playlists={inChosenFolders(
               state.playlists.filter(
                 (playlist) =>
-                  playlist.owner.id === state.profile?.id ||
-                  playlist.collaborative,
+                  isOwnedPlaylist(playlist, state) || playlist.collaborative,
               ),
               plus.playlist_folders,
             )}
@@ -7358,6 +7563,15 @@ function App() {
               }),
             );
           }}
+          onConnectYtm={() => {
+            void rpc("connect_provider", { provider: "youtube_music" }).catch(
+              (error) =>
+                dispatch({
+                  type: "login_failed",
+                  issue: { message: String(error), retry_saved: false },
+                }),
+            );
+          }}
           onRetry={() => {
             dispatch({ type: "login_pending", restoring: true });
             void rpc("retry_sign_in").catch((error) =>
@@ -7376,6 +7590,54 @@ function App() {
             })
           }
         />
+      )}
+      {state.prompt_default_provider && sessionScreen(state) === "client" && (
+        <div
+          className="notice-banner"
+          role="dialog"
+          aria-label="Choose default music service"
+          style={{
+            position: "fixed",
+            bottom: 96,
+            right: 20,
+            zIndex: 900,
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "12px 16px",
+            borderRadius: 12,
+            background: "var(--surface-elevated, #1e1e26)",
+            border: "1px solid var(--border-subtle, rgba(255,255,255,0.12))",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
+            maxWidth: 460,
+          }}
+        >
+          <span style={{ fontSize: 13, lineHeight: 1.4 }}>
+            You are now connected to both Spotify and YouTube Music. Make{" "}
+            <strong>
+              {state.prompt_default_provider === "youtube_music"
+                ? "YouTube Music"
+                : "Spotify"}
+            </strong>{" "}
+            your default service?
+          </span>
+          <button
+            className="pill primary"
+            onClick={() =>
+              void call("set_preferred_provider", {
+                provider: state.prompt_default_provider,
+              })
+            }
+          >
+            Set default
+          </button>
+          <button
+            className="pill outline"
+            onClick={() => void call("dismiss_default_provider_prompt")}
+          >
+            Keep current
+          </button>
+        </div>
       )}
       <UpdatePrompt
         state={state}
@@ -7567,6 +7829,7 @@ function PlayerBar({
   const elsewhere =
     !!state.playback.device.name &&
     state.playback.device.is_active &&
+    state.playback.device.id !== "ytm" &&
     state.playback.device.name !== state.local_device_name &&
     !(state.settings.soloist && state.playback.device.name === SOLOIST_DEVICE);
   // The playback state lacks the platform; the device list has it.
@@ -7861,6 +8124,7 @@ function PlayerBar({
 function Setup({
   state,
   onSignIn,
+  onConnectYtm,
   onRetry,
   onCancel,
   onOpenDashboard,
@@ -7869,6 +8133,7 @@ function Setup({
 }: {
   state: AppState;
   onSignIn: (id: string) => void;
+  onConnectYtm: () => void;
   onRetry: () => void;
   onCancel: () => void;
   onOpenDashboard: () => void;
@@ -7989,6 +8254,15 @@ function Setup({
             "Sign in with Spotify"
           )}
         </button>
+        {!state.login_pending && !developerMode && (
+          <button
+            className="pill outline setup-sign-in"
+            disabled={!state.booted}
+            onClick={onConnectYtm}
+          >
+            Sign in with YouTube Music
+          </button>
+        )}
         {state.login_pending ? (
           <>
             <p className="setup-help">

@@ -1,0 +1,1681 @@
+// Injected at document start inside Lyssna's hidden YouTube Music WebView.
+// Runs only on https://music.youtube.com; Google sign-in pages stay untouched.
+// Behaviorally referenced from ytmdesktop (ytmhook.ts, playerstatestore.ts,
+// remote.ts, volume-ratio, extras.ts).
+(function () {
+  "use strict";
+
+  if (window.top !== window.self || window.location.hostname !== "music.youtube.com") {
+    return;
+  }
+  if (window.__LYSSNA_YTM_INSTALLED__) {
+    return;
+  }
+  window.__LYSSNA_YTM_INSTALLED__ = true;
+
+  // --- Host messaging transport (CSP-immune native WebView channel) ---
+  function postToHost(payload) {
+    try {
+      const json = JSON.stringify(payload);
+      if (typeof window.__lyssnaYtmPost === "function") {
+        window.__lyssnaYtmPost(json);
+      } else if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+        window.chrome.webview.postMessage(json);
+      } else if (
+        window.webkit &&
+        window.webkit.messageHandlers &&
+        window.webkit.messageHandlers.lyssnaYtm
+      ) {
+        window.webkit.messageHandlers.lyssnaYtm.postMessage(json);
+      }
+    } catch (_err) {
+      // Never leak host bridge failures back into YouTube Music.
+    }
+  }
+
+  function logHost(level, message) {
+    postToHost({ type: "log", level, message: String(message) });
+  }
+
+  // --- Exponential volume curve (adapted from ytmdesktop volume-ratio) ---
+  (function installVolumeCurve() {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
+      if (!descriptor || !descriptor.get || !descriptor.set) return;
+      const originalGet = descriptor.get;
+      const originalSet = descriptor.set;
+      const storedVolumes = new WeakMap();
+      Object.defineProperty(HTMLMediaElement.prototype, "volume", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          const cached = storedVolumes.get(this);
+          if (typeof cached === "number") return cached;
+          return Math.cbrt(originalGet.call(this));
+        },
+        set: function (value) {
+          const clamped = Math.max(0, Math.min(1, Number(value)));
+          if (!Number.isFinite(clamped)) return;
+          storedVolumes.set(this, clamped);
+          originalSet.call(this, clamped * clamped * clamped);
+        },
+      });
+    } catch (err) {
+      logHost("warn", "volume curve setup skipped: " + err);
+    }
+  })();
+
+  // --- Passive audio stream & MSE capture for TTML Creator waveform/spectrogram ---
+  const capturedAudioUrls = new Map(); // videoId -> { url, mime }
+  const capturedMseChunks = new Map(); // videoId -> { chunks: Uint8Array[], bytes: number }
+  const MAX_CAPTURED_TRACKS = 2;
+  const MAX_MSE_BYTES_PER_TRACK = 24 * 1024 * 1024;
+
+  function activeVideoIdHint() {
+    try {
+      const api = getPlayerApi();
+      if (api && typeof api.getPlayerResponse === "function") {
+        const id = api.getPlayerResponse()?.videoDetails?.videoId;
+        if (id) return String(id);
+      }
+      const match = String(window.location.href || "").match(/[?&]v=([A-Za-z0-9_-]{11})/);
+      if (match) return match[1];
+    } catch (_err) {}
+    return "";
+  }
+
+  function recordAudioUrl(rawUrl) {
+    try {
+      if (typeof rawUrl !== "string" || !rawUrl.includes("googlevideo.com/videoplayback")) return;
+      const parsed = new URL(rawUrl);
+      const mime = parsed.searchParams.get("mime") || "";
+      if (!mime.startsWith("audio/")) return;
+      // Skip SABR/UMP endpoints; MSE capture handles those cleanly.
+      if (parsed.searchParams.get("ump") === "1") return;
+      const vid = activeVideoIdHint();
+      if (!vid) return;
+      parsed.searchParams.delete("range");
+      parsed.searchParams.delete("rn");
+      parsed.searchParams.delete("rbuf");
+      if (capturedAudioUrls.size >= 8 && !capturedAudioUrls.has(vid)) {
+        const oldest = capturedAudioUrls.keys().next().value;
+        if (oldest) capturedAudioUrls.delete(oldest);
+      }
+      const existing = capturedAudioUrls.get(vid);
+      // Prefer audio/mp4 if we already have one; otherwise store latest.
+      if (!existing || !existing.mime.startsWith("audio/mp4") || mime.startsWith("audio/mp4")) {
+        capturedAudioUrls.set(vid, { url: parsed.toString(), mime });
+      }
+    } catch (_err) {}
+  }
+
+  function isContainerInitSegment(u8) {
+    if (!u8 || u8.length < 8) return false;
+    // WebM / Matroska EBML header
+    if (u8[0] === 0x1a && u8[1] === 0x45 && u8[2] === 0xdf && u8[3] === 0xa3) return true;
+    // ISO BMFF / MP4 `ftyp` box
+    if (u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) return true;
+    return false;
+  }
+
+  (function installAudioCaptureHooks() {
+    try {
+      const origFetch = window.fetch;
+      if (typeof origFetch === "function") {
+        window.fetch = function (input, init) {
+          try {
+            const url = typeof input === "string" ? input : input && input.url;
+            if (url) recordAudioUrl(url);
+          } catch (_err) {}
+          return origFetch.apply(this, arguments);
+        };
+      }
+    } catch (_err) {}
+
+    try {
+      const origOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (_method, url) {
+        try {
+          if (typeof url === "string") recordAudioUrl(url);
+        } catch (_err) {}
+        return origOpen.apply(this, arguments);
+      };
+    } catch (_err) {}
+
+    try {
+      if (typeof MediaSource !== "undefined" && MediaSource.prototype.addSourceBuffer) {
+        const origAdd = MediaSource.prototype.addSourceBuffer;
+        MediaSource.prototype.addSourceBuffer = function (mimeType) {
+          const sb = origAdd.apply(this, arguments);
+          try {
+            if (typeof mimeType === "string" && mimeType.toLowerCase().startsWith("audio/")) {
+              sb.__lyssnaAudio = true;
+            }
+          } catch (_err) {}
+          return sb;
+        };
+      }
+      if (typeof SourceBuffer !== "undefined" && SourceBuffer.prototype.appendBuffer) {
+        const origAppend = SourceBuffer.prototype.appendBuffer;
+        SourceBuffer.prototype.appendBuffer = function (data) {
+          try {
+            if (this.__lyssnaAudio && data) {
+              const vid = activeVideoIdHint();
+              if (vid) {
+                const view =
+                  data instanceof ArrayBuffer
+                    ? new Uint8Array(data)
+                    : ArrayBuffer.isView(data)
+                      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                      : null;
+                if (view && view.byteLength > 0) {
+                  let entry = capturedMseChunks.get(vid);
+                  if (!entry || isContainerInitSegment(view)) {
+                    if (capturedMseChunks.size >= MAX_CAPTURED_TRACKS && !capturedMseChunks.has(vid)) {
+                      const oldest = capturedMseChunks.keys().next().value;
+                      if (oldest) capturedMseChunks.delete(oldest);
+                    }
+                    entry = { chunks: [], bytes: 0 };
+                    capturedMseChunks.set(vid, entry);
+                  }
+                  if (entry.bytes + view.byteLength <= MAX_MSE_BYTES_PER_TRACK) {
+                    entry.chunks.push(view.slice());
+                    entry.bytes += view.byteLength;
+                  }
+                }
+              }
+            }
+          } catch (_err) {}
+          return origAppend.apply(this, arguments);
+        };
+      }
+    } catch (_err) {}
+  })();
+
+  // --- Early YTM DI hook (adapted from ytmdesktop ytmhook.ts) ---
+  let ytmPlayerController = null;
+  let ytmStateStore = null;
+
+  const originalMapSet = Map.prototype.set;
+  Object.defineProperty(Map.prototype, "set", {
+    configurable: true,
+    writable: true,
+    value: function (key, value) {
+      try {
+        if (key && key.name === "PLAYER_CONTROLLER_TOKEN" && value && value.useClass) {
+          const OriginalClass = value.useClass;
+          value.useClass = new Proxy(OriginalClass, {
+            construct(target, args, newTarget) {
+              const instance = Reflect.construct(target, args, newTarget);
+              ytmPlayerController = instance;
+              return instance;
+            },
+          });
+        }
+        if (key && key.name === "STATE_STORE_TOKEN" && value && value.useFactory) {
+          const originalFactory = value.useFactory;
+          value.useFactory = new Proxy(originalFactory, {
+            apply(target, thisArg, args) {
+              const instance = Reflect.apply(target, thisArg, args);
+              ytmStateStore = instance;
+              return instance;
+            },
+          });
+        }
+      } catch (_err) {
+        // Keep Map.prototype.set resilient for all other callers.
+      }
+      return originalMapSet.call(this, key, value);
+    },
+  });
+
+  // --- Helpers ---
+  function textRuns(obj) {
+    if (!obj || !Array.isArray(obj.runs)) return "";
+    return obj.runs.map((r) => (r && typeof r.text === "string" ? r.text : "")).join("");
+  }
+
+  function parseDurationMs(text) {
+    if (!text || typeof text !== "string") return 0;
+    const parts = text.trim().split(":").map((p) => Number.parseInt(p, 10));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+    if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 1000;
+    if (parts.length === 3) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+    return 0;
+  }
+
+  function mapThumbnails(thumbnailObj) {
+    const list = thumbnailObj && Array.isArray(thumbnailObj.thumbnails) ? thumbnailObj.thumbnails : [];
+    return list
+      .filter((t) => t && typeof t.url === "string" && t.url.startsWith("https://"))
+      .map((t) => ({
+        url: t.url,
+        width: typeof t.width === "number" ? t.width : null,
+        height: typeof t.height === "number" ? t.height : null,
+      }));
+  }
+
+  function unwrapQueueRenderer(item) {
+    if (!item) return null;
+    if (item.playlistPanelVideoRenderer) return item.playlistPanelVideoRenderer;
+    if (
+      item.playlistPanelVideoWrapperRenderer &&
+      item.playlistPanelVideoWrapperRenderer.primaryRenderer &&
+      item.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer
+    ) {
+      return item.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer;
+    }
+    return null;
+  }
+
+  function extractAlbumFromByline(renderer) {
+    const runs = renderer && renderer.longBylineText && Array.isArray(renderer.longBylineText.runs)
+      ? renderer.longBylineText.runs
+      : [];
+    for (const run of runs) {
+      const browse = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint;
+      const pageType =
+        browse &&
+        browse.browseEndpointContextSupportedConfigs &&
+        browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig &&
+        browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType;
+      if (pageType === "MUSIC_PAGE_TYPE_ALBUM" && browse.browseId) {
+        return { id: String(browse.browseId), text: String(run.text || "") };
+      }
+    }
+    return null;
+  }
+
+  function mapQueueItem(item) {
+    const renderer = unwrapQueueRenderer(item);
+    if (!renderer || !renderer.videoId) return null;
+    const duration = textRuns(renderer.lengthText);
+    return {
+      videoId: String(renderer.videoId),
+      title: textRuns(renderer.title),
+      author: textRuns(renderer.shortBylineText),
+      duration,
+      durationMs: parseDurationMs(duration),
+      selected: Boolean(renderer.selected),
+      thumbnails: mapThumbnails(renderer.thumbnail),
+      album: extractAlbumFromByline(renderer),
+      playlistId:
+        renderer.navigationEndpoint &&
+        renderer.navigationEndpoint.watchEndpoint &&
+        renderer.navigationEndpoint.watchEndpoint.playlistId
+          ? String(renderer.navigationEndpoint.watchEndpoint.playlistId)
+          : null,
+    };
+  }
+
+  function mapVideoState(code) {
+    switch (code) {
+      case -1: return "UNSTARTED";
+      case 0: return "ENDED";
+      case 1: return "PLAYING";
+      case 2: return "PAUSED";
+      case 3: return "BUFFERING";
+      case 5: return "CUED";
+      default: return "UNKNOWN";
+    }
+  }
+
+  function mapVideoType(raw) {
+    switch (raw) {
+      case "MUSIC_VIDEO_TYPE_ATV": return "MUSIC_AUDIO";
+      case "MUSIC_VIDEO_TYPE_OMV":
+      case "MUSIC_VIDEO_TYPE_UGC": return "MUSIC_VIDEO";
+      case "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK": return "MUSIC_UPLOADED";
+      case "MUSIC_VIDEO_TYPE_PODCAST_EPISODE": return "PODCAST_EPISODE";
+      default: return "UNKNOWN";
+    }
+  }
+
+  function getLikeStatus(state, videoId) {
+    try {
+      const storeStatus = state && state.likeStatus && state.likeStatus.videos && state.likeStatus.videos[videoId];
+      if (storeStatus) return storeStatus;
+      const overlay = state && state.playerPage && state.playerPage.playerOverlay && state.playerPage.playerOverlay.playerOverlayRenderer;
+      if (overlay) {
+        if (overlay.actions && overlay.actions[0] && overlay.actions[0].likeButtonRenderer) {
+          return overlay.actions[0].likeButtonRenderer.likeStatus || "INDIFFERENT";
+        }
+        if (overlay.videoActionBar && overlay.videoActionBar.videoActionBarViewModel) {
+          const btn = overlay.videoActionBar.videoActionBarViewModel.buttons && overlay.videoActionBar.videoActionBarViewModel.buttons[0];
+          const seg = btn && btn.buttonViewModel && btn.buttonViewModel.segmentedLikeDislikeButtonViewModel;
+          const status =
+            seg &&
+            seg.likeButtonViewModel &&
+            seg.likeButtonViewModel.likeButtonViewModel &&
+            seg.likeButtonViewModel.likeButtonViewModel.likeStatusEntity &&
+            seg.likeButtonViewModel.likeButtonViewModel.likeStatusEntity.likeStatus;
+          if (status) return status;
+        }
+      }
+    } catch (_err) {
+      // Ignore transient overlay shapes.
+    }
+    return "UNKNOWN";
+  }
+
+  function parseCompactCount(text) {
+    if (typeof text !== "string") return null;
+    const match = text.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*([KMB])?/i);
+    if (!match) return null;
+    const num = Number.parseFloat(match[1]);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const suffix = (match[2] || "").toUpperCase();
+    const mult = suffix === "B" ? 1e9 : suffix === "M" ? 1e6 : suffix === "K" ? 1e3 : 1;
+    return Math.round(num * mult);
+  }
+
+  function getLikeCount(state) {
+    try {
+      const overlay =
+        state && state.playerPage && state.playerPage.playerOverlay && state.playerPage.playerOverlay.playerOverlayRenderer;
+      if (!overlay) return null;
+      if (overlay.actions && overlay.actions[0] && overlay.actions[0].likeButtonRenderer) {
+        const lbr = overlay.actions[0].likeButtonRenderer;
+        const text = lbr.likeCountText?.simpleText || textRuns(lbr.likeCountText);
+        const parsed = parseCompactCount(text);
+        if (parsed != null) return parsed;
+      }
+      if (overlay.videoActionBar && overlay.videoActionBar.videoActionBarViewModel) {
+        const btn = overlay.videoActionBar.videoActionBarViewModel.buttons && overlay.videoActionBar.videoActionBarViewModel.buttons[0];
+        const seg = btn && btn.buttonViewModel && btn.buttonViewModel.segmentedLikeDislikeButtonViewModel;
+        const toggle = seg?.likeButtonViewModel?.likeButtonViewModel?.toggleButtonViewModel?.toggleButtonViewModel;
+        const title =
+          toggle?.defaultButtonViewModel?.buttonViewModel?.title ||
+          toggle?.toggledButtonViewModel?.buttonViewModel?.title ||
+          "";
+        const parsed = parseCompactCount(title);
+        if (parsed != null) return parsed;
+      }
+    } catch (_err) {}
+    return null;
+  }
+
+  function isSignedIn() {
+    try {
+      if (window.ytcfg && typeof window.ytcfg.get === "function") {
+        return Boolean(window.ytcfg.get("LOGGED_IN"));
+      }
+    } catch (_err) {
+      // Ignore
+    }
+    return /(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=/.test(document.cookie || "");
+  }
+
+  function getCookie(name) {
+    const match = (document.cookie || "").match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)"));
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
+  async function sha1Hex(text) {
+    const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  async function buildSapisidHash() {
+    const ts = Math.floor(Date.now() / 1000);
+    const origin = "https://music.youtube.com";
+    const sapisid = getCookie("SAPISID");
+    const sapisid1p = getCookie("__Secure-1PAPISID");
+    const sapisid3p = getCookie("__Secure-3PAPISID");
+    const parts = [];
+    if (sapisid) {
+      parts.push(`SAPISIDHASH ${ts}_${await sha1Hex(`${ts} ${sapisid} ${origin}`)}`);
+    } else if (sapisid3p) {
+      parts.push(`SAPISIDHASH ${ts}_${await sha1Hex(`${ts} ${sapisid3p} ${origin}`)}`);
+    }
+    if (sapisid1p) {
+      parts.push(`SAPISID1PHASH ${ts}_${await sha1Hex(`${ts} ${sapisid1p} ${origin}`)}`);
+    }
+    if (sapisid3p) {
+      parts.push(`SAPISID3PHASH ${ts}_${await sha1Hex(`${ts} ${sapisid3p} ${origin}`)}`);
+    }
+    return parts.length > 0 ? parts.join(" ") : null;
+  }
+
+  async function callInnerTube(params) {
+    const endpoint = params && typeof params.endpoint === "string" ? params.endpoint : "";
+    if (!endpoint.startsWith("/youtubei/v1/") || endpoint.includes("..") || endpoint.includes("?")) {
+      throw new Error("Invalid InnerTube endpoint");
+    }
+    const ytcfg = window.ytcfg;
+    const apiKey = ytcfg && typeof ytcfg.get === "function" ? ytcfg.get("INNERTUBE_API_KEY") : null;
+    const baseContext = ytcfg && typeof ytcfg.get === "function" ? ytcfg.get("INNERTUBE_CONTEXT") : null;
+    const body = Object.assign({}, params.body || {});
+    if (params.clientOverride && params.clientOverride.clientName) {
+      body.context = {
+        client: {
+          clientName: params.clientOverride.clientName,
+          clientVersion: params.clientOverride.clientVersion || "7.12.5",
+        },
+      };
+    } else if (!body.context && baseContext) {
+      body.context = structuredClone(baseContext);
+    }
+
+    const headers = { "Content-Type": "application/json" };
+    if (!params.clientOverride) {
+      const auth = await buildSapisidHash();
+      if (auth) {
+        headers["Authorization"] = auth;
+        headers["X-Origin"] = "https://music.youtube.com";
+      }
+      if (ytcfg && typeof ytcfg.get === "function") {
+        const authUser = ytcfg.get("SESSION_INDEX");
+        if (authUser !== undefined && authUser !== null) {
+          headers["X-Goog-AuthUser"] = String(authUser);
+        }
+        const pageId = ytcfg.get("DELEGATED_SESSION_ID");
+        if (pageId) {
+          headers["X-Goog-PageId"] = String(pageId);
+        }
+        const visitorId = ytcfg.get("VISITOR_DATA");
+        if (visitorId) {
+          headers["X-Goog-Visitor-Id"] = String(visitorId);
+        }
+        const clientName = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_NAME");
+        if (clientName !== undefined && clientName !== null) {
+          headers["X-Youtube-Client-Name"] = String(clientName);
+        }
+        const clientVersion = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_VERSION");
+        if (clientVersion) {
+          headers["X-Youtube-Client-Version"] = String(clientVersion);
+        }
+        if (ytcfg.get("LOGGED_IN")) {
+          headers["X-Youtube-Bootstrap-Logged-In"] = "true";
+        }
+      }
+    }
+
+    const url = apiKey ? `${endpoint}?key=${encodeURIComponent(apiKey)}&prettyPrint=false` : `${endpoint}?prettyPrint=false`;
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: params.clientOverride ? "omit" : "include",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      let detail = "";
+      try {
+        detail = (await response.text()).slice(0, 180);
+      } catch (_err) {}
+      logHost("warn", `InnerTube ${endpoint} HTTP ${response.status}: ${detail}`);
+      throw new Error(`InnerTube ${endpoint} returned HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  function extractLikeEndpoints(state, target) {
+    const overlay = state && state.playerPage && state.playerPage.playerOverlay && state.playerPage.playerOverlay.playerOverlayRenderer;
+    if (!overlay) return { like: null, dislike: null, indifferent: null };
+    if (overlay.actions && overlay.actions[0] && overlay.actions[0].likeButtonRenderer) {
+      const endpoints = overlay.actions[0].likeButtonRenderer.serviceEndpoints || [];
+      let like = null;
+      let dislike = null;
+      let indifferent = null;
+      for (const ep of endpoints) {
+        const status = ep && ep.likeEndpoint && ep.likeEndpoint.status;
+        if (status === "LIKE") like = ep;
+        else if (status === "DISLIKE") dislike = ep;
+        else if (status === "INDIFFERENT") indifferent = ep;
+      }
+      return { like, dislike, indifferent };
+    }
+    if (overlay.videoActionBar && overlay.videoActionBar.videoActionBarViewModel) {
+      const btn = overlay.videoActionBar.videoActionBarViewModel.buttons && overlay.videoActionBar.videoActionBarViewModel.buttons[0];
+      const seg = btn && btn.buttonViewModel && btn.buttonViewModel.segmentedLikeDislikeButtonViewModel;
+      if (seg) {
+        const likeToggle = seg.likeButtonViewModel?.likeButtonViewModel?.toggleButtonViewModel?.toggleButtonViewModel;
+        const dislikeToggle = seg.dislikeButtonViewModel?.dislikeButtonViewModel?.toggleButtonViewModel?.toggleButtonViewModel;
+        return {
+          like: likeToggle?.defaultButtonViewModel?.buttonViewModel?.onTap?.innertubeCommand || null,
+          dislike: dislikeToggle?.defaultButtonViewModel?.buttonViewModel?.onTap?.innertubeCommand || null,
+          indifferent:
+            (target === "DISLIKE"
+              ? dislikeToggle?.toggledButtonViewModel?.buttonViewModel?.onTap?.innertubeCommand
+              : likeToggle?.toggledButtonViewModel?.buttonViewModel?.onTap?.innertubeCommand) || null,
+        };
+      }
+    }
+    return { like: null, dislike: null, indifferent: null };
+  }
+
+  function dispatchYtAction(actionName, args) {
+    const app = document.querySelector("ytmusic-app");
+    if (!app) return [];
+    const returnValue = [];
+    app.dispatchEvent(
+      new CustomEvent("yt-action", {
+        bubbles: true,
+        cancelable: false,
+        composed: true,
+        detail: {
+          actionName,
+          args,
+          optionalAction: false,
+          returnValue,
+        },
+      }),
+    );
+    return returnValue;
+  }
+
+  // --- Command & RPC handlers ---
+  function getStore() {
+    if (ytmStateStore && ytmStateStore.store) return ytmStateStore.store;
+    const app = document.querySelector("ytmusic-app");
+    if (app && app.store) return app.store;
+    return null;
+  }
+
+  function getPlayerApi() {
+    if (ytmPlayerController && ytmPlayerController.playerApi) return ytmPlayerController.playerApi;
+    const player = document.querySelector("ytmusic-player");
+    if (player && player.playerApi) return player.playerApi;
+    const movie = document.getElementById("movie_player");
+    if (movie && typeof movie.playVideo === "function") return movie;
+    return null;
+  }
+
+  // Remember the most recent requested volume and playback speed so startup syncs
+  // arriving before `playerApi` attaches are applied the instant the player is ready.
+  let pendingVolume = null;
+  let pendingPlaybackRate = 1.0;
+
+  function applyPlaybackRate(rate) {
+    const clamped = Math.max(0.25, Math.min(2.0, Number(rate) || 1.0));
+    pendingPlaybackRate = clamped;
+    try {
+      const playerApi = getPlayerApi();
+      if (playerApi && typeof playerApi.setPlaybackRate === "function") {
+        playerApi.setPlaybackRate(clamped);
+      }
+      const video = findActiveVideo();
+      if (video) {
+        video.preservesPitch = true;
+        video.playbackRate = clamped;
+      }
+    } catch (_err) {}
+  }
+
+  function dispatchNavigate(endpoint) {
+    if (!endpoint || typeof endpoint !== "object") return;
+    let resolved = endpoint;
+    const we = endpoint.watchEndpoint;
+    if (
+      we &&
+      typeof we.videoId === "string" &&
+      we.videoId &&
+      typeof we.playlistId === "string" &&
+      we.playlistId &&
+      !we.playlistSetVideoId
+    ) {
+      try {
+        const ytmStore = getStore();
+        const queue = ytmStore && ytmStore.getState().queue;
+        const items = Array.isArray(queue?.items) ? queue.items : [];
+        const match = items
+          .map(unwrapQueueRenderer)
+          .find(
+            (r) =>
+              r &&
+              r.videoId === we.videoId &&
+              r.navigationEndpoint?.watchEndpoint?.playlistId === we.playlistId,
+          );
+        if (match?.navigationEndpoint?.watchEndpoint) {
+          resolved = { watchEndpoint: match.navigationEndpoint.watchEndpoint };
+        }
+      } catch (_err) {}
+    }
+    const app = document.querySelector("ytmusic-app");
+    const target = app || document;
+    target.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, detail: { endpoint: resolved } }));
+  }
+
+  function executeCommand(command, args) {
+    if (command === "navigate") {
+      dispatchNavigate(args[0]);
+      return;
+    }
+    if (command === "setPlaybackRate") {
+      applyPlaybackRate(args[0]);
+      return;
+    }
+    if (command === "stopClip") {
+      stopActiveClip();
+      return;
+    }
+    if (command === "setVolume") {
+      const vol = Math.max(0, Math.min(100, Math.round(Number(args[0]))));
+      if (Number.isFinite(vol)) {
+        pendingVolume = vol;
+        const playerApi = getPlayerApi();
+        const ytmStore = getStore();
+        if (playerApi && typeof playerApi.setVolume === "function") {
+          playerApi.setVolume(vol);
+        }
+        if (ytmStore) {
+          ytmStore.dispatch({ type: "SET_VOLUME", payload: vol });
+        }
+      }
+      return;
+    }
+
+    const ytmStore = getStore();
+    const playerApi = getPlayerApi();
+    if (!playerApi) return;
+
+    switch (command) {
+      case "playPause":
+        if (playerApi.getPlayerState() === 1) playerApi.pauseVideo();
+        else playerApi.playVideo();
+        break;
+      case "play":
+        playerApi.playVideo();
+        break;
+      case "pause":
+        playerApi.pauseVideo();
+        break;
+      case "next":
+        playerApi.nextVideo();
+        break;
+      case "previous":
+        playerApi.previousVideo();
+        break;
+      case "seekTo":
+        if (typeof args[0] === "number" && Number.isFinite(args[0])) {
+          playerApi.seekTo(Math.max(0, args[0]));
+        }
+        break;
+      case "mute":
+        playerApi.mute();
+        if (ytmStore) ytmStore.dispatch({ type: "SET_MUTED", payload: true });
+        break;
+      case "unmute":
+        playerApi.unMute();
+        if (ytmStore) ytmStore.dispatch({ type: "SET_MUTED", payload: false });
+        break;
+      case "repeatMode":
+        if (ytmStore && (args[0] === "NONE" || args[0] === "ALL" || args[0] === "ONE")) {
+          ytmStore.dispatch({ type: "SET_REPEAT", payload: args[0] });
+        }
+        break;
+      case "shuffle":
+        if (ytmPlayerController && ytmPlayerController.queue && typeof ytmPlayerController.queue.shuffle === "function") {
+          ytmPlayerController.queue.shuffle();
+        }
+        break;
+      case "playQueueIndex": {
+        let index = Number(args[0]);
+        const queue = ytmStore && ytmStore.getState().queue;
+        if (!queue || !Number.isInteger(index) || index < 0) break;
+        const items = Array.isArray(queue.items) ? queue.items : [];
+        const automix = Array.isArray(queue.automixItems) ? queue.automixItems : [];
+        const song = index < items.length ? items[index] : automix[index - items.length];
+        const renderer = unwrapQueueRenderer(song);
+        const watchEndpoint = renderer && renderer.navigationEndpoint && renderer.navigationEndpoint.watchEndpoint;
+        if (watchEndpoint) {
+          dispatchNavigate({ watchEndpoint });
+        }
+        break;
+      }
+      case "playQueueVideo": {
+        const videoId = typeof args[0] === "string" ? args[0] : "";
+        if (!videoId) break;
+        const queue = ytmStore && ytmStore.getState().queue;
+        const items = Array.isArray(queue?.items) ? queue.items : [];
+        const automix = Array.isArray(queue?.automixItems) ? queue.automixItems : [];
+        const unwrappedItems = items.map(unwrapQueueRenderer);
+        const selectedIdx = unwrappedItems.findIndex((r) => r && r.selected);
+        let chosen = null;
+        // Prefer the next occurrence after the currently playing index so duplicate
+        // entries inside a playlist jump forward rather than back to the top.
+        for (let i = Math.max(0, selectedIdx + 1); i < unwrappedItems.length; i++) {
+          if (unwrappedItems[i] && unwrappedItems[i].videoId === videoId) {
+            chosen = unwrappedItems[i];
+            break;
+          }
+        }
+        if (!chosen) {
+          chosen = unwrappedItems.find((r) => r && r.videoId === videoId) || null;
+        }
+        if (!chosen) {
+          chosen = automix.map(unwrapQueueRenderer).find((r) => r && r.videoId === videoId) || null;
+        }
+        const watchEndpoint = chosen && chosen.navigationEndpoint && chosen.navigationEndpoint.watchEndpoint;
+        if (watchEndpoint) {
+          dispatchNavigate({ watchEndpoint });
+        } else {
+          const playlistId =
+            typeof playerApi.getPlaylistId === "function" ? playerApi.getPlaylistId() || null : null;
+          const fallbackWatch = playlistId ? { videoId, playlistId } : { videoId };
+          dispatchNavigate({ watchEndpoint: fallbackWatch });
+        }
+        break;
+      }
+      case "queueAdd": {
+        const target = args[0] || {};
+        const app = document.querySelector("ytmusic-app");
+        const ret = dispatchYtAction("yt-service-request", [
+          app,
+          {
+            queueAddEndpoint: {
+              queueTarget: {
+                videoId: target.videoId,
+                playlistId: target.playlistId,
+              },
+            },
+          },
+        ]);
+        if (ret[0] && ret[0].ajaxPromise) {
+          ret[0].ajaxPromise.then(
+            (response) => {
+              const items = (response && response.data && response.data.queueDatas || []).map((d) => d.content);
+              const q = ytmStore.getState().queue;
+              ytmStore.dispatch({
+                type: "ADD_ITEMS",
+                payload: {
+                  nextQueueItemId: q.nextQueueItemId,
+                  index: typeof target.index === "number" ? target.index : (q.items ? q.items.length : 0),
+                  items,
+                  shuffleEnabled: q.shuffleEnabled,
+                  shouldAssignIds: true,
+                },
+              });
+            },
+            () => {},
+          );
+        }
+        break;
+      }
+      case "queueRemove": {
+        const index = Number.parseInt(args[0], 10);
+        if (Number.isInteger(index) && index >= 0) {
+          ytmStore.dispatch({ type: "REMOVE_ITEM", payload: index });
+        }
+        break;
+      }
+      case "queueMove": {
+        const move = args[0] || {};
+        if (Number.isInteger(move.fromIndex) && Number.isInteger(move.toIndex)) {
+          ytmStore.dispatch({
+            type: "MOVE_ITEM",
+            payload: { fromIndex: move.fromIndex, toIndex: move.toIndex },
+          });
+        }
+        break;
+      }
+      case "setLikeStatus": {
+        const wanted = args[0]; // "LIKE" | "DISLIKE" | "INDIFFERENT"
+        const state = ytmStore.getState();
+        const endpoints = extractLikeEndpoints(state, wanted);
+        const endpoint =
+          wanted === "LIKE"
+            ? endpoints.like
+            : wanted === "DISLIKE"
+              ? endpoints.dislike
+              : endpoints.indifferent;
+        const app = document.querySelector("ytmusic-app");
+        if (endpoint && app) {
+          dispatchYtAction("yt-service-request", [app, endpoint]);
+        }
+        break;
+      }
+      case "toggleLike": {
+        const state = ytmStore.getState();
+        const videoId = playerApi.getPlayerResponse()?.videoDetails?.videoId;
+        const current = getLikeStatus(state, videoId);
+        executeCommand("setLikeStatus", [current === "LIKE" ? "INDIFFERENT" : "LIKE"]);
+        break;
+      }
+      default:
+        logHost("warn", "Unknown YTM command: " + command);
+    }
+  }
+
+  async function handleRpc(id, method, params) {
+    try {
+      let data = null;
+      switch (method) {
+        case "innertube":
+          data = await callInnerTube(params);
+          break;
+        case "getAccountProfile":
+          data = {
+            signedIn: isSignedIn(),
+            accountMenu: isSignedIn()
+              ? await callInnerTube({ endpoint: "/youtubei/v1/account/account_menu", body: {} })
+              : null,
+          };
+          break;
+        case "setLikeStatus": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const status = params && typeof params.status === "string" ? params.status : "LIKE";
+          if (!videoId) throw new Error("Missing videoId");
+          const endpoint =
+            status === "LIKE" ? "/youtubei/v1/like/like" : "/youtubei/v1/like/removelike";
+          const app = document.querySelector("ytmusic-app");
+          let dispatched = false;
+          if (app) {
+            try {
+              const ret = dispatchYtAction("yt-service-request", [
+                app,
+                {
+                  likeEndpoint: {
+                    status,
+                    target: { videoId },
+                  },
+                },
+              ]);
+              if (ret[0] && ret[0].ajaxPromise) {
+                await ret[0].ajaxPromise;
+                dispatched = true;
+              }
+            } catch (err) {
+              logHost("warn", "yt-service-request likeEndpoint failed, falling back to fetch: " + err);
+            }
+          }
+          if (!dispatched) {
+            await callInnerTube({ endpoint, body: { target: { videoId } } });
+          }
+          data = { ok: true, videoId, status };
+          break;
+        }
+        case "getTimedLyrics": {
+          const playerApi = getPlayerApi();
+          const currentVideoId =
+            playerApi && typeof playerApi.getPlayerResponse === "function"
+              ? playerApi.getPlayerResponse()?.videoDetails?.videoId || ""
+              : "";
+          const requestedVideoId =
+            params && typeof params.videoId === "string" && params.videoId
+              ? params.videoId
+              : currentVideoId;
+          let browseId = params && typeof params.browseId === "string" ? params.browseId : null;
+          // Always resolve the MPLY lyrics tab from `/youtubei/v1/next` for the exact
+          // requested videoId instead of reading `state.playerPage.playerPageTabs`, which
+          // lags behind `playerApi` during track switches and can return the previous song's
+          // lyrics browseId.
+          if (!browseId && requestedVideoId) {
+            try {
+              const nextResp = await callInnerTube({
+                endpoint: "/youtubei/v1/next",
+                body: { videoId: requestedVideoId },
+              });
+              const nextTabs =
+                nextResp?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+                  ?.watchNextTabbedResultsRenderer?.tabs || [];
+              for (const tab of nextTabs) {
+                const idCandidate = tab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
+                if (typeof idCandidate === "string" && idCandidate.startsWith("MPLY")) {
+                  browseId = idCandidate;
+                  break;
+                }
+              }
+            } catch (_err) {}
+          }
+          if (!browseId) {
+            data = null;
+          } else {
+            data = await callInnerTube({
+              endpoint: "/youtubei/v1/browse",
+              body: { browseId },
+              clientOverride: { clientName: "ANDROID_MUSIC", clientVersion: "7.12.5" },
+            });
+            const hasTimed = Boolean(
+              data?.contents?.elementRenderer?.newElement?.type?.componentType?.model
+                ?.timedLyricsModel?.lyricsData?.timedLyricsData?.length,
+            );
+            if (!hasTimed) {
+              try {
+                const webLyrics = await callInnerTube({
+                  endpoint: "/youtubei/v1/browse",
+                  body: { browseId },
+                });
+                if (
+                  webLyrics?.contents?.sectionListRenderer?.contents?.[0]
+                    ?.musicDescriptionShelfRenderer
+                ) {
+                  data = webLyrics;
+                }
+              } catch (_err) {}
+            }
+          }
+          break;
+        }
+        case "getTrackMeta": {
+          const playerApi = getPlayerApi();
+          const requestedVideoId =
+            params && typeof params.videoId === "string" && params.videoId
+              ? params.videoId
+              : activeVideoIdHint();
+          if (!requestedVideoId) throw new Error("Missing videoId");
+          let resp =
+            playerApi && typeof playerApi.getPlayerResponse === "function"
+              ? playerApi.getPlayerResponse()
+              : null;
+          const liveMatches =
+            resp &&
+            resp.videoDetails &&
+            resp.videoDetails.videoId === requestedVideoId &&
+            (resp.microformat?.microformatDataRenderer?.description ||
+              resp.videoDetails?.shortDescription ||
+              resp.microformat?.microformatDataRenderer?.publishDate);
+          if (!liveMatches) {
+            resp = await callInnerTube({
+              endpoint: "/youtubei/v1/player",
+              body: { videoId: requestedVideoId },
+            });
+          }
+          const vd = resp?.videoDetails || {};
+          const mf = resp?.microformat?.microformatDataRenderer || {};
+          data = {
+            videoId: requestedVideoId,
+            title: String(vd.title || ""),
+            author: String(vd.author || ""),
+            channelId: vd.channelId ? String(vd.channelId) : null,
+            description: String(mf.description || vd.shortDescription || ""),
+            publishDate: mf.publishDate ? String(mf.publishDate) : null,
+          };
+          break;
+        }
+        case "getTrackPeaks": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const buckets = Math.max(1, Math.min(8000, Number(params?.buckets) || 2400));
+          if (!videoId) throw new Error("Missing videoId");
+          const audioBuf = await decodeTrackAudio(videoId);
+          data = computeAudioPeaks(audioBuf, buckets);
+          break;
+        }
+        case "getTrackPcmSlice": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const fromMs = Math.max(0, Number(params?.fromMs) || 0);
+          const toMs = Math.max(fromMs, Number(params?.toMs) || fromMs);
+          if (!videoId) throw new Error("Missing videoId");
+          const audioBuf = await decodeTrackAudio(videoId);
+          data = encodeMonoPcmSlice(audioBuf, fromMs, toMs);
+          break;
+        }
+        case "playClip": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const fromMs = Math.max(0, Number(params?.fromMs) || 0);
+          const toMs = Math.max(fromMs, Number(params?.toMs) || fromMs);
+          if (!videoId) throw new Error("Missing videoId");
+          const audioBuf = await decodeTrackAudio(videoId);
+          playAudioClip(audioBuf, fromMs, toMs);
+          data = { ok: true };
+          break;
+        }
+        case "ping":
+          data = { ready: Boolean(ytmPlayerController && ytmStateStore), signedIn: isSignedIn() };
+          break;
+        default:
+          throw new Error("Unknown YTM RPC method: " + method);
+      }
+      postToHost({ type: "rpcResponse", id, ok: true, data });
+    } catch (err) {
+      postToHost({
+        type: "rpcResponse",
+        id,
+        ok: false,
+        error: err && err.message ? String(err.message) : String(err),
+      });
+    }
+  }
+
+  function handleHostMessage(raw) {
+    try {
+      const msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!msg || typeof msg.type !== "string") return;
+      if (msg.type === "command") {
+        executeCommand(msg.command, Array.isArray(msg.args) ? msg.args : []);
+      } else if (msg.type === "rpcRequest") {
+        void handleRpc(String(msg.id), String(msg.method), msg.params || {});
+      }
+    } catch (err) {
+      logHost("error", "Failed to handle host message: " + err);
+    }
+  }
+
+  if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === "function") {
+    window.chrome.webview.addEventListener("message", (event) => handleHostMessage(event.data));
+  }
+  window.__LYSSNA_YTM_RECEIVE__ = handleHostMessage;
+
+  // --- Player & Store observers (adapted from ytmdesktop playerstatestore.ts) ---
+  let storeAttached = false;
+  let playerAttached = false;
+  let sendStoreStateFn = null;
+
+  function attachStoreObservers(ytmStore) {
+    if (storeAttached || !ytmStore || typeof ytmStore.getState !== "function") return;
+    storeAttached = true;
+    let lastStoreKey = "";
+
+    function sendStoreState() {
+      try {
+        const state = ytmStore.getState();
+        const playerApi = getPlayerApi();
+        const videoId =
+          (playerApi && typeof playerApi.getPlayerResponse === "function"
+            ? playerApi.getPlayerResponse()?.videoDetails?.videoId
+            : "") || "";
+        const likeStatus = getLikeStatus(state, videoId);
+        const likeCount = getLikeCount(state);
+        const volume = typeof state.player?.volume === "number" ? Math.round(state.player.volume) : 100;
+        const muted = Boolean(state.player?.muted);
+        const adPlaying = Boolean(state.player?.adPlaying);
+
+        const rawItems = Array.isArray(state.queue?.items) ? state.queue.items : [];
+        const rawAutomix = Array.isArray(state.queue?.automixItems) ? state.queue.automixItems : [];
+        const items = rawItems.map(mapQueueItem).filter(Boolean);
+        const automixItems = rawAutomix.map(mapQueueItem).filter(Boolean);
+        const selectedIdx = items.findIndex((it) => it.selected);
+
+        const payload = {
+          type: "storeState",
+          queue: {
+            items,
+            automixItems,
+            selectedIndex: selectedIdx >= 0 ? selectedIdx : null,
+            autoplay: Boolean(state.queue?.autoplay),
+            isInfinite: Boolean(state.queue?.isInfinite),
+            repeatMode: state.queue?.repeatMode || "NONE",
+            shuffleEnabled: Boolean(state.queue?.shuffleEnabled),
+          },
+          likeStatus,
+          likeCount,
+          volume,
+          muted,
+          adPlaying,
+        };
+        const dedupeKey = JSON.stringify(payload);
+        if (dedupeKey === lastStoreKey) return;
+        lastStoreKey = dedupeKey;
+        postToHost(payload);
+      } catch (err) {
+        logHost("warn", "sendStoreState failed: " + err);
+      }
+    }
+
+    sendStoreStateFn = sendStoreState;
+    if (typeof ytmStore.subscribe === "function") {
+      ytmStore.subscribe(() => {
+        sendStoreState();
+      });
+    }
+
+    // Hide Chromecast state just like ytmdesktop.
+    try {
+      if (typeof ytmStore.dispatch === "function") {
+        ytmStore.dispatch({ type: "SET_CAST_AVAILABLE", payload: false });
+        if (pendingVolume !== null) {
+          ytmStore.dispatch({ type: "SET_VOLUME", payload: pendingVolume });
+        }
+      }
+    } catch (_err) {}
+
+    sendStoreState();
+    logHost("info", "YTM store observers attached");
+  }
+
+  function attachPlayerObservers(playerApi) {
+    if (playerAttached || !playerApi || typeof playerApi.addEventListener !== "function") return;
+    playerAttached = true;
+
+    if (pendingVolume !== null) {
+      try {
+        if (typeof playerApi.setVolume === "function") {
+          playerApi.setVolume(pendingVolume);
+        }
+        const ytmStore = getStore();
+        if (ytmStore && typeof ytmStore.dispatch === "function") {
+          ytmStore.dispatch({ type: "SET_VOLUME", payload: pendingVolume });
+        }
+      } catch (_err) {}
+    }
+
+    function sendVideoDetails() {
+      try {
+        const ytmStore = getStore();
+        const state = ytmStore ? ytmStore.getState() : {};
+        const response =
+          typeof playerApi.getPlayerResponse === "function" ? playerApi.getPlayerResponse() : null;
+        if (!response || !response.videoDetails || !response.videoDetails.videoId) return;
+        const vd = response.videoDetails;
+        const playlistId =
+          typeof playerApi.getPlaylistId === "function" ? playerApi.getPlaylistId() || null : null;
+
+        let title = String(vd.title || "");
+        let author = String(vd.author || "");
+        let channelId = vd.channelId ? String(vd.channelId) : null;
+        let thumbnails = mapThumbnails(vd.thumbnail);
+        let album = null;
+        let hasFullMetadata = false;
+
+        const rawItems = Array.isArray(state.queue?.items) ? state.queue.items : [];
+        const selectedItem = rawItems.map(unwrapQueueRenderer).find((r) => r && r.selected);
+        if (selectedItem && selectedItem.videoId === vd.videoId) {
+          hasFullMetadata = true;
+          const fullTitle = textRuns(selectedItem.title);
+          if (fullTitle) title = fullTitle;
+          const fullThumbs = mapThumbnails(selectedItem.thumbnail);
+          if (fullThumbs.length > 0) thumbnails = fullThumbs;
+          album = extractAlbumFromByline(selectedItem);
+          const runs =
+            (selectedItem.longBylineText && selectedItem.longBylineText.runs) ||
+            (selectedItem.shortBylineText && selectedItem.shortBylineText.runs) ||
+            [];
+          for (const run of runs) {
+            const browse = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint;
+            const pageType =
+              browse &&
+              browse.browseEndpointContextSupportedConfigs &&
+              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig &&
+              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType;
+            if (pageType === "MUSIC_PAGE_TYPE_ARTIST" && browse.browseId) {
+              channelId = String(browse.browseId);
+              if (run.text && run.text.trim()) author = run.text.trim();
+              break;
+            }
+          }
+        }
+
+        const likeStatus = getLikeStatus(state, vd.videoId);
+        const likeCount = getLikeCount(state);
+        const parsedViews = Number.parseInt(String(vd.viewCount || "").replace(/[^\d]/g, ""), 10);
+        const viewCount = Number.isFinite(parsedViews) && parsedViews > 0 ? parsedViews : null;
+        const desc = String(
+          response.microformat?.microformatDataRenderer?.description || vd.shortDescription || "",
+        );
+        const releasedMatch = desc.match(/^Released on:\s*(\d{4}(?:-\d{2}-\d{2})?)/im);
+        const pubDate = String(response.microformat?.microformatDataRenderer?.publishDate || "").slice(0, 10);
+        const releaseDate =
+          (releasedMatch && releasedMatch[1]) ||
+          (/^\d{4}/.test(pubDate) ? pubDate : null);
+        postToHost({
+          type: "videoDetails",
+          details: {
+            videoId: String(vd.videoId),
+            title,
+            author,
+            channelId,
+            album,
+            lengthSeconds: Number(vd.lengthSeconds) || 0,
+            thumbnails,
+            playlistId,
+            videoType: mapVideoType(vd.musicVideoType),
+            likeStatus,
+            hasFullMetadata,
+            isLive: Boolean(vd.isLive),
+            viewCount,
+            likeCount,
+            releaseDate,
+          },
+        });
+      } catch (err) {
+        logHost("warn", "sendVideoDetails failed: " + err);
+      }
+    }
+
+    playerApi.addEventListener("onVideoProgress", (progress) => {
+      try {
+        if (typeof progress === "number" && Number.isFinite(progress)) {
+          postToHost({ type: "progress", progressSeconds: progress });
+        }
+      } catch (_err) {}
+    });
+
+    playerApi.addEventListener("onStateChange", (code) => {
+      try {
+        if (code === 1 && pendingPlaybackRate !== 1.0) {
+          applyPlaybackRate(pendingPlaybackRate);
+        }
+        const stateName = mapVideoState(code);
+        const progress = typeof playerApi.getCurrentTime === "function" ? playerApi.getCurrentTime() : null;
+        postToHost({
+          type: "playerState",
+          state: stateName,
+          progressSeconds: typeof progress === "number" && Number.isFinite(progress) ? progress : null,
+        });
+        if (code === 0) {
+          postToHost({ type: "signal", signal: "ENDED" });
+        }
+      } catch (_err) {}
+    });
+
+    playerApi.addEventListener("onVideoDataChange", (event) => {
+      try {
+        if (event && event.playertype === 1) {
+          if (event.type === "newdata") {
+            postToHost({ type: "signal", signal: "NEW_PLAYBACK" });
+          }
+          if (event.type === "dataloaded" || event.type === "dataupdated") {
+            sendVideoDetails();
+            if (sendStoreStateFn) sendStoreStateFn();
+          }
+        }
+      } catch (_err) {}
+    });
+
+    try {
+      const progressState =
+        typeof playerApi.getProgressState === "function" ? playerApi.getProgressState() : null;
+      if (progressState && typeof progressState.current === "number") {
+        postToHost({ type: "progress", progressSeconds: progressState.current });
+      }
+      if (typeof playerApi.getPlayerState === "function") {
+        postToHost({
+          type: "playerState",
+          state: mapVideoState(playerApi.getPlayerState()),
+          progressSeconds: progressState ? progressState.current : null,
+        });
+      }
+      sendVideoDetails();
+    } catch (_err) {}
+    logHost("info", "YTM player observers attached");
+  }
+
+  // --- Live Web Audio FFT visualizer tap (48 log spectrum bars + 3 level bars) ---
+  const SPECTRUM_BARS = 48;
+  const attachedVideos = new WeakMap();
+  let audioCtx = null;
+  let audioAnalyser = null;
+  let freqDbBuf = null;
+  let lastMetersZero = true;
+
+  function findActiveVideo() {
+    const videos = document.querySelectorAll("video");
+    for (const v of videos) {
+      if (v && (v.currentSrc || v.src)) return v;
+    }
+    return videos[0] || null;
+  }
+
+  function ensureAudioAnalyser(video) {
+    if (!video) return null;
+    const src = String(video.currentSrc || video.src || "");
+    // Only tap same-origin MSE blob streams so a non-CORS external URL can never be muted.
+    if (!src.startsWith("blob:")) return null;
+    const existing = attachedVideos.get(video);
+    if (existing) {
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return existing;
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) {
+        audioCtx = new Ctx();
+      }
+      if (!audioAnalyser) {
+        audioAnalyser = audioCtx.createAnalyser();
+        audioAnalyser.fftSize = 2048;
+        audioAnalyser.smoothingTimeConstant = 0.55;
+        freqDbBuf = new Float32Array(audioAnalyser.frequencyBinCount);
+        audioAnalyser.connect(audioCtx.destination);
+      }
+      const source = audioCtx.createMediaElementSource(video);
+      source.connect(audioAnalyser);
+      attachedVideos.set(video, audioAnalyser);
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      logHost("info", "YTM Web Audio visualiser analyser attached");
+      return audioAnalyser;
+    } catch (err) {
+      logHost("warn", "YTM visualiser analyser attach failed: " + err);
+      return null;
+    }
+  }
+
+  function sampleAudioMeters() {
+    try {
+      const video = findActiveVideo();
+      const ytmStore = getStore();
+      const adPlaying = Boolean(ytmStore && ytmStore.getState()?.player?.adPlaying);
+      const isPlaying = Boolean(video && !video.paused && !video.ended && video.readyState >= 2 && !adPlaying);
+      if (!isPlaying) {
+        if (!lastMetersZero) {
+          lastMetersZero = true;
+          postToHost({ type: "audioMeters", levels: [0, 0, 0], spectrum: new Array(SPECTRUM_BARS).fill(0) });
+        }
+        return;
+      }
+      const analyser = ensureAudioAnalyser(video);
+      if (!analyser || !freqDbBuf || !audioCtx) return;
+
+      const v = typeof video.volume === "number" && Number.isFinite(video.volume) ? video.volume : 1;
+      const linearGain = video.muted ? 0 : v * v * v;
+      if (linearGain <= 0.0005) {
+        if (!lastMetersZero) {
+          lastMetersZero = true;
+          postToHost({ type: "audioMeters", levels: [0, 0, 0], spectrum: new Array(SPECTRUM_BARS).fill(0) });
+        }
+        return;
+      }
+      // Compensate for the cubic HTMLMediaElement volume curve so the visualiser
+      // responds consistently at any listening volume (just like native PCM metering).
+      const volCompDb = Math.min(48, Math.max(0, -20 * Math.log10(linearGain)));
+
+      analyser.getFloatFrequencyData(freqDbBuf);
+      const sampleRate = audioCtx.sampleRate || 48000;
+      const hzPerBin = sampleRate / analyser.fftSize;
+      const lowHz = 40;
+      const highHz = 16000;
+      const spectrum = new Array(SPECTRUM_BARS);
+      let anySignal = false;
+      for (let i = 0; i < SPECTRUM_BARS; i++) {
+        const f0 = lowHz * Math.pow(highHz / lowHz, i / SPECTRUM_BARS);
+        const f1 = lowHz * Math.pow(highHz / lowHz, (i + 1) / SPECTRUM_BARS);
+        const from = Math.max(1, Math.floor(f0 / hzPerBin));
+        const to = Math.min(freqDbBuf.length, Math.max(from + 1, Math.ceil(f1 / hzPerBin)));
+        let peakDb = -120;
+        for (let b = from; b < to; b++) {
+          if (freqDbBuf[b] > peakDb) peakDb = freqDbBuf[b];
+        }
+        const octaves = Math.log2(f0 / lowHz);
+        const db = peakDb + volCompDb + 3.0 * octaves;
+        const bar = Math.round(Math.max(0, Math.min(1, (db + 72.0) / 80.0)) * 255);
+        spectrum[i] = bar;
+        if (bar > 0) anySignal = true;
+      }
+
+      function bandLevel(minHz, maxHz, liftDb) {
+        const from = Math.max(1, Math.floor(minHz / hzPerBin));
+        const to = Math.min(freqDbBuf.length, Math.max(from + 1, Math.ceil(maxHz / hzPerBin)));
+        let peakDb = -120;
+        for (let b = from; b < to; b++) {
+          if (freqDbBuf[b] > peakDb) peakDb = freqDbBuf[b];
+        }
+        return Math.round(Math.max(0, Math.min(1, (peakDb + volCompDb + liftDb + 72.0) / 72.0)) * 255);
+      }
+      const levels = [
+        bandLevel(20, 200, 0),
+        bandLevel(200, 2500, 6),
+        bandLevel(2500, 16000, 14),
+      ];
+      if (anySignal || levels[0] > 0 || levels[1] > 0 || levels[2] > 0 || !lastMetersZero) {
+        lastMetersZero = !(anySignal || levels[0] > 0 || levels[1] > 0 || levels[2] > 0);
+        postToHost({ type: "audioMeters", levels, spectrum });
+      }
+    } catch (_err) {}
+  }
+
+  setInterval(sampleAudioMeters, 33);
+
+  // --- TTML Creator decoded audio cache, waveform peaks, PCM slices & clip playback ---
+  const decodedAudioCache = new Map(); // videoId -> { buffer: AudioBuffer, fromMseBytes: number }
+  const inflightAudioDecode = new Map(); // videoId -> Promise<AudioBuffer>
+  let decodeCtx = null;
+  let activeClipSource = null;
+
+  function ensureDecodeCtx() {
+    if (!decodeCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) throw new Error("Web Audio unavailable");
+      decodeCtx = new Ctx({ sampleRate: 44100 });
+    }
+    return decodeCtx;
+  }
+
+  function pickDirectAudioFormatUrl(playerResponse) {
+    const formats = playerResponse?.streamingData?.adaptiveFormats;
+    if (!Array.isArray(formats)) return null;
+    const candidates = formats
+      .filter(
+        (f) =>
+          f &&
+          typeof f.url === "string" &&
+          f.url.startsWith("https://") &&
+          typeof f.mimeType === "string" &&
+          f.mimeType.startsWith("audio/") &&
+          !f.url.includes("ump=1"),
+      )
+      .sort((a, b) => (Number(a.bitrate) || 999999) - (Number(b.bitrate) || 999999));
+    return candidates.length > 0 ? candidates[0].url : null;
+  }
+
+  async function fetchAudioBytesForVideo(videoId) {
+    // 1. Captured live non-UMP googlevideo.com audio URL (already signed & PO-tokened).
+    const captured = capturedAudioUrls.get(videoId);
+    if (captured && captured.url) {
+      try {
+        const res = await fetch(captured.url);
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength > 1024) return { buf, fromMseBytes: 0 };
+        }
+      } catch (_err) {}
+    }
+
+    // 2. Direct adaptiveFormats URL from live player response (if matching videoId).
+    try {
+      const api = getPlayerApi();
+      const liveResp = api && typeof api.getPlayerResponse === "function" ? api.getPlayerResponse() : null;
+      if (liveResp?.videoDetails?.videoId === videoId) {
+        const url = pickDirectAudioFormatUrl(liveResp);
+        if (url) {
+          const res = await fetch(url);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength > 1024) return { buf, fromMseBytes: 0 };
+          }
+        }
+      }
+    } catch (_err) {}
+
+    // 3. Direct adaptiveFormats URL via authenticated InnerTube `/youtubei/v1/player`.
+    for (const override of [
+      null,
+      { clientName: "ANDROID_MUSIC", clientVersion: "7.12.5" },
+      { clientName: "IOS", clientVersion: "20.10.4" },
+    ]) {
+      try {
+        const resp = await callInnerTube({
+          endpoint: "/youtubei/v1/player",
+          body: { videoId },
+          ...(override ? { clientOverride: override } : {}),
+        });
+        const url = pickDirectAudioFormatUrl(resp);
+        if (url) {
+          const res = await fetch(url);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength > 1024) return { buf, fromMseBytes: 0 };
+          }
+        }
+      } catch (_err) {}
+    }
+
+    // 4. Fallback: passively captured MSE audio SourceBuffer chunks (works even under SABR/UMP).
+    const mse = capturedMseChunks.get(videoId);
+    if (mse && mse.chunks.length > 0 && mse.bytes > 1024) {
+      const combined = new Uint8Array(mse.bytes);
+      let off = 0;
+      for (const chunk of mse.chunks) {
+        combined.set(chunk, off);
+        off += chunk.byteLength;
+      }
+      return { buf: combined.buffer, fromMseBytes: mse.bytes };
+    }
+
+    throw new Error("Audio stream not available for waveform/spectrogram yet");
+  }
+
+  async function decodeTrackAudio(videoId) {
+    const cached = decodedAudioCache.get(videoId);
+    const mseNow = capturedMseChunks.get(videoId)?.bytes || 0;
+    if (cached && (cached.fromMseBytes === 0 || mseNow <= cached.fromMseBytes)) {
+      return cached.buffer;
+    }
+    const existingPromise = inflightAudioDecode.get(videoId);
+    if (existingPromise) return existingPromise;
+
+    const job = (async () => {
+      const { buf, fromMseBytes } = await fetchAudioBytesForVideo(videoId);
+      const ctx = ensureDecodeCtx();
+      const decoded = await ctx.decodeAudioData(buf);
+      if (decodedAudioCache.size >= 2 && !decodedAudioCache.has(videoId)) {
+        const oldest = decodedAudioCache.keys().next().value;
+        if (oldest) decodedAudioCache.delete(oldest);
+      }
+      decodedAudioCache.set(videoId, { buffer: decoded, fromMseBytes });
+      return decoded;
+    })();
+    inflightAudioDecode.set(videoId, job);
+    try {
+      return await job;
+    } finally {
+      inflightAudioDecode.delete(videoId);
+    }
+  }
+
+  function computeAudioPeaks(audioBuffer, buckets) {
+    const channels = Math.max(1, audioBuffer.numberOfChannels);
+    const channelData = [];
+    for (let c = 0; c < channels; c++) {
+      channelData.push(audioBuffer.getChannelData(c));
+    }
+    const totalFrames = audioBuffer.length;
+    if (totalFrames === 0) return new Array(buckets).fill(0);
+    const raw = new Float32Array(buckets);
+    let top = 0;
+    for (let b = 0; b < buckets; b++) {
+      const start = Math.floor((b * totalFrames) / buckets);
+      const end = Math.min(totalFrames, Math.max(start + 1, Math.floor(((b + 1) * totalFrames) / buckets)));
+      let peak = 0;
+      // Stride slightly on very dense buckets for instant responsiveness.
+      const step = Math.max(1, Math.floor((end - start) / 256));
+      for (let i = start; i < end; i += step) {
+        let val = 0;
+        for (let c = 0; c < channels; c++) {
+          const a = Math.abs(channelData[c][i]);
+          if (a > val) val = a;
+        }
+        if (val > peak) peak = val;
+      }
+      raw[b] = peak;
+      if (peak > top) top = peak;
+    }
+    const norm = top > 1e-6 ? top : 1;
+    const out = new Array(buckets);
+    for (let b = 0; b < buckets; b++) {
+      out[b] = Math.round(Math.max(0, Math.min(1, raw[b] / norm)) * 255);
+    }
+    return out;
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function encodeMonoPcmSlice(audioBuffer, fromMs, toMs) {
+    const rate = audioBuffer.sampleRate || 44100;
+    const total = audioBuffer.length;
+    const start = Math.min(total, Math.max(0, Math.round((fromMs / 1000) * rate)));
+    const maxSpan = Math.round(60 * rate);
+    const end = Math.min(total, Math.min(start + maxSpan, Math.max(start, Math.round((toMs / 1000) * rate))));
+    const len = end - start;
+    const channels = Math.max(1, audioBuffer.numberOfChannels);
+    const left = audioBuffer.getChannelData(0);
+    const right = channels > 1 ? audioBuffer.getChannelData(1) : null;
+    const pcm = new Int16Array(len);
+    for (let i = 0; i < len; i++) {
+      const s = right ? (left[start + i] + right[start + i]) * 0.5 : left[start + i];
+      const clamped = Math.max(-1, Math.min(1, s));
+      pcm[i] = Math.round(clamped * 32767);
+    }
+    return {
+      pcmBase64: bytesToBase64(new Uint8Array(pcm.buffer)),
+      sampleRate: rate,
+    };
+  }
+
+  function stopActiveClip() {
+    if (activeClipSource) {
+      try {
+        activeClipSource.stop();
+        activeClipSource.disconnect();
+      } catch (_err) {}
+      activeClipSource = null;
+    }
+  }
+
+  function playAudioClip(audioBuffer, fromMs, toMs) {
+    stopActiveClip();
+    const ctx = ensureDecodeCtx();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    const startSec = Math.max(0, fromMs / 1000);
+    const durSec = Math.max(0.02, Math.min(60, (toMs - fromMs) / 1000));
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    const gain = ctx.createGain();
+    const volFraction = Math.max(0, Math.min(1, (pendingVolume != null ? pendingVolume : 100) / 100));
+    const linearVol = volFraction * volFraction * volFraction;
+    const now = ctx.currentTime;
+    const fade = Math.min(0.005, durSec * 0.25);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(linearVol, now + fade);
+    gain.gain.setValueAtTime(linearVol, now + Math.max(fade, durSec - fade));
+    gain.gain.linearRampToValueAtTime(0, now + durSec);
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => {
+      if (activeClipSource === source) activeClipSource = null;
+    };
+    activeClipSource = source;
+    source.start(now, startSec, durSec);
+  }
+
+  // Report auth readiness as soon as ytcfg or document load completes, without blocking
+  // on playerApi.isReady() (which may stay false on Home until playback starts).
+  let readySent = false;
+  let lastSignedIn = null;
+  logHost("info", "YTM script initialized on music.youtube.com");
+
+  setInterval(() => {
+    try {
+      const hasCfg = Boolean(
+        window.ytcfg &&
+          typeof window.ytcfg.get === "function" &&
+          window.ytcfg.get("INNERTUBE_API_KEY"),
+      );
+      const signedIn = isSignedIn();
+      if (!readySent && (hasCfg || document.readyState === "complete")) {
+        readySent = true;
+        lastSignedIn = signedIn;
+        postToHost({ type: "ready", signed_in: signedIn });
+      } else if (readySent && signedIn !== lastSignedIn) {
+        lastSignedIn = signedIn;
+        postToHost({ type: "authChanged", signed_in: signedIn });
+      }
+
+      if (!storeAttached) {
+        const store = getStore();
+        if (store) attachStoreObservers(store);
+      }
+      if (!playerAttached) {
+        const playerApi = getPlayerApi();
+        if (playerApi && (typeof playerApi.isReady !== "function" || playerApi.isReady())) {
+          attachPlayerObservers(playerApi);
+        }
+      }
+    } catch (_err) {}
+  }, 250);
+})();

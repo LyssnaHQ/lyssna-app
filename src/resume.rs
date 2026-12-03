@@ -27,38 +27,14 @@ pub struct LastPlayed {
     pub queued: Vec<String>,
 }
 
-/// A Spotify song by ID, or a local song by its `spotify:local:` URI.
+/// A track URI from any supported provider, or a local file.
 fn valid_track(uri: &str) -> bool {
-    if uri.starts_with("spotify:local:") {
-        return uri.len() <= 1_000
-            && matches!(
-                librespot_core::SpotifyUri::from_uri(uri),
-                Ok(librespot_core::SpotifyUri::Local { .. })
-            );
-    }
-    uri.strip_prefix("spotify:track:")
-        .is_some_and(|id| id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+    crate::providers::valid_track_uri(uri)
 }
 
-/// A context a restart may load: a playlist, album or artist by ID, or a
-/// user's Liked Songs collection.
+/// A context a restart may load: a playlist, album, artist, or Liked Songs collection.
 pub(crate) fn valid_context(uri: &str) -> bool {
-    let id = |id: &str| id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric());
-    if let Some(user) = uri
-        .strip_prefix("spotify:user:")
-        .and_then(|rest| rest.strip_suffix(":collection"))
-    {
-        return !user.is_empty()
-            && user.len() <= 64
-            && user
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
-    }
-    // DJ restores through its own session, never as a plain playlist.
-    uri != crate::home::DJ_URI
-        && ["spotify:playlist:", "spotify:album:", "spotify:artist:"]
-            .iter()
-            .any(|prefix| uri.strip_prefix(prefix).is_some_and(id))
+    crate::providers::valid_context_uri(uri)
 }
 
 type Contexts = HashMap<String, (Option<String>, Vec<String>)>;

@@ -31,6 +31,10 @@ pub struct Artist {
     /// waits for its photo instead of showing the avatar first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub about_loaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<crate::providers::ProviderId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternates: Vec<Artist>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -64,6 +68,10 @@ pub struct Album {
     pub album_type: String,
     #[serde(default)]
     pub total_tracks: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<crate::providers::ProviderId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternates: Vec<Album>,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Copyright {
@@ -115,9 +123,21 @@ pub struct Track {
     /// The colour Spotify gives those plays on this list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listener_colour: Option<String>,
+    /// Which streaming provider this track comes from (defaults to Spotify when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<crate::providers::ProviderId>,
+    /// Matching versions of this track available on other connected providers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternates: Vec<Track>,
 }
 
 impl Track {
+    pub fn provider_id(&self) -> crate::providers::ProviderId {
+        self.provider
+            .or_else(|| crate::providers::ProviderId::from_uri(&self.uri))
+            .unwrap_or(crate::providers::ProviderId::Spotify)
+    }
+
     pub fn artist(&self) -> String {
         self.artists
             .iter()
@@ -137,6 +157,8 @@ pub struct Profile {
     pub images: Vec<Artwork>,
     pub id: String,
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<crate::providers::ProviderId>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -179,6 +201,8 @@ pub struct Playlist {
     /// When it joined Your Library, in Unix milliseconds; 0 when unknown.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub added_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<crate::providers::ProviderId>,
 }
 
 fn is_zero(value: &i64) -> bool {

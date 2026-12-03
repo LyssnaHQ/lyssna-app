@@ -28,8 +28,8 @@ use crate::lyrics::{Line, Lyrics};
 use crate::model::Track;
 
 /// Every known source, in default order.
-pub const DEFAULT_ORDER: [&str; 7] = [
-    "lyssna", "apple", "spicy", "lrcred", "spotify", "lrclib", "netease",
+pub const DEFAULT_ORDER: [&str; 8] = [
+    "lyssna", "apple", "spicy", "lrcred", "spotify", "ytmusic", "lrclib", "netease",
 ];
 /// Raised when the default layout changes; saved sources older than this
 /// are reset to it once.
@@ -38,10 +38,29 @@ pub const LAYOUT: u32 = 2;
 pub const DEFAULT_DISABLED: [&str; 2] = ["lrclib", "netease"];
 
 static ACTIVE: Mutex<Option<Vec<String>>> = Mutex::new(None);
+type YtmLyricsFetcher = Box<dyn Fn(&Track) -> Result<Lyrics> + Send + Sync>;
+static YTM_LYRICS: std::sync::OnceLock<YtmLyricsFetcher> = std::sync::OnceLock::new();
+
+/// Registers the YouTube Music timed-lyrics fetcher once on desktop startup.
+pub fn register_ytm_fetcher(fetcher: impl Fn(&Track) -> Result<Lyrics> + Send + Sync + 'static) {
+    let _ = YTM_LYRICS.set(Box::new(fetcher));
+}
+
+/// Fetches synced timed lyrics from YouTube Music for `ytm:track:*` URIs.
+pub fn ytmusic(track: &Track) -> Result<Lyrics> {
+    ensure!(
+        track.uri.starts_with("ytm:track:"),
+        "YouTube Music lyrics apply only to YouTube Music tracks"
+    );
+    let fetcher = YTM_LYRICS
+        .get()
+        .context("YouTube Music engine is not connected")?;
+    fetcher(track)
+}
 
 /// Sources added later that join saved orders right after another source
 /// rather than at the end.
-const JOIN_AFTER: [(&str, &str); 1] = [("lrcred", "spicy")];
+const JOIN_AFTER: [(&str, &str); 2] = [("lrcred", "spicy"), ("ytmusic", "spotify")];
 /// Sources added later that go to the top of saved orders.
 const JOIN_FIRST: [&str; 1] = ["lyssna"];
 
@@ -430,32 +449,41 @@ fn title_key(text: &str) -> String {
 
 /// Looks the song up on LRCLIB, preferring time-synced lyrics.
 pub fn lrclib(client: &Client, track: &Track) -> Result<Lyrics> {
-    let artist = first_artist(track);
+    let raw_artist = first_artist(track);
     ensure!(
-        !track.name.is_empty() && !artist.is_empty(),
+        !track.name.is_empty() && !raw_artist.is_empty(),
         "LRCLIB needs a title and artist"
     );
-    let mut query = vec![
-        ("track_name", track.name.clone()),
-        ("artist_name", artist.to_owned()),
-    ];
-    if !track.album.name.is_empty() {
-        query.push(("album_name", track.album.name.clone()));
+    let is_ytm = track.uri.starts_with("ytm:track:");
+    let artist = if is_ytm {
+        crate::local_isrc::clean_ytm_artist(raw_artist)
+    } else {
+        raw_artist.to_owned()
+    };
+    let titles = if is_ytm {
+        crate::local_isrc::ytm_title_candidates(&track.name, &artist)
+    } else {
+        vec![track.name.clone()]
+    };
+    for title in titles {
+        let mut query = vec![("track_name", title), ("artist_name", artist.clone())];
+        if !track.album.name.is_empty() {
+            query.push(("album_name", track.album.name.clone()));
+        }
+        if !is_ytm && track.duration_ms > 0 {
+            query.push(("duration", (track.duration_ms / 1000).to_string()));
+        }
+        let response = client
+            .get("https://lrclib.net/api/get")
+            .query(&query)
+            .send()
+            .context("LRCLIB is unreachable")?;
+        if response.status().is_success() {
+            let value: Value = response.json().context("LRCLIB returned invalid data")?;
+            return from_lrclib(&value, track.duration_ms);
+        }
     }
-    if track.duration_ms > 0 {
-        query.push(("duration", (track.duration_ms / 1000).to_string()));
-    }
-    let response = client
-        .get("https://lrclib.net/api/get")
-        .query(&query)
-        .send()
-        .context("LRCLIB is unreachable")?;
-    ensure!(
-        response.status().is_success(),
-        "LRCLIB has no lyrics for this song"
-    );
-    let value: Value = response.json().context("LRCLIB returned invalid data")?;
-    from_lrclib(&value, track.duration_ms)
+    anyhow::bail!("LRCLIB has no lyrics for this song")
 }
 
 /// Converts an LRCLIB record: synced LRC first, then plain text.
@@ -582,30 +610,35 @@ pub fn lrc_red(
     native: &crate::native::NativeControls,
     track: &Track,
 ) -> Result<Lyrics> {
-    ensure!(!track.is_local, "lrc.red needs a Spotify song");
-    let isrc = native
-        .isrc(&track.uri)?
-        .context("lrc.red needs the song's ISRC")?;
-    let response = client
-        .get(format!("https://lrc.red/s/{isrc}.ttml"))
-        .header(reqwest::header::USER_AGENT, LRC_RED_AGENT)
-        .send()
-        .context("lrc.red is unreachable")?;
-    ensure!(
-        response.status() != reqwest::StatusCode::NOT_FOUND,
-        "lrc.red has no lyrics for this song"
-    );
-    ensure!(
-        response.status().is_success(),
-        "lrc.red answered {}",
-        response.status()
-    );
-    let mut lyrics = crate::lyrics::parse_ttml(
-        &response.text().context("lrc.red returned invalid data")?,
-        track.duration_ms,
-    )?;
-    lyrics.source = "lrc.red".into();
-    Ok(lyrics)
+    ensure!(!track.is_local, "lrc.red needs a streaming song");
+    let isrcs: Vec<String> = if track.uri.starts_with("ytm:track:") {
+        crate::local_isrc::resolve_non_spotify_all(client, track)
+    } else {
+        native.isrc(&track.uri)?.into_iter().collect()
+    };
+    ensure!(!isrcs.is_empty(), "lrc.red needs the song's ISRC");
+    for isrc in isrcs.iter().take(4) {
+        let response = client
+            .get(format!("https://lrc.red/s/{isrc}.ttml"))
+            .header(reqwest::header::USER_AGENT, LRC_RED_AGENT)
+            .send()
+            .context("lrc.red is unreachable")?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            continue;
+        }
+        ensure!(
+            response.status().is_success(),
+            "lrc.red answered {}",
+            response.status()
+        );
+        let mut lyrics = crate::lyrics::parse_ttml(
+            &response.text().context("lrc.red returned invalid data")?,
+            track.duration_ms,
+        )?;
+        lyrics.source = "lrc.red".into();
+        return Ok(lyrics);
+    }
+    anyhow::bail!("lrc.red has no lyrics for this song")
 }
 
 /// Looks the song up through the Netease proxy the fork uses.
@@ -722,7 +755,7 @@ mod tests {
         assert_eq!(
             normalize_order(&["lrclib".into(), "bogus".into(), "lrclib".into()]),
             vec![
-                "lyssna", "lrclib", "apple", "spicy", "lrcred", "spotify", "netease"
+                "lyssna", "lrclib", "apple", "spicy", "lrcred", "spotify", "ytmusic", "netease"
             ]
         );
         configure(&["lrclib".into(), "spicy".into()], &["spicy".into()]);
@@ -737,15 +770,25 @@ mod tests {
         assert_eq!(
             order,
             [
-                "lyssna", "spicy", "lrcred", "lrclib", "apple", "spotify", "netease"
+                "lyssna", "spicy", "lrcred", "lrclib", "apple", "spotify", "ytmusic", "netease"
             ]
         );
         assert!(!disabled.contains(&"lrcred".to_owned()));
+        assert!(!disabled.contains(&"ytmusic".to_owned()));
         assert!(disabled.contains(&"netease".to_owned()));
         // A source the user turned on is not turned back off.
         let mut chosen = Vec::new();
         migrate(&DEFAULT_ORDER.map(String::from), &mut chosen);
         assert!(chosen.is_empty());
+    }
+
+    #[test]
+    fn ytmusic_skips_spotify_tracks() {
+        let track = Track {
+            uri: "spotify:track:0VjIjW4GlUZAMYd2vXMi3b".into(),
+            ..Track::default()
+        };
+        assert!(ytmusic(&track).is_err());
     }
 
     #[test]

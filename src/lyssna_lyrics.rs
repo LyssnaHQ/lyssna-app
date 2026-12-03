@@ -194,36 +194,62 @@ pub fn fetch(
     isrc: impl FnOnce() -> Option<String>,
     track: &Track,
 ) -> Result<Lyrics> {
-    let isrc = isrc().map(|isrc| isrc.trim().to_ascii_uppercase());
-    let url = match (spotify_id(track), isrc.as_deref()) {
-        (Some(id), isrc) => lyrics_url(
+    fetch_with_isrcs(client, || isrc().into_iter().collect(), track)
+}
+
+/// Like `fetch`, trying up to 4 candidate ISRCs for non-Spotify tracks (e.g. YouTube Music
+/// recordings whose regional ISRCs differ between releases).
+pub fn fetch_with_isrcs(
+    client: &Client,
+    isrcs: impl FnOnce() -> Vec<String>,
+    track: &Track,
+) -> Result<Lyrics> {
+    const MOST_ASKED: usize = 4;
+    let isrcs: Vec<String> = isrcs()
+        .into_iter()
+        .map(|isrc| isrc.trim().to_ascii_uppercase())
+        .filter(|isrc| isrc.len() == 12 && isrc.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .take(MOST_ASKED)
+        .collect();
+    let urls: Vec<String> = if let Some(id) = spotify_id(track) {
+        vec![lyrics_url(
             "spotify",
             id,
             "lyssna",
-            isrc,
+            isrcs.first().map(String::as_str),
             track.duration_ms,
             recently_changed(id),
-        ),
-        (None, Some(isrc)) => lyrics_url("isrc", isrc, "lyssna", None, track.duration_ms, false),
-        (None, None) => bail!("Lyssna needs this local file's ISRC to find its lyrics"),
+        )]
+    } else if !isrcs.is_empty() {
+        isrcs
+            .iter()
+            .map(|code| lyrics_url("isrc", code, "lyssna", None, track.duration_ms, false))
+            .collect()
+    } else {
+        bail!("Lyssna needs this song's ISRC to find its lyrics");
     };
-    match view::<LyssnaAnswer>(client, &url)? {
-        None => bail!("No Lyssna lyrics for this song"),
-        Some(LyssnaAnswer::Lyrics(view)) => {
-            let mut lyrics = read_view(view, track.duration_ms)?;
-            credit_apple_music(client, &mut lyrics);
-            Ok(lyrics)
+    for url in urls {
+        match view::<LyssnaAnswer>(client, &url)? {
+            None => continue,
+            Some(LyssnaAnswer::Lyrics(view)) => {
+                let mut lyrics = read_view(view, track.duration_ms)?;
+                credit_apple_music(client, &mut lyrics);
+                return Ok(lyrics);
+            }
+            Some(LyssnaAnswer::Instrumental(view)) if view.instrumental => {
+                return Ok(Lyrics {
+                    instrumental: true,
+                    synced: true,
+                    source: "lyssna".into(),
+                    source_credit: view.credit.filter(|credit| !credit.text.trim().is_empty()),
+                    winter: Season::winter(view.gimmicks.as_ref()),
+                    ..Lyrics::default()
+                });
+            }
+            Some(LyssnaAnswer::Instrumental(_)) => continue,
         }
-        Some(LyssnaAnswer::Instrumental(view)) if view.instrumental => Ok(Lyrics {
-            instrumental: true,
-            synced: true,
-            source: "lyssna".into(),
-            source_credit: view.credit.filter(|credit| !credit.text.trim().is_empty()),
-            winter: Season::winter(view.gimmicks.as_ref()),
-            ..Lyrics::default()
-        }),
-        Some(LyssnaAnswer::Instrumental(_)) => bail!("No Lyssna lyrics for this song"),
     }
+    bail!("No Lyssna lyrics for this song")
 }
 
 #[derive(Deserialize)]
@@ -306,8 +332,8 @@ pub fn fetch_apple(
     track: &Track,
 ) -> Result<Lyrics> {
     const MOST_ASKED: usize = 4;
-    if spotify_id(track).is_none() {
-        bail!("Apple Music lyrics need a Spotify song");
+    if spotify_id(track).is_none() && !track.uri.starts_with("ytm:track:") && !track.is_local {
+        bail!("Apple Music lyrics need a track with an ISRC");
     }
     let isrcs: Vec<String> = isrcs()
         .into_iter()
@@ -328,7 +354,7 @@ pub fn fetch_apple(
             }
         ));
     };
-    if isrcs.is_empty() {
+    if isrcs.is_empty() && !track.uri.starts_with("ytm:track:") {
         missed("no ISRC");
         bail!("No ISRC to find Apple Music lyrics with");
     }
@@ -394,26 +420,54 @@ pub fn fetch_apple(
 /// an exact match within two seconds of the track's length is taken, and
 /// its lyrics still pass the same-recording check.
 fn apple_song_by_search(client: &Client, track: &Track) -> Option<u64> {
-    let artist = track.artists.first()?.name.as_str();
-    if track.name.trim().is_empty() || artist.trim().is_empty() || track.duration_ms == 0 {
+    let raw_artist = track.artists.first()?.name.as_str();
+    if track.name.trim().is_empty() || raw_artist.trim().is_empty() || track.duration_ms == 0 {
         return None;
     }
-    let term = format!("{} {artist}", track.name);
-    let found: SearchAnswer = client
-        .get("https://itunes.apple.com/search")
-        .query(&[
-            ("term", term.as_str()),
-            ("media", "music"),
-            ("entity", "song"),
-            ("limit", "10"),
-        ])
-        .send()
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .json()
-        .ok()?;
-    matching_apple_song(&found.results, track)
+    let is_ytm = track.uri.starts_with("ytm:track:");
+    let artist = if is_ytm {
+        crate::local_isrc::clean_ytm_artist(raw_artist)
+    } else {
+        raw_artist.trim().to_owned()
+    };
+    let titles = if is_ytm {
+        crate::local_isrc::ytm_title_candidates(&track.name, &artist)
+    } else {
+        vec![track.name.clone()]
+    };
+    for title in titles {
+        let term = format!("{title} {artist}");
+        let Ok(resp) = client
+            .get("https://itunes.apple.com/search")
+            .query(&[
+                ("term", term.as_str()),
+                ("media", "music"),
+                ("entity", "song"),
+                ("limit", "10"),
+            ])
+            .send()
+            .and_then(|r| r.error_for_status())
+        else {
+            continue;
+        };
+        let Ok(found) = resp.json::<SearchAnswer>() else {
+            continue;
+        };
+        let candidate_track = Track {
+            name: title,
+            artists: vec![crate::model::Artist {
+                name: artist.clone(),
+                ..Default::default()
+            }],
+            duration_ms: track.duration_ms,
+            uri: track.uri.clone(),
+            ..Default::default()
+        };
+        if let Some(id) = matching_apple_song(&found.results, &candidate_track) {
+            return Some(id);
+        }
+    }
+    None
 }
 
 #[derive(Deserialize)]
@@ -436,7 +490,11 @@ struct SearchSong {
 }
 
 fn matching_apple_song(songs: &[SearchSong], track: &Track) -> Option<u64> {
-    const TOLERANCE_MS: u64 = 2_000;
+    let tolerance_ms: u64 = if track.uri.starts_with("ytm:track:") {
+        10_000
+    } else {
+        2_000
+    };
     let plain = |text: &str| {
         text.to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
@@ -455,7 +513,7 @@ fn matching_apple_song(songs: &[SearchSong], track: &Track) -> Option<u64> {
             song.track_id > 0
                 && plain(&song.track_name) == title
                 && plain(&song.artist_name).contains(&artist)
-                && song.track_time_millis.abs_diff(track.duration_ms) <= TOLERANCE_MS
+                && song.track_time_millis.abs_diff(track.duration_ms) <= tolerance_ms
         })
         .min_by_key(|song| song.track_time_millis.abs_diff(track.duration_ms))
         .map(|song| song.track_id)

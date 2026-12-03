@@ -230,7 +230,8 @@ export function SearchSuggestions({
           );
         const { entry } = row;
         const liked = !!saved[entry.uri];
-        const [, kind, id] = entry.uri.split(":");
+        const [scheme, kind, raw] = entry.uri.split(":");
+        const id = scheme === "ytm" && raw ? `ytm:${raw}` : raw;
         const current = entry.track
           ? playing.track === entry.uri
           : playing.context === entry.uri;

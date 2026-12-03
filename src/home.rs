@@ -38,20 +38,7 @@ pub struct HomeItem {
 }
 
 pub fn route(uri: &str) -> Option<String> {
-    if uri == "spotify:collection:tracks" {
-        return Some("liked".into());
-    }
-    let mut parts = uri.strip_prefix("spotify:")?.split(':');
-    let kind = parts.next()?;
-    let id = parts.next()?;
-    if parts.next().is_some()
-        || !["album", "artist", "playlist", "track"].contains(&kind)
-        || id.len() != 22
-        || !id.bytes().all(|c| c.is_ascii_alphanumeric())
-    {
-        return None;
-    }
-    Some(format!("{kind}:{id}"))
+    crate::providers::route_from_uri(uri)
 }
 pub(crate) fn text(value: &Value) -> String {
     value

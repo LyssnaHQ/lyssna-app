@@ -417,6 +417,10 @@ pub struct Settings {
     pub song_sorts: std::collections::BTreeMap<String, String>,
     /// Interface options modelled on the Spotify+ extension.
     pub spotify_plus: SpotifyPlus,
+    /// Preferred default music service when multiple providers are connected.
+    pub preferred_provider: Option<crate::providers::ProviderId>,
+    /// Whether YouTube Music was connected and should auto-restore on launch.
+    pub ytm_connected: bool,
 }
 
 /// Spotify+ options. Older hide-menu fields in saved settings are ignored.
@@ -549,6 +553,8 @@ impl Default for Settings {
             now_playing_open: true,
             song_sorts: Default::default(),
             spotify_plus: SpotifyPlus::default(),
+            preferred_provider: None,
+            ytm_connected: false,
             lyrics_animator: LyricsAnimator::default(),
         }
     }
@@ -594,15 +600,15 @@ pub struct LibraryOrder {
 pub const LOCAL_FILES: &str = "local";
 
 fn library_id(id: &str) -> bool {
-    id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    crate::providers::valid_route_entity_id(id)
 }
 
 fn played_key(key: &str) -> bool {
     key == LOCAL_FILES
         || (key.len() <= 128
-            && key.starts_with("spotify:")
+            && (key.starts_with("spotify:") || key.starts_with("ytm:"))
             && !key.contains("..")
-            // Spotify user IDs, as in Liked Songs' context, may hold '.', '_' and '-'.
+            // Provider IDs (including Spotify user IDs and YTM IDs) may hold '.', '_' and '-'.
             && key
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b":._-".contains(&byte)))
@@ -771,6 +777,14 @@ impl Settings {
             .audio_output
             .filter(|name| crate::audio_output::valid_name(name));
         clean_song_sorts(&mut settings.song_sorts);
+        for order in settings.library_order.values_mut() {
+            order
+                .pinned
+                .retain(|id| id == LOCAL_FILES || library_id(id));
+            order.recent.retain(|id| library_id(id));
+            order.items.retain(|item| library_id(&item.id));
+            order.played.retain(|key, _| played_key(key));
+        }
         settings.lyrics_animator.clean();
         Ok(settings)
     }

@@ -436,7 +436,9 @@ export function TtmlCreator({
   // The Lyrics page shifts by the listener's timing offset to match what
   // they hear; the creator follows suit so taps and its preview agree.
   const heard = state.settings.lyric_offset_ms ?? 0;
-  const native = state.playback.device.name === state.local_device_name;
+  const native =
+    state.playback.device.name === state.local_device_name ||
+    state.playback.device.id === "ytm";
   const here = !!track && playing?.uri === track.uri;
   const lyssnaHasLyrics =
     hasLyrics(state, track) && state.lyrics?.source === "lyssna";

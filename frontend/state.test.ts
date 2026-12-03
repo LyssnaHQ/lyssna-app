@@ -818,4 +818,147 @@ describe("queue across song changes", () => {
     const out = reducer(signedIn, { type: "signed_out" });
     expect(out.login_pending).toBe(false);
   });
+  it("tracks connected providers, default service, and one-time switch prompt", () => {
+    const next = reducer(emptyState, {
+      type: "providers",
+      connected_providers: [
+        { id: "spotify", state: "connected", profile: { id: "sp-user" } },
+        {
+          id: "youtube_music",
+          state: "connected",
+          profile: { id: "ytm:user", display_name: "Gio" },
+        },
+      ],
+      preferred_provider: "spotify",
+      prompt_default_provider: "youtube_music",
+    });
+    expect(next.connected_providers).toHaveLength(2);
+    expect(next.preferred_provider).toBe("spotify");
+    expect(next.prompt_default_provider).toBe("youtube_music");
+  });
+  it("preserves alternates on aggregated search results", () => {
+    const base = {
+      ...emptyState,
+      profile: { id: "listener" },
+      route: "search:blinding lights",
+      generation: 9,
+      loading: true,
+    };
+    const ytmAlt: Track = {
+      ...track,
+      id: "4NRXx6U8ABQ",
+      uri: "ytm:track:4NRXx6U8ABQ",
+      provider: "youtube_music",
+    };
+    const merged: Track = {
+      ...track,
+      provider: "spotify",
+      alternates: [ytmAlt],
+    };
+    const loaded = reducer(base, {
+      type: "search_results",
+      account: "listener",
+      key: base.route,
+      generation: 9,
+      message: "",
+      results: {
+        tracks: [merged],
+        artists: [],
+        albums: [],
+        playlists: [],
+        top_results: [],
+      },
+    });
+    expect(loaded.tracks[0].alternates).toHaveLength(1);
+    expect(loaded.tracks[0].alternates?.[0].uri).toBe("ytm:track:4NRXx6U8ABQ");
+  });
+  it("reverts optimistic playback on play_failed", () => {
+    const playing: Track = {
+      ...track,
+      uri: "ytm:track:07xkAINJS44",
+      name: "Currently Playing",
+    };
+    const failed: Track = {
+      ...track,
+      uri: "spotify:track:9999999999999999999999",
+      name: "Failed Song",
+    };
+    const active = {
+      ...emptyState,
+      playback: {
+        ...emptyState.playback,
+        item: playing,
+        is_playing: true,
+        progress_ms: 42_000,
+      },
+    };
+    const requested = reducer(active, { type: "play_requested", track: failed });
+    expect(requested.playback.item?.uri).toBe(failed.uri);
+    const reverted = reducer(requested, { type: "play_failed" });
+    expect(reverted.playback.item?.uri).toBe(playing.uri);
+    expect(reverted.playback.is_playing).toBe(true);
+    expect(reverted.playback.progress_ms).toBe(42_000);
+    expect(reverted.pending).toBeUndefined();
+  });
+  it("accepts cross-provider resolved playback immediately", () => {
+    const spTrack: Track = {
+      ...track,
+      uri: "spotify:track:1111111111111111111111",
+      name: "Lone Digger",
+    };
+    const ytmTrack: Track = {
+      ...track,
+      uri: "ytm:track:07xkAINJS44",
+      name: "Lone Digger",
+    };
+    const requested = reducer(emptyState, {
+      type: "play_requested",
+      track: spTrack,
+    });
+    const resolved = reducer(requested, {
+      type: "playback",
+      changed: true,
+      observed_at: Date.now(),
+      playback: {
+        ...emptyState.playback,
+        item: ytmTrack,
+        is_playing: true,
+        progress_ms: 0,
+      },
+    });
+    expect(resolved.playback.item?.uri).toBe(ytmTrack.uri);
+    expect(resolved.pending).toBeUndefined();
+  });
+  it("merges plays and likes per URI in track_facts without clobbering", () => {
+    const signedIn = {
+      ...emptyState,
+      profile: { id: "ytm:test", display_name: "Test" },
+    };
+    const withPlays = reducer(signedIn, {
+      type: "track_facts",
+      facts: {
+        "ytm:track:07xkAINJS44": {
+          plays: 12_500_000,
+          genres: ["electro swing"],
+          release_date: "2015",
+        },
+      },
+    });
+    const withLikes = reducer(withPlays, {
+      type: "track_facts",
+      facts: {
+        "ytm:track:07xkAINJS44": {
+          likes: 450_000,
+          genres: [],
+          release_date: "",
+        },
+      },
+    });
+    expect(withLikes.facts["ytm:track:07xkAINJS44"]).toEqual({
+      plays: 12_500_000,
+      likes: 450_000,
+      genres: ["electro swing"],
+      release_date: "2015",
+    });
+  });
 });

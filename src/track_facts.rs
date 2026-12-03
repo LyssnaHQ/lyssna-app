@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Default, Serialize)]
 pub struct Facts {
     pub plays: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likes: Option<u64>,
     pub genres: Vec<String>,
     pub release_date: String,
 }

@@ -338,7 +338,7 @@ fn peaks_of(mut decoder: impl AudioDecoder, duration_ms: u32, buckets: usize) ->
         .collect())
 }
 
-fn spectrogram_tile(slice: &[f32], columns: usize, rows: usize) -> Vec<u8> {
+pub(crate) fn spectrogram_tile(slice: &[f32], columns: usize, rows: usize) -> Vec<u8> {
     let rate = f64::from(librespot_playback::SAMPLE_RATE);
     let mut tile = vec![0u8; columns * rows * 2];
     if slice.len() < WINDOW {

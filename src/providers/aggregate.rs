@@ -1,0 +1,610 @@
+//! Single-entry multi-provider aggregation and conservative deduplication.
+//!
+//! Merges matching tracks, albums, and artists across connected providers into one
+//! canonical entry favoring `preferred_provider`, attaching matching versions from
+//! other connected providers in `alternates` for the UI's alternate-version dropdown.
+
+use std::collections::BTreeSet;
+
+use crate::{
+    model::{Album, Artist, Track},
+    providers::ProviderId,
+    search::SearchResults,
+};
+
+/// Duration tolerance (in ms) when matching tracks without ISRCs across providers.
+const TRACK_DURATION_SLACK_MS: u64 = 3_000;
+
+/// Qualifiers that indicate a distinct recording/mix and must never be collapsed
+/// into a standard studio version.
+const VERSION_QUALIFIERS: &[&str] = &[
+    "live",
+    "remix",
+    "acoustic",
+    "instrumental",
+    "cover",
+    "slowed",
+    "sped up",
+    "speed up",
+    "nightcore",
+    "radio edit",
+    "extended",
+    "karaoke",
+    "demo",
+    "unplugged",
+    "orchestral",
+    "acapella",
+    "a cappella",
+    "reverb",
+    "8d",
+    "vip",
+    "dub",
+];
+
+/// Noisy YouTube/streaming suffixes stripped during title comparison.
+const NOISE_PHRASES: &[&str] = &[
+    "official music video",
+    "official lyric video",
+    "official audio",
+    "official video",
+    "music video",
+    "lyric video",
+    "audio only",
+    "lyrics",
+    "visualizer",
+    "visualiser",
+    "hd",
+    "4k",
+    "hq",
+    "explicit",
+    "clean",
+];
+
+fn clean_words(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut last_space = true;
+    for ch in input.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_alphanumeric() {
+            out.push(lower);
+            last_space = false;
+        } else if !last_space {
+            out.push(' ');
+            last_space = true;
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// Strips parenthetical/bracketed `(feat. ...)`, `(official video)`, etc. while capturing
+/// any version qualifiers so distinct mixes remain separate entries.
+fn normalize_title(raw: &str) -> (String, BTreeSet<&'static str>) {
+    let lower = raw.to_lowercase();
+    let mut qualifiers = BTreeSet::new();
+    for &q in VERSION_QUALIFIERS {
+        if contains_word_phrase(&lower, q) {
+            qualifiers.insert(q);
+        }
+    }
+
+    // Remove bracketed/parenthetical noise segments (feat/ft/official video/etc.)
+    // unless they hold a version qualifier.
+    let mut stripped = String::with_capacity(lower.len());
+    let chars: Vec<char> = lower.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '(' || chars[i] == '[' {
+            let close = if chars[i] == '(' { ')' } else { ']' };
+            if let Some(end) = chars[i + 1..].iter().position(|&c| c == close) {
+                let segment: String = chars[i + 1..i + 1 + end].iter().collect();
+                let seg_clean = clean_words(&segment);
+                let is_feat = seg_clean.starts_with("feat ")
+                    || seg_clean.starts_with("ft ")
+                    || seg_clean.starts_with("featuring ")
+                    || seg_clean.starts_with("with ");
+                let is_noise = NOISE_PHRASES.iter().any(|&p| seg_clean == p);
+                let has_qual = VERSION_QUALIFIERS
+                    .iter()
+                    .any(|&q| contains_word_phrase(&seg_clean, q));
+                if is_feat || (is_noise && !has_qual) {
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+        stripped.push(chars[i]);
+        i += 1;
+    }
+
+    // Strip trailing inline " feat. ..." / " ft. ..."
+    let mut base = clean_words(&stripped);
+    for marker in [" feat ", " ft ", " featuring "] {
+        if let Some((head, _)) = base.split_once(marker) {
+            base = head.trim().to_owned();
+        }
+    }
+    for &noise in NOISE_PHRASES {
+        if let Some(head) = base.strip_suffix(&format!(" {noise}")) {
+            base = head.trim().to_owned();
+        }
+    }
+
+    (base, qualifiers)
+}
+
+fn contains_word_phrase(haystack: &str, needle: &str) -> bool {
+    let clean_hay = clean_words(haystack);
+    if clean_hay == needle {
+        return true;
+    }
+    clean_hay.starts_with(&format!("{needle} "))
+        || clean_hay.ends_with(&format!(" {needle}"))
+        || clean_hay.contains(&format!(" {needle} "))
+}
+
+fn normalize_artist(raw: &str) -> String {
+    let mut name = clean_words(raw);
+    for suffix in [" topic", " vevo", " official"] {
+        if let Some(head) = name.strip_suffix(suffix) {
+            name = head.trim().to_owned();
+        }
+    }
+    name
+}
+
+fn normalize_album(raw: &str) -> String {
+    let (mut name, _) = normalize_title(raw);
+    for suffix in [" single", " ep"] {
+        if let Some(head) = name.strip_suffix(suffix) {
+            name = head.trim().to_owned();
+        }
+    }
+    name
+}
+
+fn primary_artist_of_track(track: &Track) -> String {
+    track
+        .artists
+        .first()
+        .map(|a| normalize_artist(&a.name))
+        .unwrap_or_default()
+}
+
+fn tracks_match(a: &Track, b: &Track) -> bool {
+    if a.provider_id() == b.provider_id() {
+        return false;
+    }
+    if let (Some(ia), Some(ib)) = (a.isrc.as_deref(), b.isrc.as_deref())
+        && !ia.is_empty()
+        && ia.eq_ignore_ascii_case(ib)
+    {
+        return true;
+    }
+    let artist_a = primary_artist_of_track(a);
+    let artist_b = primary_artist_of_track(b);
+    if artist_a.is_empty() || artist_a != artist_b {
+        return false;
+    }
+    let (title_a, qual_a) = normalize_title(&a.name);
+    let (title_b, qual_b) = normalize_title(&b.name);
+    if title_a.is_empty() || title_a != title_b || qual_a != qual_b {
+        return false;
+    }
+    if a.duration_ms > 0 && b.duration_ms > 0 {
+        return a.duration_ms.abs_diff(b.duration_ms) <= TRACK_DURATION_SLACK_MS;
+    }
+    true
+}
+
+fn albums_match(a: &Album, b: &Album) -> bool {
+    let pa = a
+        .provider
+        .or_else(|| ProviderId::from_uri(&a.uri))
+        .unwrap_or(ProviderId::Spotify);
+    let pb = b
+        .provider
+        .or_else(|| ProviderId::from_uri(&b.uri))
+        .unwrap_or(ProviderId::Spotify);
+    if pa == pb {
+        return false;
+    }
+    let name_a = normalize_album(&a.name);
+    let name_b = normalize_album(&b.name);
+    if name_a.is_empty() || name_a != name_b {
+        return false;
+    }
+    let artist_a = a
+        .artists
+        .first()
+        .map(|ar| normalize_artist(&ar.name))
+        .unwrap_or_default();
+    let artist_b = b
+        .artists
+        .first()
+        .map(|ar| normalize_artist(&ar.name))
+        .unwrap_or_default();
+    !artist_a.is_empty() && artist_a == artist_b
+}
+
+fn artists_match(a: &Artist, b: &Artist) -> bool {
+    let pa = a
+        .provider
+        .or_else(|| ProviderId::from_uri(&a.uri))
+        .unwrap_or(ProviderId::Spotify);
+    let pb = b
+        .provider
+        .or_else(|| ProviderId::from_uri(&b.uri))
+        .unwrap_or(ProviderId::Spotify);
+    if pa == pb {
+        return false;
+    }
+    let name_a = normalize_artist(&a.name);
+    let name_b = normalize_artist(&b.name);
+    !name_a.is_empty() && name_a == name_b
+}
+
+/// Orders provider buckets so `preferred` comes first, keeping remaining buckets in order.
+fn order_buckets<T>(
+    mut buckets: Vec<(ProviderId, T)>,
+    preferred: Option<ProviderId>,
+) -> Vec<(ProviderId, T)> {
+    if let Some(pref) = preferred
+        && let Some(pos) = buckets.iter().position(|(id, _)| *id == pref)
+    {
+        let first = buckets.remove(pos);
+        buckets.insert(0, first);
+    }
+    buckets
+}
+
+/// Aggregates tracks across providers into single entries favoring `preferred`,
+/// attaching matching versions from other providers in `alternates`.
+pub fn aggregate_tracks(
+    buckets: Vec<(ProviderId, Vec<Track>)>,
+    preferred: Option<ProviderId>,
+) -> Vec<Track> {
+    let ordered = order_buckets(buckets, preferred);
+    let mut out: Vec<Track> = Vec::new();
+    for (provider, tracks) in ordered {
+        for mut track in tracks {
+            track.provider = Some(provider);
+            track.alternates.clear();
+            if let Some(existing) = out.iter_mut().find(|cand| tracks_match(cand, &track)) {
+                if !existing
+                    .alternates
+                    .iter()
+                    .any(|alt| alt.provider_id() == provider)
+                {
+                    existing.alternates.push(track);
+                }
+            } else {
+                out.push(track);
+            }
+        }
+    }
+    out
+}
+
+/// Aggregates albums across providers into single entries favoring `preferred`.
+pub fn aggregate_albums(
+    buckets: Vec<(ProviderId, Vec<Album>)>,
+    preferred: Option<ProviderId>,
+) -> Vec<Album> {
+    let ordered = order_buckets(buckets, preferred);
+    let mut out: Vec<Album> = Vec::new();
+    for (provider, albums) in ordered {
+        for mut album in albums {
+            album.provider = Some(provider);
+            album.alternates.clear();
+            if let Some(existing) = out.iter_mut().find(|cand| albums_match(cand, &album)) {
+                if !existing
+                    .alternates
+                    .iter()
+                    .any(|alt| alt.provider == Some(provider))
+                {
+                    existing.alternates.push(album);
+                }
+            } else {
+                out.push(album);
+            }
+        }
+    }
+    out
+}
+
+/// Aggregates artists across providers into single entries favoring `preferred`.
+pub fn aggregate_artists(
+    buckets: Vec<(ProviderId, Vec<Artist>)>,
+    preferred: Option<ProviderId>,
+) -> Vec<Artist> {
+    let ordered = order_buckets(buckets, preferred);
+    let mut out: Vec<Artist> = Vec::new();
+    for (provider, artists) in ordered {
+        for mut artist in artists {
+            artist.provider = Some(provider);
+            artist.alternates.clear();
+            if let Some(existing) = out.iter_mut().find(|cand| artists_match(cand, &artist)) {
+                if !existing
+                    .alternates
+                    .iter()
+                    .any(|alt| alt.provider == Some(provider))
+                {
+                    existing.alternates.push(artist);
+                }
+            } else {
+                out.push(artist);
+            }
+        }
+    }
+    out
+}
+
+/// Aggregates full `SearchResults` across all connected providers into one unified page.
+pub fn aggregate_search(
+    results: Vec<(ProviderId, SearchResults)>,
+    preferred: Option<ProviderId>,
+) -> SearchResults {
+    let ordered = order_buckets(results, preferred);
+    let mut track_buckets = Vec::new();
+    let mut album_buckets = Vec::new();
+    let mut artist_buckets = Vec::new();
+    let mut playlists = Vec::new();
+    let mut users = Vec::new();
+    let mut top_results = Vec::new();
+
+    for (provider, mut res) in ordered {
+        track_buckets.push((provider, res.tracks));
+        album_buckets.push((provider, res.albums));
+        artist_buckets.push((provider, res.artists));
+        for p in &mut res.playlists {
+            p.provider = Some(provider);
+        }
+        playlists.extend(res.playlists);
+        users.extend(res.users);
+        for top in res.top_results {
+            if !top_results.contains(&top) {
+                top_results.push(top);
+            }
+        }
+    }
+
+    SearchResults {
+        tracks: aggregate_tracks(track_buckets, preferred),
+        albums: aggregate_albums(album_buckets, preferred),
+        artists: aggregate_artists(artist_buckets, preferred),
+        playlists,
+        users,
+        top_results,
+    }
+}
+
+/// Merges Home feeds from connected providers into one unified `HomePage`,
+/// placing the user's preferred provider's greeting and shelves first.
+pub fn merge_home_pages(
+    pages: Vec<(ProviderId, crate::home::HomePage)>,
+    preferred: Option<ProviderId>,
+    account: &str,
+) -> Option<crate::home::HomePage> {
+    let ordered = order_buckets(pages, preferred);
+    if ordered.is_empty() {
+        return None;
+    }
+    let mut greeting = String::new();
+    let mut sections = Vec::new();
+    let mut seen_section_uris = BTreeSet::new();
+    let mut cached = true;
+    for (_, page) in ordered {
+        if greeting.is_empty() && !page.greeting.is_empty() {
+            greeting = page.greeting;
+        }
+        if !page.cached {
+            cached = false;
+        }
+        for section in page.sections {
+            if section.items.is_empty() {
+                continue;
+            }
+            if !section.uri.is_empty() && !seen_section_uris.insert(section.uri.clone()) {
+                continue;
+            }
+            sections.push(section);
+        }
+    }
+    Some(crate::home::HomePage {
+        account: account.to_owned(),
+        greeting,
+        sections,
+        cached,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_track(
+        provider: ProviderId,
+        uri: &str,
+        name: &str,
+        artist: &str,
+        duration_ms: u64,
+    ) -> Track {
+        Track {
+            uri: uri.into(),
+            name: name.into(),
+            artists: vec![Artist {
+                name: artist.into(),
+                ..Default::default()
+            }],
+            duration_ms,
+            provider: Some(provider),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn merges_matching_track_favoring_preferred_provider_with_alternate() {
+        let sp = mk_track(
+            ProviderId::Spotify,
+            "spotify:track:0000000000000000000001",
+            "Blinding Lights",
+            "The Weeknd",
+            200_040,
+        );
+        let ytm = mk_track(
+            ProviderId::YouTubeMusic,
+            "ytm:track:4NRXx6U8ABQ",
+            "Blinding Lights (Official Audio)",
+            "The Weeknd - Topic",
+            201_000,
+        );
+
+        // Prefer Spotify -> Spotify primary, YTM in alternates.
+        let merged = aggregate_tracks(
+            vec![
+                (ProviderId::Spotify, vec![sp.clone()]),
+                (ProviderId::YouTubeMusic, vec![ytm.clone()]),
+            ],
+            Some(ProviderId::Spotify),
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].provider_id(), ProviderId::Spotify);
+        assert_eq!(merged[0].alternates.len(), 1);
+        assert_eq!(merged[0].alternates[0].uri, "ytm:track:4NRXx6U8ABQ");
+
+        // Prefer YouTube Music -> YTM primary, Spotify in alternates.
+        let merged_ytm = aggregate_tracks(
+            vec![
+                (ProviderId::Spotify, vec![sp]),
+                (ProviderId::YouTubeMusic, vec![ytm]),
+            ],
+            Some(ProviderId::YouTubeMusic),
+        );
+        assert_eq!(merged_ytm.len(), 1);
+        assert_eq!(merged_ytm[0].provider_id(), ProviderId::YouTubeMusic);
+        assert_eq!(merged_ytm[0].alternates.len(), 1);
+        assert_eq!(
+            merged_ytm[0].alternates[0].uri,
+            "spotify:track:0000000000000000000001"
+        );
+    }
+
+    #[test]
+    fn keeps_live_and_remix_versions_distinct_from_studio_track() {
+        let studio = mk_track(
+            ProviderId::Spotify,
+            "spotify:track:0000000000000000000001",
+            "Blinding Lights",
+            "The Weeknd",
+            200_000,
+        );
+        let live = mk_track(
+            ProviderId::YouTubeMusic,
+            "ytm:track:live1234567",
+            "Blinding Lights (Live)",
+            "The Weeknd",
+            201_000,
+        );
+        let remix = mk_track(
+            ProviderId::YouTubeMusic,
+            "ytm:track:remix123456",
+            "Blinding Lights (Chromatics Remix)",
+            "The Weeknd",
+            201_000,
+        );
+
+        let merged = aggregate_tracks(
+            vec![
+                (ProviderId::Spotify, vec![studio]),
+                (ProviderId::YouTubeMusic, vec![live, remix]),
+            ],
+            Some(ProviderId::Spotify),
+        );
+        assert_eq!(merged.len(), 3);
+        assert!(merged.iter().all(|t| t.alternates.is_empty()));
+    }
+
+    #[test]
+    fn merges_albums_and_artists_favoring_preferred_provider() {
+        let sp_album = Album {
+            id: Some("0000000000000000000001".into()),
+            uri: "spotify:album:0000000000000000000001".into(),
+            name: "After Hours".into(),
+            artists: vec![Artist {
+                name: "The Weeknd".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let ytm_album = Album {
+            id: Some("ytm:MPREb_afterhours".into()),
+            uri: "ytm:album:MPREb_afterhours".into(),
+            name: "After Hours".into(),
+            artists: vec![Artist {
+                name: "The Weeknd".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let albums = aggregate_albums(
+            vec![
+                (ProviderId::Spotify, vec![sp_album]),
+                (ProviderId::YouTubeMusic, vec![ytm_album]),
+            ],
+            Some(ProviderId::YouTubeMusic),
+        );
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].uri, "ytm:album:MPREb_afterhours");
+        assert_eq!(albums[0].alternates.len(), 1);
+        assert_eq!(
+            albums[0].alternates[0].uri,
+            "spotify:album:0000000000000000000001"
+        );
+    }
+
+    #[test]
+    fn merges_home_pages_favoring_preferred_provider_first() {
+        let sp = crate::home::HomePage {
+            account: "acc".into(),
+            greeting: "Good evening".into(),
+            sections: vec![crate::home::HomeSection {
+                uri: "spotify:home:1".into(),
+                title: "Jump back in".into(),
+                items: vec![crate::home::HomeItem {
+                    uri: "spotify:album:0000000000000000000001".into(),
+                    route: "album:0000000000000000000001".into(),
+                    name: "After Hours".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            cached: false,
+        };
+        let ytm = crate::home::HomePage {
+            account: "acc".into(),
+            greeting: String::new(),
+            sections: vec![crate::home::HomeSection {
+                uri: "ytm:home:section:0".into(),
+                title: "Quick picks".into(),
+                items: vec![crate::home::HomeItem {
+                    uri: "ytm:track:4NRXx6U8ABQ".into(),
+                    route: "search:Blinding Lights".into(),
+                    name: "Blinding Lights".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            cached: false,
+        };
+        let merged = merge_home_pages(
+            vec![(ProviderId::Spotify, sp), (ProviderId::YouTubeMusic, ytm)],
+            Some(ProviderId::YouTubeMusic),
+            "acc",
+        )
+        .unwrap();
+        assert_eq!(merged.greeting, "Good evening");
+        assert_eq!(merged.sections.len(), 2);
+        assert_eq!(merged.sections[0].title, "Quick picks");
+        assert_eq!(merged.sections[1].title, "Jump back in");
+    }
+}

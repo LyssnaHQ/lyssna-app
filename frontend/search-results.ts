@@ -40,7 +40,9 @@ export function searchEntries(data: {
   const entries: SearchEntry[] = [
     ...data.tracks.map((track): SearchEntry => ({
       uri: track.uri,
-      route: track.uri.replace(/^spotify:/, ""),
+      route: track.uri.startsWith("ytm:track:")
+        ? `track:ytm:${track.uri.slice(10)}`
+        : track.uri.replace(/^spotify:/, ""),
       name: track.name,
       subtitle: track.artists.map((artist) => artist.name).join(", "),
       kind: "Song",
@@ -49,7 +51,7 @@ export function searchEntries(data: {
     })),
     ...data.search_artists.map((artist): SearchEntry => ({
       uri: artist.uri || `spotify:artist:${artist.id}`,
-      route: `artist:${artist.id || artist.uri?.split(":")[2]}`,
+      route: `artist:${artist.id || (artist.uri?.startsWith("ytm:artist:") ? `ytm:${artist.uri.slice("ytm:artist:".length)}` : artist.uri?.split(":")[2])}`,
       name: artist.name,
       subtitle: "Artist",
       kind: "Artist",
@@ -57,16 +59,18 @@ export function searchEntries(data: {
       artist,
     })),
     ...data.search_playlists.map((playlist): SearchEntry => ({
-      uri: `spotify:playlist:${playlist.id}`,
+      uri: playlist.id.startsWith("ytm:")
+        ? `ytm:playlist:${playlist.id.slice(4)}`
+        : `spotify:playlist:${playlist.id}`,
       route: `playlist:${playlist.id}`,
       name: playlist.name,
-      subtitle: `By ${playlist.owner.display_name || playlist.owner.id || "Spotify user"}`,
+      subtitle: `By ${playlist.owner.display_name || playlist.owner.id || (playlist.id.startsWith("ytm:") ? "YouTube Music" : "Spotify user")}`,
       kind: "Playlist",
       images: playlist.images,
     })),
     ...data.search_albums.map((album): SearchEntry => ({
       uri: album.uri || `spotify:album:${album.id}`,
-      route: `album:${album.id || album.uri?.split(":")[2]}`,
+      route: `album:${album.id || (album.uri?.startsWith("ytm:album:") ? `ytm:${album.uri.slice("ytm:album:".length)}` : album.uri?.split(":")[2])}`,
       name: album.name,
       subtitle: (album.artists ?? []).map((artist) => artist.name).join(", "),
       kind: "Album",

@@ -556,9 +556,10 @@ export function usePlaybackClock(
   keyed.current = keyOf;
   const clock = useRef(new PlaybackClock());
   const [time, setTime] = useState(performance.now());
-  const native = state.local_device_name
-    ? state.playback.device.name === state.local_device_name
-    : true;
+  const native =
+    (state.local_device_name
+      ? state.playback.device.name === state.local_device_name
+      : true) || state.playback.device.id === "ytm";
   const now = performance.now();
   clock.current.observe(
     state.playback,
@@ -3175,6 +3176,22 @@ export function NowPlaying({
                 >
                   <ArtistLinks artists={track.artists} onArtist={onArtist} />
                 </Marquee>
+                {(() => {
+                  const facts = state.facts[track.uri];
+                  if (!facts || (facts.plays == null && facts.likes == null)) {
+                    return null;
+                  }
+                  const parts: string[] = [];
+                  if (facts.plays != null) {
+                    parts.push(
+                      `${facts.plays.toLocaleString()} ${track.provider === "youtube_music" ? "views" : "plays"}`,
+                    );
+                  }
+                  if (facts.likes != null) {
+                    parts.push(`${facts.likes.toLocaleString()} likes`);
+                  }
+                  return <p className="now-track-stats">{parts.join(" · ")}</p>;
+                })()}
               </div>
               <button
                 className={`icon-button save-track ${saved ? "is-saved" : ""}`}
@@ -3250,7 +3267,9 @@ export function NowPlaying({
                             artist.uri ?? `spotify:artist:${artist.id}`
                           ]
                             ? "Following"
-                            : state.can_follow
+                            : artist.id?.startsWith("ytm:") ||
+                                artist.uri?.startsWith("ytm:") ||
+                                state.can_follow
                               ? "Follow"
                               : "Enable following"}
                         </button>

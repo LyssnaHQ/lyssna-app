@@ -1,4 +1,12 @@
 import type { AnimatorSettings } from "./animator-tuning";
+export type ProviderId = "spotify" | "youtube_music";
+export type ConnectionState = "disconnected" | "connecting" | "connected" | "error";
+export interface ProviderStatus {
+  id: ProviderId;
+  state: ConnectionState;
+  profile?: Profile | null;
+  error?: string;
+}
 export interface Artwork {
   url: string;
   width?: number;
@@ -30,6 +38,8 @@ export interface Artist {
   followers?: { total: number };
   verified?: boolean;
   biography?: string;
+  provider?: ProviderId;
+  alternates?: Artist[];
 }
 /** Spotify's Discography shelf, as its artist page lists it. */
 export interface Discography {
@@ -49,6 +59,8 @@ export interface Album {
   release_date?: string;
   album_type?: string;
   total_tracks?: number;
+  provider?: ProviderId;
+  alternates?: Album[];
 }
 export interface Track {
   added_at?: string;
@@ -72,6 +84,8 @@ export interface Track {
   played_context?: string;
   /** Spotify cannot play it for this account; shown dimmed, never started. */
   unavailable?: boolean;
+  provider?: ProviderId;
+  alternates?: Track[];
 }
 export interface Device {
   id?: string;
@@ -84,6 +98,7 @@ export interface Device {
 }
 export interface TrackFacts {
   plays?: number;
+  likes?: number;
   genres: string[];
   release_date: string;
 }
@@ -101,6 +116,7 @@ export interface Profile {
   images?: Artwork[];
   id: string;
   display_name?: string;
+  provider?: ProviderId;
 }
 /** A Spotify library folder. */
 export interface FolderRef {
@@ -121,6 +137,7 @@ export interface Playlist {
   folders?: FolderRef[];
   /** When it joined Your Library, in Unix milliseconds. */
   added_at?: number;
+  provider?: ProviderId;
 }
 export interface SearchResults {
   tracks: Track[];
@@ -463,6 +480,9 @@ export interface Snapshot {
   nightly?: NightlyReport;
   notice: string;
   observed_at: number;
+  connected_providers?: ProviderStatus[];
+  preferred_provider?: ProviderId | null;
+  prompt_default_provider?: ProviderId | null;
 }
 export type HomeItem = {
   uri: string;
@@ -571,9 +591,16 @@ export type AppEvent =
   | { type: "canvas"; uri: string; url?: string }
   | { type: "canvas_prefetch"; uri: string; url: string }
   | { type: "artist_about"; id: string; about: ArtistAbout }
+  | { type: "play_failed" }
   | { type: "page_prefetch"; key: string; tracks: Track[]; more: boolean }
   | { type: "info_prefetch"; info: BrowseInfo }
   | { type: "session"; profile: Profile; can_follow: boolean }
+  | {
+      type: "providers";
+      connected_providers: ProviderStatus[];
+      preferred_provider?: ProviderId | null;
+      prompt_default_provider?: ProviderId | null;
+    }
   | { type: "profile"; profile: Profile }
   | { type: "login_finished" }
   | { type: "account_plan"; free: boolean }
