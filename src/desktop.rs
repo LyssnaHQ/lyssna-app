@@ -10434,6 +10434,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             let mut b = tauri::http::Response::builder()
                                 .status(v.status)
                                 .header("Content-Type", v.content_type)
+                                .header("Content-Length", v.bytes.len().to_string())
                                 .header("Accept-Ranges", "bytes")
                                 .header("Access-Control-Allow-Origin", "*");
                             if let Some(cr) = v.content_range {

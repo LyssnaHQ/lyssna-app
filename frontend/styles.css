@@ -8726,13 +8726,18 @@ button.contributor-avatar {
   max-width: none;
   padding: 0;
 }
-.lyrics-page.ytm-fullscreen-video .lyrics-canvas {
+.lyrics-page.ytm-fullscreen-video .lyrics-album > .cover.lyrics-canvas-cover {
+  position: absolute;
   inset: 0;
+  left: 0;
+  top: 0;
   width: 100%;
   height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
   -webkit-mask-image: none;
   mask-image: none;
 }
-.lyrics-page.ytm-fullscreen-video .lyrics-canvas video {
-  object-fit: cover;
+.lyrics-page.ytm-fullscreen-video .lyrics-canvas-cover video {
+  object-fit: contain;
 }

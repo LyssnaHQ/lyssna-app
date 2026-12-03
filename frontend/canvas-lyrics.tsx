@@ -13,12 +13,14 @@ export function LyricsCanvas({
   url,
   poster,
   playing,
+  syncTimeMs,
   backdrop,
   onActive,
 }: {
   url: string;
   poster?: string;
   playing: boolean;
+  syncTimeMs?: number;
   backdrop: RefObject<HTMLCanvasElement | null>;
   onActive?: (active: boolean) => void;
 }) {
@@ -28,6 +30,19 @@ export function LyricsCanvas({
     setFailed(false);
     onActive?.(false);
   }, [url, onActive]);
+  useEffect(() => {
+    const element = video.current;
+    if (!element || syncTimeMs === undefined || element.readyState < 1) return;
+    const target = syncTimeMs / 1000;
+    if (
+      Number.isFinite(element.duration) &&
+      element.duration > 0 &&
+      target <= element.duration &&
+      Math.abs(element.currentTime - target) > 0.6
+    ) {
+      element.currentTime = target;
+    }
+  }, [syncTimeMs, url]);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -46,8 +61,11 @@ export function LyricsCanvas({
       cover = element.parentElement;
     if (!root || !cover) return;
     const resize = () => {
-      if (element.videoWidth)
+      if (root.classList.contains("ytm-fullscreen-video")) {
+        cover.style.aspectRatio = "";
+      } else if (element.videoWidth) {
         cover.style.aspectRatio = `${element.videoWidth}/${element.videoHeight}`;
+      }
       root.style.setProperty(
         "--canvas-sharp-edge",
         `${cover.getBoundingClientRect().width}px`,

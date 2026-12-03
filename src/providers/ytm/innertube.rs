@@ -3457,6 +3457,16 @@ fn pick_mp4_video_url(response: &Value) -> Option<String> {
     best.map(|(_, url)| url)
 }
 
+fn video_http_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .expect("video http client")
+    })
+}
+
 /// Resolves a direct `googlevideo.com` MP4 stream for a YouTube video ID and
 /// caches it for the local `ytmvideo://` proxy protocol.
 pub fn resolve_music_video(video_id: &str) -> Option<String> {
@@ -3470,10 +3480,7 @@ pub fn resolve_music_video(video_id: &str) -> Option<String> {
     {
         return Some(ytm_video_url(video_id));
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .ok()?;
+    let client = video_http_client();
     let clients: [(&str, &str, &str, &str); 2] = [
         (
             "IOS",
@@ -3548,16 +3555,6 @@ pub fn fetch_video_range(video_id: &str, range: Option<&str>) -> Option<ProxiedV
     if !is_valid_video_id(video_id) {
         return None;
     }
-    let (url, ua) = {
-        let cache = video_cache().lock().ok()?;
-        let entry = cache.get(video_id)?;
-        (entry.url.clone(), entry.user_agent)
-    };
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .ok()?;
-    let mut req = client.get(&url).header("User-Agent", ua);
     const CHUNK: u64 = 2 * 1024 * 1024;
     let bounded_range = match range.and_then(|r| r.strip_prefix("bytes=")) {
         Some(spec) => {
@@ -3576,30 +3573,54 @@ pub fn fetch_video_range(video_id: &str, range: Option<&str>) -> Option<ProxiedV
         }
         None => format!("bytes=0-{}", CHUNK - 1),
     };
-    req = req.header("Range", bounded_range);
-    let resp = req.send().ok()?;
-    let status = resp.status().as_u16();
-    if status != 200 && status != 206 {
-        return None;
+    let client = video_http_client();
+    for attempt in 0..2 {
+        let (url, ua) = {
+            let cache = video_cache().lock().ok()?;
+            let entry = cache.get(video_id)?;
+            (entry.url.clone(), entry.user_agent)
+        };
+        let resp = match client
+            .get(&url)
+            .header("User-Agent", ua)
+            .header("Range", &bounded_range)
+            .send()
+        {
+            Ok(r) => r,
+            Err(_) if attempt == 0 => continue,
+            Err(_) => return None,
+        };
+        let status = resp.status().as_u16();
+        if (status == 403 || status == 410) && attempt == 0 {
+            if let Ok(mut cache) = video_cache().lock() {
+                cache.remove(video_id);
+            }
+            resolve_music_video(video_id)?;
+            continue;
+        }
+        if status != 200 && status != 206 {
+            return None;
+        }
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("video/mp4")
+            .to_owned();
+        let content_range = resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let bytes = resp.bytes().ok()?.to_vec();
+        return Some(ProxiedVideo {
+            status,
+            content_type,
+            content_range,
+            bytes,
+        });
     }
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("video/mp4")
-        .to_owned();
-    let content_range = resp
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let bytes = resp.bytes().ok()?.to_vec();
-    Some(ProxiedVideo {
-        status,
-        content_type,
-        content_range,
-        bytes,
-    })
+    None
 }
 
 #[cfg(test)]

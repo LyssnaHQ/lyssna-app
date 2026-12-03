@@ -2597,6 +2597,9 @@ function SongLyricsPage({
                 url={canvasUrl!}
                 poster={imageOf(track.album.images)}
                 playing={state.playback.is_playing}
+                syncTimeMs={
+                  track.uri.startsWith("ytm:track:") ? current : undefined
+                }
                 backdrop={backdrop}
                 onActive={setCanvasShown}
               />
