@@ -51,6 +51,8 @@ import { rpc } from "./bridge";
 import "./WrappedView.css";
 
 const HOLD_MS = 220;
+const SETTLE_MS = 700;
+const WARM_AFTER_MS = 2500;
 /** The story's picture or colour burst gets the stage before its words. */
 const LEAD_MS = 900;
 
@@ -158,26 +160,36 @@ export function WrappedView({
       return;
     }
     let live = true;
-    clipStart(song).then((start) => {
-      if (!live) return;
-      lastSong.current = song.uri;
-      if (start == null) players.current.onPlay([song.uri], 0);
-      else players.current.onPlayAt(song.uri, start);
-    });
+    // Each new song costs an audio key and Spotify throttles them, so while
+    // the listener skips ahead a story's song waits to see if they stay.
+    const timer = window.setTimeout(() => {
+      clipStart(song).then((start) => {
+        if (!live) return;
+        lastSong.current = song.uri;
+        if (start == null) players.current.onPlay([song.uri], 0);
+        else players.current.onPlayAt(song.uri, start);
+      });
+    }, SETTLE_MS);
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
   }, [song]);
   // Only what is about to play: each lined-up song costs an audio key, and
   // Spotify stalls playback when asked for many.
   useEffect(() => {
     stopWarming();
-    warmClips([
-      ...stories
-        .slice(index + 1, index + 3)
-        .flatMap((item) => storySong(item) ?? []),
-      ...(stories[index] ? storyChoices(stories[index]) : []),
-    ]);
+    const timer = window.setTimeout(
+      () =>
+        warmClips([
+          ...stories
+            .slice(index + 1, index + 3)
+            .flatMap((item) => storySong(item) ?? []),
+          ...(stories[index] ? storyChoices(stories[index]) : []),
+        ]),
+      WARM_AFTER_MS,
+    );
+    return () => window.clearTimeout(timer);
   }, [stories, index]);
   useEffect(() => stopWarming, []);
 
