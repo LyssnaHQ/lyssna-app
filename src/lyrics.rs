@@ -1566,7 +1566,8 @@ fn fetch_sources(
             }
             "ytmusic" => {
                 anyhow::ensure!(is_ytm, "YouTube Music lyrics need a YouTube Music track");
-                cache.get("ytmusic", &|| crate::lyric_sources::ytmusic(&track))
+                // Bumped to ytmusic-2 after fixing stale playerPageTabs browseId on track switch.
+                cache.get("ytmusic-2", &|| crate::lyric_sources::ytmusic(&track))
             }
             "lrclib" => cache.get("lrclib", &|| crate::lyric_sources::lrclib(&client, &track)),
             // Renamed when background brackets parsing changed, and again

@@ -631,8 +631,6 @@
           break;
         }
         case "getTimedLyrics": {
-          const ytmStore = getStore();
-          const state = ytmStore ? ytmStore.getState() : null;
           const playerApi = getPlayerApi();
           const currentVideoId =
             playerApi && typeof playerApi.getPlayerResponse === "function"
@@ -643,19 +641,10 @@
               ? params.videoId
               : currentVideoId;
           let browseId = params && typeof params.browseId === "string" ? params.browseId : null;
-          if (!browseId && (!requestedVideoId || requestedVideoId === currentVideoId)) {
-            const tabs =
-              state && state.playerPage && Array.isArray(state.playerPage.playerPageTabs)
-                ? state.playerPage.playerPageTabs
-                : [];
-            for (const tab of tabs) {
-              const idCandidate = tab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
-              if (typeof idCandidate === "string" && idCandidate.startsWith("MPLY")) {
-                browseId = idCandidate;
-                break;
-              }
-            }
-          }
+          // Always resolve the MPLY lyrics tab from `/youtubei/v1/next` for the exact
+          // requested videoId instead of reading `state.playerPage.playerPageTabs`, which
+          // lags behind `playerApi` during track switches and can return the previous song's
+          // lyrics browseId.
           if (!browseId && requestedVideoId) {
             try {
               const nextResp = await callInnerTube({
@@ -682,6 +671,24 @@
               body: { browseId },
               clientOverride: { clientName: "ANDROID_MUSIC", clientVersion: "7.12.5" },
             });
+            const hasTimed = Boolean(
+              data?.contents?.elementRenderer?.newElement?.type?.componentType?.model
+                ?.timedLyricsModel?.lyricsData?.timedLyricsData?.length,
+            );
+            if (!hasTimed) {
+              try {
+                const webLyrics = await callInnerTube({
+                  endpoint: "/youtubei/v1/browse",
+                  body: { browseId },
+                });
+                if (
+                  webLyrics?.contents?.sectionListRenderer?.contents?.[0]
+                    ?.musicDescriptionShelfRenderer
+                ) {
+                  data = webLyrics;
+                }
+              } catch (_err) {}
+            }
           }
           break;
         }

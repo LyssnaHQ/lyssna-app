@@ -449,32 +449,41 @@ fn title_key(text: &str) -> String {
 
 /// Looks the song up on LRCLIB, preferring time-synced lyrics.
 pub fn lrclib(client: &Client, track: &Track) -> Result<Lyrics> {
-    let artist = first_artist(track);
+    let raw_artist = first_artist(track);
     ensure!(
-        !track.name.is_empty() && !artist.is_empty(),
+        !track.name.is_empty() && !raw_artist.is_empty(),
         "LRCLIB needs a title and artist"
     );
-    let mut query = vec![
-        ("track_name", track.name.clone()),
-        ("artist_name", artist.to_owned()),
-    ];
-    if !track.album.name.is_empty() {
-        query.push(("album_name", track.album.name.clone()));
+    let is_ytm = track.uri.starts_with("ytm:track:");
+    let artist = if is_ytm {
+        crate::local_isrc::clean_ytm_artist(raw_artist)
+    } else {
+        raw_artist.to_owned()
+    };
+    let titles = if is_ytm {
+        crate::local_isrc::ytm_title_candidates(&track.name, &artist)
+    } else {
+        vec![track.name.clone()]
+    };
+    for title in titles {
+        let mut query = vec![("track_name", title), ("artist_name", artist.clone())];
+        if !track.album.name.is_empty() {
+            query.push(("album_name", track.album.name.clone()));
+        }
+        if !is_ytm && track.duration_ms > 0 {
+            query.push(("duration", (track.duration_ms / 1000).to_string()));
+        }
+        let response = client
+            .get("https://lrclib.net/api/get")
+            .query(&query)
+            .send()
+            .context("LRCLIB is unreachable")?;
+        if response.status().is_success() {
+            let value: Value = response.json().context("LRCLIB returned invalid data")?;
+            return from_lrclib(&value, track.duration_ms);
+        }
     }
-    if track.duration_ms > 0 {
-        query.push(("duration", (track.duration_ms / 1000).to_string()));
-    }
-    let response = client
-        .get("https://lrclib.net/api/get")
-        .query(&query)
-        .send()
-        .context("LRCLIB is unreachable")?;
-    ensure!(
-        response.status().is_success(),
-        "LRCLIB has no lyrics for this song"
-    );
-    let value: Value = response.json().context("LRCLIB returned invalid data")?;
-    from_lrclib(&value, track.duration_ms)
+    anyhow::bail!("LRCLIB has no lyrics for this song")
 }
 
 /// Converts an LRCLIB record: synced LRC first, then plain text.

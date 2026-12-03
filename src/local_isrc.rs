@@ -455,8 +455,9 @@ fn pick_best_ytm_catalogue_isrcs(
 ) -> Vec<String> {
     const STRICT_SLACK_MS: u64 = 3_000;
     const VIDEO_SLACK_MS: u64 = 30_000;
+    const MAX_ISRCS: usize = 4;
 
-    let mut matches: Vec<(bool, bool, u64, Vec<String>)> = Vec::new();
+    let mut matches: Vec<(bool, bool, bool, u64, Vec<String>)> = Vec::new();
     for item in items {
         let title_norm = alnum_words(&item.title);
         if !title_norms.iter().any(|t| t == &title_norm) {
@@ -480,21 +481,37 @@ fn pick_best_ytm_catalogue_isrcs(
             continue;
         }
         let has_lyrics = item.song.as_ref().is_some_and(|s| s.has_lyrics);
+        let primary_artist_match = artists
+            .first()
+            .is_some_and(|first| ytm_artist_matches(&[*first], artist));
         let strict_len = diff <= STRICT_SLACK_MS;
-        matches.push((strict_len, has_lyrics, diff, codes));
+        matches.push((has_lyrics, primary_artist_match, strict_len, diff, codes));
     }
 
-    // Prefer exact-duration studio matches, then tracks with lyrics on Lyssna, then closest length.
+    // Prefer recordings that already have lyrics on Lyssna, then primary-artist matches
+    // (avoiding remixes where the original artist is credited second), then exact duration,
+    // then closest length.
     matches.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.3.cmp(&b.3))
     });
-    matches
-        .into_iter()
-        .next()
-        .map(|(_, _, _, codes)| codes)
-        .unwrap_or_default()
+
+    // Collect up to 4 unique ISRCs across all matching candidates in ranked order so regional
+    // releases and studio/video pairs are all tried.
+    let mut out = Vec::new();
+    for (_, _, _, _, codes) in matches {
+        for code in codes {
+            if !out.contains(&code) {
+                out.push(code);
+                if out.len() >= MAX_ISRCS {
+                    return out;
+                }
+            }
+        }
+    }
+    out
 }
 
 fn search_ytm_isrcs(client: &Client, track: &Track) -> Vec<String> {
@@ -829,19 +846,43 @@ mod tests {
         assert!(titles.iter().any(|t| t == "Revenge"));
 
         let title_norms: Vec<String> = titles.iter().map(|t| alnum_words(t)).collect();
-        let items = vec![CatalogueTrack {
-            title: "Revenge".into(),
-            artists: vec!["Captainsparklez".into(), "Tryhardninja".into()],
-            album: Some("Revenge".into()),
-            duration_ms: Some(220_208),
-            isrcs: vec![
-                "QZES72218029".into(),
-                "TCACK1581159".into(),
-                "USHM81124957".into(),
-            ],
-            song: Some(CatalogueSong { has_lyrics: true }),
-        }];
+        let items = vec![
+            // Remix whose length happens to be closer to the 240s music video, with no lyrics
+            CatalogueTrack {
+                title: "Revenge".into(),
+                artists: vec![
+                    "Tom Spander".into(),
+                    "Captainsparklez".into(),
+                    "Tryhardninja".into(),
+                ],
+                album: Some("Revenge".into()),
+                duration_ms: Some(238_080),
+                isrcs: vec!["QZHN31912352".into()],
+                song: None,
+            },
+            // Original studio recording with lyrics on Lyssna
+            CatalogueTrack {
+                title: "Revenge".into(),
+                artists: vec!["Captainsparklez".into(), "Tryhardninja".into()],
+                album: Some("Revenge".into()),
+                duration_ms: Some(220_208),
+                isrcs: vec![
+                    "QZES72218029".into(),
+                    "TCACK1581159".into(),
+                    "USHM81124957".into(),
+                ],
+                song: Some(CatalogueSong { has_lyrics: true }),
+            },
+        ];
         let codes = pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, 240_000);
-        assert_eq!(codes, vec!["QZES72218029", "TCACK1581159", "USHM81124957"]);
+        assert_eq!(
+            codes,
+            vec![
+                "QZES72218029",
+                "TCACK1581159",
+                "USHM81124957",
+                "QZHN31912352"
+            ]
+        );
     }
 }
