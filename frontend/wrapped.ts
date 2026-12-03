@@ -129,10 +129,43 @@ export function clipStart(song: WrappedSong) {
     found = rpc<number | null>("wrapped_clip_start", {
       uri: song.uri,
       preview: song.preview,
-    }).catch(() => null);
+    }).catch(() => {
+      // A refused or throttled lookup may work next time.
+      clipStarts.delete(key);
+      return null;
+    });
     clipStarts.set(key, found);
   }
   return found;
+}
+
+const CLIP_WAIT_MS = 2000;
+
+/** Plays a story's song from its clip. Lining the clip up downloads the
+ * whole song, so if that is slow the song starts from the top and moves to
+ * the clip once it is known. Returns a cancel for when the story moves on. */
+export function playClip(
+  song: WrappedSong,
+  onPlay: (uris: string[], offset: number) => void,
+  onPlayAt: (uri: string, positionMs: number) => void,
+) {
+  let live = true;
+  let started = false;
+  const fallback = window.setTimeout(() => {
+    if (!live) return;
+    started = true;
+    onPlay([song.uri], 0);
+  }, CLIP_WAIT_MS);
+  void clipStart(song).then((start) => {
+    window.clearTimeout(fallback);
+    if (!live) return;
+    if (start != null) onPlayAt(song.uri, start);
+    else if (!started) onPlay([song.uri], 0);
+  });
+  return () => {
+    live = false;
+    window.clearTimeout(fallback);
+  };
 }
 
 const warming: WrappedSong[] = [];

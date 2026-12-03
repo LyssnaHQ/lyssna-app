@@ -28,7 +28,7 @@ import {
   storyWaits,
   countdownPlaces,
   withPlace,
-  clipStart,
+  playClip,
   artistVideo,
   warmClips,
   stopWarming,
@@ -159,19 +159,19 @@ export function WrappedView({
       lastSong.current = song.uri;
       return;
     }
-    let live = true;
+    let cancel = () => {};
     // Each new song costs an audio key and Spotify throttles them, so while
     // the listener skips ahead a story's song waits to see if they stay.
     const timer = window.setTimeout(() => {
-      clipStart(song).then((start) => {
-        if (!live) return;
-        lastSong.current = song.uri;
-        if (start == null) players.current.onPlay([song.uri], 0);
-        else players.current.onPlayAt(song.uri, start);
-      });
+      lastSong.current = song.uri;
+      cancel = playClip(
+        song,
+        (uris, offset) => players.current.onPlay(uris, offset),
+        (uri, positionMs) => players.current.onPlayAt(uri, positionMs),
+      );
     }, SETTLE_MS);
     return () => {
-      live = false;
+      cancel();
       window.clearTimeout(timer);
     };
   }, [song]);
@@ -873,6 +873,7 @@ function Picks({
   const [chosen, setChosen] = useState<number | null>(null);
   const [loading, setLoading] = useState<number | null>(null);
   const turns = useRef(new Map<number, number>());
+  const cancel = useRef(() => {});
   const shown = chosen ?? playing;
   // Taps re-render the story above this list, which may change how many
   // entrances come first; fixed delays keep the buttons from fading in again.
@@ -889,11 +890,19 @@ function Picks({
     turns.current.set(at, turn + 1);
     setChosen(at);
     setLoading(at);
-    void clipStart(song).then((start) => {
-      setLoading((now) => (now === at ? null : now));
-      if (start == null) onPlay([song.uri], 0);
-      else onPlayAt(song.uri, start);
-    });
+    cancel.current();
+    const done = () => setLoading((now) => (now === at ? null : now));
+    cancel.current = playClip(
+      song,
+      (uris, offset) => {
+        done();
+        onPlay(uris, offset);
+      },
+      (uri, positionMs) => {
+        done();
+        onPlayAt(uri, positionMs);
+      },
+    );
   };
   return (
     <div className="wrapped-picks" role="group">
@@ -1069,14 +1078,12 @@ function YearTimeline({
   onPlayAt: (uri: string, positionMs: number) => void;
 }) {
   const [shown, setShown] = useState(0);
+  const cancel = useRef(() => {});
   const pick = (at: number) => {
     setShown(at);
     const song = years[at].song;
-    if (!song) return;
-    void clipStart(song).then((start) => {
-      if (start == null) onPlay([song.uri], 0);
-      else onPlayAt(song.uri, start);
-    });
+    cancel.current();
+    if (song) cancel.current = playClip(song, onPlay, onPlayAt);
   };
   const year = years[shown];
   return (
