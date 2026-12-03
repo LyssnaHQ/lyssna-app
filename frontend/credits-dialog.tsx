@@ -52,7 +52,8 @@ export function CreditsDialog({
   // An artist the dialog names, as the rest of the app knows them.
   const artistOf = (credit: Credit): Artist | undefined => {
     if (!credit.uri) return undefined;
-    const id = credit.uri.split(":")[2];
+    const rawId = credit.uri.split(":")[2];
+    const id = credit.uri.startsWith("ytm:") ? `ytm:${rawId}` : rawId;
     return (
       track.artists.find((artist) => artist.id === id) ?? {
         id,
@@ -83,7 +84,7 @@ export function CreditsDialog({
           {!credits && !failed && <p className="credits-note">Loading…</p>}
           {failed && (
             <p className="credits-note">
-              Spotify has no credits for this song.
+              No credits available for this song.
             </p>
           )}
           {credits?.groups.map((group) => (

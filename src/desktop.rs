@@ -1041,6 +1041,49 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                     primary_artist,
                                 );
                             }
+                            if track.album.release_date.is_empty() {
+                                let meta_inner = inner.clone();
+                                let meta_app = app.clone();
+                                let meta_uri = track.uri.clone();
+                                let meta_vid = details.video_id.clone();
+                                thread::spawn(move || {
+                                    if let Ok(Some(release_date)) =
+                                        crate::providers::ytm::innertube::track_release_date(
+                                            &meta_inner.ytm_bridge,
+                                            &meta_vid,
+                                        )
+                                        && let Ok(mut snap) = meta_inner.snapshot.lock()
+                                        && let Some(item) = snap.playback.item.as_mut()
+                                        && item.uri == meta_uri
+                                        && item.album.release_date.is_empty()
+                                    {
+                                        item.album.release_date = release_date.clone();
+                                        let _ = meta_app.emit(
+                                            "lyssna",
+                                            json!({
+                                                "type": "playback",
+                                                "playback": snap.playback,
+                                                "observed_at": snap.observed_at,
+                                                "changed": false,
+                                            }),
+                                        );
+                                        let mut facts = std::collections::HashMap::with_capacity(1);
+                                        facts.insert(
+                                            meta_uri,
+                                            crate::track_facts::Facts {
+                                                plays: None,
+                                                likes: None,
+                                                genres: Vec::new(),
+                                                release_date,
+                                            },
+                                        );
+                                        let _ = meta_app.emit(
+                                            "lyssna",
+                                            json!({ "type": "track_facts", "facts": facts }),
+                                        );
+                                    }
+                                });
+                            }
                             let _ = inner.commands.send(Command::FetchLyrics(track.clone()));
                         }
                         emit_ytm_single_fact(
@@ -3897,11 +3940,15 @@ fn browse(
                 let loaded = match kind {
                     "album" => {
                         crate::providers::ytm::innertube::album_page(&inner.ytm_bridge, &raw_id)
+                            .map(|(info, tracks)| (info, tracks, None))
                     }
-                    _ => crate::providers::ytm::innertube::artist_page(&inner.ytm_bridge, &raw_id),
+                    _ => crate::providers::ytm::innertube::artist_page_with_subscribed(
+                        &inner.ytm_bridge,
+                        &raw_id,
+                    ),
                 };
                 match loaded {
-                    Ok((info, tracks)) => {
+                    Ok((info, tracks, artist_subscribed)) => {
                         let mut plays = std::collections::HashMap::new();
                         if let Some(details) = info.album_details.as_ref() {
                             plays.extend(details.streams.iter().map(|(k, &v)| (k.clone(), v)));
@@ -3913,6 +3960,7 @@ fn browse(
                                 }
                             }
                         }
+                        let artist_uri = info.artist.as_ref().map(|a| a.uri.clone());
                         if let Ok(mut snap) = inner.snapshot.lock() {
                             if snap.generation != generation || snap.route != route_key {
                                 return;
@@ -3938,6 +3986,14 @@ fn browse(
                                     "tracks": tracks,
                                     "more": false,
                                 }),
+                            );
+                        }
+                        if let (Some(uri), Some(saved)) = (artist_uri, artist_subscribed)
+                            && !uri.is_empty()
+                        {
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({ "type": "saved", "uri": uri, "saved": saved }),
                             );
                         }
                         emit_ytm_play_facts(&app, &plays);
@@ -5353,6 +5409,27 @@ async fn track_waveform(
     buckets: usize,
     state: State<'_, Desktop>,
 ) -> std::result::Result<Vec<u8>, String> {
+    if let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) {
+        let bridge = state.0.ytm_bridge.clone();
+        let buckets = buckets.clamp(1, 8000);
+        return tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>> {
+            let value = bridge.rpc(
+                "getTrackPeaks",
+                json!({ "videoId": video_id, "buckets": buckets }),
+                Duration::from_secs(30),
+            )?;
+            let arr = value
+                .as_array()
+                .context("YouTube Music waveform returned invalid data")?;
+            Ok(arr
+                .iter()
+                .map(|v| v.as_u64().unwrap_or(0).min(255) as u8)
+                .collect())
+        })
+        .await
+        .map_err(|_| "Waveform worker unavailable".to_owned())?
+        .map_err(error);
+    }
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let session = controls.session()?;
@@ -5465,6 +5542,39 @@ async fn track_spectrogram(
     rows: usize,
     state: State<'_, Desktop>,
 ) -> std::result::Result<tauri::ipc::Response, String> {
+    if let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) {
+        let bridge = state.0.ytm_bridge.clone();
+        return tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>> {
+            use base64::Engine as _;
+            let value = bridge.rpc(
+                "getTrackPcmSlice",
+                json!({ "videoId": video_id, "fromMs": from_ms, "toMs": to_ms }),
+                Duration::from_secs(30),
+            )?;
+            let b64 = value
+                .get("pcmBase64")
+                .and_then(Value::as_str)
+                .context("YouTube Music spectrogram audio slice unavailable")?;
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .context("Invalid YouTube Music audio slice")?;
+            let mono: Vec<f32> = raw
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
+                .collect();
+            Ok(crate::waveform::spectrogram_tile(
+                &mono,
+                columns.clamp(1, 8192),
+                rows.clamp(8, 1024),
+            ))
+        })
+        .await
+        .map_err(|_| "Spectrogram worker unavailable".to_owned())?
+        .map(tauri::ipc::Response::new)
+        .map_err(error);
+    }
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
         controls
@@ -5490,6 +5600,20 @@ async fn play_clip(
     to_ms: f64,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
+    if let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) {
+        let bridge = state.0.ytm_bridge.clone();
+        return tauri::async_runtime::spawn_blocking(move || -> Result<()> {
+            bridge.rpc(
+                "playClip",
+                json!({ "videoId": video_id, "fromMs": from_ms, "toMs": to_ms }),
+                Duration::from_secs(30),
+            )?;
+            Ok(())
+        })
+        .await
+        .map_err(|_| "Clip worker unavailable".to_owned())?
+        .map_err(error);
+    }
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let session = controls.session()?;
@@ -5835,6 +5959,7 @@ fn stop_clip(state: State<'_, Desktop>) -> std::result::Result<(), String> {
     if let Ok(buffer) = state.0.controls.audio_buffer() {
         buffer.stop_clip();
     }
+    let _ = state.0.ytm_bridge.send_command("stopClip", vec![]);
     Ok(())
 }
 /// Spotify Free plays up to High and has no crossfade. The chosen settings
@@ -5891,6 +6016,16 @@ fn playback_speed(percent: u32, state: State<'_, Desktop>) -> std::result::Resul
         return Err("Leave the Jam to change the speed".into());
     }
     let applied = crate::audio::set_playback_speed(percent);
+    if state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::YouTubeMusic)
+    {
+        let _ = state
+            .0
+            .ytm_bridge
+            .send_command("setPlaybackRate", vec![json!(f64::from(applied) / 100.0)]);
+    }
     crate::native::diagnostic(&format!("playback speed {applied}%"));
     Ok(applied)
 }
@@ -7057,6 +7192,15 @@ async fn track_credits(
     id: String,
     state: State<'_, Desktop>,
 ) -> std::result::Result<crate::catalogue::TrackCredits, String> {
+    if let Some(video_id) = crate::providers::strip_ytm_id(&id).map(str::to_owned) {
+        let bridge = state.0.ytm_bridge.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::providers::ytm::innertube::track_credits(&bridge, &video_id)
+        })
+        .await
+        .map_err(|_| "Credits worker unavailable".to_owned())?
+        .map_err(error);
+    }
     let account = signed_in_account(&state).map_err(error)?;
     let controls = state.0.controls.scoped(&account).map_err(error)?;
     tauri::async_runtime::spawn_blocking(move || {

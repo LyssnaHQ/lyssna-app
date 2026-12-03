@@ -426,6 +426,8 @@ pub struct YtmVideoDetails {
     pub view_count: Option<u64>,
     #[serde(default)]
     pub like_count: Option<u64>,
+    #[serde(default)]
+    pub release_date: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

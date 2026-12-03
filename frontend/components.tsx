@@ -556,9 +556,10 @@ export function usePlaybackClock(
   keyed.current = keyOf;
   const clock = useRef(new PlaybackClock());
   const [time, setTime] = useState(performance.now());
-  const native = state.local_device_name
-    ? state.playback.device.name === state.local_device_name
-    : true;
+  const native =
+    (state.local_device_name
+      ? state.playback.device.name === state.local_device_name
+      : true) || state.playback.device.id === "ytm";
   const now = performance.now();
   clock.current.observe(
     state.playback,

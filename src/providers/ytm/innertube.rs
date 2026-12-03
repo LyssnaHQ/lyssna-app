@@ -161,6 +161,7 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
             .unwrap_or_default(),
         images: images.clone(),
         artists: vec![artist.clone()],
+        release_date: details.release_date.clone().unwrap_or_default(),
         provider: Some(ProviderId::YouTubeMusic),
         ..Default::default()
     };
@@ -1468,21 +1469,327 @@ pub fn edit_playlist_metadata(
     Ok(())
 }
 
-/// Subscribes to or unsubscribes from a YouTube Music artist channel.
+/// Extracts the real subscription target `(channelIds, optional params)` from an artist
+/// browse page's `subscribeButtonRenderer`, avoiding auto-generated `- Topic` browseIds when
+/// the artist has an Official Artist Channel.
+pub fn parse_subscribe_target(
+    artist_page: &Value,
+    subscribe: bool,
+) -> Option<(Vec<String>, Option<String>)> {
+    let header = artist_page
+        .pointer("/header/musicImmersiveHeaderRenderer")
+        .or_else(|| artist_page.pointer("/header/musicVisualHeaderRenderer"))?;
+    let sb = header.pointer("/subscriptionButton/subscribeButtonRenderer")?;
+
+    let endpoint = if subscribe {
+        sb.get("onSubscribeEndpoints")
+            .and_then(Value::as_array)
+            .and_then(|eps| eps.iter().find_map(|ep| ep.get("subscribeEndpoint")))
+    } else {
+        sb.get("onUnsubscribeEndpoints")
+            .and_then(Value::as_array)
+            .and_then(|eps| {
+                eps.iter().find_map(|ep| {
+                    ep.get("unsubscribeEndpoint").or_else(|| {
+                        ep.pointer("/signalServiceEndpoint/actions")
+                            .and_then(Value::as_array)
+                            .and_then(|actions| {
+                                actions.iter().find_map(|act| {
+                                    act.pointer(
+                                        "/openPopupAction/popup/confirmDialogRenderer/confirmButton/buttonRenderer/serviceEndpoint/unsubscribeEndpoint",
+                                    )
+                                })
+                            })
+                    })
+                })
+            })
+    };
+
+    if let Some(ep) = endpoint {
+        let ids: Vec<String> = ep
+            .get("channelIds")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !ids.is_empty() {
+            let params = ep
+                .get("params")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            return Some((ids, params));
+        }
+    }
+
+    let channel_id = sb
+        .get("channelId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    Some((vec![channel_id.to_owned()], None))
+}
+
+/// Extracts whether the user is currently subscribed to an artist page (`subscribeButtonRenderer.subscribed`).
+pub fn parse_artist_subscribed(artist_page: &Value) -> Option<bool> {
+    let header = artist_page
+        .pointer("/header/musicImmersiveHeaderRenderer")
+        .or_else(|| artist_page.pointer("/header/musicVisualHeaderRenderer"))?;
+    header
+        .pointer("/subscriptionButton/subscribeButtonRenderer/subscribed")
+        .and_then(Value::as_bool)
+}
+
+/// Subscribes to or unsubscribes from a YouTube Music artist channel, resolving the artist's
+/// real Official Artist Channel ID from their browse page instead of subscribing to a `- Topic` ID.
 pub fn set_channel_subscription(
     bridge: &YtmBridge,
     raw_channel_id: &str,
     subscribe: bool,
 ) -> Result<()> {
+    let (channel_ids, params) = bridge
+        .innertube("/youtubei/v1/browse", json!({ "browseId": raw_channel_id }))
+        .ok()
+        .and_then(|page| parse_subscribe_target(&page, subscribe))
+        .unwrap_or_else(|| (vec![raw_channel_id.to_owned()], None));
+
     let endpoint = if subscribe {
         "/youtubei/v1/subscription/subscribe"
     } else {
         "/youtubei/v1/subscription/unsubscribe"
     };
+    let mut body = json!({ "channelIds": channel_ids });
+    if let Some(params) = params {
+        body["params"] = json!(params);
+    }
     bridge
-        .innertube(endpoint, json!({ "channelIds": [raw_channel_id] }))
+        .innertube(endpoint, body)
         .context("Failed to update YouTube Music artist subscription")?;
     Ok(())
+}
+
+/// Extracts an ISO release date (`YYYY-MM-DD` or `YYYY`) from a YouTube Music track description
+/// (`Released on: YYYY-MM-DD`) or `publishDate`.
+pub fn parse_release_date(description: &str, publish_date: Option<&str>) -> Option<String> {
+    for line in description.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("Released on:")
+            .or_else(|| trimmed.strip_prefix("released on:"))
+        {
+            let date = rest.trim();
+            if date.len() >= 4 && date[..4].bytes().all(|b| b.is_ascii_digit()) {
+                return Some(date.chars().take(10).collect());
+            }
+        }
+    }
+    if let Some(pub_date) = publish_date {
+        let trimmed = pub_date.trim();
+        if trimmed.len() >= 4 && trimmed[..4].bytes().all(|b| b.is_ascii_digit()) {
+            return Some(trimmed.chars().take(10).collect());
+        }
+    }
+    None
+}
+
+/// Parses YouTube Music `"Provided to YouTube by ..."` track description metadata into
+/// Lyssna's `TrackCredits` format for the Credits dialog.
+pub fn parse_track_credits(meta: &Value) -> crate::catalogue::TrackCredits {
+    let name = meta
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let author = meta
+        .get("author")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .trim_end_matches(" - Topic")
+        .trim()
+        .to_owned();
+    let channel_id = meta
+        .get("channelId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let description = meta
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+
+    let mut performed: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
+    let mut written: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
+    let mut produced: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
+    let mut other: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
+    let mut sources: Vec<String> = Vec::new();
+
+    let push_credit = |list: &mut Vec<(String, Vec<String>, Option<String>)>,
+                       person: &str,
+                       role: &str,
+                       uri: Option<String>| {
+        let person = person.trim();
+        if person.is_empty() {
+            return;
+        }
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|(n, _, _)| n.eq_ignore_ascii_case(person))
+        {
+            if !existing.1.iter().any(|r| r.eq_ignore_ascii_case(role)) {
+                existing.1.push(role.to_owned());
+            }
+            if existing.2.is_none() && uri.is_some() {
+                existing.2 = uri;
+            }
+        } else {
+            list.push((person.to_owned(), vec![role.to_owned()], uri));
+        }
+    };
+
+    for raw_line in description.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with("Auto-generated by YouTube") {
+            continue;
+        }
+        if let Some(provider) = line.strip_prefix("Provided to YouTube by ") {
+            let label = provider.trim();
+            if !label.is_empty() && !sources.iter().any(|s| s == label) {
+                sources.push(label.to_owned());
+            }
+            continue;
+        }
+        if line.starts_with('℗') || line.starts_with('©') {
+            if !sources.iter().any(|s| s == line) {
+                sources.push(line.to_owned());
+            }
+            continue;
+        }
+        if let Some((role_raw, person_raw)) = line.split_once(':') {
+            let role = role_raw.trim();
+            let person = person_raw.trim();
+            if role.is_empty()
+                || person.is_empty()
+                || role.len() > 48
+                || person.len() > 160
+                || role.contains("http")
+                || person.contains("http")
+            {
+                continue;
+            }
+            let lower = role.to_ascii_lowercase();
+            if lower == "released on" || lower == "auto-generated" {
+                continue;
+            }
+            if lower.contains("publisher") || lower.contains("label") {
+                if !sources.iter().any(|s| s == person) {
+                    sources.push(person.to_owned());
+                }
+            } else if lower.contains("composer")
+                || lower.contains("lyricist")
+                || lower.contains("writer")
+                || lower.contains("author")
+            {
+                push_credit(&mut written, person, role, None);
+            } else if lower.contains("producer") {
+                push_credit(&mut produced, person, role, None);
+            } else if lower.contains("artist")
+                || lower.contains("vocal")
+                || lower.contains("performer")
+                || lower.contains("guitar")
+                || lower.contains("bass")
+                || lower.contains("drum")
+                || lower.contains("piano")
+                || lower.contains("synth")
+                || lower.contains("keyboard")
+            {
+                let uri = if !author.is_empty() && person.eq_ignore_ascii_case(&author) {
+                    channel_id.map(|cid| format!("ytm:artist:{cid}"))
+                } else {
+                    None
+                };
+                push_credit(&mut performed, person, role, uri);
+            } else if lower.contains("engineer")
+                || lower.contains("mix")
+                || lower.contains("master")
+                || lower.contains("arranger")
+                || lower.contains("programming")
+                || lower.contains("director")
+            {
+                push_credit(&mut other, person, role, None);
+            }
+        }
+    }
+
+    if performed.is_empty() && !author.is_empty() {
+        let uri = channel_id.map(|cid| format!("ytm:artist:{cid}"));
+        push_credit(&mut performed, &author, "Main Artist", uri);
+    }
+    if sources.is_empty() {
+        sources.push("YouTube Music".into());
+    }
+
+    let to_group = |group_name: &str,
+                    list: Vec<(String, Vec<String>, Option<String>)>|
+     -> Option<crate::catalogue::CreditGroup> {
+        if list.is_empty() {
+            return None;
+        }
+        Some(crate::catalogue::CreditGroup {
+            name: group_name.to_owned(),
+            credits: list
+                .into_iter()
+                .map(|(name, roles, uri)| crate::catalogue::Credit { name, roles, uri })
+                .collect(),
+        })
+    };
+
+    let mut groups = Vec::new();
+    if let Some(g) = to_group("Performed by", performed) {
+        groups.push(g);
+    }
+    if let Some(g) = to_group("Written by", written) {
+        groups.push(g);
+    }
+    if let Some(g) = to_group("Produced by", produced) {
+        groups.push(g);
+    }
+    if let Some(g) = to_group("Engineered & Mixed by", other) {
+        groups.push(g);
+    }
+
+    crate::catalogue::TrackCredits {
+        name,
+        groups,
+        sources,
+    }
+}
+
+pub fn track_credits(bridge: &YtmBridge, video_id: &str) -> Result<crate::catalogue::TrackCredits> {
+    let meta = bridge.rpc(
+        "getTrackMeta",
+        json!({ "videoId": video_id }),
+        crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
+    )?;
+    Ok(parse_track_credits(&meta))
+}
+
+pub fn track_release_date(bridge: &YtmBridge, video_id: &str) -> Result<Option<String>> {
+    let meta = bridge.rpc(
+        "getTrackMeta",
+        json!({ "videoId": video_id }),
+        crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
+    )?;
+    let desc = meta
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let pub_date = meta.get("publishDate").and_then(Value::as_str);
+    Ok(parse_release_date(desc, pub_date))
 }
 
 /// Resolves a list of Lyssna tracks from any provider into YouTube Music video IDs,
@@ -2439,10 +2746,20 @@ pub fn parse_artist_page(raw_channel_id: &str, value: &Value) -> (BrowseInfo, Ve
 }
 
 pub fn artist_page(bridge: &YtmBridge, raw_channel_id: &str) -> Result<(BrowseInfo, Vec<Track>)> {
+    let (info, tracks, _) = artist_page_with_subscribed(bridge, raw_channel_id)?;
+    Ok((info, tracks))
+}
+
+pub fn artist_page_with_subscribed(
+    bridge: &YtmBridge,
+    raw_channel_id: &str,
+) -> Result<(BrowseInfo, Vec<Track>, Option<bool>)> {
     let value = bridge
         .innertube("/youtubei/v1/browse", json!({ "browseId": raw_channel_id }))
         .context("Failed to load YouTube Music artist")?;
-    Ok(parse_artist_page(raw_channel_id, &value))
+    let subscribed = parse_artist_subscribed(&value);
+    let (info, tracks) = parse_artist_page(raw_channel_id, &value);
+    Ok((info, tracks, subscribed))
 }
 
 /// Parses `FEmusic_liked_albums` into `Vec<Album>`.
@@ -3464,5 +3781,65 @@ mod tests {
         );
         assert_eq!(cat_page.title, "J-Pop");
         assert_eq!(cat_page.color, "#ff5700");
+    }
+
+    #[test]
+    fn resolves_official_artist_channel_for_subscription_and_parses_credits_and_release_date() {
+        let artist_page = json!({
+            "header": {
+                "musicImmersiveHeaderRenderer": {
+                    "title": { "runs": [{ "text": "Caravan Palace" }] },
+                    "subscriptionButton": {
+                        "subscribeButtonRenderer": {
+                            "channelId": "UCKH9HfYY_GEcyltl2mbD5lA",
+                            "subscribed": true,
+                            "onSubscribeEndpoints": [{
+                                "subscribeEndpoint": {
+                                    "channelIds": ["UCKH9HfYY_GEcyltl2mbD5lA"],
+                                    "params": "EgIIAg=="
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(parse_artist_subscribed(&artist_page), Some(true));
+        let (sub_ids, sub_params) = parse_subscribe_target(&artist_page, true).unwrap();
+        assert_eq!(sub_ids, vec!["UCKH9HfYY_GEcyltl2mbD5lA"]);
+        assert_eq!(sub_params.as_deref(), Some("EgIIAg=="));
+        let (unsub_ids, _) = parse_subscribe_target(&artist_page, false).unwrap();
+        assert_eq!(unsub_ids, vec!["UCKH9HfYY_GEcyltl2mbD5lA"]);
+
+        let desc = "Provided to YouTube by Wagram\n\nLone Digger · Caravan Palace\n\n℗ 2015 Cafe de la Danse\n\nReleased on: 2015-10-16\n\nProducer: Hugues Payen\nComposer: Zoé Colotis\nLyricist: Zoé Colotis\nMain Artist: Caravan Palace\n";
+        assert_eq!(
+            parse_release_date(desc, Some("2020-01-01")).as_deref(),
+            Some("2015-10-16")
+        );
+        assert_eq!(
+            parse_release_date("No release line", Some("2018-06-12T00:00:00Z")).as_deref(),
+            Some("2018-06-12")
+        );
+
+        let credits = parse_track_credits(&json!({
+            "title": "Lone Digger",
+            "author": "Caravan Palace - Topic",
+            "channelId": "UCsTrW47mJCkgGMM1PzP2FlA",
+            "description": desc,
+        }));
+        assert_eq!(credits.name, "Lone Digger");
+        assert_eq!(credits.groups.len(), 3);
+        assert_eq!(credits.groups[0].name, "Performed by");
+        assert_eq!(
+            credits.groups[0].credits[0].uri.as_deref(),
+            Some("ytm:artist:UCsTrW47mJCkgGMM1PzP2FlA")
+        );
+        assert_eq!(credits.groups[1].name, "Written by");
+        assert_eq!(
+            credits.groups[1].credits[0].roles,
+            vec!["Composer", "Lyricist"]
+        );
+        assert_eq!(credits.groups[2].name, "Produced by");
+        assert_eq!(credits.sources, vec!["Wagram", "℗ 2015 Cafe de la Danse"]);
     }
 }

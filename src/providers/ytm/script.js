@@ -65,6 +65,133 @@
     }
   })();
 
+  // --- Passive audio stream & MSE capture for TTML Creator waveform/spectrogram ---
+  const capturedAudioUrls = new Map(); // videoId -> { url, mime }
+  const capturedMseChunks = new Map(); // videoId -> { chunks: Uint8Array[], bytes: number }
+  const MAX_CAPTURED_TRACKS = 2;
+  const MAX_MSE_BYTES_PER_TRACK = 24 * 1024 * 1024;
+
+  function activeVideoIdHint() {
+    try {
+      const api = getPlayerApi();
+      if (api && typeof api.getPlayerResponse === "function") {
+        const id = api.getPlayerResponse()?.videoDetails?.videoId;
+        if (id) return String(id);
+      }
+      const match = String(window.location.href || "").match(/[?&]v=([A-Za-z0-9_-]{11})/);
+      if (match) return match[1];
+    } catch (_err) {}
+    return "";
+  }
+
+  function recordAudioUrl(rawUrl) {
+    try {
+      if (typeof rawUrl !== "string" || !rawUrl.includes("googlevideo.com/videoplayback")) return;
+      const parsed = new URL(rawUrl);
+      const mime = parsed.searchParams.get("mime") || "";
+      if (!mime.startsWith("audio/")) return;
+      // Skip SABR/UMP endpoints; MSE capture handles those cleanly.
+      if (parsed.searchParams.get("ump") === "1") return;
+      const vid = activeVideoIdHint();
+      if (!vid) return;
+      parsed.searchParams.delete("range");
+      parsed.searchParams.delete("rn");
+      parsed.searchParams.delete("rbuf");
+      if (capturedAudioUrls.size >= 8 && !capturedAudioUrls.has(vid)) {
+        const oldest = capturedAudioUrls.keys().next().value;
+        if (oldest) capturedAudioUrls.delete(oldest);
+      }
+      const existing = capturedAudioUrls.get(vid);
+      // Prefer audio/mp4 if we already have one; otherwise store latest.
+      if (!existing || !existing.mime.startsWith("audio/mp4") || mime.startsWith("audio/mp4")) {
+        capturedAudioUrls.set(vid, { url: parsed.toString(), mime });
+      }
+    } catch (_err) {}
+  }
+
+  function isContainerInitSegment(u8) {
+    if (!u8 || u8.length < 8) return false;
+    // WebM / Matroska EBML header
+    if (u8[0] === 0x1a && u8[1] === 0x45 && u8[2] === 0xdf && u8[3] === 0xa3) return true;
+    // ISO BMFF / MP4 `ftyp` box
+    if (u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) return true;
+    return false;
+  }
+
+  (function installAudioCaptureHooks() {
+    try {
+      const origFetch = window.fetch;
+      if (typeof origFetch === "function") {
+        window.fetch = function (input, init) {
+          try {
+            const url = typeof input === "string" ? input : input && input.url;
+            if (url) recordAudioUrl(url);
+          } catch (_err) {}
+          return origFetch.apply(this, arguments);
+        };
+      }
+    } catch (_err) {}
+
+    try {
+      const origOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (_method, url) {
+        try {
+          if (typeof url === "string") recordAudioUrl(url);
+        } catch (_err) {}
+        return origOpen.apply(this, arguments);
+      };
+    } catch (_err) {}
+
+    try {
+      if (typeof MediaSource !== "undefined" && MediaSource.prototype.addSourceBuffer) {
+        const origAdd = MediaSource.prototype.addSourceBuffer;
+        MediaSource.prototype.addSourceBuffer = function (mimeType) {
+          const sb = origAdd.apply(this, arguments);
+          try {
+            if (typeof mimeType === "string" && mimeType.toLowerCase().startsWith("audio/")) {
+              sb.__lyssnaAudio = true;
+            }
+          } catch (_err) {}
+          return sb;
+        };
+      }
+      if (typeof SourceBuffer !== "undefined" && SourceBuffer.prototype.appendBuffer) {
+        const origAppend = SourceBuffer.prototype.appendBuffer;
+        SourceBuffer.prototype.appendBuffer = function (data) {
+          try {
+            if (this.__lyssnaAudio && data) {
+              const vid = activeVideoIdHint();
+              if (vid) {
+                const view =
+                  data instanceof ArrayBuffer
+                    ? new Uint8Array(data)
+                    : ArrayBuffer.isView(data)
+                      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                      : null;
+                if (view && view.byteLength > 0) {
+                  let entry = capturedMseChunks.get(vid);
+                  if (!entry || isContainerInitSegment(view)) {
+                    if (capturedMseChunks.size >= MAX_CAPTURED_TRACKS && !capturedMseChunks.has(vid)) {
+                      const oldest = capturedMseChunks.keys().next().value;
+                      if (oldest) capturedMseChunks.delete(oldest);
+                    }
+                    entry = { chunks: [], bytes: 0 };
+                    capturedMseChunks.set(vid, entry);
+                  }
+                  if (entry.bytes + view.byteLength <= MAX_MSE_BYTES_PER_TRACK) {
+                    entry.chunks.push(view.slice());
+                    entry.bytes += view.byteLength;
+                  }
+                }
+              }
+            }
+          } catch (_err) {}
+          return origAppend.apply(this, arguments);
+        };
+      }
+    } catch (_err) {}
+  })();
+
   // --- Early YTM DI hook (adapted from ytmdesktop ytmhook.ts) ---
   let ytmPlayerController = null;
   let ytmStateStore = null;
@@ -456,9 +583,26 @@
     return null;
   }
 
-  // Remember the most recent requested volume so a startup sync arriving before
-  // `playerApi` attaches is applied the instant the player is ready.
+  // Remember the most recent requested volume and playback speed so startup syncs
+  // arriving before `playerApi` attaches are applied the instant the player is ready.
   let pendingVolume = null;
+  let pendingPlaybackRate = 1.0;
+
+  function applyPlaybackRate(rate) {
+    const clamped = Math.max(0.25, Math.min(2.0, Number(rate) || 1.0));
+    pendingPlaybackRate = clamped;
+    try {
+      const playerApi = getPlayerApi();
+      if (playerApi && typeof playerApi.setPlaybackRate === "function") {
+        playerApi.setPlaybackRate(clamped);
+      }
+      const video = findActiveVideo();
+      if (video) {
+        video.preservesPitch = true;
+        video.playbackRate = clamped;
+      }
+    } catch (_err) {}
+  }
 
   function dispatchNavigate(endpoint) {
     if (!endpoint || typeof endpoint !== "object") return;
@@ -470,6 +614,14 @@
   function executeCommand(command, args) {
     if (command === "navigate") {
       dispatchNavigate(args[0]);
+      return;
+    }
+    if (command === "setPlaybackRate") {
+      applyPlaybackRate(args[0]);
+      return;
+    }
+    if (command === "stopClip") {
+      stopActiveClip();
       return;
     }
     if (command === "setVolume") {
@@ -775,6 +927,69 @@
           }
           break;
         }
+        case "getTrackMeta": {
+          const playerApi = getPlayerApi();
+          const requestedVideoId =
+            params && typeof params.videoId === "string" && params.videoId
+              ? params.videoId
+              : activeVideoIdHint();
+          if (!requestedVideoId) throw new Error("Missing videoId");
+          let resp =
+            playerApi && typeof playerApi.getPlayerResponse === "function"
+              ? playerApi.getPlayerResponse()
+              : null;
+          const liveMatches =
+            resp &&
+            resp.videoDetails &&
+            resp.videoDetails.videoId === requestedVideoId &&
+            (resp.microformat?.microformatDataRenderer?.description ||
+              resp.videoDetails?.shortDescription ||
+              resp.microformat?.microformatDataRenderer?.publishDate);
+          if (!liveMatches) {
+            resp = await callInnerTube({
+              endpoint: "/youtubei/v1/player",
+              body: { videoId: requestedVideoId },
+            });
+          }
+          const vd = resp?.videoDetails || {};
+          const mf = resp?.microformat?.microformatDataRenderer || {};
+          data = {
+            videoId: requestedVideoId,
+            title: String(vd.title || ""),
+            author: String(vd.author || ""),
+            channelId: vd.channelId ? String(vd.channelId) : null,
+            description: String(mf.description || vd.shortDescription || ""),
+            publishDate: mf.publishDate ? String(mf.publishDate) : null,
+          };
+          break;
+        }
+        case "getTrackPeaks": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const buckets = Math.max(1, Math.min(8000, Number(params?.buckets) || 2400));
+          if (!videoId) throw new Error("Missing videoId");
+          const audioBuf = await decodeTrackAudio(videoId);
+          data = computeAudioPeaks(audioBuf, buckets);
+          break;
+        }
+        case "getTrackPcmSlice": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const fromMs = Math.max(0, Number(params?.fromMs) || 0);
+          const toMs = Math.max(fromMs, Number(params?.toMs) || fromMs);
+          if (!videoId) throw new Error("Missing videoId");
+          const audioBuf = await decodeTrackAudio(videoId);
+          data = encodeMonoPcmSlice(audioBuf, fromMs, toMs);
+          break;
+        }
+        case "playClip": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          const fromMs = Math.max(0, Number(params?.fromMs) || 0);
+          const toMs = Math.max(fromMs, Number(params?.toMs) || fromMs);
+          if (!videoId) throw new Error("Missing videoId");
+          const audioBuf = await decodeTrackAudio(videoId);
+          playAudioClip(audioBuf, fromMs, toMs);
+          data = { ok: true };
+          break;
+        }
         case "ping":
           data = { ready: Boolean(ytmPlayerController && ytmStateStore), signedIn: isSignedIn() };
           break;
@@ -954,6 +1169,14 @@
         const likeCount = getLikeCount(state);
         const parsedViews = Number.parseInt(String(vd.viewCount || "").replace(/[^\d]/g, ""), 10);
         const viewCount = Number.isFinite(parsedViews) && parsedViews > 0 ? parsedViews : null;
+        const desc = String(
+          response.microformat?.microformatDataRenderer?.description || vd.shortDescription || "",
+        );
+        const releasedMatch = desc.match(/^Released on:\s*(\d{4}(?:-\d{2}-\d{2})?)/im);
+        const pubDate = String(response.microformat?.microformatDataRenderer?.publishDate || "").slice(0, 10);
+        const releaseDate =
+          (releasedMatch && releasedMatch[1]) ||
+          (/^\d{4}/.test(pubDate) ? pubDate : null);
         postToHost({
           type: "videoDetails",
           details: {
@@ -971,6 +1194,7 @@
             isLive: Boolean(vd.isLive),
             viewCount,
             likeCount,
+            releaseDate,
           },
         });
       } catch (err) {
@@ -988,6 +1212,9 @@
 
     playerApi.addEventListener("onStateChange", (code) => {
       try {
+        if (code === 1 && pendingPlaybackRate !== 1.0) {
+          applyPlaybackRate(pendingPlaybackRate);
+        }
         const stateName = mapVideoState(code);
         const progress = typeof playerApi.getCurrentTime === "function" ? playerApi.getCurrentTime() : null;
         postToHost({
@@ -1162,6 +1389,237 @@
   }
 
   setInterval(sampleAudioMeters, 33);
+
+  // --- TTML Creator decoded audio cache, waveform peaks, PCM slices & clip playback ---
+  const decodedAudioCache = new Map(); // videoId -> { buffer: AudioBuffer, fromMseBytes: number }
+  const inflightAudioDecode = new Map(); // videoId -> Promise<AudioBuffer>
+  let decodeCtx = null;
+  let activeClipSource = null;
+
+  function ensureDecodeCtx() {
+    if (!decodeCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) throw new Error("Web Audio unavailable");
+      decodeCtx = new Ctx({ sampleRate: 44100 });
+    }
+    return decodeCtx;
+  }
+
+  function pickDirectAudioFormatUrl(playerResponse) {
+    const formats = playerResponse?.streamingData?.adaptiveFormats;
+    if (!Array.isArray(formats)) return null;
+    const candidates = formats
+      .filter(
+        (f) =>
+          f &&
+          typeof f.url === "string" &&
+          f.url.startsWith("https://") &&
+          typeof f.mimeType === "string" &&
+          f.mimeType.startsWith("audio/") &&
+          !f.url.includes("ump=1"),
+      )
+      .sort((a, b) => (Number(a.bitrate) || 999999) - (Number(b.bitrate) || 999999));
+    return candidates.length > 0 ? candidates[0].url : null;
+  }
+
+  async function fetchAudioBytesForVideo(videoId) {
+    // 1. Captured live non-UMP googlevideo.com audio URL (already signed & PO-tokened).
+    const captured = capturedAudioUrls.get(videoId);
+    if (captured && captured.url) {
+      try {
+        const res = await fetch(captured.url);
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength > 1024) return { buf, fromMseBytes: 0 };
+        }
+      } catch (_err) {}
+    }
+
+    // 2. Direct adaptiveFormats URL from live player response (if matching videoId).
+    try {
+      const api = getPlayerApi();
+      const liveResp = api && typeof api.getPlayerResponse === "function" ? api.getPlayerResponse() : null;
+      if (liveResp?.videoDetails?.videoId === videoId) {
+        const url = pickDirectAudioFormatUrl(liveResp);
+        if (url) {
+          const res = await fetch(url);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength > 1024) return { buf, fromMseBytes: 0 };
+          }
+        }
+      }
+    } catch (_err) {}
+
+    // 3. Direct adaptiveFormats URL via authenticated InnerTube `/youtubei/v1/player`.
+    for (const override of [
+      null,
+      { clientName: "ANDROID_MUSIC", clientVersion: "7.12.5" },
+      { clientName: "IOS", clientVersion: "20.10.4" },
+    ]) {
+      try {
+        const resp = await callInnerTube({
+          endpoint: "/youtubei/v1/player",
+          body: { videoId },
+          ...(override ? { clientOverride: override } : {}),
+        });
+        const url = pickDirectAudioFormatUrl(resp);
+        if (url) {
+          const res = await fetch(url);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength > 1024) return { buf, fromMseBytes: 0 };
+          }
+        }
+      } catch (_err) {}
+    }
+
+    // 4. Fallback: passively captured MSE audio SourceBuffer chunks (works even under SABR/UMP).
+    const mse = capturedMseChunks.get(videoId);
+    if (mse && mse.chunks.length > 0 && mse.bytes > 1024) {
+      const combined = new Uint8Array(mse.bytes);
+      let off = 0;
+      for (const chunk of mse.chunks) {
+        combined.set(chunk, off);
+        off += chunk.byteLength;
+      }
+      return { buf: combined.buffer, fromMseBytes: mse.bytes };
+    }
+
+    throw new Error("Audio stream not available for waveform/spectrogram yet");
+  }
+
+  async function decodeTrackAudio(videoId) {
+    const cached = decodedAudioCache.get(videoId);
+    const mseNow = capturedMseChunks.get(videoId)?.bytes || 0;
+    if (cached && (cached.fromMseBytes === 0 || mseNow <= cached.fromMseBytes)) {
+      return cached.buffer;
+    }
+    const existingPromise = inflightAudioDecode.get(videoId);
+    if (existingPromise) return existingPromise;
+
+    const job = (async () => {
+      const { buf, fromMseBytes } = await fetchAudioBytesForVideo(videoId);
+      const ctx = ensureDecodeCtx();
+      const decoded = await ctx.decodeAudioData(buf);
+      if (decodedAudioCache.size >= 2 && !decodedAudioCache.has(videoId)) {
+        const oldest = decodedAudioCache.keys().next().value;
+        if (oldest) decodedAudioCache.delete(oldest);
+      }
+      decodedAudioCache.set(videoId, { buffer: decoded, fromMseBytes });
+      return decoded;
+    })();
+    inflightAudioDecode.set(videoId, job);
+    try {
+      return await job;
+    } finally {
+      inflightAudioDecode.delete(videoId);
+    }
+  }
+
+  function computeAudioPeaks(audioBuffer, buckets) {
+    const channels = Math.max(1, audioBuffer.numberOfChannels);
+    const channelData = [];
+    for (let c = 0; c < channels; c++) {
+      channelData.push(audioBuffer.getChannelData(c));
+    }
+    const totalFrames = audioBuffer.length;
+    if (totalFrames === 0) return new Array(buckets).fill(0);
+    const raw = new Float32Array(buckets);
+    let top = 0;
+    for (let b = 0; b < buckets; b++) {
+      const start = Math.floor((b * totalFrames) / buckets);
+      const end = Math.min(totalFrames, Math.max(start + 1, Math.floor(((b + 1) * totalFrames) / buckets)));
+      let peak = 0;
+      // Stride slightly on very dense buckets for instant responsiveness.
+      const step = Math.max(1, Math.floor((end - start) / 256));
+      for (let i = start; i < end; i += step) {
+        let val = 0;
+        for (let c = 0; c < channels; c++) {
+          const a = Math.abs(channelData[c][i]);
+          if (a > val) val = a;
+        }
+        if (val > peak) peak = val;
+      }
+      raw[b] = peak;
+      if (peak > top) top = peak;
+    }
+    const norm = top > 1e-6 ? top : 1;
+    const out = new Array(buckets);
+    for (let b = 0; b < buckets; b++) {
+      out[b] = Math.round(Math.max(0, Math.min(1, raw[b] / norm)) * 255);
+    }
+    return out;
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function encodeMonoPcmSlice(audioBuffer, fromMs, toMs) {
+    const rate = audioBuffer.sampleRate || 44100;
+    const total = audioBuffer.length;
+    const start = Math.min(total, Math.max(0, Math.round((fromMs / 1000) * rate)));
+    const maxSpan = Math.round(60 * rate);
+    const end = Math.min(total, Math.min(start + maxSpan, Math.max(start, Math.round((toMs / 1000) * rate))));
+    const len = end - start;
+    const channels = Math.max(1, audioBuffer.numberOfChannels);
+    const left = audioBuffer.getChannelData(0);
+    const right = channels > 1 ? audioBuffer.getChannelData(1) : null;
+    const pcm = new Int16Array(len);
+    for (let i = 0; i < len; i++) {
+      const s = right ? (left[start + i] + right[start + i]) * 0.5 : left[start + i];
+      const clamped = Math.max(-1, Math.min(1, s));
+      pcm[i] = Math.round(clamped * 32767);
+    }
+    return {
+      pcmBase64: bytesToBase64(new Uint8Array(pcm.buffer)),
+      sampleRate: rate,
+    };
+  }
+
+  function stopActiveClip() {
+    if (activeClipSource) {
+      try {
+        activeClipSource.stop();
+        activeClipSource.disconnect();
+      } catch (_err) {}
+      activeClipSource = null;
+    }
+  }
+
+  function playAudioClip(audioBuffer, fromMs, toMs) {
+    stopActiveClip();
+    const ctx = ensureDecodeCtx();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    const startSec = Math.max(0, fromMs / 1000);
+    const durSec = Math.max(0.02, Math.min(60, (toMs - fromMs) / 1000));
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    const gain = ctx.createGain();
+    const volFraction = Math.max(0, Math.min(1, (pendingVolume != null ? pendingVolume : 100) / 100));
+    const linearVol = volFraction * volFraction * volFraction;
+    const now = ctx.currentTime;
+    const fade = Math.min(0.005, durSec * 0.25);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(linearVol, now + fade);
+    gain.gain.setValueAtTime(linearVol, now + Math.max(fade, durSec - fade));
+    gain.gain.linearRampToValueAtTime(0, now + durSec);
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => {
+      if (activeClipSource === source) activeClipSource = null;
+    };
+    activeClipSource = source;
+    source.start(now, startSec, durSec);
+  }
 
   // Report auth readiness as soon as ytcfg or document load completes, without blocking
   // on playerApi.isReady() (which may stay false on Home until playback starts).
