@@ -32,9 +32,18 @@ export function LyricsCanvas({
   }, [url, onActive]);
   const latestSync = useRef(syncTimeMs);
   latestSync.current = syncTimeMs;
+  const latestPlaying = useRef(playing);
+  latestPlaying.current = playing;
   useEffect(() => {
     const element = video.current;
-    if (!element || syncTimeMs === undefined || element.readyState < 1) return;
+    if (
+      !element ||
+      syncTimeMs === undefined ||
+      element.readyState < 1 ||
+      element.seeking
+    ) {
+      return;
+    }
     const target = syncTimeMs / 1000;
     if (
       Number.isFinite(element.duration) &&
@@ -51,10 +60,18 @@ export function LyricsCanvas({
     if (!element) return;
     const onLoaded = () => {
       const ms = latestSync.current;
-      if (ms === undefined || !Number.isFinite(element.duration) || element.duration <= 0) return;
-      const target = Math.min(ms / 1000, element.duration);
-      if (Math.abs(element.currentTime - target) > 0.4) {
-        element.currentTime = target;
+      if (
+        ms !== undefined &&
+        Number.isFinite(element.duration) &&
+        element.duration > 0
+      ) {
+        const target = Math.min(ms / 1000, element.duration);
+        if (Math.abs(element.currentTime - target) > 0.4) {
+          element.currentTime = target;
+        }
+      }
+      if (latestPlaying.current && element.paused) {
+        void element.play().catch(() => {});
       }
     };
     element.addEventListener("loadedmetadata", onLoaded);

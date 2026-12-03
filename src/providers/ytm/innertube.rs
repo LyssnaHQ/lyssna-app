@@ -3443,6 +3443,79 @@ fn video_proxy_port() -> u16 {
     })
 }
 
+const VIDEO_PROXY_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
+
+fn parse_byte_range(header: Option<&str>) -> (u64, Option<u64>, bool) {
+    let Some(raw) = header else {
+        return (0, None, false);
+    };
+    let Some(spec) = raw
+        .trim()
+        .strip_prefix("bytes=")
+        .or_else(|| raw.trim().strip_prefix("BYTES="))
+    else {
+        return (0, None, false);
+    };
+    let first = spec.split(',').next().unwrap_or("").trim();
+    let Some((start_s, end_s)) = first.split_once('-') else {
+        return (0, None, false);
+    };
+    let Ok(start) = start_s.trim().parse::<u64>() else {
+        return (0, None, false);
+    };
+    let end = if end_s.trim().is_empty() {
+        None
+    } else {
+        end_s.trim().parse::<u64>().ok()
+    };
+    (start, end, true)
+}
+
+fn parse_content_range(header: &str) -> Option<(u64, u64, u64)> {
+    let rest = header.trim().strip_prefix("bytes ")?;
+    let (range_part, total_part) = rest.split_once('/')?;
+    let (start_s, end_s) = range_part.split_once('-')?;
+    let start = start_s.trim().parse::<u64>().ok()?;
+    let end = end_s.trim().parse::<u64>().ok()?;
+    let total = total_part.trim().parse::<u64>().ok()?;
+    Some((start, end, total))
+}
+
+fn fetch_video_chunk(video_id: &str, start: u64, end: u64) -> Option<reqwest::blocking::Response> {
+    let client = video_stream_client();
+    let range = format!("bytes={start}-{end}");
+    for attempt in 0..2 {
+        let cached = video_cache()
+            .lock()
+            .ok()
+            .and_then(|c| c.get(video_id).map(|e| (e.url.clone(), e.user_agent)));
+        let Some((url, ua)) = cached else {
+            break;
+        };
+        let Ok(resp) = client
+            .get(&url)
+            .header("User-Agent", ua)
+            .header("Range", &range)
+            .send()
+        else {
+            if attempt == 0 {
+                continue;
+            }
+            break;
+        };
+        let status = resp.status().as_u16();
+        if (status == 403 || status == 410) && attempt == 0 {
+            if let Ok(mut cache) = video_cache().lock() {
+                cache.remove(video_id);
+            }
+            let _ = resolve_music_video(video_id);
+            continue;
+        }
+        return Some(resp);
+    }
+    None
+}
+
 fn serve_video_connection(mut stream: std::net::TcpStream) {
     use std::io::{BufRead, BufReader, Write};
 
@@ -3488,39 +3561,63 @@ fn serve_video_connection(mut stream: std::net::TcpStream) {
         return;
     }
 
-    let client = video_http_client();
-    let mut upstream = None;
-    for attempt in 0..2 {
-        let cached = video_cache()
-            .lock()
-            .ok()
-            .and_then(|c| c.get(video_id).map(|e| (e.url.clone(), e.user_agent)));
-        let Some((url, ua)) = cached else {
-            break;
-        };
-        let mut req = client.get(&url).header("User-Agent", ua);
-        if let Some(ref range) = range_header {
-            req = req.header("Range", range);
-        }
-        let Ok(resp) = req.send() else {
-            if attempt == 0 {
-                continue;
-            }
-            break;
-        };
-        let status = resp.status().as_u16();
-        if (status == 403 || status == 410) && attempt == 0 {
-            if let Ok(mut cache) = video_cache().lock() {
-                cache.remove(video_id);
-            }
-            let _ = resolve_music_video(video_id);
-            continue;
-        }
-        upstream = Some(resp);
-        break;
+    // googlevideo.com rejects open-ended (`bytes=0-`) and unranged requests with 403,
+    // so fetch upstream in bounded chunks and stitch them into one continuous response.
+    let (req_start, req_end, has_range) = parse_byte_range(range_header.as_deref());
+    let first_end = req_end.map_or_else(
+        || req_start.saturating_add(VIDEO_PROXY_CHUNK_BYTES - 1),
+        |e| e.min(req_start.saturating_add(VIDEO_PROXY_CHUNK_BYTES - 1)),
+    );
+    let Some(mut first_resp) = fetch_video_chunk(video_id, req_start, first_end) else {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    };
+    if first_resp.status().as_u16() == 416 {
+        let cr = first_resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| format!("Content-Range: {v}\r\n"))
+            .unwrap_or_default();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 416 Range Not Satisfiable\r\n{cr}Access-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+    if !first_resp.status().is_success() {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
     }
 
-    let Some(mut resp) = upstream else {
+    let content_type = first_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("video/mp4")
+        .to_owned();
+    let parsed_cr = first_resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range);
+    let (chunk_end, total_size) = if let Some((_, end, total)) = parsed_cr {
+        (end, total)
+    } else if let Some(len) = first_resp
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        && len > 0
+    {
+        (req_start + len - 1, req_start + len)
+    } else {
         let _ = write!(
             stream,
             "HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -3528,40 +3625,57 @@ fn serve_video_connection(mut stream: std::net::TcpStream) {
         return;
     };
 
-    let status = resp.status();
-    let reason = status.canonical_reason().unwrap_or("OK");
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("video/mp4");
-    let content_length = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok());
-    let content_range = resp
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok());
+    if total_size == 0 || req_start >= total_size {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_size}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+    let final_end = req_end.map_or(total_size - 1, |e| e.min(total_size - 1));
+    if final_end < req_start {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_size}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+    let response_len = final_end - req_start + 1;
 
-    let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n",
-        status.as_u16(),
-        reason,
-        content_type
-    );
-    if let Some(cl) = content_length {
-        head.push_str(&format!("Content-Length: {cl}\r\n"));
-    }
-    if let Some(cr) = content_range {
-        head.push_str(&format!("Content-Range: {cr}\r\n"));
-    }
-    head.push_str("\r\n");
+    let head = if has_range {
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {response_len}\r\nContent-Range: bytes {req_start}-{final_end}/{total_size}\r\nConnection: close\r\n\r\n"
+        )
+    } else {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {response_len}\r\nConnection: close\r\n\r\n"
+        )
+    };
     if stream.write_all(head.as_bytes()).is_err() {
         return;
     }
-    if method != "HEAD" {
-        let _ = std::io::copy(&mut resp, &mut stream);
+    if method == "HEAD" {
+        return;
+    }
+    if std::io::copy(&mut first_resp, &mut stream).is_err() {
+        return;
+    }
+
+    let mut offset = chunk_end.saturating_add(1);
+    while offset <= final_end {
+        let next_end = offset
+            .saturating_add(VIDEO_PROXY_CHUNK_BYTES - 1)
+            .min(final_end);
+        let Some(mut resp) = fetch_video_chunk(video_id, offset, next_end) else {
+            break;
+        };
+        if !resp.status().is_success() {
+            break;
+        }
+        if std::io::copy(&mut resp, &mut stream).is_err() {
+            break;
+        }
+        offset = next_end.saturating_add(1);
     }
 }
 
@@ -3639,6 +3753,16 @@ fn video_http_client() -> &'static reqwest::blocking::Client {
             .timeout(std::time::Duration::from_secs(20))
             .build()
             .expect("video http client")
+    })
+}
+
+fn video_stream_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .build()
+            .expect("video stream client")
     })
 }
 
