@@ -701,6 +701,57 @@ fn every<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// Video IDs already linked or tried this run, so a song is checked once.
+static LINKED_VIDEOS: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+    std::sync::Mutex::new(None);
+
+/// Lists a YouTube Music video on the song whose lyrics it was given by ISRC,
+/// so the song page shows it and its timing can be fixed apart from Spotify's.
+/// It starts at the offset it plays with now. Only accounts whose changes apply
+/// at once send it: anyone else's would fill the reviewers' queue.
+pub fn link_youtube_music(client: &Client, song_id: &str, video_id: &str, offset_ms: i64) {
+    let fresh = LINKED_VIDEOS.lock().is_ok_and(|mut seen| {
+        seen.get_or_insert_with(Default::default)
+            .insert(video_id.to_owned())
+    });
+    if !fresh {
+        return;
+    }
+    let _ = (|| -> Result<()> {
+        let Some(me) = account(client)? else {
+            return Ok(());
+        };
+        let applies_at_once =
+            matches!(me.role.as_str(), "reviewer" | "moderator" | "admin") || me.tier >= 3;
+        if !applies_at_once {
+            return Ok(());
+        }
+        let Some(token) = access_token(client)? else {
+            return Ok(());
+        };
+        let song: LinkedSong = get_page(client, &token, &format!("/v1/songs/{song_id}"))?;
+        if song
+            .links
+            .iter()
+            .any(|link| link.platform == "youtube_music" && link.external_id == video_id)
+        {
+            return Ok(());
+        }
+        keyed(client.post(format!("{API}/v1/songs/{song_id}/link-proposals")))
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "action": "add",
+                "platform": "youtube_music",
+                "external_id": video_id,
+                "offset_ms": offset_ms,
+                "note": "Linked by the desktop app from the song's ISRC",
+            }))
+            .send()
+            .context("Cannot reach Lyssna")?;
+        Ok(())
+    })();
+}
+
 /// Adds an `isrc` link to every song that only has a Spotify one. There is no
 /// endpoint listing all songs, so they are gathered from every account's credits.
 pub fn backfill_isrc(

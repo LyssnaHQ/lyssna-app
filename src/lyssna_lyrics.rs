@@ -211,6 +211,12 @@ pub fn fetch_with_isrcs(
         .filter(|isrc| isrc.len() == 12 && isrc.bytes().all(|b| b.is_ascii_alphanumeric()))
         .take(MOST_ASKED)
         .collect();
+    let video = track.uri.strip_prefix("ytm:track:").filter(|id| {
+        (8..=20).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    });
     let urls: Vec<String> = if let Some(id) = spotify_id(track) {
         vec![lyrics_url(
             "spotify",
@@ -221,9 +227,25 @@ pub fn fetch_with_isrcs(
             recently_changed(id),
         )]
     } else if !isrcs.is_empty() {
-        isrcs
-            .iter()
-            .map(|code| lyrics_url("isrc", code, "lyssna", None, track.duration_ms, false))
+        // A YouTube Music video linked to the song carries its own offset;
+        // until one is, the ISRC finds the song.
+        video
+            .map(|id| {
+                lyrics_url(
+                    "youtube_music",
+                    id,
+                    "lyssna",
+                    isrcs.first().map(String::as_str),
+                    track.duration_ms,
+                    false,
+                )
+            })
+            .into_iter()
+            .chain(
+                isrcs
+                    .iter()
+                    .map(|code| lyrics_url("isrc", code, "lyssna", None, track.duration_ms, false)),
+            )
             .collect()
     } else {
         bail!("Lyssna needs this song's ISRC to find its lyrics");
@@ -232,6 +254,17 @@ pub fn fetch_with_isrcs(
         match view::<LyssnaAnswer>(client, &url)? {
             None => continue,
             Some(LyssnaAnswer::Lyrics(view)) => {
+                if let Some(video) = video {
+                    let (client, song, video, offset) = (
+                        client.clone(),
+                        view.song.id.clone(),
+                        video.to_owned(),
+                        view.offset_ms,
+                    );
+                    std::thread::spawn(move || {
+                        crate::lyssna_account::link_youtube_music(&client, &song, &video, offset)
+                    });
+                }
                 let mut lyrics = read_view(view, track.duration_ms)?;
                 credit_apple_music(client, &mut lyrics);
                 return Ok(lyrics);
