@@ -17,7 +17,9 @@
   function postToHost(payload) {
     try {
       const json = JSON.stringify(payload);
-      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+      if (typeof window.__lyssnaYtmPost === "function") {
+        window.__lyssnaYtmPost(json);
+      } else if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
         window.chrome.webview.postMessage(json);
       } else if (
         window.webkit &&

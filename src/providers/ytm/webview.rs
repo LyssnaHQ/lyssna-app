@@ -208,21 +208,6 @@ impl YtmWebView {
     }
 }
 
-#[cfg(windows)]
-fn make_host_transport(window: WebviewWindow) -> HostTransport {
-    Arc::new(move |payload: String| {
-        window
-            .with_webview(move |webview| unsafe {
-                use windows::core::HSTRING;
-                if let Ok(core) = webview.controller().CoreWebView2() {
-                    let _ = core.PostWebMessageAsJson(&HSTRING::from(payload));
-                }
-            })
-            .map_err(|error| anyhow::anyhow!("Failed to post message to YTM WebView: {error}"))
-    })
-}
-
-#[cfg(not(windows))]
 fn make_host_transport(window: WebviewWindow) -> HostTransport {
     Arc::new(move |payload: String| {
         let escaped = serde_json::to_string(&payload)?;
@@ -230,7 +215,7 @@ fn make_host_transport(window: WebviewWindow) -> HostTransport {
             format!("window.__LYSSNA_YTM_RECEIVE__ && window.__LYSSNA_YTM_RECEIVE__({escaped});");
         window
             .eval(&script)
-            .map_err(|error| anyhow::anyhow!("Failed to eval message in YTM WebView: {error}"))
+            .map_err(|error| anyhow::anyhow!("Failed to deliver message to YTM WebView: {error}"))
     })
 }
 
@@ -241,7 +226,7 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
     let applied = window.with_webview(move |webview| unsafe {
         use webview2_com::{
             AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-            CallDevToolsProtocolMethodCompletedHandler, WebMessageReceivedEventHandler,
+            CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
         };
         use windows::core::{HSTRING, PWSTR, w};
 
@@ -249,41 +234,58 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
             return;
         };
 
-        // Enable WebMessage delivery and subscribe JS -> Rust messages.
         if let Ok(settings) = core.Settings() {
-            let _ = settings.SetIsWebMessageEnabled(true);
             let _ = settings.SetAreDefaultContextMenusEnabled(false);
         }
 
-        let bridge_for_msg = bridge.clone();
-        let mut token = 0i64;
-        let msg_handler = WebMessageReceivedEventHandler::create(Box::new(move |_wv, args| {
-            let Some(args) = args else {
-                return Ok(());
-            };
-            let mut source_ptr = PWSTR::null();
-            let mut msg_ptr = PWSTR::null();
-            let source = if args.Source(&mut source_ptr).is_ok() && !source_ptr.is_null() {
-                let s = source_ptr.to_string().unwrap_or_default();
-                windows::Win32::System::Com::CoTaskMemFree(Some(source_ptr.0 as *const _));
-                s
-            } else {
-                String::new()
-            };
-            let body = if args.TryGetWebMessageAsString(&mut msg_ptr).is_ok() && !msg_ptr.is_null()
-            {
-                let s = msg_ptr.to_string().unwrap_or_default();
-                windows::Win32::System::Com::CoTaskMemFree(Some(msg_ptr.0 as *const _));
-                s
-            } else {
-                String::new()
-            };
-            if !body.is_empty() {
-                bridge_for_msg.on_message(&source, &body);
-            }
-            Ok(())
-        }));
-        let _ = core.add_WebMessageReceived(&msg_handler, &mut token);
+        // Subscribe to Chromium CDP `Runtime.bindingCalled` for CSP-immune JS -> Rust messaging
+        // that does not depend on `window.chrome.webview` on remote Google origins.
+        if let Ok(receiver) = core.GetDevToolsProtocolEventReceiver(w!("Runtime.bindingCalled")) {
+            let bridge_for_cdp = bridge.clone();
+            let mut cdp_token = 0i64;
+            let cdp_handler =
+                DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |wv, args| {
+                    let (Some(wv), Some(args)) = (wv, args) else {
+                        return Ok(());
+                    };
+                    let mut source_ptr = PWSTR::null();
+                    let source = if wv.Source(&mut source_ptr).is_ok() && !source_ptr.is_null() {
+                        let s = source_ptr.to_string().unwrap_or_default();
+                        windows::Win32::System::Com::CoTaskMemFree(Some(source_ptr.0 as *const _));
+                        s
+                    } else {
+                        String::new()
+                    };
+                    let mut param_ptr = PWSTR::null();
+                    let params = if args.ParameterObjectAsJson(&mut param_ptr).is_ok()
+                        && !param_ptr.is_null()
+                    {
+                        let s = param_ptr.to_string().unwrap_or_default();
+                        windows::Win32::System::Com::CoTaskMemFree(Some(param_ptr.0 as *const _));
+                        s
+                    } else {
+                        String::new()
+                    };
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&params)
+                        && value.get("name").and_then(|v| v.as_str()) == Some("__lyssnaYtmPost")
+                        && let Some(payload) = value.get("payload").and_then(|v| v.as_str())
+                    {
+                        bridge_for_cdp.on_message(&source, payload);
+                    }
+                    Ok(())
+                }));
+            let _ = receiver.add_DevToolsProtocolEventReceived(&cdp_handler, &mut cdp_token);
+        }
+
+        let noop_enable =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let _ = core.CallDevToolsProtocolMethod(w!("Runtime.enable"), w!("{}"), &noop_enable);
+        let noop_bind = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let _ = core.CallDevToolsProtocolMethod(
+            w!("Runtime.addBinding"),
+            w!("{\"name\":\"__lyssnaYtmPost\"}"),
+            &noop_bind,
+        );
 
         // Inject script.js as the sole startup script, strip Tauri's scripts, apply Chrome UA,
         // and navigate to YouTube Music.
