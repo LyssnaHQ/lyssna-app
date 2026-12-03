@@ -908,7 +908,12 @@ export function LyricsDisplay({
       translations: settings.lyrics_translations,
     };
     const container = scroll.current,
-      line = gap ? waiting.current : lines.current[primary];
+      waitInBackground =
+        !!gap &&
+        gap.after >= 0 &&
+        !lyrics.lines[primary]?.background &&
+        !!lyrics.lines[gap.after + 1]?.background,
+      line = gap && !waitInBackground ? waiting.current : lines.current[primary];
     if (!container || !line || !lyrics.synced) {
       scroller.velocity = 0;
       return;
