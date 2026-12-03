@@ -99,6 +99,9 @@ export function YouTubeVideo({
         setReady(true);
         send("mute");
         sync(true);
+        // An unstarted embed shows only its thumbnail; play briefly so the
+        // frame at the song's position appears, then pause on it.
+        if (!latest.current.playing) send("playVideo");
       } else if (data.event === "onError") {
         setFailed(true);
         onActive?.(false);
@@ -117,6 +120,7 @@ export function YouTubeVideo({
           if (info.playerState === 1) {
             setShown(true);
             onActive?.(true);
+            if (!latest.current.playing) send("pauseVideo");
           }
         }
         clock.current = next;
