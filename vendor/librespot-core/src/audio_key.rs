@@ -40,6 +40,10 @@ component! {
     AudioKeyManager : AudioKeyManagerInner {
         sequence: SeqGenerator<u32> = SeqGenerator::new(0),
         pending: HashMap<u32, oneshot::Sender<Result<AudioKey, Error>>> = HashMap::new(),
+        // Lyssna: keys already granted this session. Spotify throttles key
+        // requests, and the same file is often opened twice (Wrapped lines a
+        // clip up against the song, then the player plays it).
+        known: HashMap<(SpotifyId, FileId), AudioKey> = HashMap::new(),
     }
 }
 
@@ -79,6 +83,15 @@ impl AudioKeyManager {
     }
 
     pub async fn request(&self, track: SpotifyId, file: FileId) -> Result<AudioKey, Error> {
+        if let Some(key) = self.lock(|inner| inner.known.get(&(track, file)).copied()) {
+            return Ok(key);
+        }
+        let key = self.fetch(track, file).await?;
+        self.lock(|inner| inner.known.insert((track, file), key));
+        Ok(key)
+    }
+
+    async fn fetch(&self, track: SpotifyId, file: FileId) -> Result<AudioKey, Error> {
         let (tx, rx) = oneshot::channel();
 
         let seq = self.lock(move |inner| {

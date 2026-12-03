@@ -186,7 +186,13 @@ pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<
         .error_for_status()?
         .take(PREVIEW_LIMIT)
         .read_to_end(&mut clip)?;
-    let start = crate::waveform::clip_start(session, uri, clip).ok();
+    // Only a finished alignment is kept: a throttled or refused audio key
+    // fails this run, and the next may succeed.
+    let start = match crate::waveform::clip_start(session, uri, clip) {
+        Ok(start) => Some(start),
+        Err(error) if error.to_string().contains("doesn't match") => None,
+        Err(error) => return Err(error),
+    };
     if let Ok(mut cache) = CLIP_STARTS.lock() {
         let cache = cache.get_or_insert_with(saved_clip_starts);
         cache.insert(key, start);

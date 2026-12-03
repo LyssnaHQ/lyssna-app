@@ -3395,6 +3395,11 @@ async fn wrapped_clip_start(
     {
         return Err("Invalid Wrapped clip".into());
     }
+    // Soloist plays for accounts whose audio keys Lyssna's engine is refused,
+    // so the song can't be opened to line the clip up; it plays from the top.
+    if lock(&state.0.snapshot).is_ok_and(|snapshot| snapshot.settings.soloist) {
+        return Ok(None);
+    }
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let session = controls.session()?;
