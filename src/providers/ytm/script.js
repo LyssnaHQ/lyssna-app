@@ -606,9 +606,36 @@
 
   function dispatchNavigate(endpoint) {
     if (!endpoint || typeof endpoint !== "object") return;
+    let resolved = endpoint;
+    const we = endpoint.watchEndpoint;
+    if (
+      we &&
+      typeof we.videoId === "string" &&
+      we.videoId &&
+      typeof we.playlistId === "string" &&
+      we.playlistId &&
+      !we.playlistSetVideoId
+    ) {
+      try {
+        const ytmStore = getStore();
+        const queue = ytmStore && ytmStore.getState().queue;
+        const items = Array.isArray(queue?.items) ? queue.items : [];
+        const match = items
+          .map(unwrapQueueRenderer)
+          .find(
+            (r) =>
+              r &&
+              r.videoId === we.videoId &&
+              r.navigationEndpoint?.watchEndpoint?.playlistId === we.playlistId,
+          );
+        if (match?.navigationEndpoint?.watchEndpoint) {
+          resolved = { watchEndpoint: match.navigationEndpoint.watchEndpoint };
+        }
+      } catch (_err) {}
+    }
     const app = document.querySelector("ytmusic-app");
     const target = app || document;
-    target.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, detail: { endpoint } }));
+    target.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, detail: { endpoint: resolved } }));
   }
 
   function executeCommand(command, args) {
@@ -682,11 +709,6 @@
       case "shuffle":
         if (ytmPlayerController && ytmPlayerController.queue && typeof ytmPlayerController.queue.shuffle === "function") {
           ytmPlayerController.queue.shuffle();
-        }
-        break;
-      case "navigate":
-        if (args[0] && typeof args[0] === "object") {
-          document.dispatchEvent(new CustomEvent("yt-navigate", { detail: { endpoint: args[0] } }));
         }
         break;
       case "playQueueIndex": {

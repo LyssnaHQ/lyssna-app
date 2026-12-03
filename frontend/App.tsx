@@ -1876,26 +1876,6 @@ function App() {
     }),
     [],
   );
-  const openAlbum = useCallback(
-    (album: Album) => {
-      const id = album.id || entityIdFromUri(album.uri);
-      if (id) navigate(`album:${id}`);
-      else {
-        const current = stateRef.current,
-          track = [current.playback.item, ...current.tracks].find(
-            (track) => track?.album === album,
-          );
-        if (track)
-          void call("resolve_album", { uri: track.uri }).then((value) => {
-            const resolved = value as Album | undefined;
-            const id = resolved?.id || entityIdFromUri(resolved?.uri);
-            if (id) navigate(`album:${id}`);
-          });
-        else if (album.name) setQuery(album.name);
-      }
-    },
-    [navigate, call],
-  );
   const openArtist = useCallback(
     (artist: Artist) => {
       const id = artist.id || entityIdFromUri(artist.uri);
@@ -1919,6 +1899,33 @@ function App() {
       } else setQuery(artist.name);
     },
     [navigate],
+  );
+  const openAlbum = useCallback(
+    (album: Album) => {
+      const id = album.id || entityIdFromUri(album.uri);
+      if (id) navigate(`album:${id}`);
+      else {
+        const current = stateRef.current,
+          track = [current.playback.item, ...current.tracks].find(
+            (track) => track?.album === album,
+          );
+        if (track)
+          void call("resolve_album", { uri: track.uri }).then((value) => {
+            const resolved = value as Album | undefined;
+            const resolvedId = resolved?.id || entityIdFromUri(resolved?.uri);
+            if (resolvedId) navigate(`album:${resolvedId}`);
+            else if (
+              track.artists[0] &&
+              (track.artists[0].id || entityIdFromUri(track.artists[0].uri))
+            )
+              openArtist(track.artists[0]);
+            else if (album.name || track.name)
+              setQuery(album.name || track.name);
+          });
+        else if (album.name) setQuery(album.name);
+      }
+    },
+    [navigate, call, openArtist],
   );
   const follow = useCallback(
     (artist: Artist) => {

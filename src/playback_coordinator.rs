@@ -609,12 +609,20 @@ pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
             video_id,
             playlist_id,
         } => {
+            if let Some(pid) = playlist_id.as_deref()
+                && !video_id.is_empty()
+                && let Some(cached) =
+                    crate::providers::ytm::innertube::cached_playlist_watch_endpoint(pid, video_id)
+            {
+                return bridge.send_command("navigate", vec![json!({ "watchEndpoint": cached })]);
+            }
             let mut watch = serde_json::Map::new();
             if !video_id.is_empty() {
                 watch.insert("videoId".into(), json!(video_id));
             }
             if let Some(pid) = playlist_id {
-                watch.insert("playlistId".into(), json!(pid));
+                let norm = pid.strip_prefix("VL").unwrap_or(pid);
+                watch.insert("playlistId".into(), json!(norm));
             }
             bridge.send_command("navigate", vec![json!({ "watchEndpoint": watch })])
         }
