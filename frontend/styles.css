@@ -625,6 +625,7 @@ small {
 }
 .history-buttons {
   display: flex;
+  align-items: center;
   gap: 0;
 }
 .history-buttons .icon-button,
