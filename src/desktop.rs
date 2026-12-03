@@ -10355,6 +10355,20 @@ fn trim_memory(window: tauri::WebviewWindow) {
 /// Asks a running Lyssna to exit instead of hiding to the tray.
 pub const QUIT_ARG: &str = "--quit";
 
+/// The music video embed draws its title, logo and play/pause flashes inside
+/// YouTube's own frame, which the page's styles can't reach.
+const YOUTUBE_EMBED_STYLE: &str = r#"(() => {
+  if (location.hostname !== "www.youtube-nocookie.com" || !location.pathname.startsWith("/embed/")) return;
+  const css = ".ytp-bezel,.ytp-bezel-text-wrapper,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-watermark,.ytp-large-play-button,.ytp-pause-overlay,.ytp-spinner,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.ytp-impression-link,.ytp-youtube-button,.ytp-show-cards-title,.ytp-title,.ytp-embed-overlays-autohide,.ytp-overflow-button{display:none!important}";
+  const add = () => {
+    const style = document.createElement("style");
+    style.textContent = css;
+    (document.head || document.documentElement).appendChild(style);
+  };
+  if (document.documentElement) add();
+  else document.addEventListener("DOMContentLoaded", add);
+})();"#;
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     use tauri_plugin_window_state::StateFlags;
     let context = tauri::generate_context!();
@@ -10438,6 +10452,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .context("Missing main window configuration")?;
                 tauri::WebviewWindowBuilder::from_config(app, main)?
                     .data_directory(directory)
+                    .initialization_script_for_all_frames(YOUTUBE_EMBED_STYLE)
                     .build()?;
             }
             // Installed copies open `lyssna://` links; a debug build from

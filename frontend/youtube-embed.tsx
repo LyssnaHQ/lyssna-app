@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 const EMBED_PREFIX = "https://www.youtube-nocookie.com/embed/";
 const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
-const DRIFT_S = 0.35;
+// Seeking makes the embed buffer and fall behind again, so small drifts are
+// closed by briefly changing speed and only large ones seek.
+const SEEK_DRIFT_S = 1;
+const NUDGE_START_S = 0.08;
+const NUDGE_STOP_S = 0.03;
+const NUDGE_RATE = 0.25;
 const SEEK_COOLDOWN_MS = 2000;
-const CHECK_MS = 500;
-// YouTube draws its title bar and "Watch on YouTube" button inside these
-// strips; the player is made taller and the strips are clipped away.
-const CHROME_PX = 72;
+const CHECK_MS = 250;
 
 export function youtubeEmbedId(url: string | undefined): string | undefined {
   if (!url?.startsWith(EMBED_PREFIX)) return undefined;
@@ -49,6 +51,21 @@ export function YouTubeVideo({
     return latest.current.playing ? ms + performance.now() - at : ms;
   };
   const wanted = useRef<"play" | "pause" | null>(null);
+  const rate = useRef(1);
+  const setRate = (next: number) => {
+    if (rate.current === next) return;
+    const now = performance.now();
+    const { time, at, state } = clock.current;
+    if (state === 1) {
+      clock.current = {
+        time: time + ((now - at) / 1000) * rate.current,
+        at: now,
+        state,
+      };
+    }
+    rate.current = next;
+    send("setPlaybackRate", [next]);
+  };
 
   const send = (func: string, args: unknown[] = []) =>
     frame.current?.contentWindow?.postMessage(
@@ -68,16 +85,24 @@ export function YouTubeVideo({
     if (ms === undefined) return;
     const target = ms / 1000;
     const { time, at, state } = clock.current;
-    const estimate =
-      state === 1 ? time + (performance.now() - at) / 1000 : time;
     const now = performance.now();
+    const estimate =
+      state === 1 ? time + ((now - at) / 1000) * rate.current : time;
+    const drift = estimate - target;
     if (
-      (force || Math.abs(estimate - target) > DRIFT_S) &&
+      (force || Math.abs(drift) > SEEK_DRIFT_S) &&
       now - lastSeek.current > SEEK_COOLDOWN_MS
     ) {
       lastSeek.current = now;
+      setRate(1);
       clock.current = { time: target, at: now, state };
       send("seekTo", [target, true]);
+    } else if (!on || state !== 1) {
+      setRate(1);
+    } else if (Math.abs(drift) > NUDGE_START_S) {
+      setRate(drift < 0 ? 1 + NUDGE_RATE : 1 - NUDGE_RATE);
+    } else if (Math.abs(drift) < NUDGE_STOP_S) {
+      setRate(1);
     }
     // Each play or pause flashes YouTube's icon, so send only real changes.
     if (on && state !== 1 && state !== 3 && wanted.current !== "play") {
@@ -97,6 +122,7 @@ export function YouTubeVideo({
     wanted.current = null;
     clock.current = { time: 0, at: 0, state: -1 };
     lastSeek.current = 0;
+    rate.current = 1;
     onActive?.(false);
     const onMessage = (event: MessageEvent) => {
       if (
@@ -115,6 +141,8 @@ export function YouTubeVideo({
       if (data.event === "onReady") {
         setReady(true);
         send("mute");
+        // Deprecated and often ignored; the player size usually decides.
+        send("setPlaybackQuality", ["hd1080"]);
         sync(true);
         // An unstarted embed shows only its thumbnail; play briefly so the
         // frame at the song's position appears, then pause on it.
@@ -175,12 +203,11 @@ export function YouTubeVideo({
       if (!width || !height) return;
       if (fit === "contain") {
         iframe.style.width = `${width}px`;
-        iframe.style.height = `${height + 2 * CHROME_PX}px`;
+        iframe.style.height = `${height}px`;
         return;
       }
-      // Like object-fit: cover, with the chrome strips kept outside the box.
-      const tall = height + 2 * CHROME_PX;
-      const videoHeight = Math.max(tall, (width * 9) / 16);
+      // Like object-fit: cover.
+      const videoHeight = Math.max(height, (width * 9) / 16);
       iframe.style.width = `${(videoHeight * 16) / 9}px`;
       iframe.style.height = `${videoHeight}px`;
     };
@@ -202,6 +229,7 @@ export function YouTubeVideo({
       playsinline: "1",
       rel: "0",
       enablejsapi: "1",
+      vq: "hd1080",
       origin: window.location.origin,
       start: String(Math.floor((latest.current.syncTimeMs ?? 0) / 1000)),
     });
