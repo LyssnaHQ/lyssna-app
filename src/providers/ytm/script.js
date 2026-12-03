@@ -1814,6 +1814,35 @@
       return null;
     }
   }
+  // Smooth ad video: frames stream separately from the ad's details, which
+  // change rarely.
+  const AD_FRAME_MS = 80;
+  let adFrameCanvas = null;
+  let lastAdFrameAt = 0;
+  function streamAdFrame() {
+    const now = Date.now();
+    if (now - lastAdFrameAt < AD_FRAME_MS) return;
+    const video = findActiveVideo();
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    try {
+      if (!adFrameCanvas) adFrameCanvas = document.createElement("canvas");
+      const w = 640;
+      const h = Math.max(1, Math.round((w * video.videoHeight) / video.videoWidth));
+      if (adFrameCanvas.width !== w || adFrameCanvas.height !== h) {
+        adFrameCanvas.width = w;
+        adFrameCanvas.height = h;
+      }
+      const ctx = adFrameCanvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, w, h);
+      lastAdFrameAt = now;
+      postToHost({ type: "adFrame", frame: adFrameCanvas.toDataURL("image/jpeg", 0.72) });
+    } catch (_err) {}
+  }
+  setInterval(() => {
+    if (lastAdKey !== "null") streamAdFrame();
+  }, AD_FRAME_MS);
+
   function pollAdState() {
     const store = getStore();
     const playerEl = document.querySelector(

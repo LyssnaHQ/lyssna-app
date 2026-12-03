@@ -1471,6 +1471,10 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         );
                     }
                 }
+                // Frames skip the snapshot so a moving ad doesn't re-render the app.
+                crate::providers::ytm::YtmBridgeEvent::AdFrame(frame) => {
+                    let _ = app.emit("ytm-ad-frame", frame);
+                }
                 crate::providers::ytm::YtmBridgeEvent::AudioMeters { levels, spectrum } => {
                     let accepts = inner
                         .coordinator

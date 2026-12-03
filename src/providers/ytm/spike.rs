@@ -90,7 +90,7 @@ pub fn run(start_hidden: bool) -> Result<()> {
                         YtmBridgeEvent::Signal { signal, message } => {
                             println!("[ytm-spike] SIGNAL {signal:?} {message:?}");
                         }
-                        YtmBridgeEvent::AudioMeters { .. } => {}
+                        YtmBridgeEvent::AudioMeters { .. } | YtmBridgeEvent::AdFrame(_) => {}
                         YtmBridgeEvent::AdChanged(ad) => {
                             println!("[ytm-spike] AD {ad:?}");
                         }

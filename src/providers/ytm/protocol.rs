@@ -543,6 +543,10 @@ pub enum InboundMessage {
         #[serde(default)]
         ad: Option<crate::model::AdInfo>,
     },
+    /// A JPEG data URL of the ad's current frame, sent several times a second.
+    AdFrame {
+        frame: String,
+    },
 }
 
 /// Messages sent from Rust to `script.js` inside `https://music.youtube.com`.

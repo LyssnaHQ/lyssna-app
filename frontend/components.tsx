@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { contextName } from "./playing-context";
 import { fillFromKnown, knownTracks } from "./queue-fill";
 import { IS_MAC } from "./platform";
@@ -543,6 +544,37 @@ export function usePosition(
   stepMs = 0,
 ) {
   return usePlaybackClock(state, stepMs).position;
+}
+
+/** The ad's picture, swapped straight to each streamed frame so a moving ad
+ *  plays smoothly without re-rendering the page. */
+function AdFrame({ poster, alt }: { poster?: string; alt: string }) {
+  const image = useRef<HTMLImageElement>(null);
+  const streaming = useRef(false);
+  const [shown, setShown] = useState(!!poster);
+  useEffect(() => {
+    if (poster && !streaming.current && image.current) {
+      image.current.src = poster;
+      setShown(true);
+    }
+  }, [poster]);
+  useEffect(() => {
+    let live = true;
+    const stop = listen<string>("ytm-ad-frame", ({ payload }) => {
+      if (!live || !image.current) return;
+      streaming.current = true;
+      image.current.src = payload;
+      setShown(true);
+    });
+    return () => {
+      live = false;
+      void stop.then((unlisten) => unlisten());
+    };
+  }, []);
+  // React never sets src, so its renders can't undo a streamed frame.
+  return (
+    <img ref={image} className="ad-lyrics-thumb" alt={alt} hidden={!shown} />
+  );
 }
 
 export function usePlaybackClock(
@@ -1924,13 +1956,10 @@ function AdLyricsPage({
         />
       )}
       <div className="lyrics-body ad-lyrics-message" role="status">
-        {ad.thumbnail_url && (
-          <img
-            className="ad-lyrics-thumb"
-            src={ad.thumbnail_url}
-            alt={ad.title || "Advertisement"}
-          />
-        )}
+        <AdFrame
+          poster={ad.thumbnail_url ?? undefined}
+          alt={ad.title || "Advertisement"}
+        />
         <h2>{ad.title || "Advertisement"}</h2>
         <p>
           {ad.author && ad.author !== "YouTube Music"

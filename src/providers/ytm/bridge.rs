@@ -76,6 +76,7 @@ pub enum YtmBridgeEvent {
         spectrum: [u8; crate::audio::SPECTRUM_BARS],
     },
     AdChanged(Option<crate::model::AdInfo>),
+    AdFrame(String),
     Disconnected,
 }
 
@@ -423,6 +424,11 @@ impl YtmBridge {
                     live.last_updated = Some(Instant::now());
                 }
                 self.broadcast(YtmBridgeEvent::AdChanged(ad));
+            }
+            InboundMessage::AdFrame { frame } => {
+                if frame.starts_with("data:image/jpeg;base64,") {
+                    self.broadcast(YtmBridgeEvent::AdFrame(frame));
+                }
             }
         }
     }
