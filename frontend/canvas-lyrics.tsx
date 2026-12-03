@@ -30,6 +30,8 @@ export function LyricsCanvas({
     setFailed(false);
     onActive?.(false);
   }, [url, onActive]);
+  const latestSync = useRef(syncTimeMs);
+  latestSync.current = syncTimeMs;
   useEffect(() => {
     const element = video.current;
     if (!element || syncTimeMs === undefined || element.readyState < 1) return;
@@ -41,8 +43,23 @@ export function LyricsCanvas({
       Math.abs(element.currentTime - target) > 0.6
     ) {
       element.currentTime = target;
+      if (playing && element.paused) void element.play().catch(() => {});
     }
-  }, [syncTimeMs, url]);
+  }, [syncTimeMs, playing, url]);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const onLoaded = () => {
+      const ms = latestSync.current;
+      if (ms === undefined || !Number.isFinite(element.duration) || element.duration <= 0) return;
+      const target = Math.min(ms / 1000, element.duration);
+      if (Math.abs(element.currentTime - target) > 0.4) {
+        element.currentTime = target;
+      }
+    };
+    element.addEventListener("loadedmetadata", onLoaded);
+    return () => element.removeEventListener("loadedmetadata", onLoaded);
+  }, [url]);
   useEffect(() => {
     const element = video.current;
     if (!element) return;

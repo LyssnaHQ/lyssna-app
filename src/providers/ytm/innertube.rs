@@ -133,6 +133,47 @@ fn map_proto_thumbs(thumbs: &[YtmThumbnail]) -> Vec<Artwork> {
         .collect()
 }
 
+/// Removes an exact (case-insensitive) artist prefix or suffix and its adjacent
+/// dash/separator from a YouTube title so the artist isn't repeated.
+pub fn strip_artist_from_title(title: &str, artist: &str) -> String {
+    let title = title.trim();
+    let artist = artist.trim();
+    if title.is_empty() || artist.is_empty() {
+        return title.to_owned();
+    }
+    let lower_title = title.to_lowercase();
+    let lower_artist = artist.to_lowercase();
+    let is_sep = |c: char| matches!(c, '-' | '–' | '—' | '|' | ':' | '·');
+    if lower_title.starts_with(&lower_artist) && title.is_char_boundary(artist.len()) {
+        let rest = &title[artist.len()..];
+        let trimmed_ws = rest.trim_start();
+        if let Some(first) = trimmed_ws.chars().next()
+            && is_sep(first)
+        {
+            let cleaned = trimmed_ws[first.len_utf8()..].trim_start();
+            if !cleaned.is_empty() {
+                return cleaned.to_owned();
+            }
+        }
+    }
+    if lower_title.ends_with(&lower_artist) {
+        let prefix_len = title.len().saturating_sub(artist.len());
+        if title.is_char_boundary(prefix_len) {
+            let before = &title[..prefix_len];
+            let trimmed_ws = before.trim_end();
+            if let Some(last) = trimmed_ws.chars().next_back()
+                && is_sep(last)
+            {
+                let cleaned = trimmed_ws[..trimmed_ws.len() - last.len_utf8()].trim_end();
+                if !cleaned.is_empty() {
+                    return cleaned.to_owned();
+                }
+            }
+        }
+    }
+    title.to_owned()
+}
+
 /// Converts live `YtmVideoDetails` from the YTM WebView player into a Lyssna `Track`.
 pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
     let images = map_proto_thumbs(&details.thumbnails);
@@ -168,7 +209,7 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
     Track {
         id: Some(ytm_entity_id(&details.video_id)),
         uri: ytm_track_uri(&details.video_id),
-        name: details.title.clone(),
+        name: strip_artist_from_title(&details.title, &details.author),
         artists: if details.author.is_empty() {
             Vec::new()
         } else {
@@ -208,7 +249,7 @@ pub fn queue_item_to_track(item: &YtmQueueItem) -> Track {
     Track {
         id: Some(ytm_entity_id(&item.video_id)),
         uri: ytm_track_uri(&item.video_id),
-        name: item.title.clone(),
+        name: strip_artist_from_title(&item.title, &item.author),
         artists: if item.author.is_empty() {
             Vec::new()
         } else {
@@ -3380,13 +3421,147 @@ pub fn history_tracks(bridge: &YtmBridge) -> Result<Vec<Track>> {
     Ok(parse_history_tracks(&value))
 }
 
-pub const YTM_VIDEO_SCHEME: &str = "ytmvideo";
-
 pub fn ytm_video_url(video_id: &str) -> String {
-    if cfg!(windows) {
-        format!("http://{YTM_VIDEO_SCHEME}.localhost/{video_id}")
-    } else {
-        format!("{YTM_VIDEO_SCHEME}://localhost/{video_id}")
+    let port = video_proxy_port();
+    format!("http://127.0.0.1:{port}/{video_id}")
+}
+
+fn video_proxy_port() -> u16 {
+    static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *PORT.get_or_init(|| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("ytm video proxy bind");
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        std::thread::Builder::new()
+            .name("ytm-video-proxy".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    std::thread::spawn(move || serve_video_connection(stream));
+                }
+            })
+            .ok();
+        port
+    })
+}
+
+fn serve_video_connection(mut stream: std::net::TcpStream) {
+    use std::io::{BufRead, BufReader, Write};
+
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let Ok(reader_stream) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(reader_stream);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).is_err() {
+        return;
+    }
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("");
+    let video_id = path.trim_start_matches('/').split('?').next().unwrap_or("");
+
+    let mut range_header: Option<String> = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("range")
+        {
+            range_header = Some(v.trim().to_owned());
+        }
+    }
+
+    if method == "OPTIONS" {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+    if (method != "GET" && method != "HEAD") || !is_valid_video_id(video_id) {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+
+    let client = video_http_client();
+    let mut upstream = None;
+    for attempt in 0..2 {
+        let cached = video_cache()
+            .lock()
+            .ok()
+            .and_then(|c| c.get(video_id).map(|e| (e.url.clone(), e.user_agent)));
+        let Some((url, ua)) = cached else {
+            break;
+        };
+        let mut req = client.get(&url).header("User-Agent", ua);
+        if let Some(ref range) = range_header {
+            req = req.header("Range", range);
+        }
+        let Ok(resp) = req.send() else {
+            if attempt == 0 {
+                continue;
+            }
+            break;
+        };
+        let status = resp.status().as_u16();
+        if (status == 403 || status == 410) && attempt == 0 {
+            if let Ok(mut cache) = video_cache().lock() {
+                cache.remove(video_id);
+            }
+            let _ = resolve_music_video(video_id);
+            continue;
+        }
+        upstream = Some(resp);
+        break;
+    }
+
+    let Some(mut resp) = upstream else {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    };
+
+    let status = resp.status();
+    let reason = status.canonical_reason().unwrap_or("OK");
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("video/mp4");
+    let content_length = resp
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok());
+    let content_range = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok());
+
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n",
+        status.as_u16(),
+        reason,
+        content_type
+    );
+    if let Some(cl) = content_length {
+        head.push_str(&format!("Content-Length: {cl}\r\n"));
+    }
+    if let Some(cr) = content_range {
+        head.push_str(&format!("Content-Range: {cr}\r\n"));
+    }
+    head.push_str("\r\n");
+    if stream.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+    if method != "HEAD" {
+        let _ = std::io::copy(&mut resp, &mut stream);
     }
 }
 
@@ -3540,85 +3715,6 @@ pub fn resolve_music_video(video_id: &str) -> Option<String> {
             }
             return Some(ytm_video_url(video_id));
         }
-    }
-    None
-}
-
-pub struct ProxiedVideo {
-    pub status: u16,
-    pub content_type: String,
-    pub content_range: Option<String>,
-    pub bytes: Vec<u8>,
-}
-
-pub fn fetch_video_range(video_id: &str, range: Option<&str>) -> Option<ProxiedVideo> {
-    if !is_valid_video_id(video_id) {
-        return None;
-    }
-    const CHUNK: u64 = 2 * 1024 * 1024;
-    let bounded_range = match range.and_then(|r| r.strip_prefix("bytes=")) {
-        Some(spec) => {
-            if let Some((start_s, end_s)) = spec.split_once('-') {
-                let start = start_s.trim().parse::<u64>().unwrap_or(0);
-                let end = end_s
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-                    .map(|e| e.min(start.saturating_add(CHUNK - 1)))
-                    .unwrap_or_else(|| start.saturating_add(CHUNK - 1));
-                format!("bytes={start}-{end}")
-            } else {
-                format!("bytes=0-{}", CHUNK - 1)
-            }
-        }
-        None => format!("bytes=0-{}", CHUNK - 1),
-    };
-    let client = video_http_client();
-    for attempt in 0..2 {
-        let (url, ua) = {
-            let cache = video_cache().lock().ok()?;
-            let entry = cache.get(video_id)?;
-            (entry.url.clone(), entry.user_agent)
-        };
-        let resp = match client
-            .get(&url)
-            .header("User-Agent", ua)
-            .header("Range", &bounded_range)
-            .send()
-        {
-            Ok(r) => r,
-            Err(_) if attempt == 0 => continue,
-            Err(_) => return None,
-        };
-        let status = resp.status().as_u16();
-        if (status == 403 || status == 410) && attempt == 0 {
-            if let Ok(mut cache) = video_cache().lock() {
-                cache.remove(video_id);
-            }
-            resolve_music_video(video_id)?;
-            continue;
-        }
-        if status != 200 && status != 206 {
-            return None;
-        }
-        let content_type = resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("video/mp4")
-            .to_owned();
-        let content_range = resp
-            .headers()
-            .get(reqwest::header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let bytes = resp.bytes().ok()?.to_vec();
-        return Some(ProxiedVideo {
-            status,
-            content_type,
-            content_range,
-            bytes,
-        });
     }
     None
 }

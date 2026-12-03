@@ -1795,6 +1795,25 @@
   }
 
   let lastAdKey = "null";
+  let lastAdThumbAt = 0;
+  let lastAdThumb = null;
+  let adCanvas = null;
+  function captureAdFrame(video) {
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+    try {
+      if (!adCanvas) adCanvas = document.createElement("canvas");
+      const w = 480;
+      const h = Math.max(1, Math.round((w * video.videoHeight) / video.videoWidth));
+      adCanvas.width = w;
+      adCanvas.height = h;
+      const ctx = adCanvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, w, h);
+      return adCanvas.toDataURL("image/jpeg", 0.78);
+    } catch (_err) {
+      return null;
+    }
+  }
   function pollAdState() {
     const store = getStore();
     const playerEl = document.querySelector(
@@ -1802,6 +1821,8 @@
     );
     const adPlaying = Boolean(store?.getState()?.player?.adPlaying) || Boolean(playerEl);
     if (!adPlaying) {
+      lastAdThumb = null;
+      lastAdThumbAt = 0;
       if (lastAdKey !== "null") {
         lastAdKey = "null";
         postToHost({ type: "adState", ad: null });
@@ -1809,11 +1830,6 @@
       return;
     }
     const video = findActiveVideo();
-    const playerApi = getPlayerApi();
-    const data =
-      playerApi && typeof playerApi.getVideoData === "function"
-        ? playerApi.getVideoData()
-        : null;
     const durationMs =
       video && Number.isFinite(video.duration) && video.duration > 0
         ? Math.round(video.duration * 1000)
@@ -1854,10 +1870,21 @@
     const thumbEl = document.querySelector(
       ".ytp-ad-avatar-lockup-card img, .ytp-ad-image img, .ytp-ad-player-overlay-instream-info img",
     );
-    const thumbnailUrl =
+    let thumbnailUrl =
       thumbEl && typeof thumbEl.src === "string" && thumbEl.src.startsWith("https://")
         ? thumbEl.src
         : null;
+    if (!thumbnailUrl) {
+      const now = Date.now();
+      if (!lastAdThumb || now - lastAdThumbAt > 2000) {
+        const frame = captureAdFrame(video);
+        if (frame) {
+          lastAdThumb = frame;
+          lastAdThumbAt = now;
+        }
+      }
+      thumbnailUrl = lastAdThumb;
+    }
     const ad = { title, author, durationMs, progressMs, skippable, skipInSec, thumbnailUrl };
     const key = JSON.stringify(ad);
     if (key !== lastAdKey) {

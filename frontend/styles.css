@@ -8661,7 +8661,11 @@ button.contributor-avatar {
   letter-spacing: 0.06em;
   line-height: 1.2;
 }
+.lyrics-page.ad-view {
+  grid-template-columns: 1fr;
+}
 .ad-lyrics-message {
+  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   align-items: center;

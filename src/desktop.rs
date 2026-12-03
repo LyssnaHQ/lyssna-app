@@ -10416,42 +10416,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 });
             },
         )
-        .register_asynchronous_uri_scheme_protocol(
-            crate::providers::ytm::innertube::YTM_VIDEO_SCHEME,
-            |_, request, responder| {
-                let vid = request.uri().path().trim_start_matches('/').to_owned();
-                let range = request
-                    .headers()
-                    .get("range")
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned);
-                tauri::async_runtime::spawn_blocking(move || {
-                    let resp = match crate::providers::ytm::innertube::fetch_video_range(
-                        &vid,
-                        range.as_deref(),
-                    ) {
-                        Some(v) => {
-                            let mut b = tauri::http::Response::builder()
-                                .status(v.status)
-                                .header("Content-Type", v.content_type)
-                                .header("Content-Length", v.bytes.len().to_string())
-                                .header("Accept-Ranges", "bytes")
-                                .header("Access-Control-Allow-Origin", "*");
-                            if let Some(cr) = v.content_range {
-                                b = b.header("Content-Range", cr);
-                            }
-                            b.body(v.bytes).unwrap_or_default()
-                        }
-                        None => tauri::http::Response::builder()
-                            .status(404)
-                            .header("Access-Control-Allow-Origin", "*")
-                            .body(Vec::new())
-                            .unwrap_or_default(),
-                    };
-                    responder.respond(resp);
-                });
-            },
-        )
         .setup(|app| {
             // Nothing was running to quit: this copy has nothing to do.
             if std::env::args().any(|argument| argument == QUIT_ARG) {
