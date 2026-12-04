@@ -6611,7 +6611,7 @@ async fn spotify_music_video(
     song_id: Option<String>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<Option<Value>, String> {
-    let (track_uri, title, artist, duration_ms, song_offset) = {
+    let (track_uri, title, artist, artists, duration_ms, song_offset) = {
         let snapshot = lock(&state.0.snapshot).map_err(error)?;
         let Some(track) = snapshot.playback.item.as_ref() else {
             return Ok(None);
@@ -6627,6 +6627,12 @@ async fn spotify_music_video(
                 .first()
                 .map(|a| a.name.clone())
                 .unwrap_or_default(),
+            track
+                .artists
+                .iter()
+                .map(|a| plain_words(&a.name).replace(' ', ""))
+                .filter(|a| !a.is_empty())
+                .collect::<Vec<_>>(),
             track.duration_ms,
             snapshot
                 .lyrics
@@ -6639,12 +6645,13 @@ async fn spotify_music_video(
         let spotify_isrc = inner.controls.isrc(&track_uri).ok().flatten();
         let bridge_ready = inner.ytm_bridge.is_ready();
         // A song's counterpart can be a fan upload when its official video is
-        // restricted, so only an official music video stands in for a song.
+        // restricted, so reject known non-OMV types while keeping age-restricted
+        // videos whose type is hidden from unauthenticated /next.
         let counterpart = |id: &str| {
             let official = |found: String| {
-                (crate::providers::ytm::innertube::public_music_video_type(&found).as_deref()
-                    == Some("MUSIC_VIDEO_TYPE_OMV"))
-                .then_some(found)
+                let is_non_omv = crate::providers::ytm::innertube::public_music_video_type(&found)
+                    .is_some_and(|kind| kind != "MUSIC_VIDEO_TYPE_OMV");
+                (!is_non_omv).then_some(found)
             };
             if bridge_ready
                 && let Some(found) = inner
@@ -6695,34 +6702,51 @@ async fn spotify_music_video(
             video = Some(id.clone());
         }
         if video.is_none() {
-            let query = format!("{title} {artist}");
+            let core = core_title(&title);
+            let query = format!("{core} {artist}");
             let wanted = plain_words(&title);
-            let by = plain_words(&artist);
+            let core_wanted = plain_words(&core);
+            let title_matches = |name: &str| {
+                name.contains(&wanted)
+                    || wanted.contains(name)
+                    || (!core_wanted.is_empty() && name.contains(&core_wanted))
+            };
+            let artist_matches = |t: &Track| {
+                t.artists.iter().any(|a| {
+                    let clean =
+                        plain_words(&crate::local_isrc::clean_ytm_artist(&a.name)).replace(' ', "");
+                    !clean.is_empty() && artists.contains(&clean)
+                })
+            };
             let matches_song = |t: &Track| {
                 let name = plain_words(&t.name);
-                (name.contains(&wanted) || wanted.contains(&name))
-                    && t.artists.iter().any(|a| plain_words(&a.name) == by)
+                title_matches(&name)
+                    && artist_matches(t)
                     && t.duration_ms.abs_diff(duration_ms) <= 20_000
             };
             // Official videos often run longer than the song (intros, skits), so
-            // videos get a wider window than catalogue songs.
-            let ranked_videos = crate::providers::ytm::innertube::public_search_videos(&query)
+            // videos get a wider window than catalogue songs. Use the signed-in
+            // bridge when available so age-restricted official videos appear.
+            let video_search = if bridge_ready {
+                crate::providers::ytm::innertube::search_videos(&inner.ytm_bridge, &query)
+                    .or_else(|_| crate::providers::ytm::innertube::public_search_videos(&query))
+            } else {
+                crate::providers::ytm::innertube::public_search_videos(&query)
+            };
+            let ranked_videos = video_search
                 .map(|found| {
                     let mut ranked = found
                         .tracks
                         .iter()
                         .filter_map(|t| {
                             let name = plain_words(&t.name);
-                            // Only the artist's own channel (or its VEVO channel,
-                            // which runs the words together) counts.
-                            let artist_ok = t.artists.iter().any(|a| {
-                                plain_words(&crate::local_isrc::clean_ytm_artist(&a.name))
-                                    .replace(' ', "")
-                                    == by.replace(' ', "")
-                            });
+                            let title_ok = name.contains(&wanted)
+                                || (!core_wanted.is_empty() && name.contains(&core_wanted));
+                            // Only one of the song's artists (or their VEVO channel) counts.
+                            let artist_ok = artist_matches(t);
                             let long_enough = t.duration_ms + 20_000 >= duration_ms
                                 && t.duration_ms <= duration_ms + 180_000;
-                            if !name.contains(&wanted) || !artist_ok || !long_enough {
+                            if !title_ok || !artist_ok || !long_enough {
                                 return None;
                             }
                             let rank = music_video_rank(&t.name, &title)?;
@@ -6871,6 +6895,19 @@ fn music_video_rank(video_title: &str, song_title: &str) -> Option<u8> {
     } else {
         2
     })
+}
+fn core_title(title: &str) -> String {
+    let base = title.split(" - ").next().unwrap_or(title).trim();
+    let lower = base.to_lowercase();
+    for marker in [" (feat.", " (ft.", " [feat.", " [ft."] {
+        if let Some(pos) = lower.find(marker) {
+            let stripped = base[..pos].trim();
+            if !stripped.is_empty() {
+                return stripped.to_owned();
+            }
+        }
+    }
+    base.to_owned()
 }
 fn plain_words(text: &str) -> String {
     text.to_lowercase()

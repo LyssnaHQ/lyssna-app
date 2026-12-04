@@ -357,7 +357,9 @@ export function useSongVideo(state: AppState) {
   return {
     video,
     clock: activeClock,
-    revision: activeClock ? clockRevision : 0,
+    revision: activeClock
+      ? clockRevision + (driving ? (embedClock?.seekRevision ?? 0) : 0)
+      : 0,
     lyricShiftMs,
     draft,
     setDraft,

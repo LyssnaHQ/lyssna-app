@@ -1266,6 +1266,14 @@ pub fn public_search_catalogue(query: &str) -> Result<SearchResults> {
     Ok(parse_search_response_with_plays(&response).0)
 }
 
+pub fn search_videos(bridge: &YtmBridge, query: &str) -> Result<SearchResults> {
+    let response = bridge.innertube(
+        "/youtubei/v1/search",
+        json!({ "query": query, "params": YTM_SEARCH_VIDEOS_PARAMS }),
+    )?;
+    Ok(parse_search_response_with_plays(&response).0)
+}
+
 pub fn public_search_videos(query: &str) -> Result<SearchResults> {
     let response = public_ytm_post(
         "/youtubei/v1/search",

@@ -51,6 +51,7 @@ export type EmbedClock = {
   ended: boolean;
   /** YouTube won't play it here, e.g. an age-restricted video. */
   failed: boolean;
+  seekRevision: number;
 };
 let embedClock: EmbedClock | null = null;
 const clockListeners = new Set<() => void>();
@@ -127,6 +128,7 @@ class EmbedPlayer {
   private spotifyMuted = false;
   private driving = false;
   private duration = 0;
+  private seekRevision = 0;
 
   constructor() {
     window.addEventListener("message", this.onMessage);
@@ -176,6 +178,7 @@ class EmbedPlayer {
     if (command === "seek" && positionMs !== undefined) {
       const time = Math.max(0, positionMs) / 1000;
       this.lastSeek = now;
+      this.seekRevision += 1;
       this.clock = { ...this.clock, time, at: now };
       this.send("seekTo", [time, true]);
     } else {
@@ -202,6 +205,7 @@ class EmbedPlayer {
       observedAt: Date.now(),
       ended: state === 0,
       failed: this.failed,
+      seekRevision: this.seekRevision,
     });
   }
 
