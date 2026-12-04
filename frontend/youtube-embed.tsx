@@ -49,6 +49,8 @@ export type EmbedClock = {
   durationMs: number;
   observedAt: number;
   ended: boolean;
+  /** YouTube won't play it here, e.g. an age-restricted video. */
+  failed: boolean;
 };
 let embedClock: EmbedClock | null = null;
 const clockListeners = new Set<() => void>();
@@ -73,8 +75,8 @@ export function useEmbedClock() {
 
 /** While on, the embed is the song's clock: it plays, pauses and seeks on
  *  command instead of following the song's time. */
-export function setEmbedDriving(on: boolean) {
-  player().setDriving(on);
+export function setEmbedDriving(on: boolean, playing = false) {
+  player().setDriving(on, playing);
 }
 export function embedPositionMs() {
   if (!embedClock) return 0;
@@ -155,10 +157,17 @@ class EmbedPlayer {
     if (this.ready) this.sync(true);
   }
 
-  setDriving(on: boolean) {
+  setDriving(on: boolean, playing: boolean) {
     this.driving = on;
-    if (!on) publishClock(null);
-    else this.publish();
+    if (!on) {
+      publishClock(null);
+      return;
+    }
+    // The song's state now comes from this player, so it keeps its own
+    // intent instead of taking it back from the views.
+    this.playing = playing;
+    if (this.ready) this.sync();
+    this.publish();
   }
 
   control(command: "play" | "pause" | "seek", positionMs?: number) {
@@ -192,6 +201,7 @@ class EmbedPlayer {
       durationMs: this.duration,
       observedAt: Date.now(),
       ended: state === 0,
+      failed: this.failed,
     });
   }
 
@@ -203,14 +213,14 @@ class EmbedPlayer {
   }
 
   update(playing: boolean, syncTimeMs?: number) {
-    this.playing = playing;
+    if (!this.driving) this.playing = playing;
     this.song = { ms: syncTimeMs, at: performance.now() };
     if (this.ready) this.sync();
   }
 
   attach(id: string, slot: Slot, playing: boolean, syncTimeMs?: number) {
     window.clearTimeout(this.idle);
-    this.playing = playing;
+    if (!this.driving) this.playing = playing;
     this.song = { ms: syncTimeMs, at: performance.now() };
     if (this.id !== id) this.load(id);
     this.slots.push(slot);
@@ -450,6 +460,7 @@ class EmbedPlayer {
     } else if (data.event === "onError") {
       this.failed = true;
       this.setSpotifyMuted(false);
+      this.publish();
       this.emit();
     } else if (data.event === "infoDelivery" && data.info) {
       const info = data.info as {

@@ -255,7 +255,7 @@ export function useSongVideo(state: AppState) {
   useEffect(() => {
     if (!driving) return;
     embedDriving = true;
-    setEmbedDriving(true);
+    setEmbedDriving(true, stateRef.current.playback.is_playing);
     return () => {
       embedDriving = false;
       setEmbedDriving(false);
@@ -271,6 +271,17 @@ export function useSongVideo(state: AppState) {
         () => undefined,
       );
   }, [driving, spotifyPlaying]);
+  // An embed YouTube refuses (age-restricted, embedding off) can't stand in
+  // either: the song goes back to Spotify, which picks up where it paused.
+  const embedFailed =
+    !!embedFallback && !!embedClock?.failed && embedClock.videoId === videoId;
+  useEffect(() => {
+    if (!embedFailed || !key) return;
+    found.set(key, null);
+    setResult({ key, video: null });
+    setStatus("none");
+    void rpc("player", { request: { command: "play" } }).catch(() => undefined);
+  }, [embedFailed, key]);
   const embedEnded =
     driving && !!embedClock?.ended && embedClock.videoId === videoId;
   useEffect(() => {
