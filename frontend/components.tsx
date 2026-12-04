@@ -43,9 +43,12 @@ import {
   Copy,
   UserRound,
   Clapperboard,
-  Image as ImageIcon,
 } from "lucide-react";
-import { setSongVideoMode, useSongVideoMode } from "./song-video";
+import {
+  switchToSpotify,
+  switchToVideo,
+  useSongVideoSwitch,
+} from "./song-video";
 import { Toggle } from "./setting-row";
 import { VolumeControl } from "./volume-control";
 import {
@@ -2400,7 +2403,7 @@ function SongLyricsPage({
     track &&
     canvasUrl &&
     (state.settings.canvas_lyrics ||
-      youtubeEmbedId(state.canvas_url)) &&
+      (state.canvas_url && track.uri.startsWith("ytm:track:"))) &&
     motionAllowed
   );
   const visibleCanvas =
@@ -2575,7 +2578,7 @@ function SongLyricsPage({
   const timed =
     canvas &&
     !narrow &&
-    !!youtubeEmbedId(state.canvas_url) &&
+    !!track?.uri.startsWith("ytm:track:") &&
     !!lyrics?.synced &&
     !lyrics.instrumental &&
     lyrics.lines.length > 0;
@@ -2614,7 +2617,7 @@ function SongLyricsPage({
   return (
     <section
       ref={page}
-      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && noLyrics && youtubeEmbedId(state.canvas_url) ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
+      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && noLyrics && track?.uri.startsWith("ytm:track:") ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {
           // Shared by the lyric lines and, in Space Gravity, its countdown.
@@ -2702,7 +2705,7 @@ function SongLyricsPage({
                 poster={imageOf(track.album.images)}
                 playing={state.playback.is_playing}
                 syncTimeMs={
-                  youtubeEmbedId(canvasUrl) ? songTime - wait : undefined
+                  track.uri.startsWith("ytm:track:") ? songTime - wait : undefined
                 }
                 backdrop={backdrop}
                 onActive={setCanvasShown}
@@ -3100,22 +3103,58 @@ export function prefetchCanvas(uri: string) {
 
 type ClockState = Parameters<typeof usePlaybackClock>[0];
 
-/** Swaps a Spotify song's Canvas for its music video, kept to Spotify's audio. */
-function SongVideoSwitch() {
-  const { on, status } = useSongVideoMode();
+/** Hands a Spotify song over to its music video, sound and all, and back. */
+function SongVideoSwitch({
+  state,
+  onPlayer,
+}: {
+  state: AppState;
+  onPlayer: (request: PlayerRequest) => void;
+}) {
+  const { status, origin } = useSongVideoSwitch();
+  const track = state.playback.item;
+  if (!track || track.is_local) return null;
+  const video = track.uri.startsWith("ytm:track:")
+    ? track.uri.slice("ytm:track:".length)
+    : undefined;
+  if (video && origin?.video !== video) return null;
   return (
     <div className="song-video-switch">
       <button
-        className={`song-video-button ${on ? "active" : ""}`}
-        aria-pressed={on}
-        onClick={() => setSongVideoMode(!on)}
+        className="song-video-button"
+        disabled={status === "searching"}
+        onClick={() =>
+          video
+            ? switchToSpotify(state, onPlayer)
+            : void switchToVideo(state, onPlayer)
+        }
       >
-        {on ? <ImageIcon size={16} /> : <Clapperboard size={16} />}
-        {on ? "Switch to Canvas" : "Switch to Video"}
+        {video ? <SpotifyIcon /> : <Clapperboard size={16} />}
+        {video
+          ? "Switch to Spotify"
+          : status === "searching"
+            ? "Finding the video…"
+            : "Switch to Video"}
       </button>
-      {on && status === "searching" && <span>Finding the video…</span>}
-      {on && status === "none" && <span>No music video for this song</span>}
+      {!video && status === "none" && (
+        <span>No music video found for this song</span>
+      )}
     </div>
+  );
+}
+
+function SpotifyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <circle cx="12" cy="12" r="11" fill="currentColor" />
+      <path
+        d="M6.6 9.3c3.6-1.1 7.9-.8 11 1.1M7.2 12.4c3-.9 6.4-.6 9 1M7.8 15.3c2.4-.7 5-.5 7.1.8"
+        fill="none"
+        stroke="var(--song-video-ink, #000)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
 
@@ -3442,9 +3481,7 @@ export function NowPlaying({
                 )}
               </button>
             </div>
-            {!track.uri.startsWith("ytm:") && !track.is_local && (
-              <SongVideoSwitch />
-            )}
+            <SongVideoSwitch state={state} onPlayer={onPlayer} />
             {showLyricsPreview && state.lyrics && !state.lyrics.instrumental && (
               <LyricsCard
                 state={state}

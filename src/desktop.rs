@@ -6171,11 +6171,8 @@ async fn creator_prepare(
     .map_err(error)
 }
 /// The playing YouTube Music video and the Lyssna song its lyrics come from.
-/// The playing song's Lyssna id, its video and its lyrics' offset. A Spotify
-/// song shown with its music video names that video.
 fn playing_ytm_song(
     state: &State<'_, Desktop>,
-    video_id: Option<String>,
 ) -> std::result::Result<(String, String, i64), String> {
     let snapshot = lock(&state.0.snapshot).map_err(error)?;
     let video = snapshot
@@ -6183,9 +6180,8 @@ fn playing_ytm_song(
         .item
         .as_ref()
         .and_then(|track| track.uri.strip_prefix("ytm:track:"))
-        .map(str::to_owned)
-        .or(video_id.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some()))
-        .ok_or("Play a YouTube Music song first")?;
+        .ok_or("Play a YouTube Music song first")?
+        .to_owned();
     let song = snapshot
         .lyrics
         .as_ref()
@@ -6198,11 +6194,8 @@ fn playing_ytm_song(
     Ok((song, video, playing))
 }
 #[tauri::command]
-async fn ytm_timing(
-    video_id: Option<String>,
-    state: State<'_, Desktop>,
-) -> std::result::Result<Value, String> {
-    let (song, video, playing) = playing_ytm_song(&state, video_id)?;
+async fn ytm_timing(state: State<'_, Desktop>) -> std::result::Result<Value, String> {
+    let (song, video, playing) = playing_ytm_song(&state)?;
     let timing = tauri::async_runtime::spawn_blocking(move || {
         crate::lyssna_account::youtube_music_timing(&crate::auth::http_client()?, &song, &video)
     })
@@ -6221,11 +6214,9 @@ async fn ytm_timing(
 #[tauri::command]
 async fn set_ytm_timing(
     offset_ms: i64,
-    video_id: Option<String>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<bool, String> {
-    let spotify_video = video_id.is_some();
-    let (song, video, _) = playing_ytm_song(&state, video_id)?;
+    let (song, video, _) = playing_ytm_song(&state)?;
     let offset_ms = offset_ms.clamp(-60_000, 60_000);
     let applied = tauri::async_runtime::spawn_blocking(move || {
         crate::lyssna_account::set_youtube_music_offset(
@@ -6238,8 +6229,7 @@ async fn set_ytm_timing(
     .await
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
     .map_err(error)?;
-    // A Spotify song's lyrics keep Spotify's timing; only its video moves.
-    if applied && !spotify_video {
+    if applied {
         refresh_lyrics(None, state)?;
     }
     Ok(applied)
