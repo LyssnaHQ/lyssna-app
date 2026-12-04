@@ -115,6 +115,7 @@ struct Inner {
     search_merge: SearchMergeSlot,
     recent_merge: TrackMergeSlot,
     ytm_recent: Mutex<std::collections::VecDeque<Track>>,
+    video_audio: crate::video_audio::VideoAudioPlayer,
     restoring_spotify: AtomicBool,
     restoring_ytm: AtomicBool,
     commands: mpsc::Sender<Command>,
@@ -169,7 +170,7 @@ fn restore_playback(snapshot: &mut Snapshot, value: crate::resume::LastPlayed) {
     snapshot.canvas_url = None;
     snapshot.details = PlayingDetails::default();
 }
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -1847,6 +1848,7 @@ impl Desktop {
             search_merge: Mutex::new(None),
             recent_merge: Mutex::new(None),
             ytm_recent: Mutex::new(std::collections::VecDeque::new()),
+            video_audio: crate::video_audio::VideoAudioPlayer::default(),
             restoring_spotify: AtomicBool::new(true),
             restoring_ytm: AtomicBool::new(settings.ytm_connected),
             snapshot: Mutex::new(Snapshot {
@@ -4948,6 +4950,26 @@ fn player(
             anyhow::bail!("Connect Spotify in Settings to use Spotify DJ.");
         }
         let mut action = request.action()?;
+        if state.0.video_audio.is_active() {
+            match action {
+                PlayerAction::Pause => {
+                    state.0.video_audio.set_playing(false);
+                    return Ok(());
+                }
+                PlayerAction::Play(None) => {
+                    state.0.video_audio.set_playing(true);
+                    return Ok(());
+                }
+                PlayerAction::Seek(position_ms) => {
+                    state.0.video_audio.seek(position_ms);
+                    return Ok(());
+                }
+                PlayerAction::Volume(_) | PlayerAction::Shuffle(_) | PlayerAction::Repeat(_) => {}
+                _ => {
+                    state.0.video_audio.stop();
+                }
+            }
+        }
         // If the user hits Play on a restored YTM track before `ytm-engine` has loaded any video,
         // start that track (with its saved playlist context if available) instead of sending a
         // no-op `playVideo()` to an empty player.
@@ -6271,6 +6293,57 @@ async fn set_ytm_timing(
     }
     Ok(applied)
 }
+/// Starts playing a YouTube music video's own audio natively through Lyssna's
+/// Spotify audio output, pausing Spotify while the video plays.
+#[tauri::command]
+async fn video_audio_start(
+    video_id: String,
+    position_ms: u64,
+    playing: bool,
+    app: tauri::AppHandle,
+    state: State<'_, Desktop>,
+) -> std::result::Result<u64, String> {
+    let inner = state.0.clone();
+    let vid = video_id.clone();
+    let (bytes, duration_ms) = tauri::async_runtime::spawn_blocking(move || {
+        let meta = crate::video_audio::resolve_youtube_audio(&vid)
+            .context("Music video audio unavailable")?;
+        let duration = meta.duration_ms;
+        let bytes = crate::video_audio::download_audio_bytes(&meta)?;
+        Ok::<_, anyhow::Error>((bytes, duration))
+    })
+    .await
+    .map_err(|_| "Video audio worker unavailable".to_owned())?
+    .map_err(error)?;
+    let buffer = inner.controls.audio_buffer().map_err(error)?;
+    let _ = inner.controls.send(PlayerAction::Pause);
+    inner.video_audio.play(crate::video_audio::PlayRequest {
+        video_id,
+        bytes,
+        start_ms: position_ms,
+        duration_ms,
+        playing,
+        buffer,
+        app,
+    });
+    Ok(duration_ms)
+}
+#[tauri::command]
+fn video_audio_pause(state: State<'_, Desktop>) {
+    state.0.video_audio.set_playing(false);
+}
+#[tauri::command]
+fn video_audio_resume(state: State<'_, Desktop>) {
+    state.0.video_audio.set_playing(true);
+}
+#[tauri::command]
+fn video_audio_seek(position_ms: u64, state: State<'_, Desktop>) {
+    state.0.video_audio.seek(position_ms);
+}
+#[tauri::command]
+fn video_audio_stop(state: State<'_, Desktop>) {
+    state.0.video_audio.stop();
+}
 /// Silences or restores Spotify's local audio output while an embedded music
 /// video plays its own audio in sync with Spotify's clock.
 #[tauri::command]
@@ -6288,7 +6361,7 @@ async fn spotify_music_video(
     song_id: Option<String>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<Option<Value>, String> {
-    let (title, artist, duration_ms, song_offset) = {
+    let (track_uri, title, artist, duration_ms, song_offset) = {
         let snapshot = lock(&state.0.snapshot).map_err(error)?;
         let Some(track) = snapshot.playback.item.as_ref() else {
             return Ok(None);
@@ -6297,6 +6370,7 @@ async fn spotify_music_video(
             return Ok(None);
         }
         (
+            track.uri.clone(),
             track.name.clone(),
             track
                 .artists
@@ -6312,6 +6386,7 @@ async fn spotify_music_video(
     };
     let inner = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let spotify_isrc = inner.controls.isrc(&track_uri).ok().flatten();
         let bridge_ready = inner.ytm_bridge.is_ready();
         let counterpart = |id: &str| {
             if bridge_ready
@@ -6384,11 +6459,29 @@ async fn spotify_music_video(
         let video =
             video.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some());
         Ok(video.map(|id| {
+            let video_duration_ms = crate::video_audio::resolve_youtube_audio(&id)
+                .map(|m| m.duration_ms)
+                .filter(|&d| d > 0)
+                .unwrap_or(duration_ms);
+            let linked_offset = offset_of(&id);
+            let ytm_offset = linked_offset
+                .or_else(|| {
+                    crate::auth::http_client().ok().and_then(|client| {
+                        crate::lyssna_lyrics::youtube_music_offset(
+                            &client,
+                            &id,
+                            spotify_isrc.as_deref(),
+                            video_duration_ms,
+                        )
+                    })
+                })
+                .unwrap_or(song_offset);
             json!({
                 "video_id": id,
-                "offset_ms": offset_of(&id).unwrap_or(song_offset),
-                "linked": offset_of(&id).is_some(),
+                "offset_ms": ytm_offset,
+                "linked": linked_offset.is_some(),
                 "song_offset_ms": song_offset,
+                "duration_ms": video_duration_ms,
             })
         }))
     })
@@ -11133,6 +11226,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             set_ytm_timing,
             spotify_music_video,
             set_video_audio_mute,
+            video_audio_start,
+            video_audio_pause,
+            video_audio_resume,
+            video_audio_seek,
+            video_audio_stop,
             quit_app,
             autostart,
             set_autostart,

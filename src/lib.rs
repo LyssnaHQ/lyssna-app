@@ -77,6 +77,8 @@ pub mod ui;
 pub mod updater;
 pub mod user_profile;
 #[cfg(feature = "desktop")]
+pub mod video_audio;
+#[cfg(feature = "desktop")]
 mod waveform;
 pub mod whats_new;
 pub mod worker;

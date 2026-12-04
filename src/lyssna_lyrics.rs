@@ -197,6 +197,28 @@ pub fn fetch(
     fetch_with_isrcs(client, || isrc().into_iter().collect(), track)
 }
 
+/// Looks up the lyric offset for a YouTube Music video (matched by video id
+/// or ISRC) on api.lyssna.org so music videos use YouTube Music's timing.
+pub fn youtube_music_offset(
+    client: &Client,
+    video_id: &str,
+    isrc: Option<&str>,
+    duration_ms: u64,
+) -> Option<i64> {
+    let url = lyrics_url(
+        "youtube_music",
+        video_id,
+        "lyssna",
+        isrc,
+        duration_ms,
+        false,
+    );
+    match view::<LyssnaAnswer>(client, &url).ok()?? {
+        LyssnaAnswer::Lyrics(v) => Some(v.offset_ms),
+        LyssnaAnswer::Instrumental(_) => None,
+    }
+}
+
 /// Like `fetch`, trying up to 4 candidate ISRCs for non-Spotify tracks (e.g. YouTube Music
 /// recordings whose regional ISRCs differ between releases).
 pub fn fetch_with_isrcs(

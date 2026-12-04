@@ -409,14 +409,53 @@ function App() {
   const [djRequest, setDJRequest] = useState(false);
   const [entityMenu, setEntityMenu] = useState<EntityMenu | null>(null);
   const [rawState, dispatch] = useReducer(reducer, emptyState);
+  const rawStateRef = useRef(rawState);
+  rawStateRef.current = rawState;
   const songVideo = useSongVideo(rawState);
   const songVideoUrl = songVideo.video?.url;
-  // In video mode a Spotify song shows its music video where its Canvas goes.
-  const state = useMemo(
-    () =>
-      songVideoUrl ? { ...rawState, canvas_url: songVideoUrl } : rawState,
-    [rawState, songVideoUrl],
-  );
+  const songVideoClock = songVideo.clock;
+  const songVideoDuration =
+    songVideoClock?.durationMs || songVideo.video?.duration_ms || 0;
+  const songVideoLyricShift = songVideo.lyricShiftMs;
+  // In video mode a Spotify song shows its music video, uses its duration and
+  // native audio clock, and shifts lyrics to YouTube Music's offset.
+  const state = useMemo(() => {
+    if (!songVideoUrl) return rawState;
+    const item =
+      rawState.playback.item && songVideoDuration > 0
+        ? { ...rawState.playback.item, duration_ms: songVideoDuration }
+        : rawState.playback.item;
+    const playback = songVideoClock
+      ? {
+          ...rawState.playback,
+          item,
+          is_playing: songVideoClock.playing,
+          progress_ms: songVideoClock.positionMs,
+        }
+      : item !== rawState.playback.item
+        ? { ...rawState.playback, item }
+        : rawState.playback;
+    const settings = songVideoLyricShift
+      ? {
+          ...rawState.settings,
+          lyric_offset_ms:
+            (rawState.settings.lyric_offset_ms ?? 0) + songVideoLyricShift,
+        }
+      : rawState.settings;
+    return {
+      ...rawState,
+      canvas_url: songVideoUrl,
+      playback,
+      observed_at: songVideoClock ? songVideoClock.observedAt : rawState.observed_at,
+      settings,
+    };
+  }, [
+    rawState,
+    songVideoUrl,
+    songVideoClock,
+    songVideoDuration,
+    songVideoLyricShift,
+  ]);
   useEffect(() => setDJRequest(false), [state.profile?.id, state.native_ready]);
   const [center, setCenter] = useState<Center>("browse");
   const centerRef = useRef(center);
@@ -1286,13 +1325,15 @@ function App() {
   }, [state.toast]);
   const updateSettings = useCallback(
     (changes: Partial<Settings>) => {
-      if (!stateRef.current.booted) return;
-      const previous = stateRef.current.settings;
+      if (!rawStateRef.current.booted) return;
+      const previous = rawStateRef.current.settings;
       const settings = { ...previous, ...changes };
+      rawStateRef.current = { ...rawStateRef.current, settings };
       stateRef.current = { ...stateRef.current, settings };
       dispatch({ type: "settings", settings });
       void rpc("save_settings", { settings }).catch((error) => {
         // Revert rejected settings so one invalid field cannot poison later saves.
+        rawStateRef.current = { ...rawStateRef.current, settings: previous };
         stateRef.current = { ...stateRef.current, settings: previous };
         dispatch({ type: "settings", settings: previous });
         notify(String(error), true);

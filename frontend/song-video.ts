@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { rpc } from "./bridge";
 import type { AppState } from "./state";
 import { setEmbedAudio, setVideoShift } from "./youtube-embed";
@@ -11,14 +12,24 @@ type Found = {
   offset_ms: number;
   linked: boolean;
   song_offset_ms: number;
+  duration_ms?: number;
 };
 export type SongVideo = Found & { uri: string; url: string };
+export type VideoAudioClock = {
+  videoId: string;
+  playing: boolean;
+  positionMs: number;
+  durationMs: number;
+  observedAt: number;
+};
 type Status = "off" | "searching" | "found" | "none";
 
 const listeners = new Set<() => void>();
 let on = (() => {
   try {
-    return typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "1";
+    return (
+      typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "1"
+    );
   } catch {
     return false;
   }
@@ -56,8 +67,9 @@ export function useSongVideoMode() {
 
 const found = new Map<string, Found | null>();
 
-/** A Spotify song shown with its music video: a muted YouTube embed kept to
- *  Spotify's clock, moved by the video's own Lyssna timing. */
+/** Plays a Spotify song's music video from YouTube Music: its audio plays
+ *  natively through Lyssna's Spotify output (no YouTube ads or account), the
+ *  muted embed follows its clock, and lyrics use YouTube Music's offset. */
 export function useSongVideo(state: AppState) {
   const { on: mode } = useSongVideoMode();
   const track = state.playback.item;
@@ -72,6 +84,13 @@ export function useSongVideo(state: AppState) {
   const key = uri && settled ? `${uri}|${songId ?? ""}` : undefined;
   const [result, setResult] = useState<{ key: string; video: Found | null }>();
   const [draft, setDraft] = useState<number | null>(null);
+  const [clock, setClock] = useState<VideoAudioClock | null>(null);
+  const [embedFallback, setEmbedFallback] = useState(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const clockRef = useRef(clock);
+  clockRef.current = clock;
+
   useEffect(() => {
     setDraft(null);
     if (!key) {
@@ -99,6 +118,7 @@ export function useSongVideo(state: AppState) {
       current = false;
     };
   }, [key, mode, uri, songId]);
+
   const video = useMemo<SongVideo | null>(() => {
     if (!key || !uri || result?.key !== key || !result.video) return null;
     return {
@@ -107,18 +127,116 @@ export function useSongVideo(state: AppState) {
       url: `${EMBED}${result.video.video_id}`,
     };
   }, [key, uri, result]);
-  const offset = video ? (draft ?? video.offset_ms) : 0;
+
   useEffect(() => {
-    setVideoShift(video ? offset - video.song_offset_ms : 0);
-  }, [video, offset]);
+    let disposed = false;
+    const unlisten = listen<{
+      type?: string;
+      video_id?: string;
+      playing?: boolean;
+      position_ms?: number;
+      duration_ms?: number;
+      observed_at?: number;
+    }>("lyssna", ({ payload }) => {
+      if (disposed || !payload) return;
+      if (payload.type === "video_audio" && payload.video_id) {
+        setClock({
+          videoId: payload.video_id,
+          playing: !!payload.playing,
+          positionMs: payload.position_ms ?? 0,
+          durationMs: payload.duration_ms ?? 0,
+          observedAt: payload.observed_at ?? Date.now(),
+        });
+      } else if (payload.type === "video_audio_stopped") {
+        setClock(null);
+      } else if (payload.type === "video_audio_ended") {
+        setClock(null);
+        void rpc("player", { request: { command: "next" } }).catch(
+          () => undefined,
+        );
+      }
+    });
+    return () => {
+      disposed = true;
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  const videoId = video?.video_id;
+  const videoUri = video?.uri;
+  const videoOffset = video?.offset_ms ?? 0;
+  const videoSongOffset = video?.song_offset_ms ?? 0;
+
+  useEffect(() => {
+    setEmbedFallback(false);
+    if (!videoId || !videoUri) {
+      setClock(null);
+      return;
+    }
+    let cancelled = false;
+    const current = stateRef.current;
+    const spotifyPos = Math.max(
+      0,
+      (current.playback.progress_ms ?? 0) +
+        (current.playback.is_playing ? Date.now() - current.observed_at : 0),
+    );
+    const shift = videoOffset - videoSongOffset;
+    const startPos = Math.max(0, Math.round(spotifyPos + shift));
+    const wasPlaying = current.playback.is_playing;
+    void rpc<number>("video_audio_start", {
+      videoId,
+      positionMs: startPos,
+      playing: wasPlaying,
+    }).catch(() => {
+      if (!cancelled) setEmbedFallback(true);
+    });
+    return () => {
+      cancelled = true;
+      const last = clockRef.current;
+      void rpc("video_audio_stop").catch(() => undefined);
+      setClock(null);
+      // Returning to Canvas on the same song resumes Spotify at the matching point.
+      if (
+        !on &&
+        last &&
+        last.videoId === videoId &&
+        stateRef.current.playback.item?.uri === videoUri
+      ) {
+        const livePos =
+          last.positionMs + (last.playing ? Date.now() - last.observedAt : 0);
+        const targetSpotifyMs = Math.max(0, Math.round(livePos - shift));
+        void rpc("player", {
+          request: {
+            command: "play",
+            uri: videoUri,
+            positionMs: targetSpotifyMs,
+          },
+        }).catch(() => undefined);
+      }
+    };
+  }, [videoId, videoUri, videoOffset, videoSongOffset]);
+
+  const offset = video ? (draft ?? video.offset_ms) : 0;
+  const activeClock =
+    video && clock && clock.videoId === video.video_id ? clock : null;
+  const lyricShiftMs = video ? video.song_offset_ms - offset : 0;
+
+  useEffect(() => {
+    // When native video audio drives the clock, the embed follows it 1:1.
+    setVideoShift(
+      video && !activeClock ? offset - video.song_offset_ms : 0,
+    );
+  }, [video, activeClock, offset]);
+
   const volume =
     state.playback.device.volume_percent ??
     state.settings.volume_percent ??
     100;
   useEffect(() => {
-    setEmbedAudio(!!video, volume);
-  }, [video, volume]);
+    setEmbedAudio(!!video && embedFallback, volume);
+  }, [video, embedFallback, volume]);
   useEffect(() => () => setEmbedAudio(false, 100), []);
+
   const saved = (ms: number) => {
     if (!key || !result?.video) return;
     const next = { ...result.video, offset_ms: ms, linked: true };
@@ -126,5 +244,12 @@ export function useSongVideo(state: AppState) {
     setResult({ key, video: next });
     setDraft(null);
   };
-  return { video, draft, setDraft, saved };
+  return {
+    video,
+    clock: activeClock,
+    lyricShiftMs,
+    draft,
+    setDraft,
+    saved,
+  };
 }
