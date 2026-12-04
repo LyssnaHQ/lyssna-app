@@ -129,7 +129,6 @@ export function useSongVideo(state: AppState) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const clockRef = useRef(clock);
-  clockRef.current = clock;
 
   useEffect(() => {
     setDraft(null);
@@ -330,7 +329,9 @@ export function useSongVideo(state: AppState) {
     (driving && embedClock && embedClock.videoId === video?.video_id
       ? embedClock
       : null);
-  clockRef.current = activeClock;
+  // Kept after the video goes, so switching back to Canvas can resume
+  // Spotify from the video's last position; it's matched by video id.
+  if (activeClock) clockRef.current = activeClock;
   const lyricShiftMs = video ? video.song_offset_ms - offset : 0;
 
   useEffect(() => {
