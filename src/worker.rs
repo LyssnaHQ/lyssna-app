@@ -1990,14 +1990,18 @@ impl Backend {
                 let native = self.scoped_native();
                 let events = self.events.clone();
                 let context = self.context.clone();
-                thread::spawn(move || {
-                    let url = canvas_url(&native, &canvas_track);
-                    let _ = events.send(Event::Canvas {
-                        uri: canvas_track,
-                        url,
+                // Only Spotify songs have a Canvas. Asking for another
+                // service's song answered "none" and wiped its music video.
+                if canvas_track.starts_with("spotify:track:") {
+                    thread::spawn(move || {
+                        let url = canvas_url(&native, &canvas_track);
+                        let _ = events.send(Event::Canvas {
+                            uri: canvas_track,
+                            url,
+                        });
+                        context.request_repaint();
                     });
-                    context.request_repaint();
-                });
+                }
                 // Most metadata names no composer; Spotify's credits list does.
                 if track.songwriters.is_empty()
                     && let Some(id) = track.uri.strip_prefix("spotify:track:")

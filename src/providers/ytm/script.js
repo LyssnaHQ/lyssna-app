@@ -1362,17 +1362,26 @@
     return track;
   }
 
-  // Ask for the best picture: the hidden window is small, which would
-  // otherwise make YouTube pick a low resolution.
+  // Ask for the best picture the video has. YouTube picks quality from the
+  // player's size, and the hidden window's player is small, so it would
+  // otherwise send 360p.
+  const QUALITY_ORDER = ["highres", "hd2880", "hd2160", "hd1440", "hd1080", "hd720", "large", "medium", "small", "tiny"];
   function liveQuality() {
-    const api = getPlayerApi();
-    try {
-      if (api && typeof api.setPlaybackQualityRange === "function") {
-        api.setPlaybackQualityRange("hd1080", "hd2160");
-      } else if (api && typeof api.setPlaybackQuality === "function") {
-        api.setPlaybackQuality("hd1080");
-      }
-    } catch (_err) {}
+    const apis = [getPlayerApi(), document.getElementById("movie_player")].filter(
+      (api, index, all) => api && all.indexOf(api) === index,
+    );
+    for (const api of apis) {
+      try {
+        const levels =
+          typeof api.getAvailableQualityLevels === "function" ? api.getAvailableQualityLevels() : [];
+        const best = QUALITY_ORDER.find((level) => levels.includes(level));
+        if (!best) continue;
+        const current = typeof api.getPlaybackQuality === "function" ? api.getPlaybackQuality() : "";
+        if (current === best) continue;
+        if (typeof api.setPlaybackQualityRange === "function") api.setPlaybackQualityRange(best, best);
+        if (typeof api.setPlaybackQuality === "function") api.setPlaybackQuality(best);
+      } catch (_err) {}
+    }
   }
 
   async function liveTune() {
