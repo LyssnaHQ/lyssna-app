@@ -408,9 +408,10 @@ class EmbedPlayer {
       state === 1 ? time + ((now - at) / 1000) * this.rate : time;
     const drift = estimate - target;
     const seekDrift = this.audioEnabled ? AUDIO_SEEK_DRIFT_S : SEEK_DRIFT_S;
+    const cooldown = Math.abs(drift) > 3 ? 350 : SEEK_COOLDOWN_MS;
     if (
       (force || Math.abs(drift) > seekDrift) &&
-      now - this.lastSeek > SEEK_COOLDOWN_MS
+      now - this.lastSeek > cooldown
     ) {
       this.lastSeek = now;
       this.setRate(1);

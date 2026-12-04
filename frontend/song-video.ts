@@ -124,6 +124,7 @@ export function useSongVideo(state: AppState) {
   const [result, setResult] = useState<{ key: string; video: Found | null }>();
   const [draft, setDraft] = useState<number | null>(null);
   const [clock, setClock] = useState<VideoAudioClock | null>(null);
+  const [clockRevision, setClockRevision] = useState(0);
   const [embedFallback, setEmbedFallback] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -191,12 +192,25 @@ export function useSongVideo(state: AppState) {
     }>("lyssna", ({ payload }) => {
       if (disposed || !payload) return;
       if (payload.type === "video_audio" && payload.video_id) {
+        const nextPos = payload.position_ms ?? 0;
+        const nextAt = payload.observed_at ?? Date.now();
+        const prev = clockRef.current;
+        const prevExpected = prev
+          ? prev.positionMs +
+            (prev.playing ? Math.max(0, nextAt - prev.observedAt) : 0)
+          : nextPos;
+        const jumped =
+          Boolean((payload as { seeked?: boolean }).seeked) ||
+          (prev &&
+            prev.videoId === payload.video_id &&
+            Math.abs(nextPos - prevExpected) > 1500);
+        if (jumped) setClockRevision((r) => r + 1);
         setClock({
           videoId: payload.video_id,
           playing: !!payload.playing,
-          positionMs: payload.position_ms ?? 0,
+          positionMs: nextPos,
           durationMs: payload.duration_ms ?? 0,
-          observedAt: payload.observed_at ?? Date.now(),
+          observedAt: nextAt,
         });
       } else if (payload.type === "video_audio_stopped") {
         setClock(null);
@@ -343,6 +357,7 @@ export function useSongVideo(state: AppState) {
   return {
     video,
     clock: activeClock,
+    revision: activeClock ? clockRevision : 0,
     lyricShiftMs,
     draft,
     setDraft,

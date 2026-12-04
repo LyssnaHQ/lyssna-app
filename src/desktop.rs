@@ -1259,6 +1259,10 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     if let Ok(live) = inner.live_video_id.lock()
                         && let Some(ref vid) = *live
                     {
+                        // Buffering during a seek should not pause the lyrics clock.
+                        if state == crate::providers::ytm::protocol::YtmVideoState::Buffering {
+                            continue;
+                        }
                         let dur_ms = inner
                             .ytm_bridge
                             .snapshot()
@@ -1342,12 +1346,13 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             .as_ref()
                             .map(|v| (v.length_seconds.max(0.0) * 1000.0).round() as u64)
                             .unwrap_or(0);
+                        let playing = snap.state.is_playing();
                         let _ = app.emit(
                             "lyssna",
                             json!({
                                 "type": "video_audio",
                                 "video_id": vid,
-                                "playing": snap.state.is_playing(),
+                                "playing": playing,
                                 "position_ms": progress_ms,
                                 "duration_ms": dur_ms,
                                 "observed_at": now_ms(),
@@ -5047,6 +5052,29 @@ fn player(
                         .0
                         .ytm_bridge
                         .send_command("seekTo", vec![json!(position_ms as f64 / 1000.0)]);
+                    if let Ok(live) = state.0.live_video_id.lock()
+                        && let Some(ref vid) = *live
+                    {
+                        let snap = state.0.ytm_bridge.snapshot();
+                        let dur_ms = snap
+                            .video
+                            .as_ref()
+                            .map(|v| (v.length_seconds.max(0.0) * 1000.0).round() as u64)
+                            .unwrap_or(0);
+                        let playing = snap.state.is_playing();
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "video_audio",
+                                "video_id": vid,
+                                "playing": playing,
+                                "position_ms": position_ms,
+                                "duration_ms": dur_ms,
+                                "observed_at": now_ms(),
+                                "seeked": true,
+                            }),
+                        );
+                    }
                     return Ok(());
                 }
                 PlayerAction::Volume(vol) => {

@@ -414,6 +414,7 @@ function App() {
   const songVideo = useSongVideo(rawState);
   const songVideoUrl = songVideo.video?.url;
   const songVideoClock = songVideo.clock;
+  const songVideoRevision = songVideo.revision;
   const songVideoDuration =
     songVideoClock?.durationMs || songVideo.video?.duration_ms || 0;
   const songVideoLyricShift = songVideo.lyricShiftMs;
@@ -447,12 +448,14 @@ function App() {
       canvas_url: songVideoUrl,
       playback,
       observed_at: songVideoClock ? songVideoClock.observedAt : rawState.observed_at,
+      clock_revision: rawState.clock_revision + songVideoRevision,
       settings,
     };
   }, [
     rawState,
     songVideoUrl,
     songVideoClock,
+    songVideoRevision,
     songVideoDuration,
     songVideoLyricShift,
   ]);

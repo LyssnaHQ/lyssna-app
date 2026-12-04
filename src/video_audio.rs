@@ -620,48 +620,26 @@ impl DecodedAudioSource {
             SymphoniaDecoder::new(Cursor::new(bytes.as_ref().clone()), hint).context("decode")?;
         let mut pending_samples: Vec<f32> = Vec::new();
         let actual_ms = if start_ms > 0 {
-            let sought = decoder
-                .seek(u32::try_from(start_ms).unwrap_or(u32::MAX))
-                .ok()
-                .map(u64::from);
-            match sought {
-                Some(ms) if ms.abs_diff(start_ms) <= 1500 => ms,
-                _ => {
-                    // Fragmented DASH MP4s from googlevideo may not support container seek;
-                    // fast-skip decoded packets in memory for exact positioning.
-                    let base = match sought {
-                        Some(ms) if ms <= start_ms => ms,
-                        _ => {
-                            let mut h = Hint::new();
-                            h.with_extension("mp4");
-                            decoder = SymphoniaDecoder::new(Cursor::new(bytes.as_ref().clone()), h)
-                                .context("decode")?;
-                            0
-                        }
-                    };
-                    let skip_ms = start_ms.saturating_sub(base);
-                    let to_skip =
-                        (skip_ms * u64::from(SAMPLE_RATE) * u64::from(CHANNELS) / 1000) as usize;
-                    let mut skipped = 0usize;
-                    while skipped < to_skip {
-                        match decoder.next_packet() {
-                            Ok(Some((_, AudioPacket::Samples(samples)))) => {
-                                let rem = to_skip - skipped;
-                                if samples.len() <= rem {
-                                    skipped += samples.len();
-                                } else {
-                                    pending_samples =
-                                        samples[rem..].iter().map(|&s| s as f32).collect();
-                                    skipped = to_skip;
-                                }
-                            }
-                            Ok(Some(_)) => continue,
-                            Ok(None) | Err(_) => break,
+            // Fast-skip decoded packets in memory for deterministic, sample-exact
+            // seeking on fragmented DASH MP4s where container seek can stall.
+            let to_skip = (start_ms * u64::from(SAMPLE_RATE) * u64::from(CHANNELS) / 1000) as usize;
+            let mut skipped = 0usize;
+            while skipped < to_skip {
+                match decoder.next_packet() {
+                    Ok(Some((_, AudioPacket::Samples(samples)))) => {
+                        let rem = to_skip - skipped;
+                        if samples.len() <= rem {
+                            skipped += samples.len();
+                        } else {
+                            pending_samples = samples[rem..].iter().map(|&s| s as f32).collect();
+                            skipped = to_skip;
                         }
                     }
-                    base + (skipped as u64) * 1000 / (u64::from(SAMPLE_RATE) * u64::from(CHANNELS))
+                    Ok(Some(_)) => continue,
+                    Ok(None) | Err(_) => break,
                 }
             }
+            (skipped as u64) * 1000 / (u64::from(SAMPLE_RATE) * u64::from(CHANNELS))
         } else {
             0
         };
@@ -766,7 +744,7 @@ impl ActiveTrack {
         }
     }
 
-    fn emit_state(&self) {
+    fn emit_state(&self, seeked: bool) {
         let _ = self.app.emit(
             "lyssna",
             json!({
@@ -776,6 +754,7 @@ impl ActiveTrack {
                 "position_ms": self.position_ms(),
                 "duration_ms": self.duration_ms,
                 "observed_at": crate::desktop::now_ms(),
+                "seeked": seeked,
             }),
         );
     }
@@ -856,9 +835,6 @@ fn open_and_start(
     stream: &mut Option<(OutputStream, u64)>,
     sink: &mut Option<rodio::Sink>,
 ) -> Result<()> {
-    if let Some(old) = sink.take() {
-        old.stop();
-    }
     let applied = stream.as_ref().map(|(_, rev)| *rev);
     if let Some(opened) = track.buffer.output_choice().open(applied)? {
         *stream = Some(opened);
@@ -875,6 +851,9 @@ fn open_and_start(
         played_samples.clone(),
         finished.clone(),
     )?;
+    if let Some(old) = sink.take() {
+        old.stop();
+    }
     let started = rodio::Sink::connect_new(opened.mixer());
     if !track.playing {
         started.pause();
@@ -924,7 +903,7 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                     if let Ok(mut slot) = active_video.lock() {
                         *slot = Some(video_id);
                     }
-                    track.emit_state();
+                    track.emit_state(true);
                     active = Some(track);
                 } else {
                     if let Ok(mut slot) = active_video.lock() {
@@ -943,14 +922,14 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                             s.pause();
                         }
                     }
-                    track.emit_state();
+                    track.emit_state(false);
                 }
             }
             Ok(Command::Seek(position_ms)) => {
                 if let Some(ref mut track) = active
                     && open_and_start(track, position_ms, &mut stream, &mut sink).is_ok()
                 {
-                    track.emit_state();
+                    track.emit_state(true);
                 }
             }
             Ok(Command::Stop) => {
@@ -994,7 +973,7 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                             json!({ "type": "video_audio_ended", "video_id": ended_id }),
                         );
                     } else if track.playing {
-                        track.emit_state();
+                        track.emit_state(false);
                     }
                 }
             }
