@@ -6475,28 +6475,56 @@ async fn spotify_music_video(
                     && t.artists.iter().any(|a| plain_words(&a.name) == by)
                     && t.duration_ms.abs_diff(duration_ms) <= 20_000
             };
-            let search = if bridge_ready {
-                crate::providers::ytm::innertube::search_catalogue(&inner.ytm_bridge, &query)
-                    .or_else(|_| crate::providers::ytm::innertube::public_search_catalogue(&query))
-            } else {
-                crate::providers::ytm::innertube::public_search_catalogue(&query)
-            };
-            if let Ok(found) = search {
-                video = found
-                    .tracks
-                    .iter()
-                    .filter(|t| matches_song(t))
-                    .take(3)
-                    .find_map(|t| t.uri.strip_prefix("ytm:track:").and_then(counterpart));
+            // Official videos often run longer than the song (intros, skits), so
+            // videos get a wider window than catalogue songs.
+            let ranked_videos = crate::providers::ytm::innertube::public_search_videos(&query)
+                .map(|found| {
+                    let mut ranked = found
+                        .tracks
+                        .iter()
+                        .filter_map(|t| {
+                            let name = plain_words(&t.name);
+                            let artist_ok = t.artists.iter().any(|a| {
+                                plain_words(&crate::local_isrc::clean_ytm_artist(&a.name)) == by
+                            }) || name.contains(&by);
+                            let long_enough = t.duration_ms + 20_000 >= duration_ms
+                                && t.duration_ms <= duration_ms + 180_000;
+                            if !name.contains(&wanted) || !artist_ok || !long_enough {
+                                return None;
+                            }
+                            let rank = music_video_rank(&t.name, &title)?;
+                            let id = t.uri.strip_prefix("ytm:track:")?.to_owned();
+                            Some((rank, id))
+                        })
+                        .collect::<Vec<_>>();
+                    ranked.sort_by_key(|(rank, _)| *rank);
+                    ranked
+                })
+                .unwrap_or_default();
+            video = ranked_videos
+                .iter()
+                .find(|(rank, _)| *rank == 0)
+                .map(|(_, id)| id.clone());
+            if video.is_none() {
+                let search = if bridge_ready {
+                    crate::providers::ytm::innertube::search_catalogue(&inner.ytm_bridge, &query)
+                        .or_else(|_| {
+                            crate::providers::ytm::innertube::public_search_catalogue(&query)
+                        })
+                } else {
+                    crate::providers::ytm::innertube::public_search_catalogue(&query)
+                };
+                if let Ok(found) = search {
+                    video = found
+                        .tracks
+                        .iter()
+                        .filter(|t| matches_song(t))
+                        .take(3)
+                        .find_map(|t| t.uri.strip_prefix("ytm:track:").and_then(counterpart));
+                }
             }
-            if video.is_none()
-                && let Ok(found) = crate::providers::ytm::innertube::public_search_videos(&query)
-            {
-                video = found
-                    .tracks
-                    .iter()
-                    .find(|t| matches_song(t))
-                    .and_then(|t| t.uri.strip_prefix("ytm:track:").map(str::to_owned));
+            if video.is_none() {
+                video = ranked_videos.first().map(|(_, id)| id.clone());
             }
         }
         let video =
@@ -6531,6 +6559,56 @@ async fn spotify_music_video(
     })
     .await
     .map_err(|_| "Video lookup worker unavailable".to_owned())?
+}
+/// How good a YouTube video title is as the song's music video: 0 for an
+/// official video, then other music videos, untagged uploads, lyric videos and
+/// visualizers or audio. None for live takes, covers and edits the song's own
+/// title doesn't name.
+fn music_video_rank(video_title: &str, song_title: &str) -> Option<u8> {
+    let name = format!(" {} ", plain_words(video_title));
+    let song = format!(" {} ", plain_words(song_title));
+    let has = |tag: &str| name.contains(&format!(" {tag} "));
+    const OTHER_TAKES: &[&str] = &[
+        "live",
+        "cover",
+        "remix",
+        "sped up",
+        "slowed",
+        "nightcore",
+        "karaoke",
+        "reaction",
+        "instrumental",
+        "acoustic",
+        "8d",
+        "reverb",
+        "tutorial",
+        "lesson",
+        "fan made",
+        "bts",
+        "behind the scenes",
+        "making of",
+        "teaser",
+        "trailer",
+        "legendado",
+        "subtitulado",
+    ];
+    if OTHER_TAKES
+        .iter()
+        .any(|tag| has(tag) && !song.contains(&format!(" {tag} ")))
+    {
+        return None;
+    }
+    Some(if has("official music video") || has("official video") {
+        0
+    } else if has("music video") || has("mv") || has("m v") {
+        1
+    } else if has("lyric video") || has("lyrics video") || has("lyrics") || has("lyric") {
+        3
+    } else if has("visualizer") || has("visualiser") || has("audio") {
+        4
+    } else {
+        2
+    })
 }
 fn plain_words(text: &str) -> String {
     text.to_lowercase()
@@ -11366,6 +11444,31 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_video_rank_prefers_official_video() {
+        let rank = |t: &str| music_video_rank(t, "LosT");
+        assert_eq!(
+            rank("Bring Me The Horizon - LosT (Official Video)"),
+            Some(0)
+        );
+        assert_eq!(
+            rank("Bring Me The Horizon - LosT (Official Music Video)"),
+            Some(0)
+        );
+        assert_eq!(rank("Bring Me The Horizon - LosT"), Some(2));
+        assert_eq!(rank("Bring Me The Horizon - LosT (Lyric Video)"), Some(3));
+        assert_eq!(rank("Bring Me The Horizon - LosT (Visualizer)"), Some(4));
+        assert_eq!(rank("Bring Me The Horizon - LosT (Live at Wembley)"), None);
+        assert_eq!(
+            rank("Bring Me The Horizon - LosT (Official BTS Video)"),
+            None
+        );
+        assert_eq!(
+            music_video_rank("Song (Live) - Official Video", "Song (Live)"),
+            Some(0)
+        );
+    }
     #[test]
     fn every_window_shares_the_browser_switches() {
         // WebView2 refuses a window whose switches differ from the browser
