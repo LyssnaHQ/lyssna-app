@@ -166,10 +166,14 @@ export function useSongVideo(state: AppState) {
   const videoUri = video?.uri;
   const videoOffset = video?.offset_ms ?? 0;
   const videoSongOffset = video?.song_offset_ms ?? 0;
+  const onLocalDevice =
+    !state.local_device_name ||
+    !state.playback.device.name ||
+    state.playback.device.name === state.local_device_name;
 
   useEffect(() => {
     setEmbedFallback(false);
-    if (!videoId || !videoUri) {
+    if (!videoId || !videoUri || !onLocalDevice) {
       setClock(null);
       return;
     }
@@ -208,7 +212,7 @@ export function useSongVideo(state: AppState) {
         }).catch(() => undefined);
       }
     };
-  }, [videoId, videoUri, videoOffset, videoSongOffset]);
+  }, [videoId, videoUri, videoOffset, videoSongOffset, onLocalDevice]);
 
   const offset = video ? (draft ?? video.offset_ms) : 0;
   const activeClock =
@@ -227,8 +231,8 @@ export function useSongVideo(state: AppState) {
     state.settings.volume_percent ??
     100;
   useEffect(() => {
-    setEmbedAudio(!!video && embedFallback, volume);
-  }, [video, embedFallback, volume]);
+    setEmbedAudio(!!video && embedFallback && onLocalDevice, volume);
+  }, [video, embedFallback, onLocalDevice, volume]);
   useEffect(() => () => setEmbedAudio(false, 100), []);
 
   const saved = (ms: number) => {

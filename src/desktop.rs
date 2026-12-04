@@ -2463,6 +2463,16 @@ impl Desktop {
                             if soloist_id.is_some() && playback.device.id == soloist_id {
                                 playback.device.name = crate::soloist::DEVICE_NAME.into();
                             }
+                            if pump.video_audio.is_active()
+                                && playback.is_playing
+                                && !playback.device.name.is_empty()
+                                && playback.device.name != native::device_name()
+                            {
+                                pump.video_audio.stop();
+                                if let Ok(output) = pump.controls.audio_buffer() {
+                                    output.set_temporary_volume(None);
+                                }
+                            }
                             if snapshot.native_ready
                                 && playback.device.name == native::device_name()
                             {
@@ -4967,6 +4977,9 @@ fn player(
                 PlayerAction::Volume(_) | PlayerAction::Shuffle(_) | PlayerAction::Repeat(_) => {}
                 _ => {
                     state.0.video_audio.stop();
+                    if let Ok(output) = state.0.controls.audio_buffer() {
+                        output.set_temporary_volume(None);
+                    }
                 }
             }
         }
@@ -6313,6 +6326,11 @@ async fn video_audio_start(
             .map_err(error)?;
     let (live_spotify_ms, is_playing) = {
         let snapshot = lock(&inner.snapshot).map_err(error)?;
+        if !snapshot.playback.device.name.is_empty()
+            && snapshot.playback.device.name != native::device_name()
+        {
+            return Err("Playback is on another device".into());
+        }
         let elapsed = if snapshot.playback.is_playing {
             now_ms().saturating_sub(snapshot.observed_at)
         } else {
