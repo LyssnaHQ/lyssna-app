@@ -9168,6 +9168,12 @@ button.contributor-avatar {
   flex-wrap: wrap;
   margin: 0 0 16px;
 }
+/* Over a Canvas hero, like the song details, or the artwork's album link
+   takes the click. */
+.canvas-hero-track + .song-video-switch {
+  position: relative;
+  z-index: 2;
+}
 .song-video-switch > span {
   color: var(--muted, #b3b3b3);
   font-size: 12px;
