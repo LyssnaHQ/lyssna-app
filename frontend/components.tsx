@@ -2051,6 +2051,8 @@ const UP_NEXT_LEAD_MS = 30_000;
 const OUTRO_DELAY_MS = 1_500;
 const OUTRO_MIN_MS = 8_000;
 const INTRO_LEAD_MS = 1_500;
+// Shorter than this, the video would only flash up before the lyrics.
+const INTRO_MIN_MS = 4_000;
 /** The longest exit in the Up next styles; content is dropped after it. */
 const UP_NEXT_EXIT_MS = 220;
 type UpNextBody = { track: Track; leaving: boolean; first: boolean };
@@ -2589,7 +2591,7 @@ function SongLyricsPage({
     timed &&
     ((current >= outroAt &&
       (track.duration_ms ?? 0) - (outroAt - offset) >= OUTRO_MIN_MS) ||
-      (current < introUntil && introUntil - offset >= OUTRO_MIN_MS));
+      (current < introUntil && introUntil - offset >= INTRO_MIN_MS));
   const alwaysShow = state.settings.fullscreen_always_show ?? "none";
   const seekOutside =
     coverLayout && (noLyrics || alwaysShow === "time" || alwaysShow === "both");
