@@ -1223,6 +1223,89 @@ pub fn search_catalogue(bridge: &YtmBridge, query: &str) -> Result<SearchResults
     Ok(search_catalogue_with_plays(bridge, query)?.0)
 }
 
+const PUBLIC_YTM_CLIENT_VERSION: &str = "1.20250401.01.00";
+// YouTube Music search filter for Videos only.
+const YTM_SEARCH_VIDEOS_PARAMS: &str = "EgWKAQIQAWoMEAMQBBAJEAoQBRAV";
+
+fn public_ytm_post(endpoint: &str, mut body: Value) -> Result<Value> {
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert(
+            "context".to_owned(),
+            json!({
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": PUBLIC_YTM_CLIENT_VERSION,
+                    "hl": "en",
+                    "gl": "US",
+                }
+            }),
+        );
+    }
+    let client = crate::auth::http_client()?;
+    let url = format!("https://music.youtube.com{endpoint}?prettyPrint=false");
+    let resp = client
+        .post(url)
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", PUBLIC_YTM_CLIENT_VERSION)
+        .json(&body)
+        .send()
+        .context("YouTube Music public request failed")?;
+    anyhow::ensure!(
+        resp.status().is_success(),
+        "YouTube Music public request returned {}",
+        resp.status()
+    );
+    resp.json::<Value>()
+        .context("Invalid YouTube Music public JSON")
+}
+
+pub fn public_search_catalogue(query: &str) -> Result<SearchResults> {
+    let response = public_ytm_post("/youtubei/v1/search", json!({ "query": query }))?;
+    Ok(parse_search_response_with_plays(&response).0)
+}
+
+pub fn public_search_videos(query: &str) -> Result<SearchResults> {
+    let response = public_ytm_post(
+        "/youtubei/v1/search",
+        json!({ "query": query, "params": YTM_SEARCH_VIDEOS_PARAMS }),
+    )?;
+    Ok(parse_search_response_with_plays(&response).0)
+}
+
+pub fn public_music_video_counterpart(video_id: &str) -> Option<String> {
+    let next = public_ytm_post("/youtubei/v1/next", json!({ "videoId": video_id })).ok()?;
+    let contents = next
+        .pointer(
+            "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents",
+        )?
+        .as_array()?;
+    for item in contents {
+        let Some(wrapper) = item.get("playlistPanelVideoWrapperRenderer") else {
+            continue;
+        };
+        let primary = wrapper
+            .pointer("/primaryRenderer/playlistPanelVideoRenderer/videoId")
+            .and_then(Value::as_str);
+        if primary != Some(video_id) {
+            continue;
+        }
+        if let Some(counterparts) = wrapper.get("counterpart").and_then(Value::as_array) {
+            for entry in counterparts {
+                if let Some(alt) = entry
+                    .pointer("/counterpartRenderer/playlistPanelVideoRenderer/videoId")
+                    .and_then(Value::as_str)
+                    && alt != video_id
+                {
+                    return Some(alt.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn search_catalogue_with_plays(
     bridge: &YtmBridge,
     query: &str,

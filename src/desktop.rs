@@ -1053,11 +1053,16 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     refresh_ytm_library(inner.clone(), app.clone());
                 }
                 crate::providers::ytm::YtmBridgeEvent::VideoChanged(details) => {
+                    let ytm_playing = inner.ytm_bridge.snapshot().state.is_playing();
+                    let spotify_connected = inner
+                        .providers
+                        .is_connected(crate::providers::ProviderId::Spotify);
                     let accepts = inner
                         .coordinator
                         .lock()
                         .map(|mut c| {
-                            if c.active_provider().is_none() {
+                            if c.active_provider().is_none() && (ytm_playing || !spotify_connected)
+                            {
                                 c.set_active_provider(Some(
                                     crate::providers::ProviderId::YouTubeMusic,
                                 ));
@@ -1253,7 +1258,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         .coordinator
                         .lock()
                         .map(|mut c| {
-                            if c.active_provider().is_none() {
+                            // Never let an idle/paused YTM player on boot hijack active_provider.
+                            if c.active_provider().is_none() && state.is_playing() {
                                 c.set_active_provider(Some(
                                     crate::providers::ProviderId::YouTubeMusic,
                                 ));
@@ -1441,7 +1447,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         .coordinator
                         .lock()
                         .map(|mut c| {
-                            if c.active_provider().is_none() {
+                            if c.active_provider().is_none() && ad.is_some() {
                                 c.set_active_provider(Some(
                                     crate::providers::ProviderId::YouTubeMusic,
                                 ));
@@ -2261,6 +2267,15 @@ impl Desktop {
                             }
                             if let Some(value) = crate::resume::load(&profile.id) {
                                 restore_playback(&mut snapshot, value);
+                                if let Some(provider) =
+                                    snapshot.playback.item.as_ref().and_then(|t| {
+                                        crate::providers::ProviderId::from_uri(&t.uri)
+                                    })
+                                    && let Ok(mut coord) = pump.coordinator.lock()
+                                    && coord.active_provider().is_none()
+                                {
+                                    coord.set_active_provider(Some(provider));
+                                }
                                 emit(
                                     json!({"type":"playback","playback":snapshot.playback,"observed_at":snapshot.observed_at,"changed":true}),
                                 );
@@ -5018,7 +5033,18 @@ fn player(
             .item
             .as_ref()
             .map(|track| track.uri.clone());
-        let planned = lock(&state.0.coordinator)?.plan_action(&action, current_uri.as_deref());
+        let planned = {
+            let mut coord = lock(&state.0.coordinator)?;
+            if current_uri
+                .as_deref()
+                .is_some_and(|u| u.starts_with("spotify:"))
+                && coord.active_provider() == Some(crate::providers::ProviderId::YouTubeMusic)
+                && !state.0.ytm_bridge.snapshot().state.is_playing()
+            {
+                coord.set_active_provider(Some(crate::providers::ProviderId::Spotify));
+            }
+            coord.plan_action(&action, current_uri.as_deref())
+        };
         let has_ytm_cmd = planned
             .iter()
             .any(|c| matches!(c, crate::playback_coordinator::ProviderCommand::Ytm(_)));
@@ -6277,16 +6303,22 @@ async fn spotify_music_video(
     };
     let inner = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let bridge_ready = inner.ytm_bridge.is_ready();
         let counterpart = |id: &str| {
-            inner
-                .ytm_bridge
-                .rpc(
-                    "getMusicVideo",
-                    json!({ "videoId": id }),
-                    Duration::from_secs(6),
-                )
-                .ok()
-                .and_then(|d| d.get("videoId").and_then(Value::as_str).map(str::to_owned))
+            if bridge_ready
+                && let Some(found) = inner
+                    .ytm_bridge
+                    .rpc(
+                        "getMusicVideo",
+                        json!({ "videoId": id }),
+                        Duration::from_secs(6),
+                    )
+                    .ok()
+                    .and_then(|d| d.get("videoId").and_then(Value::as_str).map(str::to_owned))
+            {
+                return Some(found);
+            }
+            crate::providers::ytm::innertube::public_music_video_counterpart(id)
         };
         let links = match song_id.as_deref() {
             Some(id) => crate::auth::http_client()
@@ -6308,22 +6340,36 @@ async fn spotify_music_video(
         }
         if video.is_none() {
             let query = format!("{title} {artist}");
-            if let Ok(found) =
+            let wanted = plain_words(&title);
+            let by = plain_words(&artist);
+            let matches_song = |t: &Track| {
+                let name = plain_words(&t.name);
+                (name.contains(&wanted) || wanted.contains(&name))
+                    && t.artists.iter().any(|a| plain_words(&a.name) == by)
+                    && t.duration_ms.abs_diff(duration_ms) <= 20_000
+            };
+            let search = if bridge_ready {
                 crate::providers::ytm::innertube::search_catalogue(&inner.ytm_bridge, &query)
-            {
-                let wanted = plain_words(&title);
-                let by = plain_words(&artist);
+                    .or_else(|_| crate::providers::ytm::innertube::public_search_catalogue(&query))
+            } else {
+                crate::providers::ytm::innertube::public_search_catalogue(&query)
+            };
+            if let Ok(found) = search {
                 video = found
                     .tracks
                     .iter()
-                    .filter(|t| {
-                        let name = plain_words(&t.name);
-                        (name.contains(&wanted) || wanted.contains(&name))
-                            && t.artists.iter().any(|a| plain_words(&a.name) == by)
-                            && t.duration_ms.abs_diff(duration_ms) <= 20_000
-                    })
+                    .filter(|t| matches_song(t))
                     .take(3)
                     .find_map(|t| t.uri.strip_prefix("ytm:track:").and_then(counterpart));
+            }
+            if video.is_none()
+                && let Ok(found) = crate::providers::ytm::innertube::public_search_videos(&query)
+            {
+                video = found
+                    .tracks
+                    .iter()
+                    .find(|t| matches_song(t))
+                    .and_then(|t| t.uri.strip_prefix("ytm:track:").map(str::to_owned));
             }
         }
         let video =
