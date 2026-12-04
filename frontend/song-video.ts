@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { rpc } from "./bridge";
 import type { AppState } from "./state";
-import { setVideoShift } from "./youtube-embed";
+import { setEmbedAudio, setVideoShift } from "./youtube-embed";
 
 const KEY = "lyssna.spotifyVideo";
 const EMBED = "https://www.youtube-nocookie.com/embed/";
@@ -111,6 +111,14 @@ export function useSongVideo(state: AppState) {
   useEffect(() => {
     setVideoShift(video ? offset - video.song_offset_ms : 0);
   }, [video, offset]);
+  const volume =
+    state.playback.device.volume_percent ??
+    state.settings.volume_percent ??
+    100;
+  useEffect(() => {
+    setEmbedAudio(!!video, volume);
+  }, [video, volume]);
+  useEffect(() => () => setEmbedAudio(false, 100), []);
   const saved = (ms: number) => {
     if (!key || !result?.video) return;
     const next = { ...result.video, offset_ms: ms, linked: true };

@@ -7,6 +7,7 @@ const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
 // Seeking makes the embed buffer and fall behind again, so small drifts are
 // closed by briefly changing speed and only large ones seek.
 const SEEK_DRIFT_S = 1;
+const AUDIO_SEEK_DRIFT_S = 1.5;
 const NUDGE_START_S = 0.08;
 const NUDGE_STOP_S = 0.03;
 const NUDGE_RATE = 0.25;
@@ -29,7 +30,14 @@ const liveIds = new Set<string>();
 // the song's time plus this.
 let shiftMs = 0;
 export function setVideoShift(ms: number) {
+  if (shiftMs === ms) return;
   shiftMs = ms;
+  shared?.resync();
+}
+
+export function setEmbedAudio(enabled: boolean, volumePercent: number) {
+  if (enabled) player().setAudio(true, volumePercent);
+  else shared?.setAudio(false, volumePercent);
 }
 
 export function youtubeEmbedId(url: string | undefined): string | undefined {
@@ -59,9 +67,37 @@ class EmbedPlayer {
   private lastSeek = 0;
   private rate = 1;
   private wanted: "play" | "pause" | null = null;
+  private audioEnabled = false;
+  private volume = 100;
+  private spotifyMuted = false;
 
   constructor() {
     window.addEventListener("message", this.onMessage);
+  }
+
+  private setSpotifyMuted(muted: boolean) {
+    if (this.spotifyMuted === muted) return;
+    this.spotifyMuted = muted;
+    void invoke("set_video_audio_mute", { muted }).catch(() => undefined);
+  }
+
+  setAudio(enabled: boolean, volumePercent: number) {
+    this.audioEnabled = enabled;
+    this.volume = Math.max(0, Math.min(100, Math.round(volumePercent)));
+    if (!enabled) {
+      if (this.ready) this.send("mute");
+      this.setSpotifyMuted(false);
+      return;
+    }
+    if (this.ready && this.shown && !this.failed && this.playing) {
+      this.send("setVolume", [this.volume]);
+      this.send("unMute");
+      this.setSpotifyMuted(true);
+    }
+  }
+
+  resync() {
+    if (this.ready) this.sync(true);
   }
 
   subscribe(listener: () => void) {
@@ -151,6 +187,7 @@ class EmbedPlayer {
   }
 
   private unload() {
+    this.setSpotifyMuted(false);
     window.clearInterval(this.timer);
     window.clearTimeout(this.idle);
     this.observer?.disconnect();
@@ -243,15 +280,16 @@ class EmbedPlayer {
     const estimate =
       state === 1 ? time + ((now - at) / 1000) * this.rate : time;
     const drift = estimate - target;
+    const seekDrift = this.audioEnabled ? AUDIO_SEEK_DRIFT_S : SEEK_DRIFT_S;
     if (
-      (force || Math.abs(drift) > SEEK_DRIFT_S) &&
+      (force || Math.abs(drift) > seekDrift) &&
       now - this.lastSeek > SEEK_COOLDOWN_MS
     ) {
       this.lastSeek = now;
       this.setRate(1);
       this.clock = { time: target, at: now, state };
       this.send("seekTo", [target, true]);
-    } else if (!this.playing || state !== 1) {
+    } else if (this.audioEnabled || !this.playing || state !== 1) {
       this.setRate(1);
     } else if (Math.abs(drift) > NUDGE_START_S) {
       this.setRate(drift < 0 ? 1 + NUDGE_RATE : 1 - NUDGE_RATE);
@@ -294,6 +332,7 @@ class EmbedPlayer {
       if (!this.playing) this.send("playVideo");
     } else if (data.event === "onError") {
       this.failed = true;
+      this.setSpotifyMuted(false);
       this.emit();
     } else if (data.event === "infoDelivery" && data.info) {
       const info = data.info as { currentTime?: number; playerState?: number };
@@ -319,6 +358,11 @@ class EmbedPlayer {
             this.shown = true;
             this.frame.style.opacity = "1";
             this.emit();
+          }
+          if (this.audioEnabled && this.playing) {
+            this.send("setVolume", [this.volume]);
+            this.send("unMute");
+            this.setSpotifyMuted(true);
           }
         }
       }

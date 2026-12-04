@@ -6271,6 +6271,15 @@ async fn set_ytm_timing(
     }
     Ok(applied)
 }
+/// Silences or restores Spotify's local audio output while an embedded music
+/// video plays its own audio in sync with Spotify's clock.
+#[tauri::command]
+fn set_video_audio_mute(muted: bool, state: State<'_, Desktop>) -> std::result::Result<(), String> {
+    if let Ok(output) = state.0.controls.audio_buffer() {
+        output.set_temporary_volume(muted.then_some(0));
+    }
+    Ok(())
+}
 /// Finds the music video to show with a Spotify song: the YouTube Music video
 /// linked to it on Lyssna, else the best match from a YouTube Music search.
 /// The song's own audio track is swapped for its music video counterpart.
@@ -11123,6 +11132,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ytm_timing,
             set_ytm_timing,
             spotify_music_video,
+            set_video_audio_mute,
             quit_app,
             autostart,
             set_autostart,
