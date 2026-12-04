@@ -2858,8 +2858,9 @@ function App() {
   const hideDJ = soloistOn || !spotifyConnected;
   // With both services connected, Home and Your Library show one at a time.
   const bothServices =
-    (state.connected_providers?.filter((p) => p.state === "connected")
-      .length ?? 0) >= 2;
+    (state.connected_providers?.filter(
+      (p) => p.state === "connected" || p.state === "connecting",
+    ).length ?? 0) >= 2;
   const browseService: ProviderId | null = bothServices
     ? (state.settings.browse_provider ?? state.preferred_provider ?? "spotify")
     : null;

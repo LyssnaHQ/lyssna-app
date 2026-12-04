@@ -1954,6 +1954,16 @@ impl Desktop {
             });
         }
         let has_saved_spotify = crate::native::saved_profile().ok().flatten().is_some();
+        if has_saved_spotify {
+            // Reconnecting rather than absent, so the service switch shows
+            // from launch instead of appearing seconds later.
+            let ps = inner
+                .providers
+                .set_connecting(crate::providers::ProviderId::Spotify);
+            if let Ok(mut snapshot) = inner.snapshot.lock() {
+                apply_providers_snapshot(&mut snapshot, ps, &app);
+            }
+        }
         if !settings.ytm_connected || has_saved_spotify {
             inner.commands.send(Command::NativeLogin {
                 restoring: true,
@@ -2339,6 +2349,15 @@ impl Desktop {
                             }));
                         }
                         Event::LoginFailed(issue) => {
+                            if !pump
+                                .providers
+                                .is_connected(crate::providers::ProviderId::Spotify)
+                            {
+                                let ps = pump
+                                    .providers
+                                    .set_disconnected(crate::providers::ProviderId::Spotify);
+                                apply_providers_snapshot(&mut snapshot, ps, &app);
+                            }
                             if !snapshot.login_pending {
                                 continue;
                             }
