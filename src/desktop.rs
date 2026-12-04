@@ -2254,7 +2254,15 @@ impl Desktop {
                             }
                         }
                         Event::Session(profile) => {
-                            if !snapshot.login_pending {
+                            // YouTube Music can connect first at startup and take
+                            // the account; a restored Spotify sign-in arriving
+                            // after it must still take over when Spotify is the
+                            // default, or Spotify looks signed out.
+                            let replaces_ytm = snapshot.profile.as_ref().is_some_and(|p| {
+                                p.provider == Some(crate::providers::ProviderId::YouTubeMusic)
+                            }) && selected_browse_provider(&snapshot)
+                                == crate::providers::ProviderId::Spotify;
+                            if !snapshot.login_pending && !replaces_ytm {
                                 continue;
                             }
                             if snapshot.profile.as_ref().map(|old| &old.id) != Some(&profile.id) {
@@ -4094,11 +4102,16 @@ async fn home(
             .is_connected(crate::providers::ProviderId::YouTubeMusic);
         let shown = selected_browse_provider(&snapshot);
         let target = browse.unwrap_or(shown);
+        native::diagnostic(&format!(
+            "home asked {target:?} (shown {shown:?}): spotify connected {spotify_connected}, ready {}, ytm {has_ytm}",
+            snapshot.native_ready
+        ));
         // Never substitute YouTube Music while Spotify is selected and still connecting.
         let (only, has_spotify, has_ytm) = if spotify_connected && has_ytm {
             match target {
                 crate::providers::ProviderId::Spotify => {
                     if !spotify_ready {
+                        native::diagnostic("home skipped: Spotify not ready");
                         return Ok(());
                     }
                     (Some(crate::providers::ProviderId::Spotify), true, false)
@@ -4113,6 +4126,7 @@ async fn home(
             match requested {
                 crate::providers::ProviderId::Spotify => {
                     if !spotify_ready {
+                        native::diagnostic("home skipped: Spotify not ready");
                         return Ok(());
                     }
                     (Some(crate::providers::ProviderId::Spotify), true, false)
@@ -4193,6 +4207,14 @@ async fn home(
         }
     })
     .await;
+    native::diagnostic(&format!(
+        "home {only:?} finished: {}",
+        match &result {
+            Ok(Ok(page)) => format!("{} sections", page.sections.len()),
+            Ok(Err(err)) => format!("error {err}"),
+            Err(_) => "worker failed".into(),
+        }
+    ));
     let mut snapshot = lock(&inner.snapshot).map_err(error)?;
     if home_generation(&inner, only).load(Ordering::SeqCst) != generation
         || snapshot.profile.as_ref().map(|profile| &profile.id) != Some(&account)
