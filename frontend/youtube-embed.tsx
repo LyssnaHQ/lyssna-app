@@ -25,6 +25,13 @@ type Movable = Element & {
 // their URL with #live, and they show that player's picture, not an embed.
 const liveIds = new Set<string>();
 
+// A Spotify song's video can be timed apart from its audio: video time is
+// the song's time plus this.
+let shiftMs = 0;
+export function setVideoShift(ms: number) {
+  shiftMs = ms;
+}
+
 export function youtubeEmbedId(url: string | undefined): string | undefined {
   if (!url?.startsWith(EMBED_PREFIX)) return undefined;
   const id = url.slice(EMBED_PREFIX.length).split(/[?#/]/)[0];
@@ -119,7 +126,9 @@ class EmbedPlayer {
       enablejsapi: "1",
       vq: "hd1080",
       origin: window.location.origin,
-      start: String(Math.floor((this.song.ms ?? 0) / 1000)),
+      start: String(
+        Math.max(0, Math.floor(((this.song.ms ?? 0) + shiftMs) / 1000)),
+      ),
     });
     const frame = document.createElement("iframe");
     frame.src = `${EMBED_PREFIX}${id}?${params}`;
@@ -228,7 +237,8 @@ class EmbedPlayer {
     if (ms === undefined) return;
     const now = performance.now();
     // Views re-render on their own schedule, so carry the song time forward.
-    const target = (this.playing ? ms + now - songAt : ms) / 1000;
+    const target =
+      Math.max(0, (this.playing ? ms + now - songAt : ms) + shiftMs) / 1000;
     const { time, at, state } = this.clock;
     const estimate =
       state === 1 ? time + ((now - at) / 1000) * this.rate : time;

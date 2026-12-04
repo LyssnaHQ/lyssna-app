@@ -77,6 +77,7 @@ import { startIdleTrim } from "./memory-trim";
 import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
+import { useSongVideo } from "./song-video";
 import {
   CinemaIcon,
   PopoutIcon,
@@ -407,7 +408,15 @@ function isOwnedPlaylist(playlist: Playlist, state: AppState): boolean {
 function App() {
   const [djRequest, setDJRequest] = useState(false);
   const [entityMenu, setEntityMenu] = useState<EntityMenu | null>(null);
-  const [state, dispatch] = useReducer(reducer, emptyState);
+  const [rawState, dispatch] = useReducer(reducer, emptyState);
+  const songVideo = useSongVideo(rawState);
+  const songVideoUrl = songVideo.video?.url;
+  // In video mode a Spotify song shows its music video where its Canvas goes.
+  const state = useMemo(
+    () =>
+      songVideoUrl ? { ...rawState, canvas_url: songVideoUrl } : rawState,
+    [rawState, songVideoUrl],
+  );
   useEffect(() => setDJRequest(false), [state.profile?.id, state.native_ready]);
   const [center, setCenter] = useState<Center>("browse");
   const centerRef = useRef(center);
@@ -778,10 +787,10 @@ function App() {
     y: number;
   } | null>(null);
   const ytmTimingUri =
-    state.playback.item?.uri.startsWith("ytm:") &&
+    (state.playback.item?.uri.startsWith("ytm:") || !!songVideo.video) &&
     state.lyrics?.source === "lyssna" &&
     state.lyrics.song_id
-      ? state.playback.item.uri
+      ? state.playback.item?.uri
       : undefined;
   const songSourceUri = state.playback.item?.uri;
   useEffect(() => {
@@ -4808,7 +4817,7 @@ function App() {
                 </button>
                 {ytmTimingUri && (
                   <button
-                    className={`icon-button ${timingMenu || state.settings.lyric_song_offsets?.[ytmTimingUri] ? "active" : ""}`}
+                    className={`icon-button ${timingMenu || (songVideo.video ? songVideo.draft !== null : state.settings.lyric_song_offsets?.[ytmTimingUri]) ? "active" : ""}`}
                     title="YouTube Music timing"
                     data-icon="timing"
                     aria-haspopup="dialog"
@@ -6503,6 +6512,18 @@ function App() {
           x={timingMenu.x}
           y={timingMenu.y}
           uri={ytmTimingUri}
+          video={
+            songVideo.video
+              ? {
+                  id: songVideo.video.video_id,
+                  offset: songVideo.video.offset_ms,
+                  linked: songVideo.video.linked,
+                  draft: songVideo.draft,
+                  onDraft: songVideo.setDraft,
+                  onSaved: songVideo.saved,
+                }
+              : undefined
+          }
           settings={state.settings}
           onSettings={updateSettings}
           onClose={() => setTimingMenu(null)}

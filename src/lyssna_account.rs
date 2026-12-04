@@ -794,6 +794,26 @@ pub fn youtube_music_timing(client: &Client, song_id: &str, video_id: &str) -> R
     })
 }
 
+/// The YouTube Music videos linked to a song, with their offsets. Song pages
+/// are public, so this works signed out too.
+pub fn youtube_music_links(client: &Client, song_id: &str) -> Result<Vec<(String, i64)>> {
+    let mut request = keyed(client.get(format!("{API}/v1/songs/{song_id}")));
+    if let Ok(Some(token)) = access_token(client) {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().context("Cannot reach Lyssna")?;
+    if !response.status().is_success() {
+        return Err(failure(response));
+    }
+    let song: LinkedSong = response.json()?;
+    Ok(song
+        .links
+        .into_iter()
+        .filter(|link| link.platform == "youtube_music")
+        .map(|link| (link.external_id, link.offset_ms))
+        .collect())
+}
+
 /// Sets the video's offset on the song, linking it first if it is not yet.
 /// Returns whether the change applied at once rather than waiting for review.
 pub fn set_youtube_music_offset(

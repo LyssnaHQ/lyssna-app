@@ -42,7 +42,10 @@ import {
   FoldVertical,
   Copy,
   UserRound,
+  Clapperboard,
+  Image as ImageIcon,
 } from "lucide-react";
+import { setSongVideoMode, useSongVideoMode } from "./song-video";
 import { Toggle } from "./setting-row";
 import { VolumeControl } from "./volume-control";
 import {
@@ -2397,7 +2400,7 @@ function SongLyricsPage({
     track &&
     canvasUrl &&
     (state.settings.canvas_lyrics ||
-      (state.canvas_url && track.uri.startsWith("ytm:track:"))) &&
+      youtubeEmbedId(state.canvas_url)) &&
     motionAllowed
   );
   const visibleCanvas =
@@ -2572,7 +2575,7 @@ function SongLyricsPage({
   const timed =
     canvas &&
     !narrow &&
-    !!track?.uri.startsWith("ytm:track:") &&
+    !!youtubeEmbedId(state.canvas_url) &&
     !!lyrics?.synced &&
     !lyrics.instrumental &&
     lyrics.lines.length > 0;
@@ -2611,7 +2614,7 @@ function SongLyricsPage({
   return (
     <section
       ref={page}
-      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && noLyrics && track?.uri.startsWith("ytm:track:") ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
+      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && noLyrics && youtubeEmbedId(state.canvas_url) ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {
           // Shared by the lyric lines and, in Space Gravity, its countdown.
@@ -2699,7 +2702,7 @@ function SongLyricsPage({
                 poster={imageOf(track.album.images)}
                 playing={state.playback.is_playing}
                 syncTimeMs={
-                  track.uri.startsWith("ytm:track:") ? songTime - wait : undefined
+                  youtubeEmbedId(canvasUrl) ? songTime - wait : undefined
                 }
                 backdrop={backdrop}
                 onActive={setCanvasShown}
@@ -3097,6 +3100,25 @@ export function prefetchCanvas(uri: string) {
 
 type ClockState = Parameters<typeof usePlaybackClock>[0];
 
+/** Swaps a Spotify song's Canvas for its music video, kept to Spotify's audio. */
+function SongVideoSwitch() {
+  const { on, status } = useSongVideoMode();
+  return (
+    <div className="song-video-switch">
+      <button
+        className={`song-video-button ${on ? "active" : ""}`}
+        aria-pressed={on}
+        onClick={() => setSongVideoMode(!on)}
+      >
+        {on ? <ImageIcon size={16} /> : <Clapperboard size={16} />}
+        {on ? "Switch to Canvas" : "Switch to Video"}
+      </button>
+      {on && status === "searching" && <span>Finding the video…</span>}
+      {on && status === "none" && <span>No music video for this song</span>}
+    </div>
+  );
+}
+
 function SyncedEmbed({
   id,
   poster,
@@ -3420,6 +3442,9 @@ export function NowPlaying({
                 )}
               </button>
             </div>
+            {!track.uri.startsWith("ytm:") && !track.is_local && (
+              <SongVideoSwitch />
+            )}
             {showLyricsPreview && state.lyrics && !state.lyrics.instrumental && (
               <LyricsCard
                 state={state}

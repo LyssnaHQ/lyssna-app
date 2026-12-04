@@ -6171,8 +6171,11 @@ async fn creator_prepare(
     .map_err(error)
 }
 /// The playing YouTube Music video and the Lyssna song its lyrics come from.
+/// The playing song's Lyssna id, its video and its lyrics' offset. A Spotify
+/// song shown with its music video names that video.
 fn playing_ytm_song(
     state: &State<'_, Desktop>,
+    video_id: Option<String>,
 ) -> std::result::Result<(String, String, i64), String> {
     let snapshot = lock(&state.0.snapshot).map_err(error)?;
     let video = snapshot
@@ -6180,8 +6183,9 @@ fn playing_ytm_song(
         .item
         .as_ref()
         .and_then(|track| track.uri.strip_prefix("ytm:track:"))
-        .ok_or("Play a YouTube Music song first")?
-        .to_owned();
+        .map(str::to_owned)
+        .or(video_id.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some()))
+        .ok_or("Play a YouTube Music song first")?;
     let song = snapshot
         .lyrics
         .as_ref()
@@ -6194,8 +6198,11 @@ fn playing_ytm_song(
     Ok((song, video, playing))
 }
 #[tauri::command]
-async fn ytm_timing(state: State<'_, Desktop>) -> std::result::Result<Value, String> {
-    let (song, video, playing) = playing_ytm_song(&state)?;
+async fn ytm_timing(
+    video_id: Option<String>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Value, String> {
+    let (song, video, playing) = playing_ytm_song(&state, video_id)?;
     let timing = tauri::async_runtime::spawn_blocking(move || {
         crate::lyssna_account::youtube_music_timing(&crate::auth::http_client()?, &song, &video)
     })
@@ -6214,9 +6221,11 @@ async fn ytm_timing(state: State<'_, Desktop>) -> std::result::Result<Value, Str
 #[tauri::command]
 async fn set_ytm_timing(
     offset_ms: i64,
+    video_id: Option<String>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<bool, String> {
-    let (song, video, _) = playing_ytm_song(&state)?;
+    let spotify_video = video_id.is_some();
+    let (song, video, _) = playing_ytm_song(&state, video_id)?;
     let offset_ms = offset_ms.clamp(-60_000, 60_000);
     let applied = tauri::async_runtime::spawn_blocking(move || {
         crate::lyssna_account::set_youtube_music_offset(
@@ -6229,10 +6238,113 @@ async fn set_ytm_timing(
     .await
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
     .map_err(error)?;
-    if applied {
+    // A Spotify song's lyrics keep Spotify's timing; only its video moves.
+    if applied && !spotify_video {
         refresh_lyrics(None, state)?;
     }
     Ok(applied)
+}
+/// Finds the music video to show with a Spotify song: the YouTube Music video
+/// linked to it on Lyssna, else the best match from a YouTube Music search.
+/// The song's own audio track is swapped for its music video counterpart.
+#[tauri::command]
+async fn spotify_music_video(
+    song_id: Option<String>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Option<Value>, String> {
+    let (title, artist, duration_ms, song_offset) = {
+        let snapshot = lock(&state.0.snapshot).map_err(error)?;
+        let Some(track) = snapshot.playback.item.as_ref() else {
+            return Ok(None);
+        };
+        if track.uri.starts_with("ytm:") {
+            return Ok(None);
+        }
+        (
+            track.name.clone(),
+            track
+                .artists
+                .first()
+                .map(|a| a.name.clone())
+                .unwrap_or_default(),
+            track.duration_ms,
+            snapshot
+                .lyrics
+                .as_ref()
+                .map_or(0, |lyrics| lyrics.offset_ms),
+        )
+    };
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let counterpart = |id: &str| {
+            inner
+                .ytm_bridge
+                .rpc(
+                    "getMusicVideo",
+                    json!({ "videoId": id }),
+                    Duration::from_secs(6),
+                )
+                .ok()
+                .and_then(|d| d.get("videoId").and_then(Value::as_str).map(str::to_owned))
+        };
+        let links = match song_id.as_deref() {
+            Some(id) => crate::auth::http_client()
+                .and_then(|client| crate::lyssna_account::youtube_music_links(&client, id))
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let offset_of = |video: &str| {
+            links
+                .iter()
+                .find(|(id, _)| id == video)
+                .map(|(_, offset)| *offset)
+        };
+        let mut video = links.iter().find_map(|(id, _)| counterpart(id));
+        if video.is_none()
+            && let Some((id, _)) = links.first()
+        {
+            video = Some(id.clone());
+        }
+        if video.is_none() {
+            let query = format!("{title} {artist}");
+            if let Ok(found) =
+                crate::providers::ytm::innertube::search_catalogue(&inner.ytm_bridge, &query)
+            {
+                let wanted = plain_words(&title);
+                let by = plain_words(&artist);
+                video = found
+                    .tracks
+                    .iter()
+                    .filter(|t| {
+                        let name = plain_words(&t.name);
+                        (name.contains(&wanted) || wanted.contains(&name))
+                            && t.artists.iter().any(|a| plain_words(&a.name) == by)
+                            && t.duration_ms.abs_diff(duration_ms) <= 20_000
+                    })
+                    .take(3)
+                    .find_map(|t| t.uri.strip_prefix("ytm:track:").and_then(counterpart));
+            }
+        }
+        let video =
+            video.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some());
+        Ok(video.map(|id| {
+            json!({
+                "video_id": id,
+                "offset_ms": offset_of(&id).unwrap_or(song_offset),
+                "linked": offset_of(&id).is_some(),
+                "song_offset_ms": song_offset,
+            })
+        }))
+    })
+    .await
+    .map_err(|_| "Video lookup worker unavailable".to_owned())?
+}
+fn plain_words(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 static LYSSNA_SIGN_IN_CANCELLED: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
@@ -10951,6 +11063,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             refresh_lyrics,
             ytm_timing,
             set_ytm_timing,
+            spotify_music_video,
             quit_app,
             autostart,
             set_autostart,

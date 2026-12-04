@@ -9088,3 +9088,45 @@ button.contributor-avatar {
 .youtube-embed-contain > .youtube-live {
   object-fit: contain;
 }
+
+.song-video-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 2px 0 14px;
+}
+.song-video-switch > span {
+  color: var(--muted, #b3b3b3);
+  font-size: 12px;
+}
+.song-video-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.08);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+.song-video-button:hover {
+  background: rgb(255 255 255 / 0.14);
+  border-color: rgb(255 255 255 / 0.28);
+}
+.song-video-button:active {
+  transform: scale(0.97);
+}
+.song-video-button.active {
+  background: rgb(255 255 255 / 0.92);
+  border-color: transparent;
+  color: #000;
+}
