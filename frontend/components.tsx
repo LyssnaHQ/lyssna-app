@@ -722,7 +722,19 @@ export function useLyricClock(
 /** A clicked Space Gravity word starts this far early, so a device's
  *  fade-in after a seek ends as it begins. */
 const SEEK_FADE_LEAD_MS = 300;
+// The shortest pause given dots, as in the lyric engine.
+const INTRO_GAP_MS = 2500;
 const lyricSeekTarget = (ms: number) => Math.max(0, ms - SEEK_FADE_LEAD_MS);
+/** A clicked line's time in the song: lyrics run ahead by the offset, so
+ *  the song seeks back by it. */
+export const lyricSeek = (
+  state: Pick<AppState, "settings" | "playback">,
+  ms: number,
+) =>
+  Math.max(
+    0,
+    Math.round(ms - lyricOffset(state.settings, state.playback.item?.uri)),
+  );
 export function LyricsDisplay({
   lyrics,
   positionMs,
@@ -733,9 +745,13 @@ export function LyricsDisplay({
   compact = false,
   writers = [],
   upNext,
+  songStartMs = 0,
 }: {
   lyrics: Lyrics;
   positionMs: number;
+  /** Lyric time when the song begins: below zero when an offset plays the
+   *  lyrics later, and the intro's dots then start with the song. */
+  songStartMs?: number;
   /** Song time on every frame, for words to move between renders. */
   readTime?: () => number;
   playing?: boolean;
@@ -849,14 +865,35 @@ export function LyricsDisplay({
     };
   };
   const waiting = useRef<HTMLDivElement>(null);
-  const gap =
+  const introFrom = Math.min(0, songStartMs);
+  const gaps = useMemo(() => {
+    const list = vocalGaps(lyrics.lines).map((item) =>
+      item.after === -1 ? { ...item, start: Math.min(item.start, introFrom) } : item,
+    );
+    const first = lyrics.lines[0];
+    if (
+      first &&
+      !list.some((item) => item.after === -1) &&
+      first.start_ms - introFrom >= INTRO_GAP_MS
+    )
+      list.unshift({ start: introFrom, end: first.start_ms, after: -1 });
+    return new Map(list.map((item) => [item.after, item]));
+  }, [lyrics, introFrom]);
+  const found =
     lyrics.synced && selected === undefined
       ? vocalGap(lyrics.lines, positionMs)
       : undefined;
-  const gaps = useMemo(
-    () => new Map(vocalGaps(lyrics.lines).map((item) => [item.after, item])),
-    [lyrics],
-  );
+  const intro = gaps.get(-1);
+  const gap =
+    found?.after === -1 ||
+    (!found &&
+      intro &&
+      lyrics.synced &&
+      selected === undefined &&
+      positionMs >= intro.start &&
+      positionMs < intro.end)
+      ? intro
+      : found;
   const waitingDots = (item: VocalGap) => {
     const visible = gap?.start === item.start;
     return (
@@ -1765,8 +1802,11 @@ export function TimedLyricsPreview({
       readTime={readTime}
       playing={state.playback.is_playing}
       settings={state.settings}
+      songStartMs={lyricOffset(state.settings, state.playback.item?.uri)}
       compact
-      onSeek={(ms) => onPlayer({ command: "seek", positionMs: ms })}
+      onSeek={(ms) =>
+        onPlayer({ command: "seek", positionMs: lyricSeek(state, ms) })
+      }
     />
   ) : null;
 }
@@ -2727,8 +2767,8 @@ function SongLyricsPage({
                     command: "seek",
                     positionMs:
                       state.settings.lyrics_seek_compensation !== false
-                        ? lyricSeekTarget(positionMs)
-                        : positionMs,
+                        ? lyricSeekTarget(lyricSeek(state, positionMs))
+                        : lyricSeek(state, positionMs),
                   })
                 }
                 credits={
@@ -2759,8 +2799,11 @@ function SongLyricsPage({
                 readTime={wait ? undefined : readTime}
                 playing={state.playback.is_playing}
                 settings={state.settings}
+                songStartMs={lyricOffset(state.settings, state.playback.item?.uri)}
                 upNext={upNextCard}
-                onSeek={(ms) => onPlayer({ command: "seek", positionMs: ms })}
+                onSeek={(ms) =>
+                  onPlayer({ command: "seek", positionMs: lyricSeek(state, ms) })
+                }
               />
             ) : !state.lyric_error &&
               state.settings.lyrics_skeleton !== false ? (

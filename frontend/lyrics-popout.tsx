@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Heart, X } from "lucide-react";
 import { rpc } from "./bridge";
 import { useAppFonts } from "./custom-fonts";
+import { lyricOffset } from "./lyric-offset";
 import { sendPlayer, useDesktopState } from "./desktop-state";
 import {
   NextIcon,
@@ -20,6 +21,7 @@ import {
   NO_LYRICS,
   useLyricClock,
   usePosition,
+  lyricSeek,
 } from "./components";
 import { displayLyrics } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
@@ -129,7 +131,9 @@ export function LyricsPopout() {
           <PopoutLyrics
             state={state}
             lyrics={lyrics}
-            onSeek={(ms) => play({ command: "seek", positionMs: ms })}
+            onSeek={(ms) =>
+              play({ command: "seek", positionMs: lyricSeek(state, ms) })
+            }
           />
         ) : (
           <p className="lyrics-popout-message">
@@ -249,6 +253,7 @@ function PopoutLyrics({
       readTime={readTime}
       playing={state.playback.is_playing}
       settings={state.settings}
+      songStartMs={lyricOffset(state.settings, state.playback.item?.uri)}
       onSeek={onSeek}
     />
   );
