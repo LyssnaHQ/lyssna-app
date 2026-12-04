@@ -77,7 +77,7 @@ import { startIdleTrim } from "./memory-trim";
 import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
-import { useSongVideo } from "./song-video";
+import { controlSongVideo, useSongVideo } from "./song-video";
 import {
   CinemaIcon,
   PopoutIcon,
@@ -1679,6 +1679,7 @@ function App() {
   const play = useCallback(
     (request: PlayerRequest) => {
       if (creatorTransport.current?.handle(request)) return;
+      if (controlSongVideo(request)) return;
       // The native side takes whole milliseconds; seek bars and the
       // interpolated song clock report fractions.
       if (request.positionMs !== undefined)

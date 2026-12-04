@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -33,6 +39,59 @@ export function setVideoShift(ms: number) {
   if (shiftMs === ms) return;
   shiftMs = ms;
   shared?.resync();
+}
+
+/** Where the embed's own video is, for when it drives playback. */
+export type EmbedClock = {
+  videoId: string;
+  playing: boolean;
+  positionMs: number;
+  durationMs: number;
+  observedAt: number;
+  ended: boolean;
+};
+let embedClock: EmbedClock | null = null;
+const clockListeners = new Set<() => void>();
+function publishClock(next: EmbedClock | null) {
+  const last = embedClock;
+  if (last && next) {
+    const expected =
+      last.positionMs + (last.playing ? next.observedAt - last.observedAt : 0);
+    // Only a change a listener can't work out on its own is worth a render.
+    if (
+      last.videoId === next.videoId &&
+      last.playing === next.playing &&
+      last.durationMs === next.durationMs &&
+      last.ended === next.ended &&
+      Math.abs(next.positionMs - expected) < 400
+    )
+      return;
+  } else if (!last && !next) return;
+  embedClock = next;
+  clockListeners.forEach((listener) => listener());
+}
+export function useEmbedClock() {
+  return useSyncExternalStore(
+    (listener) => {
+      clockListeners.add(listener);
+      return () => {
+        clockListeners.delete(listener);
+      };
+    },
+    () => embedClock,
+  );
+}
+
+/** While on, the embed is the song's clock: it plays, pauses and seeks on
+ *  command instead of following the song's time. */
+export function setEmbedDriving(on: boolean) {
+  player().setDriving(on);
+}
+export function controlEmbed(
+  command: "play" | "pause" | "seek",
+  positionMs?: number,
+) {
+  shared?.control(command, positionMs);
 }
 
 export function setEmbedAudio(enabled: boolean, volumePercent: number) {
@@ -70,6 +129,8 @@ class EmbedPlayer {
   private audioEnabled = false;
   private volume = 100;
   private spotifyMuted = false;
+  private driving = false;
+  private duration = 0;
 
   constructor() {
     window.addEventListener("message", this.onMessage);
@@ -98,6 +159,46 @@ class EmbedPlayer {
 
   resync() {
     if (this.ready) this.sync(true);
+  }
+
+  setDriving(on: boolean) {
+    this.driving = on;
+    if (!on) publishClock(null);
+    else this.publish();
+  }
+
+  control(command: "play" | "pause" | "seek", positionMs?: number) {
+    if (!this.driving || !this.ready) return;
+    const now = performance.now();
+    if (command === "seek" && positionMs !== undefined) {
+      const time = Math.max(0, positionMs) / 1000;
+      this.lastSeek = now;
+      this.clock = { ...this.clock, time, at: now };
+      this.send("seekTo", [time, true]);
+    } else {
+      this.playing = command === "play";
+      this.wanted = this.playing ? "play" : "pause";
+      this.send(command === "play" ? "playVideo" : "pauseVideo");
+      if (this.playing) this.setAudio(this.audioEnabled, this.volume);
+    }
+    this.publish();
+  }
+
+  private publish() {
+    if (!this.driving || !this.id) return;
+    const now = performance.now();
+    const { time, at, state } = this.clock;
+    const playing = state === 1 || (state === 3 && this.playing);
+    publishClock({
+      videoId: this.id,
+      playing,
+      positionMs: Math.round(
+        (state === 1 ? time + ((now - at) / 1000) * this.rate : time) * 1000,
+      ),
+      durationMs: this.duration,
+      observedAt: Date.now(),
+      ended: state === 0,
+    });
   }
 
   subscribe(listener: () => void) {
@@ -198,9 +299,11 @@ class EmbedPlayer {
     this.shown = false;
     this.failed = false;
     this.clock = { time: 0, at: 0, state: -1 };
+    this.duration = 0;
     this.lastSeek = 0;
     this.rate = 1;
     this.wanted = null;
+    if (this.driving) publishClock(null);
     this.emit();
   }
 
@@ -270,6 +373,24 @@ class EmbedPlayer {
   }
 
   private sync(force = false) {
+    if (this.driving) {
+      const { state } = this.clock;
+      if (
+        this.playing &&
+        state !== 1 &&
+        state !== 3 &&
+        state !== 0 &&
+        this.wanted !== "play"
+      ) {
+        this.wanted = "play";
+        this.send("playVideo");
+      }
+      if (!this.playing && state === 1 && this.wanted !== "pause") {
+        this.wanted = "pause";
+        this.send("pauseVideo");
+      }
+      return;
+    }
     const { ms, at: songAt } = this.song;
     if (ms === undefined) return;
     const now = performance.now();
@@ -335,7 +456,13 @@ class EmbedPlayer {
       this.setSpotifyMuted(false);
       this.emit();
     } else if (data.event === "infoDelivery" && data.info) {
-      const info = data.info as { currentTime?: number; playerState?: number };
+      const info = data.info as {
+        currentTime?: number;
+        playerState?: number;
+        duration?: number;
+      };
+      if (typeof info.duration === "number" && info.duration > 0)
+        this.duration = Math.round(info.duration * 1000);
       if (typeof info.currentTime === "number") {
         this.clock = {
           ...this.clock,
@@ -366,6 +493,7 @@ class EmbedPlayer {
           }
         }
       }
+      this.publish();
     }
   };
 }

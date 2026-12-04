@@ -1,8 +1,21 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { rpc } from "./bridge";
 import type { AppState } from "./state";
-import { setEmbedAudio, setVideoShift } from "./youtube-embed";
+import type { PlayerRequest } from "./types";
+import {
+  controlEmbed,
+  setEmbedAudio,
+  setEmbedDriving,
+  setVideoShift,
+  useEmbedClock,
+} from "./youtube-embed";
 
 const KEY = "lyssna.spotifyVideo";
 const EMBED = "https://www.youtube-nocookie.com/embed/";
@@ -66,6 +79,25 @@ export function useSongVideoMode() {
 }
 
 const found = new Map<string, Found | null>();
+
+// When Lyssna can't play a video's audio itself, the embed plays it and is
+// the song's clock, so play, pause and seek go to the embed.
+let embedDriving = false;
+export function controlSongVideo(request: PlayerRequest): boolean {
+  if (!embedDriving) return false;
+  if (request.command === "pause") controlEmbed("pause");
+  else if (
+    request.command === "play" &&
+    !request.uri &&
+    !request.uris &&
+    !request.context
+  )
+    controlEmbed("play");
+  else if (request.command === "seek" && request.positionMs !== undefined)
+    controlEmbed("seek", request.positionMs);
+  else return false;
+  return true;
+}
 
 /** Plays a Spotify song's music video from YouTube Music: its audio plays
  *  natively through Lyssna's Spotify output (no YouTube ads or account), the
@@ -214,16 +246,44 @@ export function useSongVideo(state: AppState) {
     };
   }, [videoId, videoUri, videoOffset, videoSongOffset, onLocalDevice]);
 
+  const driving = !!video && embedFallback && onLocalDevice;
+  const embedClock = useEmbedClock();
+  useEffect(() => {
+    if (!driving) return;
+    embedDriving = true;
+    setEmbedDriving(true);
+    // The embed carries on from where Spotify was; Spotify waits underneath.
+    void rpc("player", { request: { command: "pause" } }).catch(
+      () => undefined,
+    );
+    return () => {
+      embedDriving = false;
+      setEmbedDriving(false);
+    };
+  }, [driving]);
+  const embedEnded =
+    driving && !!embedClock?.ended && embedClock.videoId === videoId;
+  useEffect(() => {
+    if (embedEnded)
+      void rpc("player", { request: { command: "next" } }).catch(
+        () => undefined,
+      );
+  }, [embedEnded]);
+
   const offset = video ? (draft ?? video.offset_ms) : 0;
-  const activeClock =
+  const nativeClock =
     video && clock && clock.videoId === video.video_id ? clock : null;
+  const activeClock =
+    nativeClock ??
+    (driving && embedClock && embedClock.videoId === video?.video_id
+      ? embedClock
+      : null);
+  clockRef.current = activeClock;
   const lyricShiftMs = video ? video.song_offset_ms - offset : 0;
 
   useEffect(() => {
     // When native video audio drives the clock, the embed follows it 1:1.
-    setVideoShift(
-      video && !activeClock ? offset - video.song_offset_ms : 0,
-    );
+    setVideoShift(video && !activeClock ? offset - video.song_offset_ms : 0);
   }, [video, activeClock, offset]);
 
   const volume =
