@@ -5356,6 +5356,34 @@ input[type="range"]:hover {
 .ytm-timing-nudge:active:not(:disabled) {
   scale: 0.92;
 }
+.ytm-timing-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.ytm-timing-step {
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: light-dark(#00000010, #ffffff12);
+  color: light-dark(#000, #fff);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s ease, scale 0.12s ease;
+}
+.ytm-timing-step:hover:not(:disabled) {
+  background: light-dark(#0000001c, #ffffff22);
+}
+.ytm-timing-step:active:not(:disabled) {
+  scale: 0.95;
+}
+.ytm-timing-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .ytm-timing-readout {
   display: grid;
   justify-items: center;

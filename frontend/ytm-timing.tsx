@@ -191,6 +191,19 @@ export function YtmTimingPopover({
             <Plus size={18} />
           </button>
         </div>
+        <div className="ytm-timing-steps">
+          {([-100, -10, 10, 100] as const).map((delta) => (
+            <button
+              key={delta}
+              type="button"
+              className="ytm-timing-step"
+              disabled={!timing}
+              onClick={() => set(value + delta)}
+            >
+              {label(delta)}
+            </button>
+          ))}
+        </div>
         <input
           className="ytm-timing-slider"
           type="range"
