@@ -807,9 +807,46 @@
     target.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, detail: { endpoint: resolved } }));
   }
 
+  // A seek sent right after starting a song, as resuming where Lyssna left
+  // off does, arrives before the song has loaded and would be lost; it is
+  // held until that song plays.
+  let navigatedTo = null;
+  let heldSeek = null;
+  function applyHeldSeek() {
+    if (!heldSeek) return;
+    const video = findActiveVideo();
+    const api = getPlayerApi();
+    if (Date.now() - heldSeek.at > 15000 || !api) {
+      heldSeek = null;
+      return;
+    }
+    if (activeVideoIdHint() !== heldSeek.videoId || !video || video.readyState < 1) {
+      window.setTimeout(applyHeldSeek, 150);
+      return;
+    }
+    const seconds = heldSeek.seconds;
+    heldSeek = null;
+    api.seekTo(seconds);
+  }
+
   function executeCommand(command, args) {
     if (command === "navigate") {
+      const videoId = args[0] && args[0].watchEndpoint && args[0].watchEndpoint.videoId;
+      navigatedTo = typeof videoId === "string" && videoId ? { videoId, at: Date.now() } : null;
+      heldSeek = null;
       dispatchNavigate(args[0]);
+      return;
+    }
+    if (
+      command === "seekTo" &&
+      navigatedTo &&
+      Date.now() - navigatedTo.at < 15000 &&
+      activeVideoIdHint() !== navigatedTo.videoId &&
+      typeof args[0] === "number" &&
+      Number.isFinite(args[0])
+    ) {
+      heldSeek = { videoId: navigatedTo.videoId, seconds: Math.max(0, args[0]), at: navigatedTo.at };
+      applyHeldSeek();
       return;
     }
     if (command === "setPlaybackRate") {
