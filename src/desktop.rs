@@ -8570,9 +8570,9 @@ fn nightly_build(
             let _ = events.emit("lyssna", json!({"type":"nightly","report":report}));
         },
         move |outcome| {
-            if !matches!(outcome, Ok(crate::nightly::Outcome::Installed)) {
+            let Ok(crate::nightly::Outcome::Installed(executable)) = outcome else {
                 return;
-            }
+            };
             // The new copy follows Nightly from its first start.
             if let Ok(mut snapshot) = inner.snapshot.lock() {
                 snapshot.settings.update_channel = "nightly".into();
@@ -8581,7 +8581,7 @@ fn nightly_build(
                 }
             }
             hand_over_playback(&inner);
-            match updater::relaunch() {
+            match updater::relaunch(&executable) {
                 Ok(()) => app.exit(0),
                 Err(error) => {
                     log::warn!("Nightly installed; restart Lyssna to use it: {error:#}")
@@ -11084,9 +11084,9 @@ fn app_update(
                 Ok(())
             }
             "install" => crate::nightly::install_ready()
-                .and_then(|()| {
+                .and_then(|executable| {
                     hand_over_playback(&state.0);
-                    updater::relaunch()
+                    updater::relaunch(&executable)
                 })
                 .map(|()| app.exit(0))
                 .map_err(error),

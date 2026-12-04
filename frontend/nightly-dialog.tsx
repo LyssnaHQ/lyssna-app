@@ -1,5 +1,5 @@
 import { Check, CircleDashed, LoaderCircle, Minus, X } from "lucide-react";
-import { IS_MAC } from "./platform";
+import { IS_LINUX, IS_MAC } from "./platform";
 import type { NightlyReport, NightlyStep } from "./types";
 
 /** How much of the whole build each step is, roughly by its time. */
@@ -82,14 +82,23 @@ export function NightlyDialog({
               latest code. It gets changes first and hasn't been tested like
               Stable.
             </p>
-            <h3>Lyssna sets everything up itself</h3>
+            <h3>
+              {IS_LINUX ? "Build requirements" : "Lyssna sets everything up itself"}
+            </h3>
             <ul>
               <li>
-                Uses the Rust, Node.js, CMake and libclang already on your
-                computer. Anything missing is downloaded into its own folder, up
-                to 2 GB, and nothing else on your computer changes.
+                {IS_LINUX
+                  ? "Uses the Rust and Node.js already on your computer or downloads them into its own folder."
+                  : "Uses the Rust, Node.js, CMake and libclang already on your computer. Anything missing is downloaded into its own folder, up to 2 GB."}
               </li>
-              {IS_MAC ? (
+              {IS_LINUX ? (
+                <li>
+                  Requires KDE Plasma and an existing Lyssna install in
+                  ~/.local/opt/lyssna. Install your distribution&rsquo;s C/C++
+                  compiler and WebKitGTK 4.1, GTK 3, ALSA and D-Bus development
+                  packages before building.
+                </li>
+              ) : IS_MAC ? (
                 <li>
                   Installs Apple&rsquo;s Command Line Tools if they&rsquo;re
                   missing. macOS asks in a window of its own.
@@ -107,8 +116,10 @@ export function NightlyDialog({
               </li>
             </ul>
             <p className="nightly-note">
-              When it&rsquo;s done, Lyssna restarts into Nightly. Choose Stable
-              any time to go back.
+              When it&rsquo;s done, Lyssna restarts into Nightly.{" "}
+              {IS_LINUX
+                ? "Choose Stable to stop building Nightly updates."
+                : "Choose Stable any time to go back."}
             </p>
             <div className="inline-actions">
               <button className="pill" autoFocus onClick={onHide}>

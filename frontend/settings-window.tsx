@@ -65,7 +65,7 @@ import {
   Toggle,
 } from "./setting-row";
 import { cloneElement, isValidElement, type ReactElement } from "react";
-import { IS_MAC } from "./platform";
+import { IS_LINUX, IS_MAC } from "./platform";
 import { CREDITS, Credits, PEOPLE } from "./credits";
 import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
@@ -828,7 +828,7 @@ export function SettingsWindow({
           <button
             className="pill outline"
             disabled={
-              (IS_MAC && !nightly) ||
+              ((IS_MAC || IS_LINUX) && !nightly) ||
               state.update_status.startsWith("Downloading update") ||
               state.update_status.startsWith("Building update")
             }
@@ -850,7 +850,7 @@ export function SettingsWindow({
                 : "Check for updates"}
           </button>
         </SettingRow>,
-        !IS_MAC || nightly ? (
+        (!IS_MAC && !IS_LINUX) || nightly ? (
           <SettingRow
             key="auto-update"
             label={
@@ -2135,7 +2135,9 @@ export function SettingsWindow({
           help={
             nightlyChosen
               ? "Nightly: the newest changes, built by Lyssna on this computer from the latest code."
-              : "Stable: tested releases that update automatically."
+              : IS_LINUX
+                ? "Stable: install Linux builds manually."
+                : "Stable: tested releases that update automatically."
           }
           keywords="build version channel stable nightly beta updates source"
         >
@@ -2571,7 +2573,9 @@ export function SettingsWindow({
                 label={channel === "stable" ? "Stable" : "Nightly"}
                 help={
                   channel === "stable"
-                    ? "Tested releases that update automatically."
+                    ? IS_LINUX
+                      ? "Install Linux builds manually."
+                      : "Tested releases that update automatically."
                     : building
                       ? `Building · ${nightlyReport ? Math.round(nightlyProgress(nightlyReport) * 100) : 0}%`
                       : "The newest changes, built on this computer."

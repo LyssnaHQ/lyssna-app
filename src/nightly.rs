@@ -7,7 +7,8 @@
 //! homes, portable Node.js, libclang and CMake. Nothing is added to PATH
 //! and no administrator rights are needed, except for the system's C++
 //! tools: Visual Studio's build tools, which Windows asks about once, or
-//! Apple's Command Line Tools, which macOS offers in its own window.
+//! Apple's Command Line Tools, which macOS offers in its own window. Linux
+//! uses the distribution's compiler and native development packages.
 //! The source comes as GitHub's archive of one commit, so Git isn't needed.
 //!
 //! Tools run in a cleared environment, on Windows inside a job object at
@@ -34,6 +35,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 const REPOSITORY: &str = "LyssLabs/lyssna-app";
 const NODE_RELEASES: &str = "https://nodejs.org/dist/latest-v24.x";
@@ -76,7 +80,7 @@ mod system {
     pub const CMAKE: &str = "-linux-x86_64.tar.gz";
     pub const LIBCLANG_WHEEL: &str = "manylinux2010_x86_64.whl";
     pub const LIBCLANG: &str = "libclang.so";
-    pub const CPP_TOOLS: &str = "C++ build tools";
+    pub const CPP_TOOLS: &str = "Linux build dependencies";
 }
 #[cfg(windows)]
 const VS_BOOTSTRAPPER: &str = "https://aka.ms/vs/17/release/vs_BuildTools.exe";
@@ -195,7 +199,7 @@ pub struct Report {
 
 pub enum Outcome {
     /// Installed; Lyssna restarts into it.
-    Installed,
+    Installed(PathBuf),
     /// Built in the background and waiting to be installed.
     Staged(String),
     /// This copy already is the latest Nightly.
@@ -235,10 +239,10 @@ struct Hooks {
     report: ReportHook,
 }
 
-/// Where Nightly can build itself: 64-bit Windows and macOS.
 const SUPPORTED: bool = cfg!(any(
     all(windows, target_arch = "x86_64"),
-    target_os = "macos"
+    target_os = "macos",
+    all(target_os = "linux", target_arch = "x86_64")
 ));
 
 static HOOKS: std::sync::OnceLock<Hooks> = std::sync::OnceLock::new();
@@ -261,7 +265,7 @@ pub fn start(
 ) -> Result<()> {
     ensure!(
         SUPPORTED,
-        "Nightly builds are made on 64-bit Windows and macOS for now."
+        "Nightly builds are available on x86-64 Windows, macOS and x86-64 Linux."
     );
     ensure!(
         !RUNNING.swap(true, Ordering::SeqCst),
@@ -399,14 +403,15 @@ pub fn ready() -> Option<String> {
 
 /// Replace this copy with the Nightly built in the background; the
 /// caller restarts Lyssna.
-pub fn install_ready() -> Result<()> {
-    let (_, staged) = READY
+pub fn install_ready() -> Result<PathBuf> {
+    let mut ready = READY
         .lock()
-        .ok()
-        .and_then(|mut ready| ready.take())
-        .context("No Nightly update is ready")?;
+        .map_err(|_| anyhow::anyhow!("Cannot access the prepared Nightly update"))?;
+    let (_, staged) = ready.as_ref().context("No Nightly update is ready")?;
     ensure!(staged.is_file(), "The Nightly update is gone; check again");
-    replace_running(&staged)
+    let executable = replace_running(staged)?;
+    *ready = None;
+    Ok(executable)
 }
 
 /// Stop the running build and every process it started.
@@ -660,6 +665,10 @@ impl<F: Fn(&Report)> Run<F> {
             env!("CARGO_PKG_VERSION"),
             root.display()
         ));
+        #[cfg(target_os = "linux")]
+        if !self.dry_run {
+            linux::installed_executable()?;
+        }
         let tools_dir = root.join("tools");
         let downloads = root.join("downloads");
         fs::create_dir_all(&tools_dir)?;
@@ -687,78 +696,12 @@ impl<F: Fn(&Report)> Run<F> {
         check_space(&root, BUILD_SPACE)?;
         let studio = self.cpp_tools(&client, &downloads)?;
 
-        // CMake: Visual Studio's or one already installed, else a private one.
-        if let Some(cmake) = studio
-            .as_deref()
-            .and_then(bundled_cmake)
-            .or_else(installed_cmake)
-        {
-            self.log(&format!("Using CMake at {}", cmake.display()));
-            self.tools.cmake = Some(cmake);
+        if cfg!(target_os = "linux") {
             self.set("cmake", State::Skipped);
+            self.set("libclang", State::Skipped);
         } else {
-            let dir = tools_dir.join(format!("cmake-{CMAKE_VERSION}"));
-            let cmake = if cfg!(target_os = "macos") {
-                dir.join("CMake.app/Contents/bin/cmake")
-            } else {
-                dir.join("bin").join(format!("cmake{EXE}"))
-            };
-            if cmake.is_file() {
-                self.set("cmake", State::Skipped);
-            } else {
-                self.set("cmake", State::Running);
-                let base =
-                    format!("https://github.com/Kitware/CMake/releases/download/v{CMAKE_VERSION}");
-                let sums = get_text(
-                    &client,
-                    &format!("{base}/cmake-{CMAKE_VERSION}-SHA-256.txt"),
-                )?;
-                let (name, hash) = checksum_for(&sums, system::CMAKE)
-                    .context("CMake's checksums don't list a download for this system")?;
-                let archive = downloads.join(&name);
-                self.download(
-                    &client,
-                    "cmake",
-                    &format!("{base}/{name}"),
-                    &archive,
-                    Some(&hash),
-                )?;
-                self.extract("cmake", &archive, &dir, true)?;
-                self.set("cmake", State::Done);
-            }
-            self.tools.cmake = Some(cmake);
+            self.prepare_native_tools(studio.as_deref(), &client, &tools_dir, &downloads)?;
         }
-
-        // libclang, which whisper's bindings are generated with: one already
-        // installed, else from PyPI's wheel. Where the wheel keeps it differs
-        // between releases, so it is looked for.
-        let libclang = tools_dir.join(format!("libclang-{LIBCLANG_VERSION}"));
-        let native = match installed_libclang(studio.as_deref())
-            .or_else(|| find_file(&libclang, system::LIBCLANG, 6))
-        {
-            Some(found) => {
-                self.log(&format!("Using libclang at {}", found.display()));
-                self.set("libclang", State::Skipped);
-                found
-            }
-            None => {
-                self.set("libclang", State::Running);
-                let release: serde_json::Value = serde_json::from_str(&get_text(
-                    &client,
-                    &format!("https://pypi.org/pypi/libclang/{LIBCLANG_VERSION}/json"),
-                )?)?;
-                let (url, hash) =
-                    libclang_wheel(&release).context("libclang has no download for this system")?;
-                let archive = downloads.join("libclang.whl");
-                self.download(&client, "libclang", &url, &archive, Some(&hash))?;
-                self.extract("libclang", &archive, &libclang, false)?;
-                let found = find_file(&libclang, system::LIBCLANG, 6)
-                    .with_context(|| format!("libclang's download has no {}", system::LIBCLANG))?;
-                self.set("libclang", State::Done);
-                found
-            }
-        };
-        self.tools.libclang = native.parent().map(Path::to_path_buf);
 
         // Node.js: one already installed when it is recent enough for the
         // interface's tools, else the newest Node.js 24.
@@ -797,6 +740,82 @@ impl<F: Fn(&Report)> Run<F> {
             self.set("node", State::Done);
         }
         self.build_source(&root, &client, &downloads)
+    }
+
+    fn prepare_native_tools(
+        &mut self,
+        studio: Option<&Path>,
+        client: &reqwest::blocking::Client,
+        tools_dir: &Path,
+        downloads: &Path,
+    ) -> Result<()> {
+        // CMake: Visual Studio's or one already installed, else a private one.
+        if let Some(cmake) = studio.and_then(bundled_cmake).or_else(installed_cmake) {
+            self.log(&format!("Using CMake at {}", cmake.display()));
+            self.tools.cmake = Some(cmake);
+            self.set("cmake", State::Skipped);
+        } else {
+            let dir = tools_dir.join(format!("cmake-{CMAKE_VERSION}"));
+            let cmake = if cfg!(target_os = "macos") {
+                dir.join("CMake.app/Contents/bin/cmake")
+            } else {
+                dir.join("bin").join(format!("cmake{EXE}"))
+            };
+            if cmake.is_file() {
+                self.set("cmake", State::Skipped);
+            } else {
+                self.set("cmake", State::Running);
+                let base =
+                    format!("https://github.com/Kitware/CMake/releases/download/v{CMAKE_VERSION}");
+                let sums = get_text(client, &format!("{base}/cmake-{CMAKE_VERSION}-SHA-256.txt"))?;
+                let (name, hash) = checksum_for(&sums, system::CMAKE)
+                    .context("CMake's checksums don't list a download for this system")?;
+                let archive = downloads.join(&name);
+                self.download(
+                    client,
+                    "cmake",
+                    &format!("{base}/{name}"),
+                    &archive,
+                    Some(&hash),
+                )?;
+                self.extract("cmake", &archive, &dir, true)?;
+                self.set("cmake", State::Done);
+            }
+            self.tools.cmake = Some(cmake);
+        }
+
+        // libclang, which whisper's bindings are generated with: one already
+        // installed, else from PyPI's wheel. Where the wheel keeps it differs
+        // between releases, so it is looked for.
+        let libclang = tools_dir.join(format!("libclang-{LIBCLANG_VERSION}"));
+        let native = match installed_libclang(studio)
+            .or_else(|| find_file(&libclang, system::LIBCLANG, 6))
+        {
+            Some(found) => {
+                self.log(&format!("Using libclang at {}", found.display()));
+                self.set("libclang", State::Skipped);
+                found
+            }
+            None => {
+                self.set("libclang", State::Running);
+                let release: serde_json::Value = serde_json::from_str(&get_text(
+                    client,
+                    &format!("https://pypi.org/pypi/libclang/{LIBCLANG_VERSION}/json"),
+                )?)?;
+                let (url, hash) =
+                    libclang_wheel(&release).context("libclang has no download for this system")?;
+                let archive = downloads.join("libclang.whl");
+                self.download(client, "libclang", &url, &archive, Some(&hash))?;
+                self.extract("libclang", &archive, &libclang, false)?;
+                let found = find_file(&libclang, system::LIBCLANG, 6)
+                    .with_context(|| format!("libclang's download has no {}", system::LIBCLANG))?;
+                self.set("libclang", State::Done);
+                found
+            }
+        };
+        self.tools.libclang = native.parent().map(Path::to_path_buf);
+
+        Ok(())
     }
 
     /// Visual Studio's C++ tools: the one install that needs Windows'
@@ -863,7 +882,7 @@ impl<F: Fn(&Report)> Run<F> {
 
     /// Apple's Command Line Tools, which macOS installs from a window of
     /// its own when asked.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     fn cpp_tools(&mut self, _: &reqwest::blocking::Client, _: &Path) -> Result<Option<PathBuf>> {
         if command_line_tools() {
             self.set("cpp", State::Skipped);
@@ -896,6 +915,27 @@ impl<F: Fn(&Report)> Run<F> {
             );
             thread::sleep(Duration::from_secs(2));
         }
+        self.set("cpp", State::Done);
+        Ok(None)
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    fn cpp_tools(&mut self, _: &reqwest::blocking::Client, _: &Path) -> Result<Option<PathBuf>> {
+        self.set("cpp", State::Running);
+        for tool in ["cc", "c++", "pkg-config"] {
+            ensure!(
+                installed(tool).and_then(|path| version_of(&path)).is_some(),
+                "Install {tool} with your distribution's package manager to build Nightly."
+            );
+        }
+        let pkg_config = installed("pkg-config").context("Cannot find pkg-config")?;
+        ensure!(
+            self.succeeds(
+                &pkg_config,
+                &["--exists", "webkit2gtk-4.1", "gtk+-3.0", "alsa", "dbus-1"],
+            ),
+            "Install the WebKitGTK 4.1, GTK 3, ALSA and D-Bus development packages to build Nightly."
+        );
         self.set("cpp", State::Done);
         Ok(None)
     }
@@ -978,6 +1018,11 @@ impl<F: Fn(&Report)> Run<F> {
         }
         self.log(&format!("Source: {commit}"));
         self.tools.commit = Some(commit.clone());
+        #[cfg(target_os = "linux")]
+        ensure!(
+            source.join("tauri.linux.conf.json").is_file(),
+            "This Nightly source does not yet include Linux support."
+        );
         self.set("source", State::Done);
 
         // Rust already installed when it is new enough for the source, else
@@ -1188,9 +1233,10 @@ impl<F: Fn(&Report)> Run<F> {
             self.set("install", State::Done);
             return Ok(Outcome::Staged(commit));
         }
-        replace_running(&staged)?;
+        cancelled()?;
+        let executable = replace_running(&staged)?;
         self.set("install", State::Done);
-        Ok(Outcome::Installed)
+        Ok(Outcome::Installed(executable))
     }
 
     /// Download with retries, showing progress on step `id`, and check the
@@ -2052,8 +2098,11 @@ fn stage(built: &Path, commit: &str) -> Result<PathBuf> {
 }
 
 /// Replace the running executable, keeping a copy of it.
-fn replace_running(staged: &Path) -> Result<()> {
+fn replace_running(staged: &Path) -> Result<PathBuf> {
     let updates = crate::config::data_dir()?.join("updates");
+    #[cfg(target_os = "linux")]
+    let executable = linux::installed_executable()?;
+    #[cfg(not(target_os = "linux"))]
     let executable = std::env::current_exe()?;
     fs::copy(&executable, updates.join(format!("previous-lyssna{EXE}")))
         .context("Cannot back up the current executable")?;
@@ -2071,7 +2120,11 @@ fn replace_running(staged: &Path) -> Result<()> {
     {
         log::warn!("Cannot sign {} again: {error:#}", bundle.display());
     }
-    Ok(())
+    #[cfg(target_os = "linux")]
+    if let Err(error) = linux::register_shortcut(&executable) {
+        log::warn!("Cannot register the Lyssna shortcut: {error:#}");
+    }
+    Ok(executable)
 }
 
 /// A tool runs without a window on Windows and, elsewhere, in a process
@@ -2264,7 +2317,7 @@ fn installed_libclang(studio: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Whether Apple's Command Line Tools, or Xcode, can compile.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn command_line_tools() -> bool {
     Command::new("xcode-select")
         .arg("-p")

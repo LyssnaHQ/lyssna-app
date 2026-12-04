@@ -339,11 +339,11 @@ fn install(update: ReadyUpdate) -> Result<()> {
         "Refusing to install an older version"
     );
     verify_file(&update.path, &manifest)?;
+    let executable = std::env::current_exe()?;
     if MACOS {
         install_app(&update.path)?;
-        return relaunch().context("Update installed; restart Lyssna to finish");
+        return relaunch(&executable).context("Update installed; restart Lyssna to finish");
     }
-    let executable = std::env::current_exe()?;
     fs::copy(
         &executable,
         data_dir()?.join("updates").join("previous-lyssna.exe"),
@@ -351,7 +351,7 @@ fn install(update: ReadyUpdate) -> Result<()> {
     .context("Cannot back up the current executable")?;
     self_replace::self_replace(&update.path)
         .context("Cannot install update. Run Lyssna from a folder your account can write to.")?;
-    relaunch().context("Update installed; restart Lyssna to finish")
+    relaunch(&executable).context("Update installed; restart Lyssna to finish")
 }
 
 /// The `.app` bundle an executable runs from: `Lyssna.app/Contents/MacOS/lyssna`.
@@ -408,10 +408,9 @@ fn newer(version: &str) -> Result<bool> {
 
 /// Start this executable again; the new copy waits for this one to exit,
 /// so it never finds it still running and hands over to it.
-pub fn relaunch() -> Result<()> {
-    let executable = std::env::current_exe()?;
+pub fn relaunch(executable: &Path) -> Result<()> {
     // Through Launch Services on Mac, so the new copy is a proper app.
-    let mut command = match app_bundle(&executable).filter(|_| MACOS) {
+    let mut command = match app_bundle(executable).filter(|_| MACOS) {
         Some(bundle) => {
             let mut open = std::process::Command::new("/usr/bin/open");
             open.arg("-n").arg(bundle).arg("--args");

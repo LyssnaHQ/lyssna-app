@@ -102,6 +102,12 @@ Windows needs Rust, Node.js 24, WebView2, the Visual Studio C++ build tools, CMa
 
 On macOS, install the Xcode Command Line Tools, Rustup, Node.js 24 and CMake (`brew install cmake`), then run `./build.sh` or `./build.sh local`.
 
+On x86-64 Linux with KDE Plasma installed, **Settings > Builds > Nightly**
+updates an existing per-user install at `~/.local/opt/lyssna/bin/lyssna`.
+The build uses your distribution's C/C++ compiler, pkg-config, and development
+packages for WebKitGTK 4.1, GTK 3, ALSA and D-Bus. Lyssna builds and checks
+the new executable before replacing the installed copy.
+
 <details>
 <summary>What the build scripts do</summary>
 
