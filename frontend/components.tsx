@@ -2048,6 +2048,8 @@ function creditsInView(container: HTMLElement, above: HTMLElement) {
 }
 /** Up next pops in this long before the song ends. */
 const UP_NEXT_LEAD_MS = 30_000;
+const OUTRO_DELAY_MS = 1_500;
+const OUTRO_MIN_MS = 8_000;
 /** The longest exit in the Up next styles; content is dropped after it. */
 const UP_NEXT_EXIT_MS = 220;
 type UpNextBody = { track: Track; leaving: boolean; first: boolean };
@@ -2561,6 +2563,20 @@ function SongLyricsPage({
   const coverLayout =
     immersive && !canvas && !narrow && !state.settings.lyrics_hide_artwork;
   const noLyrics = !lyrics && !!state.lyric_error;
+  // Once the last line is sung and the video still has a while to run, the
+  // lyrics step aside and the video takes the page.
+  const lastLineEnd =
+    lyrics?.synced && !lyrics.instrumental
+      ? lyrics.lines.reduce((end, line) => Math.max(end, line.end_ms), 0)
+      : 0;
+  const outroAt = lastLineEnd + OUTRO_DELAY_MS;
+  const outro =
+    canvas &&
+    !narrow &&
+    !!track?.uri.startsWith("ytm:track:") &&
+    lastLineEnd > 0 &&
+    current >= outroAt &&
+    (track.duration_ms ?? 0) - (outroAt - offset) >= OUTRO_MIN_MS;
   const alwaysShow = state.settings.fullscreen_always_show ?? "none";
   const seekOutside =
     coverLayout && (noLyrics || alwaysShow === "time" || alwaysShow === "both");
@@ -2580,7 +2596,7 @@ function SongLyricsPage({
   return (
     <section
       ref={page}
-      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && noLyrics && track?.uri.startsWith("ytm:track:") ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
+      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && noLyrics && track?.uri.startsWith("ytm:track:") ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {
           // Shared by the lyric lines and, in Space Gravity, its countdown.
