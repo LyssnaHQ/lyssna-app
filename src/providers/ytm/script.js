@@ -629,7 +629,7 @@
     }
 
     const headers = { "Content-Type": "application/json" };
-    if (!params.clientOverride) {
+    if (!params.clientOverride || params.includeAuth) {
       const auth = await buildSapisidHash();
       if (auth) {
         headers["Authorization"] = auth;
@@ -648,13 +648,15 @@
         if (visitorId) {
           headers["X-Goog-Visitor-Id"] = String(visitorId);
         }
-        const clientName = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_NAME");
-        if (clientName !== undefined && clientName !== null) {
-          headers["X-Youtube-Client-Name"] = String(clientName);
-        }
-        const clientVersion = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_VERSION");
-        if (clientVersion) {
-          headers["X-Youtube-Client-Version"] = String(clientVersion);
+        if (!params.clientOverride) {
+          const clientName = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_NAME");
+          if (clientName !== undefined && clientName !== null) {
+            headers["X-Youtube-Client-Name"] = String(clientName);
+          }
+          const clientVersion = ytcfg.get("INNERTUBE_CONTEXT_CLIENT_VERSION");
+          if (clientVersion) {
+            headers["X-Youtube-Client-Version"] = String(clientVersion);
+          }
         }
         if (ytcfg.get("LOGGED_IN")) {
           headers["X-Youtube-Bootstrap-Logged-In"] = "true";
@@ -665,7 +667,7 @@
     const url = apiKey ? `${endpoint}?key=${encodeURIComponent(apiKey)}&prettyPrint=false` : `${endpoint}?prettyPrint=false`;
     const response = await fetch(url, {
       method: "POST",
-      credentials: params.clientOverride ? "omit" : "include",
+      credentials: params.clientOverride && !params.includeAuth ? "omit" : "include",
       headers,
       body: JSON.stringify(body),
     });
@@ -2076,12 +2078,16 @@
   async function fetchSignedStreamsForVideo(videoId) {
     const clients = [
       {
+        override: { clientName: "IOS", clientVersion: "20.10.4" },
+        ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      },
+      {
         override: { clientName: "ANDROID_MUSIC", clientVersion: "7.12.5" },
         ua: "com.google.android.apps.youtube.music/7.12.5 (Linux; U; Android 14) gzip",
       },
       {
-        override: { clientName: "IOS", clientVersion: "20.10.4" },
-        ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        override: { clientName: "TVHTML5", clientVersion: "7.20250101.12.00" },
+        ua: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
       },
       { override: null, ua: navigator.userAgent },
     ];
@@ -2091,6 +2097,7 @@
           endpoint: "/youtubei/v1/player",
           body: { videoId, contentCheckOk: true, racyCheckOk: true },
           clientOverride: entry.override,
+          includeAuth: true,
         });
         const adaptive = Array.isArray(resp?.streamingData?.adaptiveFormats)
           ? resp.streamingData.adaptiveFormats
