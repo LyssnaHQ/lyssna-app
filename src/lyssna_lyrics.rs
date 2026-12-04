@@ -350,6 +350,7 @@ fn read_view(view: LyricsView, duration_ms: u64) -> Result<Lyrics> {
     lyrics.source = "lyssna".into();
     lyrics.credits = view.contributors;
     lyrics.song_id = Some(view.song.id);
+    lyrics.offset_ms = view.offset_ms;
     lyrics.winter = Season::winter(view.gimmicks.as_ref());
     Ok(lyrics)
 }

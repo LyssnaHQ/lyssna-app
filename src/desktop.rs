@@ -6170,6 +6170,70 @@ async fn creator_prepare(
     .map_err(|_| "Creator player unavailable".to_owned())?
     .map_err(error)
 }
+/// The playing YouTube Music video and the Lyssna song its lyrics come from.
+fn playing_ytm_song(
+    state: &State<'_, Desktop>,
+) -> std::result::Result<(String, String, i64), String> {
+    let snapshot = lock(&state.0.snapshot).map_err(error)?;
+    let video = snapshot
+        .playback
+        .item
+        .as_ref()
+        .and_then(|track| track.uri.strip_prefix("ytm:track:"))
+        .ok_or("Play a YouTube Music song first")?
+        .to_owned();
+    let song = snapshot
+        .lyrics
+        .as_ref()
+        .and_then(|lyrics| lyrics.song_id.clone())
+        .ok_or("This song has no Lyssna lyrics to time")?;
+    let playing = snapshot
+        .lyrics
+        .as_ref()
+        .map_or(0, |lyrics| lyrics.offset_ms);
+    Ok((song, video, playing))
+}
+#[tauri::command]
+async fn ytm_timing(state: State<'_, Desktop>) -> std::result::Result<Value, String> {
+    let (song, video, playing) = playing_ytm_song(&state)?;
+    let timing = tauri::async_runtime::spawn_blocking(move || {
+        crate::lyssna_account::youtube_music_timing(&crate::auth::http_client()?, &song, &video)
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)?;
+    Ok(json!({
+        "signed_in": timing.signed_in,
+        "linked": timing.linked_offset_ms.is_some(),
+        "offset_ms": timing.linked_offset_ms.unwrap_or(playing),
+        "applies_at_once": timing.applies_at_once,
+    }))
+}
+/// Saves the video's timing on Lyssna and, when it applies at once, reloads
+/// the lyrics with it.
+#[tauri::command]
+async fn set_ytm_timing(
+    offset_ms: i64,
+    state: State<'_, Desktop>,
+) -> std::result::Result<bool, String> {
+    let (song, video, _) = playing_ytm_song(&state)?;
+    let offset_ms = offset_ms.clamp(-60_000, 60_000);
+    let applied = tauri::async_runtime::spawn_blocking(move || {
+        crate::lyssna_account::set_youtube_music_offset(
+            &crate::auth::http_client()?,
+            &song,
+            &video,
+            offset_ms,
+        )
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)?;
+    if applied {
+        refresh_lyrics(None, state)?;
+    }
+    Ok(applied)
+}
 static LYSSNA_SIGN_IN_CANCELLED: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 async fn lyssna_account() -> std::result::Result<Option<crate::lyssna_account::Account>, String> {
@@ -10885,6 +10949,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             configure_spicy_lyrics,
             retry_lyrics,
             refresh_lyrics,
+            ytm_timing,
+            set_ytm_timing,
             quit_app,
             autostart,
             set_autostart,

@@ -23,6 +23,10 @@ pub struct Lyrics {
     /// The Lyssna song these lyrics belong to, for counting plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song_id: Option<String>,
+    /// How far Lyssna shifted these lyrics for the platform they were asked
+    /// for, so a retime starts from what plays now.
+    #[serde(default)]
+    pub offset_ms: i64,
     /// The credit line a source asks to be shown with its lyrics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_credit: Option<SourceCredit>,

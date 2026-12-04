@@ -142,6 +142,18 @@ export const SourceIcon = () => (
   </Icon>
 );
 
+/** A stopwatch whose hand ticks on hover. */
+export const TimingIcon = () => (
+  <Icon name="timing">
+    <path d="M10 2h4" />
+    <path d="M12 2v3" />
+    <circle cx="12" cy="14" r="8" />
+    <g className="part-hand">
+      <path d="M12 14V9.5" />
+    </g>
+  </Icon>
+);
+
 export const UploadIcon = () => (
   <Icon name="upload">
     <g className="part-arrow">

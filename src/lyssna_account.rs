@@ -661,6 +661,8 @@ struct LinkedSong {
 struct SongLink {
     platform: String,
     external_id: String,
+    #[serde(default)]
+    offset_ms: i64,
 }
 
 const PAGE: usize = 50;
@@ -721,9 +723,7 @@ pub fn link_youtube_music(client: &Client, song_id: &str, video_id: &str, offset
         let Some(me) = account(client)? else {
             return Ok(());
         };
-        let applies_at_once =
-            matches!(me.role.as_str(), "reviewer" | "moderator" | "admin") || me.tier >= 3;
-        if !applies_at_once {
+        if !applies_at_once(&me) {
             return Ok(());
         }
         let Some(token) = access_token(client)? else {
@@ -750,6 +750,77 @@ pub fn link_youtube_music(client: &Client, song_id: &str, video_id: &str, offset
             .context("Cannot reach Lyssna")?;
         Ok(())
     })();
+}
+
+#[derive(Serialize)]
+pub struct YtmTiming {
+    pub signed_in: bool,
+    /// The video's own offset; none while the song has no link to it.
+    pub linked_offset_ms: Option<i64>,
+    /// Reviewers' and trusted accounts' changes apply without review.
+    pub applies_at_once: bool,
+}
+
+fn applies_at_once(me: &Account) -> bool {
+    matches!(me.role.as_str(), "reviewer" | "moderator" | "admin") || me.tier >= 3
+}
+
+fn youtube_music_link(
+    client: &Client,
+    token: &str,
+    song_id: &str,
+    video_id: &str,
+) -> Result<Option<i64>> {
+    let song: LinkedSong = get_page(client, token, &format!("/v1/songs/{song_id}"))?;
+    Ok(song
+        .links
+        .iter()
+        .find(|link| link.platform == "youtube_music" && link.external_id == video_id)
+        .map(|link| link.offset_ms))
+}
+
+pub fn youtube_music_timing(client: &Client, song_id: &str, video_id: &str) -> Result<YtmTiming> {
+    let (Some(me), Some(token)) = (account(client)?, access_token(client)?) else {
+        return Ok(YtmTiming {
+            signed_in: false,
+            linked_offset_ms: None,
+            applies_at_once: false,
+        });
+    };
+    Ok(YtmTiming {
+        signed_in: true,
+        linked_offset_ms: youtube_music_link(client, &token, song_id, video_id)?,
+        applies_at_once: applies_at_once(&me),
+    })
+}
+
+/// Sets the video's offset on the song, linking it first if it is not yet.
+/// Returns whether the change applied at once rather than waiting for review.
+pub fn set_youtube_music_offset(
+    client: &Client,
+    song_id: &str,
+    video_id: &str,
+    offset_ms: i64,
+) -> Result<bool> {
+    let (Some(me), Some(token)) = (account(client)?, access_token(client)?) else {
+        bail!("Sign in to Lyssna in Settings first");
+    };
+    let linked = youtube_music_link(client, &token, song_id, video_id)?.is_some();
+    let response = keyed(client.post(format!("{API}/v1/songs/{song_id}/link-proposals")))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({
+            "action": if linked { "offset" } else { "add" },
+            "platform": "youtube_music",
+            "external_id": video_id,
+            "offset_ms": offset_ms,
+            "note": "Timed in the desktop app",
+        }))
+        .send()
+        .context("Cannot reach Lyssna")?;
+    if !response.status().is_success() {
+        return Err(failure(response));
+    }
+    Ok(applies_at_once(&me))
 }
 
 /// Adds an `isrc` link to every song that only has a Spotify one. There is no

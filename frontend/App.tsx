@@ -76,6 +76,7 @@ import type { CinemaRequest } from "./cinema";
 import { startIdleTrim } from "./memory-trim";
 import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout } from "./layout-transition";
+import { YtmTimingPopover } from "./ytm-timing";
 import {
   CinemaIcon,
   PopoutIcon,
@@ -86,6 +87,7 @@ import {
   RetryIcon,
   SourceIcon,
   SwapSidesIcon,
+  TimingIcon,
   TranslateIcon,
   UploadIcon,
   WordSyncIcon,
@@ -771,6 +773,16 @@ function App() {
     x: number;
     y: number;
   } | null>(null);
+  const [timingMenu, setTimingMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const ytmTimingUri =
+    state.playback.item?.uri.startsWith("ytm:") &&
+    state.lyrics?.source === "lyssna" &&
+    state.lyrics.song_id
+      ? state.playback.item.uri
+      : undefined;
   const songSourceUri = state.playback.item?.uri;
   useEffect(() => {
     setSongSource(null);
@@ -4794,6 +4806,22 @@ function App() {
                 >
                   <SourceIcon />
                 </button>
+                {ytmTimingUri && (
+                  <button
+                    className={`icon-button ${timingMenu || state.settings.lyric_song_offsets?.[ytmTimingUri] ? "active" : ""}`}
+                    title="YouTube Music timing"
+                    data-icon="timing"
+                    aria-haspopup="dialog"
+                    aria-expanded={!!timingMenu}
+                    onClick={(event) => {
+                      if (timingMenu) return setTimingMenu(null);
+                      const box = event.currentTarget.getBoundingClientRect();
+                      setTimingMenu({ x: box.left, y: box.bottom + 8 });
+                    }}
+                  >
+                    <TimingIcon />
+                  </button>
+                )}
                 <button
                   className="icon-button"
                   title="Load TTML"
@@ -6468,6 +6496,16 @@ function App() {
               target: next,
             });
           }}
+        />
+      )}
+      {timingMenu && ytmTimingUri && (
+        <YtmTimingPopover
+          x={timingMenu.x}
+          y={timingMenu.y}
+          uri={ytmTimingUri}
+          settings={state.settings}
+          onSettings={updateSettings}
+          onClose={() => setTimingMenu(null)}
         />
       )}
       {sourceMenu && (
