@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 const EMBED_PREFIX = "https://www.youtube-nocookie.com/embed/";
 const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
@@ -308,6 +310,33 @@ class EmbedPlayer {
   };
 }
 
+// Views showing the streamed picture; the player streams while any does.
+let streaming = 0;
+
+/** The signed-in YouTube Music player's own picture, for videos YouTube keeps
+ *  out of embedded players, such as age-restricted ones. */
+function StreamedVideo({ poster }: { poster?: string }) {
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (streaming++ === 0)
+      void invoke("ytm_video_frames", { on: true }).catch(() => undefined);
+    const stop = listen<string>("ytm-ad-frame", (event) => {
+      if (image.current) image.current.src = event.payload;
+    });
+    return () => {
+      void stop.then((unlisten) => unlisten());
+      if (--streaming === 0)
+        void invoke("ytm_video_frames", { on: false }).catch(() => undefined);
+    };
+  }, []);
+  // src is set only through the ref, so re-renders never put the poster back.
+  useLayoutEffect(() => {
+    if (image.current && poster && !image.current.src)
+      image.current.src = poster;
+  }, [poster]);
+  return <img ref={image} alt="" className="youtube-embed-stream" />;
+}
+
 let shared: EmbedPlayer | null = null;
 const player = () => (shared ??= new EmbedPlayer());
 
@@ -347,11 +376,12 @@ export function YouTubeVideo({
   const shown = current && player().shown;
   const failed = current && player().failed;
   useEffect(() => {
-    onActive?.(shown && !failed);
+    onActive?.(shown || failed);
   }, [shown, failed, onActive]);
   return (
     <div className={`youtube-embed youtube-embed-${fit}`}>
-      {poster && (!shown || failed) && <img src={poster} alt="" />}
+      {poster && !shown && !failed && <img src={poster} alt="" />}
+      {failed && <StreamedVideo poster={poster} />}
       <div ref={host} className="youtube-embed-host" hidden={failed} />
     </div>
   );

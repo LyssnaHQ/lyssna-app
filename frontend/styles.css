@@ -8850,3 +8850,6 @@ button.contributor-avatar {
 .reduce-motion .service-switch-option {
   transition: none;
 }
+.youtube-embed-contain > .youtube-embed-stream {
+  object-fit: contain;
+}

@@ -3727,6 +3727,18 @@ async fn disconnect_provider(
     result().map_err(error)
 }
 
+/// Streams the hidden YouTube Music player's picture while an embed refuses
+/// the video, as YouTube does for age-restricted ones.
+#[tauri::command]
+fn ytm_video_frames(on: bool, state: State<'_, Desktop>) {
+    let inner = state.0.clone();
+    thread::spawn(move || {
+        let _ = inner
+            .ytm_bridge
+            .rpc("streamVideo", json!({ "on": on }), Duration::from_secs(2));
+    });
+}
+
 #[tauri::command]
 fn set_preferred_provider(
     app: tauri::AppHandle,
@@ -10709,6 +10721,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             connect_provider,
             disconnect_provider,
             set_preferred_provider,
+            ytm_video_frames,
             dismiss_default_provider_prompt,
             saved_accounts,
             switch_account,

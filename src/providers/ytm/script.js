@@ -1029,6 +1029,11 @@
           data = await fetchMusicVideoForTrack(videoId);
           break;
         }
+        case "streamVideo": {
+          videoFrames = !!(params && params.on);
+          data = { ok: true };
+          break;
+        }
         case "getSkipAdPoint": {
           const btn = document.querySelector(
             ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern",
@@ -1817,6 +1822,9 @@
   // Smooth ad video: frames stream separately from the ad's details, which
   // change rarely.
   const AD_FRAME_MS = 80;
+  // Videos YouTube keeps out of embedded players, such as age-restricted
+  // ones, are shown from this signed-in player instead.
+  var videoFrames = false;
   let adFrameCanvas = null;
   let lastAdFrameAt = 0;
   function streamAdFrame() {
@@ -1826,7 +1834,7 @@
     if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
     try {
       if (!adFrameCanvas) adFrameCanvas = document.createElement("canvas");
-      const w = 640;
+      const w = lastAdKey === "null" ? Math.min(960, video.videoWidth) : 640;
       const h = Math.max(1, Math.round((w * video.videoHeight) / video.videoWidth));
       if (adFrameCanvas.width !== w || adFrameCanvas.height !== h) {
         adFrameCanvas.width = w;
@@ -1840,7 +1848,7 @@
     } catch (_err) {}
   }
   setInterval(() => {
-    if (lastAdKey !== "null") streamAdFrame();
+    if (lastAdKey !== "null" || videoFrames) streamAdFrame();
   }, AD_FRAME_MS);
 
   function pollAdState() {
