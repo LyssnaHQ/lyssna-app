@@ -452,6 +452,27 @@ impl YtmBridge {
         }
     }
 
+    /// Sends the current video and its state to listeners again, for when they
+    /// ignored them while another service was playing.
+    pub fn replay(&self) {
+        let live = self.snapshot();
+        if let Some(video) = live.video {
+            self.broadcast(YtmBridgeEvent::VideoChanged(Box::new(video)));
+        }
+        self.broadcast(YtmBridgeEvent::PlaybackChanged {
+            state: live.state,
+            progress_ms: live.progress_ms,
+        });
+        self.broadcast(YtmBridgeEvent::StoreChanged {
+            queue: Box::new(live.queue),
+            like_status: live.like_status,
+            like_count: None,
+            volume: live.volume,
+            muted: live.muted,
+            ad_playing: live.ad_playing,
+        });
+    }
+
     fn broadcast(&self, event: YtmBridgeEvent) {
         if let Ok(mut listeners) = self.inner.listeners.lock() {
             listeners.retain(|sender| sender.send(event.clone()).is_ok());

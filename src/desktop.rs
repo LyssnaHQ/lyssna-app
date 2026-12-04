@@ -1064,6 +1064,9 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     refresh_ytm_library(inner.clone(), app.clone());
                 }
                 crate::providers::ytm::YtmBridgeEvent::VideoChanged(details) => {
+                    if video_takeover_moved_on(&inner, &details.video_id) {
+                        continue;
+                    }
                     let accepts = inner
                         .coordinator
                         .lock()
@@ -1460,7 +1463,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             c.accepts_event(crate::providers::ProviderId::YouTubeMusic)
                         })
                         .unwrap_or(false);
-                    if !accepts {
+                    if !accepts || (ad.is_some() && cover_ad_with_spotify(&inner, &app)) {
                         continue;
                     }
                     if let Ok(mut snapshot) = inner.snapshot.lock()
@@ -4899,6 +4902,32 @@ fn player(
     target: Option<String>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
+    if video_takeover().is_some() {
+        // A video stands in for a Spotify song, so skipping moves through
+        // Spotify's queue, and picking anything else ends the stand-in.
+        if matches!(request.command.as_str(), "next" | "previous") && ytm_is_active(&state.0) {
+            end_video_takeover();
+            let _ = state.0.ytm_bridge.send_command("pause", vec![]);
+            if let Ok(mut coordinator) = state.0.coordinator.lock() {
+                coordinator.set_active_provider(Some(crate::providers::ProviderId::Spotify));
+            }
+            let action = if request.command == "next" {
+                PlayerAction::Next
+            } else {
+                PlayerAction::Previous
+            };
+            return execute_ytm_plan_commands(
+                &state.0,
+                &[crate::playback_coordinator::ProviderCommand::Spotify(
+                    action,
+                )],
+            )
+            .map_err(error);
+        }
+        if request.uri.is_some() || request.uris.is_some() || request.context.is_some() {
+            end_video_takeover();
+        }
+    }
     if !matches!(request.command.as_str(), "volume" | "shuffle" | "repeat") {
         state.0.dj_requests.cancel_all();
     }
@@ -6328,6 +6357,235 @@ async fn spotify_music_video(
     })
     .await
     .map_err(|_| "Video lookup worker unavailable".to_owned())?
+}
+/// A Spotify song handed over to its music video. Until the video itself
+/// plays, Spotify carries the music and the hidden player stays muted, so a
+/// YouTube ad is never heard; an ad later in the video hands the music back
+/// to Spotify the same way. When the video ends, Spotify's queue carries on.
+#[derive(Clone)]
+struct VideoTakeover {
+    spotify: String,
+    video: String,
+    /// Video time is the song's time plus this.
+    shift_ms: i64,
+}
+static VIDEO_TAKEOVER: Mutex<Option<VideoTakeover>> = Mutex::new(None);
+static VIDEO_TAKEOVER_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn video_takeover() -> Option<VideoTakeover> {
+    VIDEO_TAKEOVER.lock().ok().and_then(|t| t.clone())
+}
+fn end_video_takeover() {
+    if let Ok(mut takeover) = VIDEO_TAKEOVER.lock() {
+        *takeover = None;
+    }
+    VIDEO_TAKEOVER_RUN.fetch_add(1, Ordering::Relaxed);
+}
+fn ytm_is_active(inner: &Inner) -> bool {
+    inner
+        .coordinator
+        .lock()
+        .is_ok_and(|c| c.active_provider() == Some(crate::providers::ProviderId::YouTubeMusic))
+}
+/// Where the Spotify song is now, while it is still the one playing.
+fn spotify_song_position(inner: &Inner, uri: &str) -> Option<(u64, bool)> {
+    let snapshot = inner.snapshot.lock().ok()?;
+    if snapshot.playback.item.as_ref()?.uri != uri {
+        return None;
+    }
+    let elapsed = if snapshot.playback.is_playing {
+        now_ms().saturating_sub(snapshot.observed_at)
+    } else {
+        0
+    };
+    Some((
+        snapshot.playback.progress_ms.unwrap_or(0) + elapsed,
+        snapshot.playback.is_playing,
+    ))
+}
+fn skip_ad_when_allowed(inner: &Inner) {
+    if let Ok(point) = inner
+        .ytm_bridge
+        .rpc("getSkipAdPoint", json!({}), Duration::from_secs(2))
+        && let (Some(x), Some(y)) = (
+            point.get("x").and_then(Value::as_f64),
+            point.get("y").and_then(Value::as_f64),
+        )
+    {
+        inner.ytm_webview.click_at(x, y);
+        let _ = inner.ytm_bridge.send_command("skipAd", vec![]);
+    }
+}
+/// Waits, with Spotify playing, for the video itself to start, then lines it
+/// up with the song and lets it take over.
+fn cover_until_video(inner: Arc<Inner>, app: tauri::AppHandle) {
+    let run = VIDEO_TAKEOVER_RUN.fetch_add(1, Ordering::Relaxed) + 1;
+    thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(150);
+        let mut skip_checked = Instant::now();
+        while Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(100));
+            if VIDEO_TAKEOVER_RUN.load(Ordering::Relaxed) != run {
+                return;
+            }
+            let Some(takeover) = video_takeover() else {
+                return;
+            };
+            let Some((song_ms, playing)) = spotify_song_position(&inner, &takeover.spotify) else {
+                // The listener moved on from the song meanwhile.
+                end_video_takeover();
+                let _ = inner.ytm_bridge.send_command("pause", vec![]);
+                let _ = inner.ytm_bridge.send_command("unmute", vec![]);
+                return;
+            };
+            let live = inner.ytm_bridge.snapshot();
+            if live.ad_playing {
+                if skip_checked.elapsed() >= Duration::from_secs(1) {
+                    skip_checked = Instant::now();
+                    skip_ad_when_allowed(&inner);
+                }
+                continue;
+            }
+            let on_video = live
+                .video
+                .as_ref()
+                .is_some_and(|video| video.video_id == takeover.video);
+            if !on_video || live.state != crate::providers::ytm::protocol::YtmVideoState::Playing {
+                continue;
+            }
+            // Seeking takes a moment, so aim a little ahead and hand over once
+            // the video has had time to get there.
+            const LEAD_MS: i64 = 300;
+            let target = (song_ms as i64 + takeover.shift_ms + LEAD_MS).max(0);
+            let _ = inner
+                .ytm_bridge
+                .send_command("seekTo", vec![json!(target as f64 / 1000.0)]);
+            thread::sleep(Duration::from_millis(LEAD_MS as u64));
+            if VIDEO_TAKEOVER_RUN.load(Ordering::Relaxed) != run {
+                return;
+            }
+            let volume = match inner.coordinator.lock() {
+                Ok(mut coordinator) => {
+                    coordinator
+                        .set_active_provider(Some(crate::providers::ProviderId::YouTubeMusic));
+                    coordinator.master_volume()
+                }
+                Err(_) => return,
+            };
+            pause_spotify_for_handoff(&inner);
+            if !playing {
+                let _ = inner.ytm_bridge.send_command("pause", vec![]);
+            }
+            let _ = inner
+                .ytm_bridge
+                .send_command("setVolume", vec![json!(volume)]);
+            let _ = inner.ytm_bridge.send_command("unmute", vec![]);
+            inner.ytm_bridge.replay();
+            return;
+        }
+        if VIDEO_TAKEOVER_RUN.load(Ordering::Relaxed) == run {
+            end_video_takeover();
+            let _ = inner.ytm_bridge.send_command("pause", vec![]);
+            let _ = inner.ytm_bridge.send_command("unmute", vec![]);
+            let _ = app.emit(
+                "lyssna",
+                json!({
+                    "type": "notice",
+                    "message": "The music video didn't start, so the song stays on Spotify.",
+                    "error": true,
+                }),
+            );
+        }
+    });
+}
+/// An ad in the middle of a taken-over video: Spotify plays the song from the
+/// same point while it runs muted, then the video takes over again.
+fn cover_ad_with_spotify(inner: &Arc<Inner>, app: &tauri::AppHandle) -> bool {
+    let Some(takeover) = video_takeover() else {
+        return false;
+    };
+    if !ytm_is_active(inner) {
+        return false;
+    }
+    let video_ms = inner
+        .snapshot
+        .lock()
+        .map(|s| s.playback.progress_ms.unwrap_or(0))
+        .unwrap_or(0);
+    let _ = inner.ytm_bridge.send_command("mute", vec![]);
+    if let Ok(mut coordinator) = inner.coordinator.lock() {
+        coordinator.set_active_provider(Some(crate::providers::ProviderId::Spotify));
+    }
+    let song_ms = (video_ms as i64 - takeover.shift_ms).max(0) as u64;
+    let _ = execute_ytm_plan_commands(
+        inner,
+        &[crate::playback_coordinator::ProviderCommand::Spotify(
+            crate::resume::restore_action(&takeover.spotify, &[], song_ms),
+        )],
+    );
+    cover_until_video(inner.clone(), app.clone());
+    true
+}
+/// The taken-over video moved on to another one, by ending or by a skip:
+/// the song is done, so Spotify's queue carries on instead.
+fn video_takeover_moved_on(inner: &Inner, video_id: &str) -> bool {
+    let Some(takeover) = video_takeover() else {
+        return false;
+    };
+    if video_id.is_empty() || video_id == takeover.video || !ytm_is_active(inner) {
+        return false;
+    }
+    end_video_takeover();
+    let _ = inner.ytm_bridge.send_command("pause", vec![]);
+    if let Ok(mut coordinator) = inner.coordinator.lock() {
+        coordinator.set_active_provider(Some(crate::providers::ProviderId::Spotify));
+    }
+    let _ = execute_ytm_plan_commands(
+        inner,
+        &[crate::playback_coordinator::ProviderCommand::Spotify(
+            PlayerAction::Next,
+        )],
+    );
+    true
+}
+/// Hands the playing Spotify song over to its music video.
+#[tauri::command]
+fn switch_to_video(
+    video_id: String,
+    shift_ms: i64,
+    app: tauri::AppHandle,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    if crate::providers::ytm::innertube::ytm_embed_url(&video_id).is_none() {
+        return Err("Invalid video".into());
+    }
+    let spotify = lock(&state.0.snapshot)
+        .map_err(error)?
+        .playback
+        .item
+        .as_ref()
+        .map(|track| track.uri.clone())
+        .filter(|uri| !uri.starts_with("ytm:"))
+        .ok_or("Play a Spotify song first")?;
+    if let Ok(mut takeover) = VIDEO_TAKEOVER.lock() {
+        *takeover = Some(VideoTakeover {
+            spotify,
+            video: video_id.clone(),
+            shift_ms: shift_ms.clamp(-120_000, 120_000),
+        });
+    }
+    let bridge = &state.0.ytm_bridge;
+    bridge.send_command("mute", vec![]).map_err(error)?;
+    crate::playback_coordinator::execute_ytm_command(
+        bridge,
+        &crate::playback_coordinator::YtmCommand::PlayVideo {
+            video_id,
+            playlist_id: None,
+        },
+    )
+    .map_err(error)?;
+    cover_until_video(state.0.clone(), app);
+    Ok(())
 }
 fn plain_words(text: &str) -> String {
     text.to_lowercase()
@@ -11054,6 +11312,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ytm_timing,
             set_ytm_timing,
             spotify_music_video,
+            switch_to_video,
             quit_app,
             autostart,
             set_autostart,

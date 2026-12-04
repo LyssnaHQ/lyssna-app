@@ -12,7 +12,7 @@ type Found = {
 /** The Spotify song a video was switched from. `shift` maps the song's
  *  time onto the video's: video time = song time + shift. */
 type Origin = { spotify: string; video: string; shift: number };
-type Status = "idle" | "searching" | "none";
+type Status = "idle" | "searching" | "starting" | "none";
 
 const KEY = "lyssna.videoOrigin";
 const listeners = new Set<() => void>();
@@ -32,9 +32,16 @@ const subscribe = (listener: () => void) => {
   };
 };
 const setStatus = (next: Status) => {
+  if (status === next) return;
   status = next;
   notify();
 };
+let settle = 0;
+/** The video is playing, or the switch gave up. */
+export function songVideoSettled() {
+  window.clearTimeout(settle);
+  setStatus("idle");
+}
 const setOrigin = (next: Origin | null) => {
   origin = next;
   if (next) localStorage.setItem(KEY, JSON.stringify(next));
@@ -57,11 +64,9 @@ const position = (state: AppState) =>
   );
 
 /** Hands a Spotify song over to its music video on YouTube Music, picking up
- *  at the same point in the music. */
-export async function switchToVideo(
-  state: AppState,
-  play: (request: PlayerRequest) => void,
-) {
+ *  at the same point in the music. Spotify plays on until the video itself
+ *  starts, so any ad before it runs unheard. */
+export async function switchToVideo(state: AppState) {
   const track = state.playback.item;
   if (!track || status === "searching") return;
   setStatus("searching");
@@ -79,15 +84,18 @@ export async function switchToVideo(
     return;
   }
   const shift = found.offset_ms - found.song_offset_ms;
-  // Read after the lookup, so the time it took is counted.
-  const at = position(state);
+  try {
+    await rpc("switch_to_video", { videoId: found.video_id, shiftMs: shift });
+  } catch {
+    setStatus("none");
+    window.setTimeout(() => status === "none" && setStatus("idle"), 4000);
+    return;
+  }
   setOrigin({ spotify: track.uri, video: found.video_id, shift });
-  setStatus("idle");
-  play({
-    command: "play",
-    uri: `ytm:track:${found.video_id}`,
-    positionMs: Math.max(0, Math.round(at + shift)),
-  });
+  setStatus("starting");
+  // An ad before the video can run its full length.
+  window.clearTimeout(settle);
+  settle = window.setTimeout(() => setStatus("idle"), 150_000);
 }
 
 /** Goes back from the video to the Spotify song at the same point. */

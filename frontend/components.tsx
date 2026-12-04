@@ -45,6 +45,7 @@ import {
   Clapperboard,
 } from "lucide-react";
 import {
+  songVideoSettled,
   switchToSpotify,
   switchToVideo,
   useSongVideoSwitch,
@@ -3113,20 +3114,22 @@ function SongVideoSwitch({
 }) {
   const { status, origin } = useSongVideoSwitch();
   const track = state.playback.item;
-  if (!track || track.is_local) return null;
-  const video = track.uri.startsWith("ytm:track:")
+  const video = track?.uri.startsWith("ytm:track:")
     ? track.uri.slice("ytm:track:".length)
     : undefined;
+  const arrived = !!video && origin?.video === video;
+  useEffect(() => {
+    if (arrived) songVideoSettled();
+  }, [arrived]);
+  if (!track || track.is_local) return null;
   if (video && origin?.video !== video) return null;
   return (
     <div className="song-video-switch">
       <button
         className="song-video-button"
-        disabled={status === "searching"}
+        disabled={!video && (status === "searching" || status === "starting")}
         onClick={() =>
-          video
-            ? switchToSpotify(state, onPlayer)
-            : void switchToVideo(state, onPlayer)
+          video ? switchToSpotify(state, onPlayer) : void switchToVideo(state)
         }
       >
         {video ? <SpotifyIcon /> : <Clapperboard size={16} />}
@@ -3134,7 +3137,9 @@ function SongVideoSwitch({
           ? "Switch to Spotify"
           : status === "searching"
             ? "Finding the video…"
-            : "Switch to Video"}
+            : status === "starting"
+              ? "Starting the video…"
+              : "Switch to Video"}
       </button>
       {!video && status === "none" && (
         <span>No music video found for this song</span>
