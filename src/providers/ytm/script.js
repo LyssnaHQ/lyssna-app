@@ -1357,7 +1357,7 @@
       liveStream = null;
     }
     const track = liveStream ? liveStream.getVideoTracks()[0] || null : null;
-    if (track) track.contentHint = "detail";
+    if (track) track.contentHint = "motion";
     liveVideoEl = video;
     return track;
   }
@@ -1391,7 +1391,9 @@
       if (!params.encodings || !params.encodings.length) params.encodings = [{}];
       params.encodings[0].maxBitrate = LIVE_MAX_BITRATE;
       params.encodings[0].maxFramerate = 60;
-      params.degradationPreference = "maintain-resolution";
+      // Smoothness first; the connection is local, so the picture has the
+      // bandwidth to stay sharp too.
+      params.degradationPreference = "maintain-framerate";
       await liveSender.setParameters(params);
     } catch (_err) {}
   }
@@ -1428,6 +1430,18 @@
     liveVideoEl = null;
   }
 
+  // Start the encoder near full rate: otherwise it starts at ~300 kbps and
+  // the first seconds are blurry while it ramps up.
+  function liveBitrates(sdp) {
+    return sdp.replace(
+      /^(a=fmtp:\d+ [^\r\n]*)/gm,
+      (line) =>
+        line.includes("apt=") || line.includes("x-google-")
+          ? line
+          : line + ";x-google-start-bitrate=20000;x-google-min-bitrate=6000;x-google-max-bitrate=40000",
+    );
+  }
+
   async function liveVideoAnswer(offerSdp) {
     liveVideoClose();
     const video = findActiveVideo();
@@ -1438,7 +1452,7 @@
     livePc = pc;
     // The offer's receive-only video line must exist before the track is
     // added, so the track is sent on it rather than on a new, unanswered one.
-    await pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+    await pc.setRemoteDescription({ type: "offer", sdp: liveBitrates(offerSdp) });
     liveSender = pc.addTrack(track, new MediaStream([track]));
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);

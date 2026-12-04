@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -344,20 +350,25 @@ function StreamedVideo({ poster }: { poster?: string }) {
 }
 
 const LIVE_TRIES = 3;
+// Frames stopping this long while the song plays means the picture froze.
+const LIVE_STALL_MS = 4000;
 
 /** The hidden YouTube Music player's own video, received over a local WebRTC
  *  connection and shown in every view that wants it. */
 class LiveFeed {
   stream: MediaStream | null = null;
-  shown = false;
   broken = new Set<string>();
+  playing = false;
   private pc: RTCPeerConnection | null = null;
   private views = new Set<HTMLVideoElement>();
   private listeners = new Set<() => void>();
   private idle = 0;
   private retry = 0;
+  private watch = 0;
   private tries = 0;
-  private connecting = false;
+  private generation = 0;
+  private frames = -1;
+  private stalledSince = 0;
   private id = "";
 
   subscribe(listener: () => void) {
@@ -373,25 +384,27 @@ class LiveFeed {
 
   attach(id: string, video: HTMLVideoElement) {
     window.clearTimeout(this.idle);
-    if (this.id !== id) {
+    const fresh = this.id !== id;
+    if (fresh) {
       this.id = id;
       this.tries = 0;
     }
     this.views.add(video);
-    if (this.stream) this.show(video);
-    if (!this.pc && !this.connecting) void this.connect();
+    // Each video gets a connection of its own: swapping the captured track
+    // within one left the picture frozen after a song change.
+    if (fresh && this.pc) this.reconnect();
+    else if (this.stream) this.show(video);
+    else if (!this.pc) void this.connect();
+    if (!this.watch)
+      this.watch = window.setInterval(() => this.checkFlowing(), 1000);
     return () => {
       this.views.delete(video);
       video.srcObject = null;
-      if (!this.views.size)
-        this.idle = window.setTimeout(() => this.close(), IDLE_UNLOAD_MS);
+      if (this.views.size) return;
+      window.clearInterval(this.watch);
+      this.watch = 0;
+      this.idle = window.setTimeout(() => this.close(), IDLE_UNLOAD_MS);
     };
-  }
-
-  markShown() {
-    if (this.shown) return;
-    this.shown = true;
-    this.emit();
   }
 
   private show(video: HTMLVideoElement) {
@@ -399,33 +412,58 @@ class LiveFeed {
     void video.play().catch(() => undefined);
   }
 
+  private checkFlowing() {
+    const view = this.views.values().next().value;
+    const now = performance.now();
+    const frames = view?.getVideoPlaybackQuality().totalVideoFrames ?? -1;
+    if (!view || !this.playing || !this.pc || frames !== this.frames) {
+      this.frames = frames;
+      this.stalledSince = now;
+      return;
+    }
+    if (now - this.stalledSince > LIVE_STALL_MS) {
+      this.stalledSince = now;
+      this.reconnect();
+    }
+  }
+
   private drop() {
+    this.generation += 1;
     window.clearTimeout(this.retry);
     this.pc?.close();
     this.pc = null;
     this.stream = null;
-    this.shown = false;
+  }
+
+  private reconnect() {
+    this.drop();
+    void this.connect();
   }
 
   private async connect() {
-    this.connecting = true;
+    const generation = ++this.generation;
     const id = this.id;
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    this.pc = pc;
+    const current = () => this.generation === generation;
     try {
-      const pc = new RTCPeerConnection({ iceServers: [] });
-      this.pc = pc;
       const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
-      // Show frames as they come: the sound plays from the same player.
-      (
-        transceiver.receiver as RTCRtpReceiver & { jitterBufferTarget?: number }
-      ).jitterBufferTarget = 0;
+      // H.264 first: the graphics card encodes and decodes it, which keeps
+      // 1080p smooth where software VP8 drops frames.
+      const codecs = RTCRtpReceiver.getCapabilities("video")?.codecs ?? [];
+      const h264 = codecs.filter((codec) => codec.mimeType === "video/H264");
+      if (h264.length)
+        transceiver.setCodecPreferences([
+          ...h264,
+          ...codecs.filter((codec) => codec.mimeType !== "video/H264"),
+        ]);
       pc.ontrack = (event) => {
+        if (!current()) return;
         this.stream = event.streams[0] ?? new MediaStream([event.track]);
         for (const video of this.views) this.show(video);
       };
       pc.onconnectionstatechange = () => {
-        if (this.pc !== pc) return;
-        if (pc.connectionState === "failed" || pc.connectionState === "closed")
-          this.fail(id);
+        if (current() && pc.connectionState === "failed") this.fail(id);
       };
       await pc.setLocalDescription(await pc.createOffer());
       await new Promise<void>((resolve) => {
@@ -435,16 +473,17 @@ class LiveFeed {
         });
         window.setTimeout(resolve, 2000);
       });
+      if (!current()) return;
       const sdp = await invoke<string>("ytm_rtc_offer", {
         sdp: pc.localDescription?.sdp ?? "",
       });
-      if (this.pc !== pc) return;
+      if (!current()) return;
       await pc.setRemoteDescription({ type: "answer", sdp });
       this.tries = 0;
     } catch {
-      this.fail(id);
+      if (current()) this.fail(id);
     } finally {
-      this.connecting = false;
+      if (!current()) pc.close();
     }
   }
 
@@ -475,29 +514,32 @@ const live = () => (liveShared ??= new LiveFeed());
 function LiveVideo({
   id,
   poster,
+  playing,
   fit,
   onActive,
 }: {
   id: string;
   poster?: string;
+  playing: boolean;
   fit: Fit;
   onActive?: (active: boolean) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
-  const [, rerender] = useReducer((count: number) => count + 1, 0);
-  useEffect(() => live().subscribe(rerender), []);
+  // This element has a picture: until then the cover shows, never black.
+  const [ready, setReady] = useState(false);
+  live().playing = playing;
   useLayoutEffect(() => {
     const element = video.current;
     if (!element) return;
+    setReady(false);
     return live().attach(id, element);
   }, [id]);
-  const shown = live().shown;
   useEffect(() => {
-    onActive?.(shown);
-  }, [shown, onActive]);
+    onActive?.(ready);
+  }, [ready, onActive]);
   return (
     <div className={`youtube-embed youtube-embed-${fit}`}>
-      {poster && !shown && <img src={poster} alt="" />}
+      {poster && !ready && <img src={poster} alt="" />}
       <video
         ref={video}
         className="youtube-live"
@@ -505,8 +547,9 @@ function LiveVideo({
         autoPlay
         playsInline
         disablePictureInPicture
-        onLoadedData={() => live().markShown()}
-        style={{ opacity: shown ? 1 : 0 }}
+        onLoadedData={() => setReady(true)}
+        onEmptied={() => setReady(false)}
+        style={{ opacity: ready ? 1 : 0 }}
       />
     </div>
   );
@@ -533,6 +576,7 @@ export function YouTubeVideo(props: VideoProps) {
     <LiveVideo
       id={props.id}
       poster={props.poster}
+      playing={props.playing}
       fit={props.fit}
       onActive={props.onActive}
     />
