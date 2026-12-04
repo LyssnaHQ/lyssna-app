@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -352,15 +346,36 @@ function StreamedVideo({ poster }: { poster?: string }) {
 const LIVE_TRIES = 3;
 // Frames stopping this long while the song plays means the picture froze.
 const LIVE_STALL_MS = 4000;
+// Further apart than this the copy seeks; closer, it gently changes speed,
+// since a seek would stall it.
+const MIRROR_SEEK_S = 0.4;
+const MIRROR_NUDGE = 0.05;
+// A seek takes a moment, during which the song moves on.
+const MIRROR_SEEK_LEAD_S = 0.08;
 
-/** The hidden YouTube Music player's own video, received over a local WebRTC
- *  connection and shown in every view that wants it. */
+type MirrorOp = {
+  op: string;
+  n?: number;
+  mime?: string;
+  value?: number | string | null;
+  start?: number;
+  end?: number;
+  data?: Uint8Array<ArrayBuffer>;
+};
+type Clock = { t: number; p: boolean; r: number; id: string };
+
+/** The hidden YouTube Music player's own video, shown in Lyssna's window.
+ *  The player's video data is mirrored over a local connection and played
+ *  here natively in step with its sound; failing that, its picture is sent
+ *  re-encoded. One video element moves to whichever view shows it last. */
 class LiveFeed {
-  stream: MediaStream | null = null;
   broken = new Set<string>();
   playing = false;
+  ready = false;
+  readonly video = document.createElement("video");
   private pc: RTCPeerConnection | null = null;
-  private views = new Set<HTMLVideoElement>();
+  private slots: HTMLElement[] = [];
+  private parking: HTMLElement | null = null;
   private listeners = new Set<() => void>();
   private idle = 0;
   private retry = 0;
@@ -370,6 +385,32 @@ class LiveFeed {
   private frames = -1;
   private stalledSince = 0;
   private id = "";
+  private remoteId = "";
+  private remotePlaying = false;
+  private mode: "" | "mirror" | "track" = "";
+  private mirror = true;
+  private source: MediaSource | null = null;
+  private buffer: SourceBuffer | null = null;
+  private url = "";
+  private ops: MirrorOp[] = [];
+  private pending: { data: Uint8Array<ArrayBuffer>; at: number } | null = null;
+
+  constructor() {
+    const video = this.video;
+    video.className = "youtube-live";
+    video.muted = true;
+    video.playsInline = true;
+    video.disablePictureInPicture = true;
+    video.style.opacity = "0";
+    for (const name of ["loadeddata", "canplay", "emptied", "playing"])
+      video.addEventListener(name, () => this.updateReady());
+    video.addEventListener("error", () => {
+      if (this.mode !== "mirror") return;
+      // The video data would not play here: use the re-encoded picture.
+      this.mirror = false;
+      this.fail(this.id);
+    });
+  }
 
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -382,49 +423,243 @@ class LiveFeed {
     for (const listener of this.listeners) listener();
   }
 
-  attach(id: string, video: HTMLVideoElement) {
+  holder() {
+    return this.slots.at(-1) ?? null;
+  }
+
+  attach(id: string, host: HTMLElement) {
     window.clearTimeout(this.idle);
     const fresh = this.id !== id;
     if (fresh) {
       this.id = id;
       this.tries = 0;
     }
-    this.views.add(video);
-    // Each video gets a connection of its own: swapping the captured track
-    // within one left the picture frozen after a song change.
-    if (fresh && this.pc) this.reconnect();
-    else if (this.stream) this.show(video);
+    this.slots.push(host);
+    this.place();
+    // A re-encoded picture froze after song changes, so each video gets a
+    // connection of its own; the mirror follows song changes by itself.
+    if (fresh && this.pc && this.mode !== "mirror") this.reconnect();
     else if (!this.pc) void this.connect();
     if (!this.watch)
       this.watch = window.setInterval(() => this.checkFlowing(), 1000);
+    this.updateReady();
+    this.emit();
     return () => {
-      this.views.delete(video);
-      video.srcObject = null;
-      if (this.views.size) return;
+      this.slots = this.slots.filter((slot) => slot !== host);
+      this.place();
+      this.emit();
+      if (this.slots.length) return;
       window.clearInterval(this.watch);
       this.watch = 0;
       this.idle = window.setTimeout(() => this.close(), IDLE_UNLOAD_MS);
     };
   }
 
-  private show(video: HTMLVideoElement) {
-    if (video.srcObject !== this.stream) video.srcObject = this.stream;
-    void video.play().catch(() => undefined);
+  private parkingLot() {
+    if (!this.parking) {
+      const lot = document.createElement("div");
+      lot.setAttribute("aria-hidden", "true");
+      lot.style.cssText =
+        "position:fixed;left:-10000px;top:0;width:320px;height:180px;pointer-events:none;";
+      document.body.appendChild(lot);
+      this.parking = lot;
+    }
+    return this.parking;
+  }
+
+  // Moving rather than re-adding keeps the video playing between views.
+  private place() {
+    const video = this.video;
+    const parent: Movable = this.holder() ?? this.parkingLot();
+    if (video.parentElement === parent) return;
+    try {
+      if (video.isConnected && parent.moveBefore)
+        parent.moveBefore(video, null);
+      else parent.appendChild(video);
+    } catch {
+      parent.appendChild(video);
+    }
+  }
+
+  private updateReady() {
+    const ready =
+      !!this.pc &&
+      this.video.readyState >= 2 &&
+      (this.mode === "track" || this.remoteId === this.id);
+    this.video.style.opacity = ready ? "1" : "0";
+    if (ready === this.ready) return;
+    this.ready = ready;
+    this.emit();
   }
 
   private checkFlowing() {
-    const view = this.views.values().next().value;
+    const video = this.video;
     const now = performance.now();
-    const frames = view?.getVideoPlaybackQuality().totalVideoFrames ?? -1;
-    if (!view || !this.playing || !this.pc || frames !== this.frames) {
+    const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+    const expected =
+      this.mode === "mirror"
+        ? this.remotePlaying && this.remoteId === this.id
+        : this.playing;
+    if (!this.pc || !expected || video.seeking || frames !== this.frames) {
       this.frames = frames;
       this.stalledSince = now;
       return;
     }
-    if (now - this.stalledSince > LIVE_STALL_MS) {
+    if (
+      now - this.stalledSince >
+      LIVE_STALL_MS * (this.mode === "mirror" ? 2 : 1)
+    ) {
       this.stalledSince = now;
-      this.reconnect();
+      this.fail(this.id);
     }
+  }
+
+  private resetSource() {
+    this.ops = [];
+    this.pending = null;
+    this.source = null;
+    this.buffer = null;
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = "";
+    this.video.srcObject = null;
+    if (this.video.hasAttribute("src")) {
+      this.video.removeAttribute("src");
+      this.video.load();
+    }
+  }
+
+  private openSource(mime: string) {
+    this.resetSource();
+    const source = new MediaSource();
+    this.source = source;
+    this.url = URL.createObjectURL(source);
+    source.addEventListener(
+      "sourceopen",
+      () => {
+        if (this.source !== source) return;
+        try {
+          const buffer = source.addSourceBuffer(mime);
+          buffer.addEventListener("updateend", () => this.pump());
+          this.buffer = buffer;
+          this.pump();
+        } catch {
+          this.mirror = false;
+          this.fail(this.id);
+        }
+      },
+      { once: true },
+    );
+    this.video.src = this.url;
+  }
+
+  private receive(message: unknown) {
+    if (typeof message === "string") {
+      const op = JSON.parse(message) as MirrorOp;
+      if (op.op === "append") {
+        this.pending = { data: new Uint8Array(op.n ?? 0), at: 0 };
+        if (!op.n) this.pending = null;
+      } else if (op.op === "source") this.openSource(op.mime ?? "");
+      else {
+        this.ops.push(op);
+        this.pump();
+      }
+      return;
+    }
+    const pending = this.pending;
+    if (!pending || !(message instanceof ArrayBuffer)) return;
+    pending.data.set(new Uint8Array(message), pending.at);
+    pending.at += message.byteLength;
+    if (pending.at < pending.data.byteLength) return;
+    this.pending = null;
+    this.ops.push({ op: "append", data: pending.data });
+    this.pump();
+  }
+
+  // The same operations the player made on its own media, in its order.
+  private pump() {
+    const { source, buffer } = this;
+    while (
+      source &&
+      buffer &&
+      source.readyState !== "closed" &&
+      !buffer.updating &&
+      this.ops.length
+    ) {
+      const op = this.ops.shift()!;
+      try {
+        switch (op.op) {
+          case "append":
+            buffer.appendBuffer(op.data!);
+            break;
+          case "remove":
+            if ((op.end ?? 0) > (op.start ?? 0))
+              buffer.remove(op.start!, op.end!);
+            break;
+          case "abort":
+            if (source.readyState === "open") buffer.abort();
+            break;
+          case "changeType":
+            buffer.changeType(op.mime!);
+            break;
+          case "tso":
+            buffer.timestampOffset = Number(op.value);
+            break;
+          case "aws":
+            buffer.appendWindowStart = Number(op.value);
+            break;
+          case "awe":
+            buffer.appendWindowEnd =
+              op.value === null ? Infinity : Number(op.value);
+            break;
+          case "mode":
+            buffer.mode = op.value as AppendMode;
+            break;
+          case "duration":
+            source.duration = op.value === null ? Infinity : Number(op.value);
+            break;
+          case "eos":
+            if (source.readyState === "open") source.endOfStream();
+            break;
+        }
+      } catch (error) {
+        // Full: make room behind the playhead, then try the piece again.
+        const behind = this.video.currentTime - 10;
+        if (
+          op.op === "append" &&
+          (error as DOMException).name === "QuotaExceededError" &&
+          behind > 0
+        ) {
+          this.ops.unshift(op);
+          buffer.remove(0, behind);
+        }
+      }
+    }
+  }
+
+  // The copy plays muted, so speed changes keep it in step unheard.
+  private follow(clock: Clock) {
+    this.remoteId = clock.id;
+    this.remotePlaying = !clock.p;
+    this.updateReady();
+    if (this.mode !== "mirror") return;
+    const video = this.video;
+    if (clock.p) {
+      if (!video.paused) video.pause();
+      video.playbackRate = 1;
+      if (!video.seeking && Math.abs(video.currentTime - clock.t) > 0.05)
+        video.currentTime = clock.t;
+      return;
+    }
+    if (video.paused) void video.play().catch(() => undefined);
+    if (video.seeking) return;
+    const drift = clock.t - video.currentTime;
+    if (Math.abs(drift) > MIRROR_SEEK_S) {
+      video.playbackRate = clock.r;
+      video.currentTime = clock.t + MIRROR_SEEK_LEAD_S;
+      return;
+    }
+    const nudge = Math.max(-MIRROR_NUDGE, Math.min(MIRROR_NUDGE, drift));
+    video.playbackRate = clock.r * (1 + nudge);
   }
 
   private drop() {
@@ -432,7 +667,11 @@ class LiveFeed {
     window.clearTimeout(this.retry);
     this.pc?.close();
     this.pc = null;
-    this.stream = null;
+    this.mode = "";
+    this.remoteId = "";
+    this.remotePlaying = false;
+    this.resetSource();
+    this.updateReady();
   }
 
   private reconnect() {
@@ -448,8 +687,7 @@ class LiveFeed {
     const current = () => this.generation === generation;
     try {
       const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
-      // H.264 first: the graphics card encodes and decodes it, which keeps
-      // 1080p smooth where software VP8 drops frames.
+      // H.264 first: the graphics card encodes and decodes it.
       const codecs = RTCRtpReceiver.getCapabilities("video")?.codecs ?? [];
       const h264 = codecs.filter((codec) => codec.mimeType === "video/H264");
       if (h264.length)
@@ -457,10 +695,26 @@ class LiveFeed {
           ...h264,
           ...codecs.filter((codec) => codec.mimeType !== "video/H264"),
         ]);
+      const data = pc.createDataChannel("mse", { negotiated: true, id: 0 });
+      data.binaryType = "arraybuffer";
+      data.onmessage = (event) => {
+        if (current()) this.receive(event.data);
+      };
+      const clock = pc.createDataChannel("clock", {
+        negotiated: true,
+        id: 1,
+        ordered: false,
+        maxRetransmits: 0,
+      });
+      clock.onmessage = (event) => {
+        if (current()) this.follow(JSON.parse(event.data) as Clock);
+      };
       pc.ontrack = (event) => {
         if (!current()) return;
-        this.stream = event.streams[0] ?? new MediaStream([event.track]);
-        for (const video of this.views) this.show(video);
+        this.resetSource();
+        this.video.srcObject =
+          event.streams[0] ?? new MediaStream([event.track]);
+        void this.video.play().catch(() => undefined);
       };
       pc.onconnectionstatechange = () => {
         if (current() && pc.connectionState === "failed") this.fail(id);
@@ -474,11 +728,13 @@ class LiveFeed {
         window.setTimeout(resolve, 2000);
       });
       if (!current()) return;
-      const sdp = await invoke<string>("ytm_rtc_offer", {
-        sdp: pc.localDescription?.sdp ?? "",
-      });
+      const answer = await invoke<{ sdp: string; mode: string }>(
+        "ytm_rtc_offer",
+        { sdp: pc.localDescription?.sdp ?? "", mirror: this.mirror },
+      );
       if (!current()) return;
-      await pc.setRemoteDescription({ type: "answer", sdp });
+      this.mode = answer.mode === "mirror" ? "mirror" : "track";
+      await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
       this.tries = 0;
     } catch {
       if (current()) this.fail(id);
@@ -488,15 +744,21 @@ class LiveFeed {
   }
 
   private fail(id: string) {
+    const mirrored = this.mode === "mirror";
     this.drop();
-    if (!this.views.size || id !== this.id) return this.emit();
+    if (!this.slots.length || id !== this.id) return this.emit();
     this.tries += 1;
-    // After a few tries the video goes back to the embed.
+    // A mirror that keeps failing gives way to the re-encoded picture, and
+    // that in turn to the embed.
+    if (mirrored && this.tries >= 2) {
+      this.mirror = false;
+      this.tries = 0;
+    }
     if (this.tries >= LIVE_TRIES) this.broken.add(id);
     else
       this.retry = window.setTimeout(
         () => void this.connect(),
-        1000 * this.tries,
+        1000 * Math.max(1, this.tries),
       );
     this.emit();
   }
@@ -524,33 +786,25 @@ function LiveVideo({
   fit: Fit;
   onActive?: (active: boolean) => void;
 }) {
-  const video = useRef<HTMLVideoElement>(null);
-  // This element has a picture: until then the cover shows, never black.
-  const [ready, setReady] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => live().subscribe(rerender), []);
   live().playing = playing;
   useLayoutEffect(() => {
-    const element = video.current;
+    const element = host.current;
     if (!element) return;
-    setReady(false);
     return live().attach(id, element);
   }, [id]);
+  // Only the view holding the video shows it; the cover stands in until its
+  // first frame, never black.
+  const ready =
+    live().ready && !!host.current && live().holder() === host.current;
   useEffect(() => {
     onActive?.(ready);
   }, [ready, onActive]);
   return (
-    <div className={`youtube-embed youtube-embed-${fit}`}>
+    <div ref={host} className={`youtube-embed youtube-embed-${fit}`}>
       {poster && !ready && <img src={poster} alt="" />}
-      <video
-        ref={video}
-        className="youtube-live"
-        muted
-        autoPlay
-        playsInline
-        disablePictureInPicture
-        onLoadedData={() => setReady(true)}
-        onEmptied={() => setReady(false)}
-        style={{ opacity: ready ? 1 : 0 }}
-      />
     </div>
   );
 }

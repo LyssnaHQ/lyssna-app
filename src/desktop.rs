@@ -3739,25 +3739,30 @@ async fn disconnect_provider(
 #[tauri::command]
 async fn ytm_rtc_offer(
     sdp: String,
+    mirror: Option<bool>,
     state: State<'_, Desktop>,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<Value, String> {
     if sdp.len() > 64 * 1024 || !sdp.starts_with("v=0") {
         return Err("Invalid offer".into());
     }
     let bridge = state.0.ytm_bridge.clone();
-    state.0.ytm_webview.keep_painting(true);
+    let args = json!({ "sdp": sdp, "mirror": mirror.unwrap_or(false) });
     let answer = tauri::async_runtime::spawn_blocking(move || {
-        bridge.rpc("rtcOffer", json!({ "sdp": sdp }), Duration::from_secs(10))
+        bridge.rpc("rtcOffer", args, Duration::from_secs(10))
     })
     .await
     .map_err(error)?
     .map_err(error)?;
-    answer
+    let sdp = answer
         .get("sdp")
         .and_then(Value::as_str)
         .filter(|sdp| sdp.starts_with("v=0"))
-        .map(str::to_owned)
-        .ok_or_else(|| "No answer from YouTube Music".into())
+        .ok_or("No answer from YouTube Music")?;
+    let mirrored = answer.get("mode").and_then(Value::as_str) == Some("mirror");
+    // A mirrored video plays from its own data in this window; only the
+    // re-encoded fallback needs the hidden player painting.
+    state.0.ytm_webview.keep_painting(!mirrored);
+    Ok(json!({ "sdp": sdp, "mode": if mirrored { "mirror" } else { "track" } }))
 }
 
 #[tauri::command]

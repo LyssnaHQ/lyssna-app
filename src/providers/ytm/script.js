@@ -192,6 +192,175 @@
     } catch (_err) {}
   })();
 
+  // ---- Video mirror: a copy of the video YouTube feeds this page's media
+  // engine, kept per MediaSource, so Lyssna's window can feed its own and
+  // play the very same video natively: YouTube's own picture and frame
+  // pacing, nothing re-encoded.
+  const MIRROR_BUDGET = 128 * 1024 * 1024;
+  const mirrors = new Map();
+  const mirrorOf = new WeakMap();
+  let mirrorSink = null;
+
+  function mirrorKind(u8) {
+    if (u8.byteLength < 8) return "";
+    if (u8[0] === 0x1a && u8[1] === 0x45 && u8[2] === 0xdf && u8[3] === 0xa3) return "init";
+    if (u8[0] === 0x1f && u8[1] === 0x43 && u8[2] === 0xb6 && u8[3] === 0x75) return "segment";
+    const box = String.fromCharCode(u8[4], u8[5], u8[6], u8[7]);
+    if (box === "ftyp" || box === "moov") return "init";
+    if (box === "moof" || box === "styp" || box === "sidx" || box === "emsg" || box === "prft") return "segment";
+    return "";
+  }
+
+  function mirrorNew(ms) {
+    const state = {
+      ms,
+      url: "",
+      sb: null,
+      closed: false,
+      base: { mime: "", tso: 0, aws: 0, awe: null, duration: null, mode: "", init: null },
+      ops: [],
+      bytes: 0,
+    };
+    mirrorOf.set(ms, state);
+    ms.addEventListener("sourceclose", () => {
+      state.closed = true;
+      state.ops = [];
+      state.bytes = 0;
+      state.base.init = null;
+      if (state.url) mirrors.delete(state.url);
+    });
+    return state;
+  }
+
+  function mirrorFold(base, op) {
+    if (op.op === "append" && op.kind === "init") base.init = op.data;
+    else if (op.op === "changeType") base.mime = op.mime;
+    else if (op.op in base && op.op !== "init") base[op.op] = op.value;
+  }
+
+  // Older video is dropped only where a segment starts, so what is kept
+  // always parses from its first byte.
+  function mirrorTrim(state) {
+    let dropped = 0;
+    for (let i = 1; i < state.ops.length; i++) {
+      const before = state.ops[i - 1];
+      if (before.data) dropped += before.data.byteLength;
+      const op = state.ops[i];
+      if (op.op === "append" && op.kind && state.bytes - dropped <= MIRROR_BUDGET * 0.75) {
+        for (const old of state.ops.slice(0, i)) mirrorFold(state.base, old);
+        state.ops = state.ops.slice(i);
+        state.bytes -= dropped;
+        return;
+      }
+    }
+  }
+
+  function mirrorRecord(state, op) {
+    if (state.closed) return;
+    state.ops.push(op);
+    if (op.data) {
+      state.bytes += op.data.byteLength;
+      if (op.kind && state.bytes > MIRROR_BUDGET) mirrorTrim(state);
+    }
+    if (mirrorSink) mirrorSink(state, op);
+  }
+
+  (function installMirrorHooks() {
+    try {
+      if (typeof MediaSource === "undefined" || typeof SourceBuffer === "undefined") return;
+      const origUrl = URL.createObjectURL;
+      URL.createObjectURL = function (object) {
+        const url = origUrl.apply(this, arguments);
+        try {
+          if (object instanceof MediaSource) {
+            const state = mirrorOf.get(object) || mirrorNew(object);
+            state.url = url;
+            mirrors.set(url, state);
+          }
+        } catch (_err) {}
+        return url;
+      };
+      const origAdd = MediaSource.prototype.addSourceBuffer;
+      MediaSource.prototype.addSourceBuffer = function (mime) {
+        const sb = origAdd.apply(this, arguments);
+        try {
+          if (typeof mime === "string" && mime.toLowerCase().startsWith("video/")) {
+            const state = mirrorOf.get(this) || mirrorNew(this);
+            if (!state.sb) {
+              state.sb = sb;
+              state.base.mime = mime;
+              sb.__lyssnaMirror = state;
+            }
+          }
+        } catch (_err) {}
+        return sb;
+      };
+      const origAppend = SourceBuffer.prototype.appendBuffer;
+      SourceBuffer.prototype.appendBuffer = function (data) {
+        const result = origAppend.apply(this, arguments);
+        const state = this.__lyssnaMirror;
+        if (state) {
+          try {
+            const bytes =
+              data instanceof ArrayBuffer
+                ? new Uint8Array(data.slice(0))
+                : new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+            if (bytes.byteLength) mirrorRecord(state, { op: "append", data: bytes, kind: mirrorKind(bytes) });
+          } catch (_err) {}
+        }
+        return result;
+      };
+      const wrap = (proto, name, record) => {
+        const orig = proto[name];
+        proto[name] = function () {
+          const result = orig.apply(this, arguments);
+          try {
+            record(this, arguments);
+          } catch (_err) {}
+          return result;
+        };
+      };
+      wrap(SourceBuffer.prototype, "remove", (sb, args) => {
+        if (sb.__lyssnaMirror) mirrorRecord(sb.__lyssnaMirror, { op: "remove", start: args[0], end: args[1] });
+      });
+      wrap(SourceBuffer.prototype, "abort", (sb) => {
+        if (sb.__lyssnaMirror) mirrorRecord(sb.__lyssnaMirror, { op: "abort" });
+      });
+      wrap(SourceBuffer.prototype, "changeType", (sb, args) => {
+        if (sb.__lyssnaMirror) mirrorRecord(sb.__lyssnaMirror, { op: "changeType", mime: args[0] });
+      });
+      wrap(MediaSource.prototype, "endOfStream", (ms) => {
+        const state = mirrorOf.get(ms);
+        if (state && state.sb) mirrorRecord(state, { op: "eos" });
+      });
+      const setter = (proto, name, op, find) => {
+        const desc = Object.getOwnPropertyDescriptor(proto, name);
+        if (!desc || !desc.set) return;
+        Object.defineProperty(proto, name, {
+          configurable: true,
+          enumerable: desc.enumerable,
+          get: desc.get,
+          set(value) {
+            desc.set.call(this, value);
+            try {
+              const state = find(this);
+              if (state && state.sb) {
+                const plain = typeof value === "number" && !isFinite(value) ? null : value;
+                mirrorRecord(state, { op, value: plain });
+              }
+            } catch (_err) {}
+          },
+        });
+      };
+      const ofBuffer = (sb) => sb.__lyssnaMirror;
+      setter(SourceBuffer.prototype, "timestampOffset", "tso", ofBuffer);
+      setter(SourceBuffer.prototype, "appendWindowStart", "aws", ofBuffer);
+      setter(SourceBuffer.prototype, "appendWindowEnd", "awe", ofBuffer);
+      setter(SourceBuffer.prototype, "mode", "mode", ofBuffer);
+      setter(MediaSource.prototype, "duration", "duration", (ms) => mirrorOf.get(ms));
+    } catch (_err) {}
+  })();
+
   // --- Early YTM DI hook (adapted from ytmdesktop ytmhook.ts) ---
   let ytmPlayerController = null;
   let ytmStateStore = null;
@@ -1032,7 +1201,7 @@
         case "rtcOffer": {
           const sdp = params && typeof params.sdp === "string" ? params.sdp : "";
           if (!sdp) throw new Error("Missing offer");
-          data = { sdp: await liveVideoAnswer(sdp) };
+          data = await liveVideoAnswer(sdp, !!(params && params.mirror));
           break;
         }
         case "rtcClose": {
@@ -1430,12 +1599,18 @@
   function liveVideoClose() {
     window.clearInterval(liveWatch);
     liveWatch = 0;
+    mirrorSink = null;
+    liveMirror = null;
+    liveQueue = [];
+    liveClockFrom(null);
     if (livePc) {
       try {
         livePc.close();
       } catch (_err) {}
     }
     livePc = null;
+    liveData = null;
+    liveClock = null;
     liveScale = 0;
     liveSender = null;
     liveStream = null;
@@ -1454,18 +1629,122 @@
     );
   }
 
-  async function liveVideoAnswer(offerSdp) {
+  // ---- Mirror sending: the media operations go over one ordered channel,
+  // the play position over another that never waits behind video data.
+  let liveData = null;
+  let liveClock = null;
+  let liveMirror = null;
+  let liveQueue = [];
+  let liveClockEl = null;
+  const LIVE_PIECE = 64 * 1024;
+  const LIVE_HIGH_WATER = 8 * 1024 * 1024;
+  const LIVE_CLOCK_EVENTS = ["play", "pause", "playing", "waiting", "seeking", "seeked", "ratechange"];
+
+  function livePump() {
+    const channel = liveData;
+    if (!channel || channel.readyState !== "open") return;
+    while (liveQueue.length && channel.bufferedAmount < LIVE_HIGH_WATER) {
+      channel.send(liveQueue.shift());
+    }
+  }
+
+  function liveOp(op) {
+    if (op.op === "append") {
+      liveQueue.push(JSON.stringify({ op: "append", n: op.data.byteLength }));
+      for (let at = 0; at < op.data.byteLength; at += LIVE_PIECE) {
+        liveQueue.push(op.data.subarray(at, at + LIVE_PIECE));
+      }
+    } else {
+      const { data: _data, kind: _kind, ...plain } = op;
+      liveQueue.push(JSON.stringify(plain));
+    }
+  }
+
+  function liveMirrorStart(state) {
+    liveMirror = state;
+    liveQueue = [];
+    const base = state.base;
+    liveOp({ op: "source", mime: base.mime });
+    if (base.mode) liveOp({ op: "mode", value: base.mode });
+    if (base.duration !== null) liveOp({ op: "duration", value: base.duration });
+    if (base.tso) liveOp({ op: "tso", value: base.tso });
+    if (base.init) {
+      liveOp({ op: "append", data: base.init });
+      // The kept video starts at a segment; anything the init append left
+      // half-parsed is dropped first.
+      liveOp({ op: "abort" });
+    }
+    if (base.aws) liveOp({ op: "aws", value: base.aws });
+    if (base.awe !== null) liveOp({ op: "awe", value: base.awe });
+    for (const op of state.ops) liveOp(op);
+    livePump();
+  }
+
+  function liveSendClock() {
+    const video = liveClockEl;
+    const channel = liveClock;
+    if (!video || !channel || channel.readyState !== "open") return;
+    channel.send(
+      JSON.stringify({
+        t: video.currentTime,
+        p: video.paused || video.readyState < 3,
+        r: video.playbackRate,
+        id: activeVideoIdHint() || "",
+      }),
+    );
+  }
+
+  function liveClockFrom(video) {
+    if (liveClockEl === video) return;
+    for (const name of LIVE_CLOCK_EVENTS) {
+      if (liveClockEl) liveClockEl.removeEventListener(name, liveSendClock);
+      if (video) video.addEventListener(name, liveSendClock);
+    }
+    liveClockEl = video;
+  }
+
+  function liveMirrorTick() {
+    const video = findActiveVideo();
+    liveClockFrom(video);
+    const state = video ? mirrors.get(video.currentSrc || video.src) : null;
+    if (liveData && liveData.readyState === "open" && state && state.sb && state !== liveMirror) {
+      liveMirrorStart(state);
+    }
+    liveQuality();
+    liveSendClock();
+  }
+
+  async function liveVideoAnswer(offerSdp, wantMirror) {
     liveVideoClose();
     const video = findActiveVideo();
     if (!video) throw new Error("No video playing");
-    const track = liveTrack(video);
-    if (!track) throw new Error("This video can't be captured");
     const pc = new RTCPeerConnection({ iceServers: [] });
     livePc = pc;
+    const data = pc.createDataChannel("mse", { negotiated: true, id: 0 });
+    data.binaryType = "arraybuffer";
+    data.bufferedAmountLowThreshold = 1024 * 1024;
+    data.onbufferedamountlow = livePump;
+    data.onopen = () => {
+      if (liveData === data) liveMirror = null;
+    };
+    liveData = data;
+    liveClock = pc.createDataChannel("clock", { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
     // The offer's receive-only video line must exist before the track is
     // added, so the track is sent on it rather than on a new, unanswered one.
     await pc.setRemoteDescription({ type: "offer", sdp: liveBitrates(offerSdp) });
-    liveSender = pc.addTrack(track, new MediaStream([track]));
+    const mirror = wantMirror && !!mirrors.get(video.currentSrc || video.src);
+    if (mirror) {
+      mirrorSink = (state, op) => {
+        if (state === liveMirror) {
+          liveOp(op);
+          livePump();
+        }
+      };
+    } else {
+      const track = liveTrack(video);
+      if (!track) throw new Error("This video can't be captured");
+      liveSender = pc.addTrack(track, new MediaStream([track]));
+    }
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     await new Promise((resolve) => {
@@ -1476,15 +1755,18 @@
       pc.addEventListener("icegatheringstatechange", done);
       setTimeout(resolve, 2000);
     });
-    await liveTune();
+    if (!mirror) await liveTune();
     liveQuality();
     pc.addEventListener("connectionstatechange", () => {
       if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         if (livePc === pc) liveVideoClose();
       }
     });
-    liveWatch = window.setInterval(liveFollow, 1000);
-    return pc.localDescription ? pc.localDescription.sdp : answer.sdp;
+    liveWatch = mirror ? window.setInterval(liveMirrorTick, 250) : window.setInterval(liveFollow, 1000);
+    return {
+      sdp: pc.localDescription ? pc.localDescription.sdp : answer.sdp,
+      mode: mirror ? "mirror" : "track",
+    };
   }
 
   function findActiveVideo() {
