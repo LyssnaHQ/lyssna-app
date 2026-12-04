@@ -28,6 +28,7 @@ type Found = {
   song_offset_ms: number;
   duration_ms?: number;
   video_url?: string | null;
+  live_ytm?: boolean;
   age_restricted?: boolean;
 };
 export type SongVideo = Found & { uri: string; url: string };
@@ -214,6 +215,7 @@ export function useSongVideo(state: AppState) {
 
   const videoId = video?.video_id;
   const videoUri = video?.uri;
+  const videoLiveYtm = !!video?.live_ytm;
   const videoOffset = video?.offset_ms ?? 0;
   const videoSongOffset = video?.song_offset_ms ?? 0;
   const onLocalDevice =
@@ -235,6 +237,7 @@ export function useSongVideo(state: AppState) {
       videoId,
       shiftMs: shift,
       playing: wasPlaying,
+      liveYtm: videoLiveYtm,
     }).catch(() => {
       if (!cancelled) setEmbedFallback(true);
     });
@@ -262,7 +265,7 @@ export function useSongVideo(state: AppState) {
         }).catch(() => undefined);
       }
     };
-  }, [videoId, videoUri, videoOffset, videoSongOffset, onLocalDevice]);
+  }, [videoId, videoUri, videoLiveYtm, videoOffset, videoSongOffset, onLocalDevice]);
 
   const driving = !!video && embedFallback && onLocalDevice;
   const embedClock = useEmbedClock();

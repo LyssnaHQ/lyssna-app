@@ -116,6 +116,7 @@ struct Inner {
     recent_merge: TrackMergeSlot,
     ytm_recent: Mutex<std::collections::VecDeque<Track>>,
     video_audio: crate::video_audio::VideoAudioPlayer,
+    live_video_id: Mutex<Option<String>>,
     restoring_spotify: AtomicBool,
     restoring_ytm: AtomicBool,
     commands: mpsc::Sender<Command>,
@@ -1255,6 +1256,29 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     }
                 }
                 crate::providers::ytm::YtmBridgeEvent::PlaybackChanged { state, progress_ms } => {
+                    if let Ok(live) = inner.live_video_id.lock()
+                        && let Some(ref vid) = *live
+                    {
+                        let dur_ms = inner
+                            .ytm_bridge
+                            .snapshot()
+                            .video
+                            .as_ref()
+                            .map(|v| (v.length_seconds.max(0.0) * 1000.0).round() as u64)
+                            .unwrap_or(0);
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "video_audio",
+                                "video_id": vid,
+                                "playing": state.is_playing(),
+                                "position_ms": progress_ms,
+                                "duration_ms": dur_ms,
+                                "observed_at": now_ms(),
+                            }),
+                        );
+                        continue;
+                    }
                     let accepts = inner
                         .coordinator
                         .lock()
@@ -1309,6 +1333,28 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     }
                 }
                 crate::providers::ytm::YtmBridgeEvent::Progress { progress_ms } => {
+                    if let Ok(live) = inner.live_video_id.lock()
+                        && let Some(ref vid) = *live
+                    {
+                        let snap = inner.ytm_bridge.snapshot();
+                        let dur_ms = snap
+                            .video
+                            .as_ref()
+                            .map(|v| (v.length_seconds.max(0.0) * 1000.0).round() as u64)
+                            .unwrap_or(0);
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "video_audio",
+                                "video_id": vid,
+                                "playing": snap.state.is_playing(),
+                                "position_ms": progress_ms,
+                                "duration_ms": dur_ms,
+                                "observed_at": now_ms(),
+                            }),
+                        );
+                        continue;
+                    }
                     let accepts = inner
                         .coordinator
                         .lock()
@@ -1416,6 +1462,19 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     signal: crate::providers::ytm::YtmSignal::Ended,
                     ..
                 } => {
+                    if let Ok(mut live) = inner.live_video_id.lock()
+                        && let Some(vid) = live.take()
+                    {
+                        let _ = inner.ytm_bridge.send_command("pause", vec![]);
+                        if let Ok(output) = inner.controls.audio_buffer() {
+                            output.set_temporary_volume(None);
+                        }
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({ "type": "video_audio_ended", "video_id": vid }),
+                        );
+                        continue;
+                    }
                     let planned = inner
                         .coordinator
                         .lock()
@@ -1849,6 +1908,7 @@ impl Desktop {
             recent_merge: Mutex::new(None),
             ytm_recent: Mutex::new(std::collections::VecDeque::new()),
             video_audio: crate::video_audio::VideoAudioPlayer::default(),
+            live_video_id: Mutex::new(None),
             restoring_spotify: AtomicBool::new(true),
             restoring_ytm: AtomicBool::new(settings.ytm_connected),
             snapshot: Mutex::new(Snapshot {
@@ -2463,12 +2523,18 @@ impl Desktop {
                             if soloist_id.is_some() && playback.device.id == soloist_id {
                                 playback.device.name = crate::soloist::DEVICE_NAME.into();
                             }
-                            if pump.video_audio.is_active()
+                            if (pump.video_audio.is_active()
+                                || pump.live_video_id.lock().ok().is_some_and(|l| l.is_some()))
                                 && playback.is_playing
                                 && !playback.device.name.is_empty()
                                 && playback.device.name != native::device_name()
                             {
                                 pump.video_audio.stop();
+                                if let Ok(mut live) = pump.live_video_id.lock()
+                                    && live.take().is_some()
+                                {
+                                    let _ = pump.ytm_bridge.send_command("pause", vec![]);
+                                }
                                 if let Ok(output) = pump.controls.audio_buffer() {
                                     output.set_temporary_volume(None);
                                 }
@@ -4960,6 +5026,49 @@ fn player(
             anyhow::bail!("Connect Spotify in Settings to use Spotify DJ.");
         }
         let mut action = request.action()?;
+        if state
+            .0
+            .live_video_id
+            .lock()
+            .ok()
+            .is_some_and(|l| l.is_some())
+        {
+            match action {
+                PlayerAction::Pause => {
+                    let _ = state.0.ytm_bridge.send_command("pause", vec![]);
+                    return Ok(());
+                }
+                PlayerAction::Play(None) => {
+                    let _ = state.0.ytm_bridge.send_command("play", vec![]);
+                    return Ok(());
+                }
+                PlayerAction::Seek(position_ms) => {
+                    let _ = state
+                        .0
+                        .ytm_bridge
+                        .send_command("seekTo", vec![json!(position_ms as f64 / 1000.0)]);
+                    return Ok(());
+                }
+                PlayerAction::Volume(vol) => {
+                    let v = vol.min(100);
+                    let _ = state.0.ytm_bridge.send_command("setVolume", vec![json!(v)]);
+                    snapshot.settings.volume_percent = v;
+                    snapshot.playback.device.volume_percent = Some(v);
+                    let _ = snapshot.settings.save();
+                    return Ok(());
+                }
+                PlayerAction::Shuffle(_) | PlayerAction::Repeat(_) => {}
+                _ => {
+                    if let Ok(mut live) = state.0.live_video_id.lock() {
+                        *live = None;
+                    }
+                    let _ = state.0.ytm_bridge.send_command("pause", vec![]);
+                    if let Ok(output) = state.0.controls.audio_buffer() {
+                        output.set_temporary_volume(None);
+                    }
+                }
+            }
+        }
         if state.0.video_audio.is_active() {
             match action {
                 PlayerAction::Pause => {
@@ -6314,18 +6423,81 @@ async fn video_audio_start(
     video_id: String,
     shift_ms: i64,
     playing: bool,
+    live_ytm: Option<bool>,
     app: tauri::AppHandle,
     state: State<'_, Desktop>,
 ) -> std::result::Result<u64, String> {
     let inner = state.0.clone();
+    if live_ytm.unwrap_or(false) {
+        let (live_spotify_ms, is_playing, volume) = {
+            let snapshot = lock(&inner.snapshot).map_err(error)?;
+            if !snapshot.playback.device.name.is_empty()
+                && snapshot.playback.device.name != native::device_name()
+            {
+                return Err("Playback is on another device".into());
+            }
+            let elapsed = if snapshot.playback.is_playing {
+                now_ms().saturating_sub(snapshot.observed_at)
+            } else {
+                0
+            };
+            let pos = snapshot
+                .playback
+                .progress_ms
+                .unwrap_or(0)
+                .saturating_add(elapsed);
+            (
+                pos,
+                playing || snapshot.playback.is_playing,
+                snapshot.settings.volume_percent.min(100),
+            )
+        };
+        let start_ms = (live_spotify_ms as i64 + shift_ms).max(0) as u64;
+        if let Ok(output) = inner.controls.audio_buffer() {
+            output.set_temporary_volume(Some(0));
+        }
+        let _ = inner.controls.send(PlayerAction::Pause);
+        let _ = inner.commands.send(Command::Player {
+            action: PlayerAction::Pause,
+            device: None,
+        });
+        inner.video_audio.stop();
+        if let Ok(mut live) = inner.live_video_id.lock() {
+            *live = Some(video_id.clone());
+        }
+        let _ = inner
+            .ytm_bridge
+            .send_command("setVolume", vec![json!(volume)]);
+        let _ = inner.ytm_bridge.send_command("unmute", vec![]);
+        crate::playback_coordinator::execute_ytm_command(
+            &inner.ytm_bridge,
+            &crate::playback_coordinator::YtmCommand::PlayVideo {
+                video_id: video_id.clone(),
+                playlist_id: None,
+            },
+        )
+        .map_err(error)?;
+        if start_ms > 0 {
+            let bridge = inner.ytm_bridge.clone();
+            let seek_s = start_ms as f64 / 1000.0;
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(700));
+                let _ = bridge.send_command("seekTo", vec![json!(seek_s)]);
+                if !is_playing {
+                    let _ = bridge.send_command("pause", vec![]);
+                }
+            });
+        } else if !is_playing {
+            let _ = inner.ytm_bridge.send_command("pause", vec![]);
+        }
+        return Ok(0);
+    }
     let vid = video_id.clone();
-    let bridge = inner.ytm_bridge.clone();
-    let (bytes, duration_ms) = tauri::async_runtime::spawn_blocking(move || {
-        crate::video_audio::cached_or_download_with_bridge(&vid, Some(&bridge))
-    })
-    .await
-    .map_err(|_| "Video audio worker unavailable".to_owned())?
-    .map_err(error)?;
+    let (bytes, duration_ms) =
+        tauri::async_runtime::spawn_blocking(move || crate::video_audio::cached_or_download(&vid))
+            .await
+            .map_err(|_| "Video audio worker unavailable".to_owned())?
+            .map_err(error)?;
     let (live_spotify_ms, is_playing) = {
         let snapshot = lock(&inner.snapshot).map_err(error)?;
         if !snapshot.playback.device.name.is_empty()
@@ -6385,6 +6557,11 @@ fn video_audio_seek(position_ms: u64, state: State<'_, Desktop>) {
 #[tauri::command]
 fn video_audio_stop(state: State<'_, Desktop>) {
     state.0.video_audio.stop();
+    if let Ok(mut live) = state.0.live_video_id.lock()
+        && live.take().is_some()
+    {
+        let _ = state.0.ytm_bridge.send_command("pause", vec![]);
+    }
     if let Ok(output) = state.0.controls.audio_buffer() {
         output.set_temporary_volume(None);
     }
@@ -6558,7 +6735,7 @@ async fn spotify_music_video(
         let video =
             video.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some());
         Ok(video.map(|id| {
-            let (video_duration_ms, signed_video_url, age_restricted) =
+            let (video_duration_ms, signed_video_url, live_ytm, age_restricted) =
                 match crate::video_audio::resolve_youtube_audio_status(&id) {
                     crate::video_audio::AudioResolve::Ready(meta) => {
                         let dur = if meta.duration_ms > 0 {
@@ -6567,21 +6744,21 @@ async fn spotify_music_video(
                             duration_ms
                         };
                         crate::video_audio::prewarm_meta(id.clone(), meta);
-                        (dur, None, false)
+                        (dur, None, false, false)
                     }
                     crate::video_audio::AudioResolve::AgeRestricted => {
-                        if let Some((audio_meta, video_url, dur)) =
-                            crate::video_audio::resolve_signed_streams(&inner.ytm_bridge, &id)
-                        {
-                            if let Some(meta) = audio_meta {
-                                crate::video_audio::prewarm_meta(id.clone(), meta);
-                            }
-                            (if dur > 0 { dur } else { duration_ms }, video_url, false)
+                        if inner.ytm_bridge.snapshot().signed_in {
+                            // Use the signed-in YouTube Music WebView player + WebRTC #live mirror.
+                            let live_url =
+                                format!("https://www.youtube-nocookie.com/embed/{id}#live");
+                            (duration_ms, Some(live_url), true, false)
                         } else {
-                            (duration_ms, None, true)
+                            (duration_ms, None, false, true)
                         }
                     }
-                    crate::video_audio::AudioResolve::Unavailable => (duration_ms, None, false),
+                    crate::video_audio::AudioResolve::Unavailable => {
+                        (duration_ms, None, false, false)
+                    }
                 };
             let linked_offset = offset_of(&id);
             let ytm_offset = linked_offset
@@ -6603,6 +6780,7 @@ async fn spotify_music_video(
                 "song_offset_ms": song_offset,
                 "duration_ms": video_duration_ms,
                 "video_url": signed_video_url,
+                "live_ytm": live_ytm,
                 "age_restricted": age_restricted,
             })
         }))
