@@ -951,9 +951,11 @@ export function reducer(state: AppState, action: Action): AppState {
       const service = browseService(next);
       if (service === browseService(state)) return next;
       const cached = next.home_cache?.[service];
+      const pages = { ...next.pages };
+      delete pages.liked;
       return cached?.account === state.profile?.id
-        ? { ...next, home: cached, home_error: "" }
-        : { ...next, home: undefined, home_error: "" };
+        ? { ...next, pages, home: cached, home_error: "" }
+        : { ...next, pages, home: undefined, home_error: "" };
     }
     case "provider_configured":
       return {

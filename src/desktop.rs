@@ -113,7 +113,6 @@ struct Inner {
     spotify_playlists: Mutex<Vec<Playlist>>,
     ytm_playlists: Mutex<Vec<Playlist>>,
     search_merge: SearchMergeSlot,
-    liked_merge: TrackMergeSlot,
     recent_merge: TrackMergeSlot,
     ytm_recent: Mutex<std::collections::VecDeque<Track>>,
     restoring_spotify: AtomicBool,
@@ -513,11 +512,7 @@ fn apply_merged_track_list(
     incoming: Vec<Track>,
     more: bool,
 ) {
-    let slot_mutex = if route_key == "recent" {
-        &inner.recent_merge
-    } else {
-        &inner.liked_merge
-    };
+    let slot_mutex = &inner.recent_merge;
     let preferred = inner.providers.effective_preferred();
     let merged = {
         let Ok(mut slot) = slot_mutex.lock() else {
@@ -553,17 +548,6 @@ fn apply_merged_track_list(
             }),
         );
     }
-}
-
-fn apply_merged_liked(
-    inner: &Inner,
-    app: &tauri::AppHandle,
-    generation: u64,
-    provider: crate::providers::ProviderId,
-    incoming: Vec<Track>,
-    more: bool,
-) {
-    apply_merged_track_list(inner, app, "liked", generation, provider, incoming, more);
 }
 
 fn apply_merged_recent(
@@ -981,11 +965,16 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                     "status": snapshot.native_status,
                                 }),
                             );
+                            let shown = selected_browse_provider(&snapshot);
                             if snapshot.home.is_none()
                                 && let Some(page) = crate::library_cache::home(&profile.id)
+                                && home_matches_provider(&page, shown)
                             {
                                 snapshot.home = Some(page.clone());
-                                let _ = app.emit("lyssna", json!({ "type": "home", "page": page }));
+                                let _ = app.emit(
+                                    "lyssna",
+                                    json!({ "type": "home", "page": page, "provider": shown }),
+                                );
                             }
                             if let Some(value) = crate::resume::load(&profile.id) {
                                 restore_playback(&mut snapshot, value);
@@ -1064,9 +1053,6 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     refresh_ytm_library(inner.clone(), app.clone());
                 }
                 crate::providers::ytm::YtmBridgeEvent::VideoChanged(details) => {
-                    if video_takeover_moved_on(&inner, &details.video_id) {
-                        continue;
-                    }
                     let accepts = inner
                         .coordinator
                         .lock()
@@ -1463,7 +1449,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             c.accepts_event(crate::providers::ProviderId::YouTubeMusic)
                         })
                         .unwrap_or(false);
-                    if !accepts || (ad.is_some() && cover_ad_with_spotify(&inner, &app)) {
+                    if !accepts {
                         continue;
                     }
                     if let Ok(mut snapshot) = inner.snapshot.lock()
@@ -1853,7 +1839,6 @@ impl Desktop {
             spotify_playlists: Mutex::new(Vec::new()),
             ytm_playlists: Mutex::new(Vec::new()),
             search_merge: Mutex::new(None),
-            liked_merge: Mutex::new(None),
             recent_merge: Mutex::new(None),
             ytm_recent: Mutex::new(std::collections::VecDeque::new()),
             restoring_spotify: AtomicBool::new(true),
@@ -2266,11 +2251,13 @@ impl Desktop {
                                     json!({"type":"native","ready":snapshot.native_ready,"status":snapshot.native_status}),
                                 );
                             }
+                            let shown = selected_browse_provider(&snapshot);
                             if snapshot.home.is_none()
                                 && let Some(page) = crate::library_cache::home(&profile.id)
+                                && home_matches_provider(&page, shown)
                             {
                                 snapshot.home = Some(page.clone());
-                                emit(json!({"type":"home","page":page}));
+                                emit(json!({"type":"home","page":page,"provider":shown}));
                             }
                             if let Some(value) = crate::resume::load(&profile.id) {
                                 restore_playback(&mut snapshot, value);
@@ -2613,32 +2600,21 @@ impl Desktop {
                             if snapshot.generation != generation || snapshot.route != key {
                                 continue;
                             }
-                            if (key == "liked" || key == "recent")
+                            if key == "recent"
                                 && offset == 0
                                 && pump
                                     .providers
                                     .is_connected(crate::providers::ProviderId::YouTubeMusic)
                             {
                                 drop(snapshot);
-                                if key == "liked" {
-                                    apply_merged_liked(
-                                        &pump,
-                                        &app,
-                                        generation,
-                                        crate::providers::ProviderId::Spotify,
-                                        tracks,
-                                        more,
-                                    );
-                                } else {
-                                    apply_merged_recent(
-                                        &pump,
-                                        &app,
-                                        generation,
-                                        crate::providers::ProviderId::Spotify,
-                                        tracks,
-                                        more,
-                                    );
-                                }
+                                apply_merged_recent(
+                                    &pump,
+                                    &app,
+                                    generation,
+                                    crate::providers::ProviderId::Spotify,
+                                    tracks,
+                                    more,
+                                );
                                 continue;
                             }
                             snapshot.loading = false;
@@ -3975,6 +3951,25 @@ async fn motion_cover(
     .map_err(error)?
     .map_err(error)
 }
+fn selected_browse_provider(snapshot: &Snapshot) -> crate::providers::ProviderId {
+    snapshot
+        .settings
+        .browse_provider
+        .or(snapshot.settings.preferred_provider)
+        .unwrap_or(crate::providers::ProviderId::Spotify)
+}
+
+fn home_matches_provider(
+    page: &crate::home::HomePage,
+    provider: crate::providers::ProviderId,
+) -> bool {
+    let Some(first) = page.sections.iter().flat_map(|s| s.items.iter()).next() else {
+        return true;
+    };
+    let is_ytm = first.uri.starts_with("ytm:") || first.route.starts_with("ytm:");
+    (provider == crate::providers::ProviderId::YouTubeMusic) == is_ytm
+}
+
 #[tauri::command]
 async fn home(
     timezone: String,
@@ -3983,7 +3978,7 @@ async fn home(
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
     let inner = state.0.clone();
-    let (account, generation, has_spotify, has_ytm, only) = {
+    let (account, generation, has_spotify, has_ytm, only, save_cache) = {
         let mut snapshot = lock(&inner.snapshot).map_err(error)?;
         let account = snapshot
             .profile
@@ -3992,35 +3987,60 @@ async fn home(
             .map_err(error)?
             .id
             .clone();
-        let has_spotify = inner
+        let spotify_connected = inner
             .providers
-            .is_connected(crate::providers::ProviderId::Spotify)
-            && snapshot.native_ready;
+            .is_connected(crate::providers::ProviderId::Spotify);
+        let spotify_ready = spotify_connected && snapshot.native_ready;
         let has_ytm = inner
             .providers
             .is_connected(crate::providers::ProviderId::YouTubeMusic);
-        if !has_spotify && !has_ytm {
-            // The frontend retries Home when a provider becomes ready.
-            return Ok(());
-        }
-        // With both connected, Home shows the one service the top bar picks.
-        let only = (has_spotify && has_ytm).then(|| {
-            browse
-                .or(snapshot.settings.browse_provider)
-                .or(snapshot.settings.preferred_provider)
-                .unwrap_or(crate::providers::ProviderId::Spotify)
-        });
-        let (has_spotify, has_ytm) = if has_spotify && has_ytm {
-            let browse = browse
-                .or(snapshot.settings.browse_provider)
-                .or(snapshot.settings.preferred_provider)
-                .unwrap_or(crate::providers::ProviderId::Spotify);
+        let shown = selected_browse_provider(&snapshot);
+        let target = browse.unwrap_or(shown);
+        // Never substitute YouTube Music while Spotify is selected and still connecting.
+        let (only, has_spotify, has_ytm) = if spotify_connected && has_ytm {
+            match target {
+                crate::providers::ProviderId::Spotify => {
+                    if !spotify_ready {
+                        return Ok(());
+                    }
+                    (Some(crate::providers::ProviderId::Spotify), true, false)
+                }
+                crate::providers::ProviderId::YouTubeMusic => (
+                    Some(crate::providers::ProviderId::YouTubeMusic),
+                    false,
+                    true,
+                ),
+            }
+        } else if let Some(requested) = browse {
+            match requested {
+                crate::providers::ProviderId::Spotify => {
+                    if !spotify_ready {
+                        return Ok(());
+                    }
+                    (Some(crate::providers::ProviderId::Spotify), true, false)
+                }
+                crate::providers::ProviderId::YouTubeMusic => {
+                    if !has_ytm {
+                        return Ok(());
+                    }
+                    (
+                        Some(crate::providers::ProviderId::YouTubeMusic),
+                        false,
+                        true,
+                    )
+                }
+            }
+        } else if spotify_ready {
+            (Some(crate::providers::ProviderId::Spotify), true, false)
+        } else if has_ytm {
             (
-                browse == crate::providers::ProviderId::Spotify,
-                browse == crate::providers::ProviderId::YouTubeMusic,
+                Some(crate::providers::ProviderId::YouTubeMusic),
+                false,
+                true,
             )
         } else {
-            (has_spotify, has_ytm)
+            // The frontend retries Home when a provider becomes ready.
+            return Ok(());
         };
         if timezone.len() > 100 || timezone.chars().any(char::is_control) {
             return Err("Invalid time zone".into());
@@ -4033,6 +4053,7 @@ async fn home(
             has_spotify,
             has_ytm,
             only,
+            only == Some(shown),
         )
     };
     let _ = app.emit(
@@ -4065,7 +4086,9 @@ async fn home(
         if let Some(merged) =
             crate::providers::aggregate::merge_home_pages(pages, preferred, &acc_for_task)
         {
-            crate::library_cache::save_home(&merged);
+            if save_cache {
+                crate::library_cache::save_home(&merged);
+            }
             Ok(merged)
         } else {
             Err(last_err.unwrap_or_else(|| anyhow::anyhow!("Personalized Home unavailable")))
@@ -4117,6 +4140,7 @@ fn browse(
     key: String,
     generation: u64,
     offset: usize,
+    browse: Option<crate::providers::ProviderId>,
     state: State<'_, Desktop>,
     app: tauri::AppHandle,
 ) -> std::result::Result<(), String> {
@@ -4519,7 +4543,7 @@ fn browse(
                 return Ok(());
             }
         }
-        // Unified Liked Songs across Spotify + YouTube Music (or streaming YTM-only).
+        // Liked Songs follows the selected browse service when both are connected.
         if key == "liked" {
             let has_spotify = state
                 .0
@@ -4529,7 +4553,10 @@ fn browse(
                 .0
                 .providers
                 .is_connected(crate::providers::ProviderId::YouTubeMusic);
-            if !has_spotify && has_ytm {
+            let target = browse.unwrap_or_else(|| selected_browse_provider(&snapshot));
+            let use_ytm =
+                has_ytm && (!has_spotify || target == crate::providers::ProviderId::YouTubeMusic);
+            if use_ytm {
                 if offset > 0 {
                     snapshot.loading = false;
                     return Ok(());
@@ -4592,35 +4619,6 @@ fn browse(
                     }
                 });
                 return Ok(());
-            }
-            if offset == 0 && has_ytm {
-                let inner = state.0.clone();
-                let app = app.clone();
-                thread::spawn(move || {
-                    match crate::providers::ytm::innertube::liked_tracks(&inner.ytm_bridge) {
-                        Ok(tracks) => {
-                            let saved_map: std::collections::HashMap<String, bool> =
-                                tracks.iter().map(|t| (t.uri.clone(), true)).collect();
-                            apply_merged_liked(
-                                &inner,
-                                &app,
-                                generation,
-                                crate::providers::ProviderId::YouTubeMusic,
-                                tracks,
-                                false,
-                            );
-                            if !saved_map.is_empty() {
-                                let _ = app.emit(
-                                    "lyssna",
-                                    json!({ "type": "saved_many", "items": saved_map }),
-                                );
-                            }
-                        }
-                        Err(err) => {
-                            log::warn!("YouTube Music liked tracks failed: {err:#}");
-                        }
-                    }
-                });
             }
         }
         if offset == 0
@@ -4902,32 +4900,6 @@ fn player(
     target: Option<String>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
-    if video_takeover().is_some() {
-        // A video stands in for a Spotify song, so skipping moves through
-        // Spotify's queue, and picking anything else ends the stand-in.
-        if matches!(request.command.as_str(), "next" | "previous") && ytm_is_active(&state.0) {
-            end_video_takeover();
-            let _ = state.0.ytm_bridge.send_command("pause", vec![]);
-            if let Ok(mut coordinator) = state.0.coordinator.lock() {
-                coordinator.set_active_provider(Some(crate::providers::ProviderId::Spotify));
-            }
-            let action = if request.command == "next" {
-                PlayerAction::Next
-            } else {
-                PlayerAction::Previous
-            };
-            return execute_ytm_plan_commands(
-                &state.0,
-                &[crate::playback_coordinator::ProviderCommand::Spotify(
-                    action,
-                )],
-            )
-            .map_err(error);
-        }
-        if request.uri.is_some() || request.uris.is_some() || request.context.is_some() {
-            end_video_takeover();
-        }
-    }
     if !matches!(request.command.as_str(), "volume" | "shuffle" | "repeat") {
         state.0.dj_requests.cancel_all();
     }
@@ -6200,8 +6172,11 @@ async fn creator_prepare(
     .map_err(error)
 }
 /// The playing YouTube Music video and the Lyssna song its lyrics come from.
+/// The playing song's Lyssna id, its video and its lyrics' offset. A Spotify
+/// song shown with its music video names that video.
 fn playing_ytm_song(
     state: &State<'_, Desktop>,
+    video_id: Option<String>,
 ) -> std::result::Result<(String, String, i64), String> {
     let snapshot = lock(&state.0.snapshot).map_err(error)?;
     let video = snapshot
@@ -6209,8 +6184,9 @@ fn playing_ytm_song(
         .item
         .as_ref()
         .and_then(|track| track.uri.strip_prefix("ytm:track:"))
-        .ok_or("Play a YouTube Music song first")?
-        .to_owned();
+        .map(str::to_owned)
+        .or(video_id.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some()))
+        .ok_or("Play a YouTube Music song first")?;
     let song = snapshot
         .lyrics
         .as_ref()
@@ -6223,8 +6199,11 @@ fn playing_ytm_song(
     Ok((song, video, playing))
 }
 #[tauri::command]
-async fn ytm_timing(state: State<'_, Desktop>) -> std::result::Result<Value, String> {
-    let (song, video, playing) = playing_ytm_song(&state)?;
+async fn ytm_timing(
+    video_id: Option<String>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Value, String> {
+    let (song, video, playing) = playing_ytm_song(&state, video_id)?;
     let timing = tauri::async_runtime::spawn_blocking(move || {
         crate::lyssna_account::youtube_music_timing(&crate::auth::http_client()?, &song, &video)
     })
@@ -6243,9 +6222,11 @@ async fn ytm_timing(state: State<'_, Desktop>) -> std::result::Result<Value, Str
 #[tauri::command]
 async fn set_ytm_timing(
     offset_ms: i64,
+    video_id: Option<String>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<bool, String> {
-    let (song, video, _) = playing_ytm_song(&state)?;
+    let spotify_video = video_id.is_some();
+    let (song, video, _) = playing_ytm_song(&state, video_id)?;
     let offset_ms = offset_ms.clamp(-60_000, 60_000);
     let applied = tauri::async_runtime::spawn_blocking(move || {
         crate::lyssna_account::set_youtube_music_offset(
@@ -6258,7 +6239,8 @@ async fn set_ytm_timing(
     .await
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
     .map_err(error)?;
-    if applied {
+    // A Spotify song's lyrics keep Spotify's timing; only its video moves.
+    if applied && !spotify_video {
         refresh_lyrics(None, state)?;
     }
     Ok(applied)
@@ -6357,235 +6339,6 @@ async fn spotify_music_video(
     })
     .await
     .map_err(|_| "Video lookup worker unavailable".to_owned())?
-}
-/// A Spotify song handed over to its music video. Until the video itself
-/// plays, Spotify carries the music and the hidden player stays muted, so a
-/// YouTube ad is never heard; an ad later in the video hands the music back
-/// to Spotify the same way. When the video ends, Spotify's queue carries on.
-#[derive(Clone)]
-struct VideoTakeover {
-    spotify: String,
-    video: String,
-    /// Video time is the song's time plus this.
-    shift_ms: i64,
-}
-static VIDEO_TAKEOVER: Mutex<Option<VideoTakeover>> = Mutex::new(None);
-static VIDEO_TAKEOVER_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn video_takeover() -> Option<VideoTakeover> {
-    VIDEO_TAKEOVER.lock().ok().and_then(|t| t.clone())
-}
-fn end_video_takeover() {
-    if let Ok(mut takeover) = VIDEO_TAKEOVER.lock() {
-        *takeover = None;
-    }
-    VIDEO_TAKEOVER_RUN.fetch_add(1, Ordering::Relaxed);
-}
-fn ytm_is_active(inner: &Inner) -> bool {
-    inner
-        .coordinator
-        .lock()
-        .is_ok_and(|c| c.active_provider() == Some(crate::providers::ProviderId::YouTubeMusic))
-}
-/// Where the Spotify song is now, while it is still the one playing.
-fn spotify_song_position(inner: &Inner, uri: &str) -> Option<(u64, bool)> {
-    let snapshot = inner.snapshot.lock().ok()?;
-    if snapshot.playback.item.as_ref()?.uri != uri {
-        return None;
-    }
-    let elapsed = if snapshot.playback.is_playing {
-        now_ms().saturating_sub(snapshot.observed_at)
-    } else {
-        0
-    };
-    Some((
-        snapshot.playback.progress_ms.unwrap_or(0) + elapsed,
-        snapshot.playback.is_playing,
-    ))
-}
-fn skip_ad_when_allowed(inner: &Inner) {
-    if let Ok(point) = inner
-        .ytm_bridge
-        .rpc("getSkipAdPoint", json!({}), Duration::from_secs(2))
-        && let (Some(x), Some(y)) = (
-            point.get("x").and_then(Value::as_f64),
-            point.get("y").and_then(Value::as_f64),
-        )
-    {
-        inner.ytm_webview.click_at(x, y);
-        let _ = inner.ytm_bridge.send_command("skipAd", vec![]);
-    }
-}
-/// Waits, with Spotify playing, for the video itself to start, then lines it
-/// up with the song and lets it take over.
-fn cover_until_video(inner: Arc<Inner>, app: tauri::AppHandle) {
-    let run = VIDEO_TAKEOVER_RUN.fetch_add(1, Ordering::Relaxed) + 1;
-    thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(150);
-        let mut skip_checked = Instant::now();
-        while Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(100));
-            if VIDEO_TAKEOVER_RUN.load(Ordering::Relaxed) != run {
-                return;
-            }
-            let Some(takeover) = video_takeover() else {
-                return;
-            };
-            let Some((song_ms, playing)) = spotify_song_position(&inner, &takeover.spotify) else {
-                // The listener moved on from the song meanwhile.
-                end_video_takeover();
-                let _ = inner.ytm_bridge.send_command("pause", vec![]);
-                let _ = inner.ytm_bridge.send_command("unmute", vec![]);
-                return;
-            };
-            let live = inner.ytm_bridge.snapshot();
-            if live.ad_playing {
-                if skip_checked.elapsed() >= Duration::from_secs(1) {
-                    skip_checked = Instant::now();
-                    skip_ad_when_allowed(&inner);
-                }
-                continue;
-            }
-            let on_video = live
-                .video
-                .as_ref()
-                .is_some_and(|video| video.video_id == takeover.video);
-            if !on_video || live.state != crate::providers::ytm::protocol::YtmVideoState::Playing {
-                continue;
-            }
-            // Seeking takes a moment, so aim a little ahead and hand over once
-            // the video has had time to get there.
-            const LEAD_MS: i64 = 300;
-            let target = (song_ms as i64 + takeover.shift_ms + LEAD_MS).max(0);
-            let _ = inner
-                .ytm_bridge
-                .send_command("seekTo", vec![json!(target as f64 / 1000.0)]);
-            thread::sleep(Duration::from_millis(LEAD_MS as u64));
-            if VIDEO_TAKEOVER_RUN.load(Ordering::Relaxed) != run {
-                return;
-            }
-            let volume = match inner.coordinator.lock() {
-                Ok(mut coordinator) => {
-                    coordinator
-                        .set_active_provider(Some(crate::providers::ProviderId::YouTubeMusic));
-                    coordinator.master_volume()
-                }
-                Err(_) => return,
-            };
-            pause_spotify_for_handoff(&inner);
-            if !playing {
-                let _ = inner.ytm_bridge.send_command("pause", vec![]);
-            }
-            let _ = inner
-                .ytm_bridge
-                .send_command("setVolume", vec![json!(volume)]);
-            let _ = inner.ytm_bridge.send_command("unmute", vec![]);
-            inner.ytm_bridge.replay();
-            return;
-        }
-        if VIDEO_TAKEOVER_RUN.load(Ordering::Relaxed) == run {
-            end_video_takeover();
-            let _ = inner.ytm_bridge.send_command("pause", vec![]);
-            let _ = inner.ytm_bridge.send_command("unmute", vec![]);
-            let _ = app.emit(
-                "lyssna",
-                json!({
-                    "type": "notice",
-                    "message": "The music video didn't start, so the song stays on Spotify.",
-                    "error": true,
-                }),
-            );
-        }
-    });
-}
-/// An ad in the middle of a taken-over video: Spotify plays the song from the
-/// same point while it runs muted, then the video takes over again.
-fn cover_ad_with_spotify(inner: &Arc<Inner>, app: &tauri::AppHandle) -> bool {
-    let Some(takeover) = video_takeover() else {
-        return false;
-    };
-    if !ytm_is_active(inner) {
-        return false;
-    }
-    let video_ms = inner
-        .snapshot
-        .lock()
-        .map(|s| s.playback.progress_ms.unwrap_or(0))
-        .unwrap_or(0);
-    let _ = inner.ytm_bridge.send_command("mute", vec![]);
-    if let Ok(mut coordinator) = inner.coordinator.lock() {
-        coordinator.set_active_provider(Some(crate::providers::ProviderId::Spotify));
-    }
-    let song_ms = (video_ms as i64 - takeover.shift_ms).max(0) as u64;
-    let _ = execute_ytm_plan_commands(
-        inner,
-        &[crate::playback_coordinator::ProviderCommand::Spotify(
-            crate::resume::restore_action(&takeover.spotify, &[], song_ms),
-        )],
-    );
-    cover_until_video(inner.clone(), app.clone());
-    true
-}
-/// The taken-over video moved on to another one, by ending or by a skip:
-/// the song is done, so Spotify's queue carries on instead.
-fn video_takeover_moved_on(inner: &Inner, video_id: &str) -> bool {
-    let Some(takeover) = video_takeover() else {
-        return false;
-    };
-    if video_id.is_empty() || video_id == takeover.video || !ytm_is_active(inner) {
-        return false;
-    }
-    end_video_takeover();
-    let _ = inner.ytm_bridge.send_command("pause", vec![]);
-    if let Ok(mut coordinator) = inner.coordinator.lock() {
-        coordinator.set_active_provider(Some(crate::providers::ProviderId::Spotify));
-    }
-    let _ = execute_ytm_plan_commands(
-        inner,
-        &[crate::playback_coordinator::ProviderCommand::Spotify(
-            PlayerAction::Next,
-        )],
-    );
-    true
-}
-/// Hands the playing Spotify song over to its music video.
-#[tauri::command]
-fn switch_to_video(
-    video_id: String,
-    shift_ms: i64,
-    app: tauri::AppHandle,
-    state: State<'_, Desktop>,
-) -> std::result::Result<(), String> {
-    if crate::providers::ytm::innertube::ytm_embed_url(&video_id).is_none() {
-        return Err("Invalid video".into());
-    }
-    let spotify = lock(&state.0.snapshot)
-        .map_err(error)?
-        .playback
-        .item
-        .as_ref()
-        .map(|track| track.uri.clone())
-        .filter(|uri| !uri.starts_with("ytm:"))
-        .ok_or("Play a Spotify song first")?;
-    if let Ok(mut takeover) = VIDEO_TAKEOVER.lock() {
-        *takeover = Some(VideoTakeover {
-            spotify,
-            video: video_id.clone(),
-            shift_ms: shift_ms.clamp(-120_000, 120_000),
-        });
-    }
-    let bridge = &state.0.ytm_bridge;
-    bridge.send_command("mute", vec![]).map_err(error)?;
-    crate::playback_coordinator::execute_ytm_command(
-        bridge,
-        &crate::playback_coordinator::YtmCommand::PlayVideo {
-            video_id,
-            playlist_id: None,
-        },
-    )
-    .map_err(error)?;
-    cover_until_video(state.0.clone(), app);
-    Ok(())
 }
 fn plain_words(text: &str) -> String {
     text.to_lowercase()
@@ -7033,23 +6786,35 @@ fn save_item(
                             "error": false,
                         }),
                     );
-                    // Refresh open Liked Songs page if it's currently visible.
-                    let reload_gen = inner
-                        .snapshot
-                        .lock()
-                        .ok()
-                        .and_then(|snap| (snap.route == "liked").then_some(snap.generation));
+                    // Refresh open Liked Songs page if YouTube Music is the active view.
+                    let reload_gen = inner.snapshot.lock().ok().and_then(|snap| {
+                        let ytm_view = !inner
+                            .providers
+                            .is_connected(crate::providers::ProviderId::Spotify)
+                            || selected_browse_provider(&snap)
+                                == crate::providers::ProviderId::YouTubeMusic;
+                        (snap.route == "liked" && ytm_view).then_some(snap.generation)
+                    });
                     if let Some(generation) = reload_gen
                         && let Ok(tracks) =
                             crate::providers::ytm::innertube::liked_tracks(&inner.ytm_bridge)
+                        && let Ok(mut snap) = inner.snapshot.lock()
+                        && snap.generation == generation
+                        && snap.route == "liked"
                     {
-                        apply_merged_liked(
-                            &inner,
-                            &app,
-                            generation,
-                            crate::providers::ProviderId::YouTubeMusic,
-                            tracks,
-                            false,
+                        snap.loading = false;
+                        snap.more = false;
+                        snap.tracks = tracks.clone();
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "tracks",
+                                "key": "liked",
+                                "generation": generation,
+                                "offset": 0,
+                                "tracks": tracks,
+                                "more": false,
+                            }),
                         );
                     }
                 }
@@ -11312,7 +11077,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ytm_timing,
             set_ytm_timing,
             spotify_music_video,
-            switch_to_video,
             quit_app,
             autostart,
             set_autostart,

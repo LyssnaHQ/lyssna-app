@@ -21,6 +21,7 @@ export function YtmTimingPopover({
   x,
   y,
   uri,
+  video,
   settings,
   onSettings,
   onClose,
@@ -28,6 +29,16 @@ export function YtmTimingPopover({
   x: number;
   y: number;
   uri: string;
+  /** A Spotify song shown with its music video: the lyrics keep Spotify's
+   *  timing and the video moves instead, tried out here before saving. */
+  video?: {
+    id: string;
+    offset: number;
+    linked: boolean;
+    draft: number | null;
+    onDraft: (ms: number | null) => void;
+    onSaved: (ms: number) => void;
+  };
   settings: Settings;
   onSettings: (settings: Partial<Settings>) => void;
   onClose: () => void;
@@ -38,20 +49,29 @@ export function YtmTimingPopover({
   useEffect(() => {
     let current = true;
     setTiming(null);
-    rpc<Timing>("ytm_timing").then(
+    rpc<Timing>("ytm_timing", { videoId: video?.id }).then(
       (answer) => current && setTiming(answer),
       (error) => current && setStatus(String(error)),
     );
     return () => {
       current = false;
     };
-  }, [uri]);
+  }, [uri, video?.id]);
   // The device's song offset runs the other way: it moves the clock, so a
   // positive one shows lines earlier.
   const shift = settings.lyric_song_offsets?.[uri] ?? 0;
   const saved = timing?.offset_ms ?? 0;
-  const value = saved - shift;
+  const value = video ? (video.draft ?? saved) : saved - shift;
   const set = (next: number) => {
+    if (video) {
+      const ms = Math.max(
+        saved - LIMIT,
+        Math.min(saved + LIMIT, Math.round(next)),
+      );
+      video.onDraft(ms === saved ? null : ms);
+      setStatus("");
+      return;
+    }
     const amount = Math.max(-LIMIT, Math.min(LIMIT, Math.round(saved - next)));
     const offsets = { ...settings.lyric_song_offsets };
     if (amount) offsets[uri] = amount;
@@ -63,8 +83,15 @@ export function YtmTimingPopover({
     setSaving(true);
     setStatus("");
     try {
-      const applied = await rpc<boolean>("set_ytm_timing", { offsetMs: value });
-      if (applied) {
+      const applied = await rpc<boolean>("set_ytm_timing", {
+        offsetMs: value,
+        videoId: video?.id,
+      });
+      if (applied && video) {
+        setTiming((old) => old && { ...old, offset_ms: value, linked: true });
+        video.onSaved(value);
+        setStatus("Saved for this video");
+      } else if (applied) {
         setTiming((old) => old && { ...old, offset_ms: value, linked: true });
         const offsets = { ...settings.lyric_song_offsets };
         delete offsets[uri];
@@ -100,7 +127,11 @@ export function YtmTimingPopover({
       >
         <header className="ytm-timing-head">
           <strong>Lyrics timing</strong>
-          <span>For this YouTube Music video. Spotify keeps its own.</span>
+          <span>
+            {video
+              ? "Lines the music video up with Spotify's audio."
+              : "For this YouTube Music video. Spotify keeps its own."}
+          </span>
         </header>
         <div className="ytm-timing-dial">
           <button

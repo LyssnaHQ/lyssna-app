@@ -1,7 +1,10 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { rpc } from "./bridge";
 import type { AppState } from "./state";
-import type { PlayerRequest } from "./types";
+import { setVideoShift } from "./youtube-embed";
+
+const KEY = "lyssna.spotifyVideo";
+const EMBED = "https://www.youtube-nocookie.com/embed/";
 
 type Found = {
   video_id: string;
@@ -9,21 +12,18 @@ type Found = {
   linked: boolean;
   song_offset_ms: number;
 };
-/** The Spotify song a video was switched from. `shift` maps the song's
- *  time onto the video's: video time = song time + shift. */
-type Origin = { spotify: string; video: string; shift: number };
-type Status = "idle" | "searching" | "starting" | "none";
+export type SongVideo = Found & { uri: string; url: string };
+type Status = "off" | "searching" | "found" | "none";
 
-const KEY = "lyssna.videoOrigin";
 const listeners = new Set<() => void>();
-let status: Status = "idle";
-let origin: Origin | null = (() => {
+let on = (() => {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "null") as Origin | null;
+    return typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "1";
   } catch {
-    return null;
+    return false;
   }
 })();
+let status: Status = "off";
 const notify = () => listeners.forEach((listener) => listener());
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -36,79 +36,87 @@ const setStatus = (next: Status) => {
   status = next;
   notify();
 };
-let settle = 0;
-/** The video is playing, or the switch gave up. */
-export function songVideoSettled() {
-  window.clearTimeout(settle);
-  setStatus("idle");
-}
-const setOrigin = (next: Origin | null) => {
-  origin = next;
-  if (next) localStorage.setItem(KEY, JSON.stringify(next));
-  else localStorage.removeItem(KEY);
+
+export function setSongVideoMode(next: boolean) {
+  on = next;
+  try {
+    if (typeof localStorage !== "undefined")
+      localStorage.setItem(KEY, next ? "1" : "0");
+  } catch {
+    // Ignore storage errors outside browser contexts.
+  }
   notify();
-};
-
-export function useSongVideoSwitch() {
-  return {
-    status: useSyncExternalStore(subscribe, () => status),
-    origin: useSyncExternalStore(subscribe, () => origin),
-  };
 }
 
-const position = (state: AppState) =>
-  Math.max(
-    0,
-    (state.playback.progress_ms ?? 0) +
-      (state.playback.is_playing ? Date.now() - state.observed_at : 0),
-  );
+export function useSongVideoMode() {
+  const mode = useSyncExternalStore(subscribe, () => on);
+  const found = useSyncExternalStore(subscribe, () => status);
+  return { on: mode, status: found };
+}
 
-/** Hands a Spotify song over to its music video on YouTube Music, picking up
- *  at the same point in the music. Spotify plays on until the video itself
- *  starts, so any ad before it runs unheard. */
-export async function switchToVideo(state: AppState) {
+const found = new Map<string, Found | null>();
+
+/** A Spotify song shown with its music video: a muted YouTube embed kept to
+ *  Spotify's clock, moved by the video's own Lyssna timing. */
+export function useSongVideo(state: AppState) {
+  const { on: mode } = useSongVideoMode();
   const track = state.playback.item;
-  if (!track || status === "searching") return;
-  setStatus("searching");
+  const uri =
+    mode && track && !track.is_local && !track.uri.startsWith("ytm:")
+      ? track.uri
+      : undefined;
+  // Only ask once the lyrics have settled, so a song's Lyssna link is used.
+  const settled = !!state.lyrics || !!state.lyric_error;
   const songId =
     state.lyrics?.source === "lyssna" ? state.lyrics.song_id : undefined;
-  let found: Found | null = null;
-  try {
-    found = await rpc<Found | null>("spotify_music_video", { songId });
-  } catch {
-    found = null;
-  }
-  if (!found) {
-    setStatus("none");
-    window.setTimeout(() => status === "none" && setStatus("idle"), 4000);
-    return;
-  }
-  const shift = found.offset_ms - found.song_offset_ms;
-  try {
-    await rpc("switch_to_video", { videoId: found.video_id, shiftMs: shift });
-  } catch {
-    setStatus("none");
-    window.setTimeout(() => status === "none" && setStatus("idle"), 4000);
-    return;
-  }
-  setOrigin({ spotify: track.uri, video: found.video_id, shift });
-  setStatus("starting");
-  // An ad before the video can run its full length.
-  window.clearTimeout(settle);
-  settle = window.setTimeout(() => setStatus("idle"), 150_000);
-}
-
-/** Goes back from the video to the Spotify song at the same point. */
-export function switchToSpotify(
-  state: AppState,
-  play: (request: PlayerRequest) => void,
-) {
-  if (!origin) return;
-  const { spotify, shift } = origin;
-  setOrigin(null);
-  play({
-    command: "play",
-    uri: spotify,
-    positionMs: Math.max(0, Math.round(position(state) - shift)),
-  });
+  const key = uri && settled ? `${uri}|${songId ?? ""}` : undefined;
+  const [result, setResult] = useState<{ key: string; video: Found | null }>();
+  const [draft, setDraft] = useState<number | null>(null);
+  useEffect(() => {
+    setDraft(null);
+    if (!key) {
+      setStatus(mode && uri ? "searching" : "off");
+      return;
+    }
+    if (found.has(key)) {
+      const video = found.get(key) ?? null;
+      setResult({ key, video });
+      setStatus(video ? "found" : "none");
+      return;
+    }
+    setStatus("searching");
+    let current = true;
+    rpc<Found | null>("spotify_music_video", { songId }).then(
+      (video) => {
+        found.set(key, video);
+        if (!current) return;
+        setResult({ key, video });
+        setStatus(video ? "found" : "none");
+      },
+      () => current && setStatus("none"),
+    );
+    return () => {
+      current = false;
+    };
+  }, [key, mode, uri, songId]);
+  const video = useMemo<SongVideo | null>(() => {
+    if (!key || !uri || result?.key !== key || !result.video) return null;
+    return {
+      ...result.video,
+      uri,
+      url: `${EMBED}${result.video.video_id}`,
+    };
+  }, [key, uri, result]);
+  const offset = video ? (draft ?? video.offset_ms) : 0;
+  useEffect(() => {
+    setVideoShift(video ? offset - video.song_offset_ms : 0);
+  }, [video, offset]);
+  const saved = (ms: number) => {
+    if (!key || !result?.video) return;
+    const next = { ...result.video, offset_ms: ms, linked: true };
+    found.set(key, next);
+    setResult({ key, video: next });
+    setDraft(null);
+  };
+  return { video, draft, setDraft, saved };
 }
