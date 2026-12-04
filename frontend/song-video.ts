@@ -27,6 +27,8 @@ type Found = {
   linked: boolean;
   song_offset_ms: number;
   duration_ms?: number;
+  video_url?: string | null;
+  age_restricted?: boolean;
 };
 export type SongVideo = Found & { uri: string; url: string };
 export type VideoAudioClock = {
@@ -36,7 +38,7 @@ export type VideoAudioClock = {
   durationMs: number;
   observedAt: number;
 };
-type Status = "off" | "searching" | "found" | "none";
+type Status = "off" | "searching" | "found" | "none" | "age_restricted";
 
 const listeners = new Set<() => void>();
 let on = (() => {
@@ -136,17 +138,21 @@ export function useSongVideo(state: AppState) {
     if (found.has(key)) {
       const video = found.get(key) ?? null;
       setResult({ key, video });
-      setStatus(video ? "found" : "none");
+      setStatus(
+        video?.age_restricted ? "age_restricted" : video ? "found" : "none",
+      );
       return;
     }
     setStatus("searching");
     let current = true;
     rpc<Found | null>("spotify_music_video", { songId }).then(
       (video) => {
-        found.set(key, video);
+        if (!video?.age_restricted) found.set(key, video);
         if (!current) return;
         setResult({ key, video });
-        setStatus(video ? "found" : "none");
+        setStatus(
+          video?.age_restricted ? "age_restricted" : video ? "found" : "none",
+        );
       },
       () => current && setStatus("none"),
     );
@@ -156,11 +162,19 @@ export function useSongVideo(state: AppState) {
   }, [key, mode, uri, songId]);
 
   const video = useMemo<SongVideo | null>(() => {
-    if (!key || !uri || result?.key !== key || !result.video) return null;
+    if (
+      !key ||
+      !uri ||
+      result?.key !== key ||
+      !result.video ||
+      result.video.age_restricted
+    ) {
+      return null;
+    }
     return {
       ...result.video,
       uri,
-      url: `${EMBED}${result.video.video_id}`,
+      url: result.video.video_url || `${EMBED}${result.video.video_id}`,
     };
   }, [key, uri, result]);
 

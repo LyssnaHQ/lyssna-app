@@ -6319,11 +6319,13 @@ async fn video_audio_start(
 ) -> std::result::Result<u64, String> {
     let inner = state.0.clone();
     let vid = video_id.clone();
-    let (bytes, duration_ms) =
-        tauri::async_runtime::spawn_blocking(move || crate::video_audio::cached_or_download(&vid))
-            .await
-            .map_err(|_| "Video audio worker unavailable".to_owned())?
-            .map_err(error)?;
+    let bridge = inner.ytm_bridge.clone();
+    let (bytes, duration_ms) = tauri::async_runtime::spawn_blocking(move || {
+        crate::video_audio::cached_or_download_with_bridge(&vid, Some(&bridge))
+    })
+    .await
+    .map_err(|_| "Video audio worker unavailable".to_owned())?
+    .map_err(error)?;
     let (live_spotify_ms, is_playing) = {
         let snapshot = lock(&inner.snapshot).map_err(error)?;
         if !snapshot.playback.device.name.is_empty()
@@ -6545,11 +6547,31 @@ async fn spotify_music_video(
         let video =
             video.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some());
         Ok(video.map(|id| {
-            crate::video_audio::prewarm(id.clone());
-            let video_duration_ms = crate::video_audio::resolve_youtube_audio(&id)
-                .map(|m| m.duration_ms)
-                .filter(|&d| d > 0)
-                .unwrap_or(duration_ms);
+            let (video_duration_ms, signed_video_url, age_restricted) =
+                match crate::video_audio::resolve_youtube_audio_status(&id) {
+                    crate::video_audio::AudioResolve::Ready(meta) => {
+                        let dur = if meta.duration_ms > 0 {
+                            meta.duration_ms
+                        } else {
+                            duration_ms
+                        };
+                        crate::video_audio::prewarm_meta(id.clone(), meta);
+                        (dur, None, false)
+                    }
+                    crate::video_audio::AudioResolve::AgeRestricted => {
+                        if let Some((audio_meta, video_url, dur)) =
+                            crate::video_audio::resolve_signed_streams(&inner.ytm_bridge, &id)
+                        {
+                            if let Some(meta) = audio_meta {
+                                crate::video_audio::prewarm_meta(id.clone(), meta);
+                            }
+                            (if dur > 0 { dur } else { duration_ms }, video_url, false)
+                        } else {
+                            (duration_ms, None, true)
+                        }
+                    }
+                    crate::video_audio::AudioResolve::Unavailable => (duration_ms, None, false),
+                };
             let linked_offset = offset_of(&id);
             let ytm_offset = linked_offset
                 .or_else(|| {
@@ -6569,6 +6591,8 @@ async fn spotify_music_video(
                 "linked": linked_offset.is_some(),
                 "song_offset_ms": song_offset,
                 "duration_ms": video_duration_ms,
+                "video_url": signed_video_url,
+                "age_restricted": age_restricted,
             })
         }))
     })

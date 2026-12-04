@@ -2396,11 +2396,13 @@ function SongLyricsPage({
     !matchMedia("(prefers-reduced-motion: reduce)").matches;
   // An album's animated cover stands in for a missing Canvas.
   const canvasUrl = state.canvas_url || motion;
+  const isMusicVideo =
+    !!youtubeEmbedId(state.canvas_url) ||
+    !!state.canvas_url?.startsWith("http://127.0.0.1:");
   const canvas = !!(
     track &&
     canvasUrl &&
-    (state.settings.canvas_lyrics ||
-      youtubeEmbedId(state.canvas_url)) &&
+    (state.settings.canvas_lyrics || isMusicVideo) &&
     motionAllowed
   );
   const visibleCanvas =
@@ -2614,7 +2616,7 @@ function SongLyricsPage({
   return (
     <section
       ref={page}
-      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && youtubeEmbedId(state.canvas_url) ? "has-video" : ""} ${canvas && noLyrics && youtubeEmbedId(state.canvas_url) ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
+      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && isMusicVideo ? "has-video" : ""} ${canvas && noLyrics && isMusicVideo ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {
           // Shared by the lyric lines and, in Space Gravity, its countdown.
@@ -3115,6 +3117,9 @@ function SongVideoSwitch() {
       </button>
       {on && status === "searching" && <span>Finding the video…</span>}
       {on && status === "none" && <span>No music video for this song</span>}
+      {on && status === "age_restricted" && (
+        <span>Sign in to YouTube Music for age-restricted videos</span>
+      )}
     </div>
   );
 }

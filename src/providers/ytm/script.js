@@ -1235,6 +1235,12 @@
           data = await fetchMusicVideoForTrack(videoId);
           break;
         }
+        case "getSignedStreams": {
+          const videoId = params && typeof params.videoId === "string" ? params.videoId : "";
+          if (!videoId) throw new Error("Missing videoId");
+          data = await fetchSignedStreamsForVideo(videoId);
+          break;
+        }
         case "rtcOffer": {
           const sdp = params && typeof params.sdp === "string" ? params.sdp : "";
           if (!sdp) throw new Error("Missing offer");
@@ -2065,6 +2071,60 @@
       } catch (_err) {}
     }
     return { url: null, videoId: mvId };
+  }
+
+  async function fetchSignedStreamsForVideo(videoId) {
+    const clients = [
+      {
+        override: { clientName: "ANDROID_MUSIC", clientVersion: "7.12.5" },
+        ua: "com.google.android.apps.youtube.music/7.12.5 (Linux; U; Android 14) gzip",
+      },
+      {
+        override: { clientName: "IOS", clientVersion: "20.10.4" },
+        ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      },
+      { override: null, ua: navigator.userAgent },
+    ];
+    for (const entry of clients) {
+      try {
+        const resp = await callInnerTube({
+          endpoint: "/youtubei/v1/player",
+          body: { videoId, contentCheckOk: true, racyCheckOk: true },
+          clientOverride: entry.override,
+        });
+        const adaptive = Array.isArray(resp?.streamingData?.adaptiveFormats)
+          ? resp.streamingData.adaptiveFormats
+          : [];
+        const audio = adaptive
+          .filter(
+            (f) =>
+              f &&
+              typeof f.url === "string" &&
+              f.url.startsWith("https://") &&
+              typeof f.mimeType === "string" &&
+              f.mimeType.startsWith("audio/mp4") &&
+              !f.url.includes("ump=1") &&
+              Number(f.contentLength) > 0,
+          )
+          .sort((a, b) => {
+            const sa = (a.mimeType.includes("mp4a.40.2") ? 1e6 : 0) + (Number(a.bitrate) || 0);
+            const sb = (b.mimeType.includes("mp4a.40.2") ? 1e6 : 0) + (Number(b.bitrate) || 0);
+            return sb - sa;
+          })[0];
+        const videoUrl = pickDirectVideoFormatUrl(resp);
+        if (audio || videoUrl) {
+          const durationMs = (Number(resp?.videoDetails?.lengthSeconds) || 0) * 1000;
+          return {
+            durationMs,
+            audioUrl: audio ? audio.url : null,
+            audioLength: audio ? Number(audio.contentLength) || 0 : 0,
+            videoUrl: videoUrl || null,
+            userAgent: entry.ua,
+          };
+        }
+      } catch (_err) {}
+    }
+    return null;
   }
 
   function pickDirectAudioFormatUrl(playerResponse) {

@@ -2,7 +2,9 @@
 //! Lyssna's configured WASAPI/CoreAudio output device and master volume mixer.
 
 use std::{
-    io::Cursor,
+    collections::HashMap,
+    io::{BufRead, BufReader, Cursor, Write},
+    net::{TcpListener, TcpStream},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -71,9 +73,350 @@ pub fn prewarm(video_id: String) {
 
 pub struct VideoAudioMeta {
     pub url: String,
-    pub user_agent: &'static str,
+    pub user_agent: String,
     pub duration_ms: u64,
     pub content_length: u64,
+}
+
+pub enum AudioResolve {
+    Ready(VideoAudioMeta),
+    AgeRestricted,
+    Unavailable,
+}
+
+fn is_googlevideo_https(url: &str) -> bool {
+    if !url.starts_with("https://") || url.contains("ump=1") {
+        return false;
+    }
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .is_some_and(|h| h == "googlevideo.com" || h.ends_with(".googlevideo.com"))
+}
+
+struct SignedVideoEntry {
+    url: String,
+    user_agent: String,
+}
+
+fn signed_video_cache() -> &'static Mutex<HashMap<String, SignedVideoEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, SignedVideoEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn signed_video_proxy_port() -> u16 {
+    static PORT: OnceLock<u16> = OnceLock::new();
+    *PORT.get_or_init(|| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("video proxy bind");
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        thread::Builder::new()
+            .name("signed-video-proxy".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    thread::spawn(move || serve_signed_video(stream));
+                }
+            })
+            .ok();
+        port
+    })
+}
+
+fn stream_http_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .expect("signed video stream client")
+    })
+}
+
+fn parse_range(header: Option<&str>) -> (u64, Option<u64>, bool) {
+    let Some(raw) = header else {
+        return (0, None, false);
+    };
+    let Some(spec) = raw
+        .trim()
+        .strip_prefix("bytes=")
+        .or_else(|| raw.trim().strip_prefix("BYTES="))
+    else {
+        return (0, None, false);
+    };
+    let first = spec.split(',').next().unwrap_or("").trim();
+    let Some((start_s, end_s)) = first.split_once('-') else {
+        return (0, None, false);
+    };
+    let Ok(start) = start_s.trim().parse::<u64>() else {
+        return (0, None, false);
+    };
+    let end = if end_s.trim().is_empty() {
+        None
+    } else {
+        end_s.trim().parse::<u64>().ok()
+    };
+    (start, end, true)
+}
+
+fn parse_content_range(header: &str) -> Option<(u64, u64, u64)> {
+    let rest = header.trim().strip_prefix("bytes ")?;
+    let (range_part, total_part) = rest.split_once('/')?;
+    let (start_s, end_s) = range_part.split_once('-')?;
+    Some((
+        start_s.trim().parse().ok()?,
+        end_s.trim().parse().ok()?,
+        total_part.trim().parse().ok()?,
+    ))
+}
+
+fn serve_signed_video(mut stream: TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let Ok(reader_stream) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(reader_stream);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).is_err() {
+        return;
+    }
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("");
+    let video_id = path.trim_start_matches('/').split('?').next().unwrap_or("");
+    let mut range_header: Option<String> = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("range")
+        {
+            range_header = Some(v.trim().to_owned());
+        }
+    }
+    if method == "OPTIONS" {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+    let entry = signed_video_cache().lock().ok().and_then(|c| {
+        c.get(video_id)
+            .map(|e| (e.url.clone(), e.user_agent.clone()))
+    });
+    let Some((url, ua)) = entry else {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    };
+    let (req_start, req_end, has_range) = parse_range(range_header.as_deref());
+    let first_end = req_end.map_or_else(
+        || req_start.saturating_add(CHUNK_BYTES - 1),
+        |e| e.min(req_start.saturating_add(CHUNK_BYTES - 1)),
+    );
+    let client = stream_http_client();
+    let Ok(mut first_resp) = client
+        .get(&url)
+        .header("User-Agent", &ua)
+        .header("Range", format!("bytes={req_start}-{first_end}"))
+        .send()
+    else {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    };
+    if !first_resp.status().is_success() {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+    let content_type = first_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("video/mp4")
+        .to_owned();
+    let parsed_cr = first_resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range);
+    let (chunk_end, total_size) = match parsed_cr {
+        Some((_, end, total)) => (end, total),
+        None => match first_resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            Some(len) if len > 0 => (req_start + len - 1, req_start + len),
+            _ => return,
+        },
+    };
+    if total_size == 0 || req_start >= total_size {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_size}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
+    let final_end = req_end.map_or(total_size - 1, |e| e.min(total_size - 1));
+    if final_end < req_start {
+        return;
+    }
+    let response_len = final_end - req_start + 1;
+    let head = if has_range {
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {response_len}\r\nContent-Range: bytes {req_start}-{final_end}/{total_size}\r\nConnection: close\r\n\r\n"
+        )
+    } else {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {response_len}\r\nConnection: close\r\n\r\n"
+        )
+    };
+    if stream.write_all(head.as_bytes()).is_err() || method == "HEAD" {
+        return;
+    }
+    if std::io::copy(&mut first_resp, &mut stream).is_err() {
+        return;
+    }
+    let mut offset = chunk_end.saturating_add(1);
+    while offset <= final_end {
+        let next_end = offset.saturating_add(CHUNK_BYTES - 1).min(final_end);
+        let Ok(mut resp) = client
+            .get(&url)
+            .header("User-Agent", &ua)
+            .header("Range", format!("bytes={offset}-{next_end}"))
+            .send()
+        else {
+            break;
+        };
+        if !resp.status().is_success() || std::io::copy(&mut resp, &mut stream).is_err() {
+            break;
+        }
+        offset = next_end.saturating_add(1);
+    }
+}
+
+/// Resolves an age-restricted video's audio & video streams via the user's own
+/// signed-in YouTube Music WebView session.
+pub fn resolve_signed_streams(
+    bridge: &crate::providers::ytm::YtmBridge,
+    video_id: &str,
+) -> Option<(Option<VideoAudioMeta>, Option<String>, u64)> {
+    if !bridge.is_ready() {
+        return None;
+    }
+    let data = bridge
+        .rpc(
+            "getSignedStreams",
+            json!({ "videoId": video_id }),
+            Duration::from_secs(8),
+        )
+        .ok()?;
+    if data.is_null() {
+        return None;
+    }
+    let duration_ms = data.get("durationMs").and_then(Value::as_u64).unwrap_or(0);
+    let ua = data
+        .get("userAgent")
+        .and_then(Value::as_str)
+        .unwrap_or("Mozilla/5.0")
+        .to_owned();
+    let audio_meta = data
+        .get("audioUrl")
+        .and_then(Value::as_str)
+        .filter(|u| is_googlevideo_https(u))
+        .and_then(|u| {
+            let len = data.get("audioLength").and_then(Value::as_u64).unwrap_or(0);
+            (len > 0 && len <= MAX_AUDIO_BYTES).then(|| VideoAudioMeta {
+                url: u.to_owned(),
+                user_agent: ua.clone(),
+                duration_ms,
+                content_length: len,
+            })
+        });
+    let video_proxy_url = data
+        .get("videoUrl")
+        .and_then(Value::as_str)
+        .filter(|u| is_googlevideo_https(u))
+        .map(|u| {
+            if let Ok(mut cache) = signed_video_cache().lock() {
+                if cache.len() >= 8 {
+                    cache.clear();
+                }
+                cache.insert(
+                    video_id.to_owned(),
+                    SignedVideoEntry {
+                        url: u.to_owned(),
+                        user_agent: ua.clone(),
+                    },
+                );
+            }
+            let port = signed_video_proxy_port();
+            format!("http://127.0.0.1:{port}/{video_id}")
+        });
+    if audio_meta.is_none() && video_proxy_url.is_none() {
+        return None;
+    }
+    Some((audio_meta, video_proxy_url, duration_ms))
+}
+
+pub fn prewarm_meta(video_id: String, meta: VideoAudioMeta) {
+    if audio_cache()
+        .lock()
+        .ok()
+        .is_some_and(|c| c.iter().any(|(id, _, _)| id == &video_id))
+    {
+        return;
+    }
+    thread::spawn(move || {
+        if let Ok(bytes) = download_audio_bytes(&meta) {
+            let bytes = Arc::new(bytes);
+            if let Ok(mut cache) = audio_cache().lock() {
+                cache.retain(|(id, _, _)| id != &video_id);
+                if cache.len() >= MAX_CACHED_VIDEOS {
+                    cache.remove(0);
+                }
+                cache.push((video_id, bytes, meta.duration_ms));
+            }
+        }
+    });
+}
+
+pub fn cached_or_download_with_bridge(
+    video_id: &str,
+    bridge: Option<&crate::providers::ytm::YtmBridge>,
+) -> Result<(Arc<Vec<u8>>, u64)> {
+    if let Ok(cache) = audio_cache().lock()
+        && let Some((_, bytes, dur)) = cache.iter().find(|(id, _, _)| id == video_id)
+    {
+        return Ok((bytes.clone(), *dur));
+    }
+    let meta = match resolve_youtube_audio_status(video_id) {
+        AudioResolve::Ready(meta) => meta,
+        AudioResolve::AgeRestricted | AudioResolve::Unavailable => bridge
+            .and_then(|b| resolve_signed_streams(b, video_id))
+            .and_then(|(audio, _, _)| audio)
+            .context("Music video audio unavailable")?,
+    };
+    let duration_ms = meta.duration_ms;
+    let bytes = Arc::new(download_audio_bytes(&meta)?);
+    if let Ok(mut cache) = audio_cache().lock() {
+        cache.retain(|(id, _, _)| id != video_id);
+        if cache.len() >= MAX_CACHED_VIDEOS {
+            cache.remove(0);
+        }
+        cache.push((video_id.to_owned(), bytes.clone(), duration_ms));
+    }
+    Ok((bytes, duration_ms))
 }
 
 fn pick_mp4_audio_format(response: &Value) -> Option<(String, u64)> {
@@ -127,8 +470,10 @@ fn pick_mp4_audio_format(response: &Value) -> Option<(String, u64)> {
 
 /// Resolves a YouTube video's duration and direct ad-free `audio/mp4` URL
 /// using YouTube's public mobile player API (no YouTube Music account needed).
-pub fn resolve_youtube_audio(video_id: &str) -> Option<VideoAudioMeta> {
-    let client = crate::auth::http_client().ok()?;
+pub fn resolve_youtube_audio_status(video_id: &str) -> AudioResolve {
+    let Ok(client) = crate::auth::http_client() else {
+        return AudioResolve::Unavailable;
+    };
     let clients: [(&str, &str, &str, &str); 2] = [
         (
             "IOS",
@@ -143,6 +488,7 @@ pub fn resolve_youtube_audio(video_id: &str) -> Option<VideoAudioMeta> {
             "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
         ),
     ];
+    let mut saw_age_restricted = false;
     for (name, version, id_num, ua) in clients {
         let body = json!({
             "videoId": video_id,
@@ -173,6 +519,22 @@ pub fn resolve_youtube_audio(video_id: &str) -> Option<VideoAudioMeta> {
         let Ok(json_body) = resp.json::<Value>() else {
             continue;
         };
+        let status = json_body
+            .pointer("/playabilityStatus/status")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let reason = json_body
+            .pointer("/playabilityStatus/reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        if status == "LOGIN_REQUIRED"
+            || reason.contains("age")
+            || reason.contains("sign in to confirm")
+        {
+            saw_age_restricted = true;
+            continue;
+        }
         let duration_ms = json_body
             .pointer("/videoDetails/lengthSeconds")
             .and_then(|v| {
@@ -183,15 +545,26 @@ pub fn resolve_youtube_audio(video_id: &str) -> Option<VideoAudioMeta> {
             .unwrap_or(0)
             * 1000;
         if let Some((url, content_length)) = pick_mp4_audio_format(&json_body) {
-            return Some(VideoAudioMeta {
+            return AudioResolve::Ready(VideoAudioMeta {
                 url,
-                user_agent: ua,
+                user_agent: ua.to_owned(),
                 duration_ms,
                 content_length,
             });
         }
     }
-    None
+    if saw_age_restricted {
+        AudioResolve::AgeRestricted
+    } else {
+        AudioResolve::Unavailable
+    }
+}
+
+pub fn resolve_youtube_audio(video_id: &str) -> Option<VideoAudioMeta> {
+    match resolve_youtube_audio_status(video_id) {
+        AudioResolve::Ready(meta) => Some(meta),
+        _ => None,
+    }
 }
 
 /// Downloads a direct `googlevideo.com` audio stream in bounded 2 MB ranges
@@ -205,7 +578,7 @@ pub fn download_audio_bytes(meta: &VideoAudioMeta) -> Result<Vec<u8>> {
         let end = offset.saturating_add(CHUNK_BYTES - 1).min(total - 1);
         let resp = client
             .get(&meta.url)
-            .header("User-Agent", meta.user_agent)
+            .header("User-Agent", &meta.user_agent)
             .header("Range", format!("bytes={offset}-{end}"))
             .send()
             .context("Failed to fetch music video audio chunk")?;
