@@ -10,9 +10,9 @@ type Timing = {
   applies_at_once: boolean;
 };
 
-const LIMIT = 10_000;
+const LIMIT = 60_000;
 // The slider reaches this far either way, further once a change goes past.
-const SLIDER = 1_000;
+const SLIDER = 10_000;
 
 /** Times the playing YouTube Music video's lyrics apart from Spotify's. A
  *  change plays at once through the song's own offset on this device, and
@@ -111,7 +111,7 @@ export function YtmTimingPopover({
   const change = value - saved;
   const step = (event: { shiftKey: boolean }, sign: number) =>
     set(value + sign * (event.shiftKey ? 100 : 10));
-  const reach = Math.max(SLIDER, Math.abs(change) + 100);
+  const reach = Math.min(LIMIT, Math.max(SLIDER, Math.abs(change) + 1_000));
   const fill = (to: number) => `${50 + (50 * to) / reach}%`;
   return (
     <>
