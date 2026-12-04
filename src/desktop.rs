@@ -3745,6 +3745,7 @@ async fn ytm_rtc_offer(
         return Err("Invalid offer".into());
     }
     let bridge = state.0.ytm_bridge.clone();
+    state.0.ytm_webview.keep_painting(true);
     let answer = tauri::async_runtime::spawn_blocking(move || {
         bridge.rpc("rtcOffer", json!({ "sdp": sdp }), Duration::from_secs(10))
     })
@@ -3761,6 +3762,7 @@ async fn ytm_rtc_offer(
 
 #[tauri::command]
 fn ytm_rtc_close(state: State<'_, Desktop>) {
+    state.0.ytm_webview.keep_painting(false);
     let inner = state.0.clone();
     thread::spawn(move || {
         let _ = inner

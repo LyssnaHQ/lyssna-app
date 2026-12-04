@@ -177,8 +177,13 @@ impl YtmWebView {
         if let Ok(mut visible) = self.login_visible.lock() {
             *visible = true;
         }
+        #[cfg(windows)]
+        if let Ok(raw) = window.hwnd() {
+            set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), false);
+        }
         let _ = window.set_skip_taskbar(false);
         let _ = window.show();
+        let _ = window.center();
         let _ = window.set_focus();
         if !self.bridge.is_signed_in()
             && let Ok(login_url) = Url::parse(YTM_LOGIN_URL)
@@ -186,6 +191,25 @@ impl YtmWebView {
             let _ = window.navigate(login_url);
         }
         Ok(())
+    }
+
+    /// Chromium presents a hidden page's video in bursts on a slow timer,
+    /// which made the streamed music video stutter. While it streams, the
+    /// window is shown off-screen instead: out of the taskbar and Alt+Tab and
+    /// never focused, but painting every frame.
+    pub fn keep_painting(&self, on: bool) {
+        if self.login_visible.lock().map(|v| *v).unwrap_or(false) {
+            return;
+        }
+        let Some(window) = self.app.get_webview_window(YTM_WINDOW_LABEL) else {
+            return;
+        };
+        #[cfg(windows)]
+        if let Ok(raw) = window.hwnd() {
+            set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), on);
+        }
+        #[cfg(not(windows))]
+        let _ = (window, on);
     }
 
     /// Hides the YTM WebView while keeping hidden audio playback alive.
@@ -394,4 +418,32 @@ fn attach_platform_hooks(window: &WebviewWindow, _bridge: YtmBridge, target_url:
 #[cfg(not(any(windows, target_os = "macos")))]
 fn attach_platform_hooks(window: &WebviewWindow, _bridge: YtmBridge, target_url: Url) {
     let _ = window.navigate(target_url);
+}
+
+#[cfg(windows)]
+fn set_off_screen(hwnd: windows::Win32::Foundation::HWND, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
+    };
+    let flags = (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if on {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | flags);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_BOTTOM),
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        } else {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !flags);
+        }
+    }
 }

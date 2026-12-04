@@ -1362,10 +1362,11 @@
     return track;
   }
 
-  // Ask for the best picture the video has. YouTube picks quality from the
+  // Ask for the best picture up to 1440p. YouTube picks quality from the
   // player's size, and the hidden window's player is small, so it would
-  // otherwise send 360p.
-  const QUALITY_ORDER = ["highres", "hd2880", "hd2160", "hd1440", "hd1080", "hd720", "large", "medium", "small", "tiny"];
+  // otherwise send 360p; above 1440p the encoder spends its bitrate on
+  // pixels the canvas never shows, and the picture blocks up.
+  const QUALITY_ORDER = ["hd1440", "hd1080", "hd720", "large", "medium", "small", "tiny"];
   function liveQuality() {
     const apis = [getPlayerApi(), document.getElementById("movie_player")].filter(
       (api, index, all) => api && all.indexOf(api) === index,
@@ -1384,13 +1385,22 @@
     }
   }
 
+  let liveScale = 0;
   async function liveTune() {
     if (!liveSender) return;
+    const video = liveVideoEl;
+    const scale =
+      video && video.videoWidth
+        ? Math.max(1, video.videoWidth / 2560, video.videoHeight / 1440)
+        : 1;
+    if (scale === liveScale) return;
+    liveScale = scale;
     try {
       const params = liveSender.getParameters();
       if (!params.encodings || !params.encodings.length) params.encodings = [{}];
       params.encodings[0].maxBitrate = LIVE_MAX_BITRATE;
       params.encodings[0].maxFramerate = 60;
+      params.encodings[0].scaleResolutionDownBy = scale;
       // Smoothness first; the connection is local, so the picture has the
       // bandwidth to stay sharp too.
       params.degradationPreference = "maintain-framerate";
@@ -1414,6 +1424,7 @@
       if (track && track !== current) liveSender.replaceTrack(track).catch(() => {});
     }
     liveQuality();
+    liveTune();
   }
 
   function liveVideoClose() {
@@ -1425,6 +1436,7 @@
       } catch (_err) {}
     }
     livePc = null;
+    liveScale = 0;
     liveSender = null;
     liveStream = null;
     liveVideoEl = null;
@@ -1438,7 +1450,7 @@
       (line) =>
         line.includes("apt=") || line.includes("x-google-")
           ? line
-          : line + ";x-google-start-bitrate=20000;x-google-min-bitrate=6000;x-google-max-bitrate=40000",
+          : line + ";x-google-start-bitrate=25000;x-google-min-bitrate=15000;x-google-max-bitrate=40000",
     );
   }
 
