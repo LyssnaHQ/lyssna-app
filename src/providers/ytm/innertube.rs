@@ -1274,9 +1274,9 @@ pub fn public_search_videos(query: &str) -> Result<SearchResults> {
     Ok(parse_search_response_with_plays(&response).0)
 }
 
-/// Whether YouTube Music has this video as a music video (official or
-/// user-uploaded) rather than a song's audio track.
-pub fn public_is_music_video(video_id: &str) -> Option<bool> {
+/// YouTube Music's kind of video: `MUSIC_VIDEO_TYPE_OMV` for an official
+/// music video, `_UGC` for a user upload, `_ATV` for a song's audio track.
+pub fn public_music_video_type(video_id: &str) -> Option<String> {
     let next = public_ytm_post("/youtubei/v1/next", json!({ "videoId": video_id })).ok()?;
     let contents = next
         .pointer(
@@ -1293,8 +1293,15 @@ pub fn public_is_music_video(video_id: &str) -> Option<bool> {
         let kind = renderer
             .pointer("/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
             .and_then(Value::as_str)?;
-        Some(kind == "MUSIC_VIDEO_TYPE_OMV" || kind == "MUSIC_VIDEO_TYPE_UGC")
+        Some(kind.to_owned())
     })
+}
+
+/// Whether YouTube Music has this video as a music video (official or
+/// user-uploaded) rather than a song's audio track.
+pub fn public_is_music_video(video_id: &str) -> Option<bool> {
+    public_music_video_type(video_id)
+        .map(|kind| kind == "MUSIC_VIDEO_TYPE_OMV" || kind == "MUSIC_VIDEO_TYPE_UGC")
 }
 
 pub fn public_music_video_counterpart(video_id: &str) -> Option<String> {

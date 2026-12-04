@@ -6433,7 +6433,14 @@ async fn spotify_music_video(
     tauri::async_runtime::spawn_blocking(move || {
         let spotify_isrc = inner.controls.isrc(&track_uri).ok().flatten();
         let bridge_ready = inner.ytm_bridge.is_ready();
+        // A song's counterpart can be a fan upload when its official video is
+        // restricted, so only an official music video stands in for a song.
         let counterpart = |id: &str| {
+            let official = |found: String| {
+                (crate::providers::ytm::innertube::public_music_video_type(&found).as_deref()
+                    == Some("MUSIC_VIDEO_TYPE_OMV"))
+                .then_some(found)
+            };
             if bridge_ready
                 && let Some(found) = inner
                     .ytm_bridge
@@ -6445,9 +6452,9 @@ async fn spotify_music_video(
                     .ok()
                     .and_then(|d| d.get("videoId").and_then(Value::as_str).map(str::to_owned))
             {
-                return Some(found);
+                return official(found);
             }
-            crate::providers::ytm::innertube::public_music_video_counterpart(id)
+            crate::providers::ytm::innertube::public_music_video_counterpart(id).and_then(official)
         };
         let links = match song_id.as_deref() {
             Some(id) => crate::auth::http_client()
@@ -6501,9 +6508,13 @@ async fn spotify_music_video(
                         .iter()
                         .filter_map(|t| {
                             let name = plain_words(&t.name);
+                            // Only the artist's own channel (or its VEVO channel,
+                            // which runs the words together) counts.
                             let artist_ok = t.artists.iter().any(|a| {
-                                plain_words(&crate::local_isrc::clean_ytm_artist(&a.name)) == by
-                            }) || name.contains(&by);
+                                plain_words(&crate::local_isrc::clean_ytm_artist(&a.name))
+                                    .replace(' ', "")
+                                    == by.replace(' ', "")
+                            });
                             let long_enough = t.duration_ms + 20_000 >= duration_ms
                                 && t.duration_ms <= duration_ms + 180_000;
                             if !name.contains(&wanted) || !artist_ok || !long_enough {
@@ -6629,6 +6640,12 @@ fn music_video_rank(video_title: &str, song_title: &str) -> Option<u8> {
         "teaser",
         "trailer",
         "legendado",
+        "samples",
+        "keys track",
+        "stems",
+        "backing track",
+        "drum cover",
+        "vocal chop",
         "subtitulado",
     ];
     if OTHER_TAKES
