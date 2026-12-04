@@ -352,6 +352,7 @@ const MIRROR_SEEK_S = 0.4;
 const MIRROR_NUDGE = 0.05;
 // A seek takes a moment, during which the song moves on.
 const MIRROR_SEEK_LEAD_S = 0.08;
+const LIVE_IDLE_MS = 60_000;
 
 type MirrorOp = {
   op: string;
@@ -375,6 +376,9 @@ class LiveFeed {
   readonly video = document.createElement("video");
   private pc: RTCPeerConnection | null = null;
   private slots: HTMLElement[] = [];
+  private copies = new Map<HTMLElement, HTMLCanvasElement>();
+  private resize: ResizeObserver | null = null;
+  private frameRequest = 0;
   private parking: HTMLElement | null = null;
   private listeners = new Set<() => void>();
   private idle = 0;
@@ -385,6 +389,7 @@ class LiveFeed {
   private frames = -1;
   private stalledSince = 0;
   private id = "";
+  private session = 0;
   private remoteId = "";
   private remotePlaying = false;
   private mode: "" | "mirror" | "track" = "";
@@ -423,8 +428,19 @@ class LiveFeed {
     for (const listener of this.listeners) listener();
   }
 
+  // The biggest view holds the video itself; the others paint a copy of
+  // each frame, so a small panel never takes it from the main one.
   holder() {
-    return this.slots.at(-1) ?? null;
+    let best: HTMLElement | null = null;
+    let bestArea = -1;
+    for (const slot of this.slots) {
+      const { width, height } = slot.getBoundingClientRect();
+      if (width * height >= bestArea) {
+        best = slot;
+        bestArea = width * height;
+      }
+    }
+    return best;
   }
 
   attach(id: string, host: HTMLElement) {
@@ -435,6 +451,13 @@ class LiveFeed {
       this.tries = 0;
     }
     this.slots.push(host);
+    const copy = document.createElement("canvas");
+    copy.className = "youtube-live";
+    copy.style.opacity = this.video.style.opacity;
+    this.copies.set(host, copy);
+    host.appendChild(copy);
+    this.resize ??= new ResizeObserver(() => this.place());
+    this.resize.observe(host);
     this.place();
     // A re-encoded picture froze after song changes, so each video gets a
     // connection of its own; the mirror follows song changes by itself.
@@ -446,12 +469,17 @@ class LiveFeed {
     this.emit();
     return () => {
       this.slots = this.slots.filter((slot) => slot !== host);
+      this.copies.get(host)?.remove();
+      this.copies.delete(host);
+      this.resize?.unobserve(host);
       this.place();
       this.emit();
       if (this.slots.length) return;
       window.clearInterval(this.watch);
       this.watch = 0;
-      this.idle = window.setTimeout(() => this.close(), IDLE_UNLOAD_MS);
+      // Kept a while, so leaving the lyrics for the TTML Creator or a page
+      // and coming back shows the video at once.
+      this.idle = window.setTimeout(() => this.close(), LIVE_IDLE_MS);
     };
   }
 
@@ -470,7 +498,11 @@ class LiveFeed {
   // Moving rather than re-adding keeps the video playing between views.
   private place() {
     const video = this.video;
-    const parent: Movable = this.holder() ?? this.parkingLot();
+    const holder = this.holder();
+    for (const [slot, copy] of this.copies)
+      copy.style.display = slot === holder ? "none" : "";
+    this.paint();
+    const parent: Movable = holder ?? this.parkingLot();
     if (video.parentElement === parent) return;
     try {
       if (video.isConnected && parent.moveBefore)
@@ -481,12 +513,46 @@ class LiveFeed {
     }
   }
 
+  // Painted on every frame the video shows, so copies move as smoothly.
+  private onFrame = () => {
+    this.frameRequest = 0;
+    this.paint();
+  };
+
+  private paint = () => {
+    const video = this.video;
+    let shown = 0;
+    for (const [slot, copy] of this.copies) {
+      if (copy.style.display === "none") continue;
+      shown += 1;
+      if (video.readyState < 2 || !video.videoWidth) continue;
+      const { width, height } = slot.getBoundingClientRect();
+      const ratio = window.devicePixelRatio || 1;
+      const scale = Math.min(
+        1,
+        Math.max(
+          (width * ratio) / video.videoWidth,
+          (height * ratio) / video.videoHeight,
+        ),
+      );
+      const w = Math.max(1, Math.round(video.videoWidth * scale));
+      const h = Math.max(1, Math.round(video.videoHeight * scale));
+      if (copy.width !== w) copy.width = w;
+      if (copy.height !== h) copy.height = h;
+      copy.getContext("2d")?.drawImage(video, 0, 0, w, h);
+    }
+    if (shown && !this.frameRequest)
+      this.frameRequest = video.requestVideoFrameCallback(this.onFrame);
+  };
+
   private updateReady() {
     const ready =
       !!this.pc &&
       this.video.readyState >= 2 &&
       (this.mode === "track" || this.remoteId === this.id);
     this.video.style.opacity = ready ? "1" : "0";
+    for (const copy of this.copies.values())
+      copy.style.opacity = this.video.style.opacity;
     if (ready === this.ready) return;
     this.ready = ready;
     this.emit();
@@ -643,6 +709,11 @@ class LiveFeed {
     this.updateReady();
     if (this.mode !== "mirror") return;
     const video = this.video;
+    // Nothing shows it: rest until a view comes back, then catch up.
+    if (!this.slots.length) {
+      if (!video.paused) video.pause();
+      return;
+    }
     if (clock.p) {
       if (!video.paused) video.pause();
       video.playbackRate = 1;
@@ -700,6 +771,9 @@ class LiveFeed {
       data.onmessage = (event) => {
         if (current()) this.receive(event.data);
       };
+      data.onclose = () => {
+        if (current()) this.fail(id);
+      };
       const clock = pc.createDataChannel("clock", {
         negotiated: true,
         id: 1,
@@ -728,12 +802,17 @@ class LiveFeed {
         window.setTimeout(resolve, 2000);
       });
       if (!current()) return;
-      const answer = await invoke<{ sdp: string; mode: string }>(
-        "ytm_rtc_offer",
-        { sdp: pc.localDescription?.sdp ?? "", mirror: this.mirror },
-      );
+      const answer = await invoke<{
+        sdp: string;
+        mode: string;
+        session: number;
+      }>("ytm_rtc_offer", {
+        sdp: pc.localDescription?.sdp ?? "",
+        mirror: this.mirror,
+      });
       if (!current()) return;
       this.mode = answer.mode === "mirror" ? "mirror" : "track";
+      this.session = answer.session;
       await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
       this.tries = 0;
     } catch {
@@ -765,7 +844,9 @@ class LiveFeed {
 
   private close() {
     this.drop();
-    void invoke("ytm_rtc_close").catch(() => undefined);
+    void invoke("ytm_rtc_close", { session: this.session }).catch(
+      () => undefined,
+    );
     this.emit();
   }
 }
@@ -795,10 +876,8 @@ function LiveVideo({
     if (!element) return;
     return live().attach(id, element);
   }, [id]);
-  // Only the view holding the video shows it; the cover stands in until its
-  // first frame, never black.
-  const ready =
-    live().ready && !!host.current && live().holder() === host.current;
+  // The cover stands in until the first frame, never black.
+  const ready = live().ready;
   useEffect(() => {
     onActive?.(ready);
   }, [ready, onActive]);

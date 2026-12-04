@@ -3759,20 +3759,34 @@ async fn ytm_rtc_offer(
         .filter(|sdp| sdp.starts_with("v=0"))
         .ok_or("No answer from YouTube Music")?;
     let mirrored = answer.get("mode").and_then(Value::as_str) == Some("mirror");
+    let session = answer.get("session").and_then(Value::as_u64).unwrap_or(0);
     // A mirrored video plays from its own data in this window; only the
     // re-encoded fallback needs the hidden player painting.
     state.0.ytm_webview.keep_painting(!mirrored);
-    Ok(json!({ "sdp": sdp, "mode": if mirrored { "mirror" } else { "track" } }))
+    Ok(json!({
+        "sdp": sdp,
+        "mode": if mirrored { "mirror" } else { "track" },
+        "session": session,
+    }))
 }
 
 #[tauri::command]
-fn ytm_rtc_close(state: State<'_, Desktop>) {
-    state.0.ytm_webview.keep_painting(false);
+fn ytm_rtc_close(session: Option<u64>, state: State<'_, Desktop>) {
     let inner = state.0.clone();
     thread::spawn(move || {
-        let _ = inner
+        let closed = inner
             .ytm_bridge
-            .rpc("rtcClose", json!({}), Duration::from_secs(2));
+            .rpc(
+                "rtcClose",
+                json!({ "session": session.unwrap_or(0) }),
+                Duration::from_secs(2),
+            )
+            .ok()
+            .and_then(|answer| answer.get("closed").and_then(Value::as_bool))
+            .unwrap_or(true);
+        if closed {
+            inner.ytm_webview.keep_painting(false);
+        }
     });
 }
 

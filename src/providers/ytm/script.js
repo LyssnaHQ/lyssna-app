@@ -1205,8 +1205,12 @@
           break;
         }
         case "rtcClose": {
-          liveVideoClose();
-          data = { ok: true };
+          // A close that arrives after a newer connection was made is late:
+          // it must not end the new one.
+          const session = params && typeof params.session === "number" ? params.session : 0;
+          const closed = !session || session === liveSession;
+          if (closed) liveVideoClose();
+          data = { closed };
           break;
         }
         case "streamVideo": {
@@ -1714,8 +1718,10 @@
     liveSendClock();
   }
 
+  let liveSession = 0;
   async function liveVideoAnswer(offerSdp, wantMirror) {
     liveVideoClose();
+    const session = ++liveSession;
     const video = findActiveVideo();
     if (!video) throw new Error("No video playing");
     const pc = new RTCPeerConnection({ iceServers: [] });
@@ -1766,6 +1772,7 @@
     return {
       sdp: pc.localDescription ? pc.localDescription.sdp : answer.sdp,
       mode: mirror ? "mirror" : "track",
+      session,
     };
   }
 
