@@ -384,6 +384,9 @@ class EmbedPlayer {
 
   private sync(force = false) {
     if (this.driving) {
+      // A catch-up nudge left over from following the song would otherwise
+      // stick, as nothing below resets it.
+      this.setRate(1);
       const { state } = this.clock;
       if (
         this.playing &&
