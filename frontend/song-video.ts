@@ -11,6 +11,7 @@ import type { AppState } from "./state";
 import type { PlayerRequest } from "./types";
 import {
   controlEmbed,
+  embedPositionMs,
   setEmbedAudio,
   setEmbedDriving,
   setVideoShift,
@@ -95,6 +96,9 @@ export function controlSongVideo(request: PlayerRequest): boolean {
     controlEmbed("play");
   else if (request.command === "seek" && request.positionMs !== undefined)
     controlEmbed("seek", request.positionMs);
+  // As Spotify does, Previous restarts a song a few seconds in.
+  else if (request.command === "previous" && embedPositionMs() > 3000)
+    controlEmbed("seek", 0);
   else return false;
   return true;
 }
@@ -252,15 +256,21 @@ export function useSongVideo(state: AppState) {
     if (!driving) return;
     embedDriving = true;
     setEmbedDriving(true);
-    // The embed carries on from where Spotify was; Spotify waits underneath.
-    void rpc("player", { request: { command: "pause" } }).catch(
-      () => undefined,
-    );
     return () => {
       embedDriving = false;
       setEmbedDriving(false);
     };
   }, [driving]);
+  // The embed carries on from where Spotify was; Spotify waits underneath,
+  // and is paused again if anything (Previous at a song's start, a remote)
+  // sets the same song playing.
+  const spotifyPlaying = state.playback.is_playing;
+  useEffect(() => {
+    if (driving && spotifyPlaying)
+      void rpc("player", { request: { command: "pause" } }).catch(
+        () => undefined,
+      );
+  }, [driving, spotifyPlaying]);
   const embedEnded =
     driving && !!embedClock?.ended && embedClock.videoId === videoId;
   useEffect(() => {

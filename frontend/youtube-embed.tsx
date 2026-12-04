@@ -76,6 +76,11 @@ export function useEmbedClock() {
 export function setEmbedDriving(on: boolean) {
   player().setDriving(on);
 }
+export function embedPositionMs() {
+  if (!embedClock) return 0;
+  const { positionMs, playing, observedAt } = embedClock;
+  return positionMs + (playing ? Date.now() - observedAt : 0);
+}
 export function controlEmbed(
   command: "play" | "pause" | "seek",
   positionMs?: number,
