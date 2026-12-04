@@ -6459,7 +6459,22 @@ async fn spotify_music_video(
                 .find(|(id, _)| id == video)
                 .map(|(_, offset)| *offset)
         };
-        let mut video = links.iter().find_map(|(id, _)| counterpart(id));
+        // A linked music video is used as is; a linked audio track stands in
+        // for its music video.
+        let mut video = links
+            .iter()
+            .find(|(id, _)| {
+                crate::providers::ytm::innertube::public_is_music_video(id) == Some(true)
+            })
+            .map(|(id, _)| id.clone());
+        if video.is_none() {
+            video = links
+                .iter()
+                .filter(|(id, _)| {
+                    crate::providers::ytm::innertube::public_is_music_video(id) != Some(true)
+                })
+                .find_map(|(id, _)| counterpart(id));
+        }
         if video.is_none()
             && let Some((id, _)) = links.first()
         {
