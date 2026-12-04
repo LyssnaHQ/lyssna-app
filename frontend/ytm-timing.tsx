@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { Minus, Plus } from "lucide-react";
 import { rpc } from "./bridge";
 import type { Settings } from "./types";
 
@@ -10,6 +11,8 @@ type Timing = {
 };
 
 const LIMIT = 10_000;
+// The slider reaches this far either way, further once a change goes past.
+const SLIDER = 1_000;
 
 /** Times the playing YouTube Music video's lyrics apart from Spotify's. A
  *  change plays at once through the song's own offset on this device, and
@@ -76,7 +79,13 @@ export function YtmTimingPopover({
       setSaving(false);
     }
   };
-  const label = (ms: number) => (ms > 0 ? `+${ms}` : ms < 0 ? `−${-ms}` : "0");
+  const label = (ms: number) =>
+    ms > 0 ? `+${ms}` : ms < 0 ? `\u2212${-ms}` : "0";
+  const change = value - saved;
+  const step = (event: { shiftKey: boolean }, sign: number) =>
+    set(value + sign * (event.shiftKey ? 100 : 10));
+  const reach = Math.max(SLIDER, Math.abs(change) + 100);
+  const fill = (to: number) => `${50 + (50 * to) / reach}%`;
   return (
     <>
       <div className="popover-dismiss" onClick={onClose} />
@@ -89,74 +98,100 @@ export function YtmTimingPopover({
           if (event.key === "Escape") onClose();
         }}
       >
-        <div className="ytm-timing-head">
-          <strong>YouTube Music timing</strong>
-          <span>Only this video's lyrics move; Spotify keeps its own.</span>
-        </div>
-        <div className="ytm-timing-stepper">
-          {[-100, -10].map((step) => (
-            <button
-              key={step}
-              disabled={!timing}
-              aria-label={`${step} milliseconds`}
-              onClick={() => set(value + step)}
-            >
-              {label(step)}
-            </button>
-          ))}
-          <label className="ytm-timing-value" data-changed={shift !== 0}>
-            <input
-              key={value}
-              type="text"
-              inputMode="numeric"
-              aria-label="Offset in milliseconds"
-              disabled={!timing}
-              defaultValue={label(value)}
-              onFocus={(event) => event.currentTarget.select()}
-              onBlur={(event) => {
-                const typed = Number(
-                  event.target.value.replace(/−/g, "-").trim(),
-                );
-                if (Number.isFinite(typed)) set(typed);
-                else event.target.value = label(value);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
-                if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-                  event.preventDefault();
-                  const step = event.shiftKey ? 100 : 10;
-                  set(value + (event.key === "ArrowUp" ? step : -step));
-                }
-              }}
-            />
-            <span>ms</span>
+        <header className="ytm-timing-head">
+          <strong>Lyrics timing</strong>
+          <span>For this YouTube Music video. Spotify keeps its own.</span>
+        </header>
+        <div className="ytm-timing-dial">
+          <button
+            className="ytm-timing-nudge"
+            disabled={!timing}
+            title="Lyrics earlier (Shift: 100 ms)"
+            aria-label="Lyrics earlier"
+            onClick={(event) => step(event, -1)}
+          >
+            <Minus size={18} />
+          </button>
+          <label className="ytm-timing-readout" data-changed={change !== 0}>
+            <span className="ytm-timing-number">
+              <input
+                key={value}
+                type="text"
+                inputMode="numeric"
+                aria-label="Offset in milliseconds"
+                disabled={!timing}
+                size={Math.max(2, label(value).length)}
+                defaultValue={label(value)}
+                onFocus={(event) => event.currentTarget.select()}
+                onBlur={(event) => {
+                  const typed = Number(
+                    event.target.value.replace(/\u2212/g, "-").trim(),
+                  );
+                  if (Number.isFinite(typed)) set(typed);
+                  else event.target.value = label(value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                    event.preventDefault();
+                    step(event, event.key === "ArrowUp" ? 1 : -1);
+                  }
+                }}
+              />
+              <small>ms</small>
+            </span>
+            <span className="ytm-timing-caption">
+              {!timing
+                ? "Loading…"
+                : change
+                  ? `${label(change)} ms from saved`
+                  : timing.linked
+                    ? "Saved timing"
+                    : "Not saved for this video yet"}
+            </span>
           </label>
-          {[10, 100].map((step) => (
-            <button
-              key={step}
-              disabled={!timing}
-              aria-label={`+${step} milliseconds`}
-              onClick={() => set(value + step)}
-            >
-              {label(step)}
-            </button>
-          ))}
+          <button
+            className="ytm-timing-nudge"
+            disabled={!timing}
+            title="Lyrics later (Shift: 100 ms)"
+            aria-label="Lyrics later"
+            onClick={(event) => step(event, 1)}
+          >
+            <Plus size={18} />
+          </button>
         </div>
-        <div className="ytm-timing-hint">
-          <span>Lyrics earlier</span>
-          <span>Lyrics later</span>
+        <input
+          className="ytm-timing-slider"
+          type="range"
+          aria-label="Shift from saved timing"
+          min={-reach}
+          max={reach}
+          step={10}
+          disabled={!timing}
+          value={change}
+          style={
+            {
+              "--from": fill(Math.min(0, change)),
+              "--to": fill(Math.max(0, change)),
+            } as CSSProperties
+          }
+          onChange={(event) => set(saved + Number(event.target.value))}
+        />
+        <div className="ytm-timing-ends" aria-hidden="true">
+          <span>Earlier</span>
+          <span>Later</span>
         </div>
-        <div className="ytm-timing-actions">
+        <footer className="ytm-timing-actions">
           <button
             className="ytm-timing-reset"
-            disabled={!shift || saving}
+            disabled={!change || saving}
             onClick={() => set(saved)}
           >
             Reset
           </button>
           <button
             className="ytm-timing-save"
-            disabled={!timing?.signed_in || !shift || saving}
+            disabled={!timing?.signed_in || !change || saving}
             title={
               timing && !timing.signed_in
                 ? "Sign in to Lyssna in Settings to save"
@@ -164,9 +199,9 @@ export function YtmTimingPopover({
             }
             onClick={() => void save()}
           >
-            {saving ? "Saving…" : "Save for everyone"}
+            {saving ? "Saving…" : "Save"}
           </button>
-        </div>
+        </footer>
         {(status || (timing && !timing.signed_in)) && (
           <p className="ytm-timing-status" role="status">
             {status ||
