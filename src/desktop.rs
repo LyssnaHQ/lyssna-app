@@ -1214,10 +1214,17 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                     .and_then(|d| {
                                         d.get("videoId").and_then(Value::as_str).map(str::to_owned)
                                     });
-                                let target_vid = counterpart.or(is_video_native.then_some(mv_vid));
+                                let target_vid =
+                                    counterpart.or(is_video_native.then(|| mv_vid.clone()));
+                                // The hidden player plays this very video, so the
+                                // window shows its picture live instead of an embed.
+                                let live =
+                                    is_video_native && target_vid.as_deref() == Some(&mv_vid);
                                 if let Some(vid) = target_vid
                                     && let Some(proxy_url) =
-                                        crate::providers::ytm::innertube::ytm_embed_url(&vid)
+                                        crate::providers::ytm::innertube::ytm_embed_url(&vid).map(
+                                            |url| if live { format!("{url}#live") } else { url },
+                                        )
                                     && let Ok(mut snap) = mv_inner.snapshot.lock()
                                     && snap
                                         .playback
@@ -3725,6 +3732,41 @@ async fn disconnect_provider(
         Ok(())
     };
     result().map_err(error)
+}
+
+/// Connects the window to the hidden YouTube Music player's own video: the
+/// offer and answer of a local WebRTC connection, passed through the bridge.
+#[tauri::command]
+async fn ytm_rtc_offer(
+    sdp: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<String, String> {
+    if sdp.len() > 64 * 1024 || !sdp.starts_with("v=0") {
+        return Err("Invalid offer".into());
+    }
+    let bridge = state.0.ytm_bridge.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
+        bridge.rpc("rtcOffer", json!({ "sdp": sdp }), Duration::from_secs(10))
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)?;
+    answer
+        .get("sdp")
+        .and_then(Value::as_str)
+        .filter(|sdp| sdp.starts_with("v=0"))
+        .map(str::to_owned)
+        .ok_or_else(|| "No answer from YouTube Music".into())
+}
+
+#[tauri::command]
+fn ytm_rtc_close(state: State<'_, Desktop>) {
+    let inner = state.0.clone();
+    thread::spawn(move || {
+        let _ = inner
+            .ytm_bridge
+            .rpc("rtcClose", json!({}), Duration::from_secs(2));
+    });
 }
 
 /// Streams the hidden YouTube Music player's picture while an embed refuses
@@ -8584,7 +8626,9 @@ fn create_playlist(
 /// driver reset during a game causes, Chromium falls back to software
 /// rendering until restart, dropping lyrics to a few dozen frames a
 /// second. Without the limit it brings hardware rendering back each time.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu-process-crash-limit";
+// WebRtcHideLocalIpsWithMdns is off so the music video's local connection to
+// the YouTube Music window finds it by address, not by an mDNS name.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,WebRtcHideLocalIpsWithMdns --disable-gpu-process-crash-limit";
 
 /// Runs in creator profile windows, which show the full `/{name}` profile
 /// page now that the site retires its `/embed/` pages. Hides scrollbars;
@@ -10722,6 +10766,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             disconnect_provider,
             set_preferred_provider,
             ytm_video_frames,
+            ytm_rtc_offer,
+            ytm_rtc_close,
             dismiss_default_provider_prompt,
             saved_accounts,
             switch_account,

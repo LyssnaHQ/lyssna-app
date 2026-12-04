@@ -37,7 +37,7 @@ const YTM_SCRIPT: &str = include_str!("script.js");
 /// - Prevent Chromium from throttling timers or suspending audio when hidden.
 /// - Disable Chromium's MediaSession/HardwareMediaKeyHandling so `souvlaki` owns SMTC.
 #[cfg(windows)]
-const YTM_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling,MediaSessionService --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+const YTM_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling,MediaSessionService,WebRtcHideLocalIpsWithMdns --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
 /// Dedicated WebView2 data directory for YouTube Music cookies and cache.
 pub fn ytm_data_dir() -> Result<PathBuf> {

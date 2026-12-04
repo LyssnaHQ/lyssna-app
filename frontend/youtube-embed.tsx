@@ -21,10 +21,16 @@ type Movable = Element & {
   moveBefore?: (node: Node, child: Node | null) => void;
 };
 
+// Videos the hidden YouTube Music player is itself playing: the app marks
+// their URL with #live, and they show that player's picture, not an embed.
+const liveIds = new Set<string>();
+
 export function youtubeEmbedId(url: string | undefined): string | undefined {
   if (!url?.startsWith(EMBED_PREFIX)) return undefined;
   const id = url.slice(EMBED_PREFIX.length).split(/[?#/]/)[0];
-  return /^[A-Za-z0-9_-]{8,20}$/.test(id) ? id : undefined;
+  if (!/^[A-Za-z0-9_-]{8,20}$/.test(id)) return undefined;
+  if (url.endsWith("#live")) liveIds.add(id);
+  return id;
 }
 
 /** One embed for the playing song, moved between views instead of reloaded. */
@@ -337,25 +343,212 @@ function StreamedVideo({ poster }: { poster?: string }) {
   return <img ref={image} alt="" className="youtube-embed-stream" />;
 }
 
-let shared: EmbedPlayer | null = null;
-const player = () => (shared ??= new EmbedPlayer());
+const LIVE_TRIES = 3;
 
-/** A muted YouTube embed that follows the song's clock. */
-export function YouTubeVideo({
+/** The hidden YouTube Music player's own video, received over a local WebRTC
+ *  connection and shown in every view that wants it. */
+class LiveFeed {
+  stream: MediaStream | null = null;
+  shown = false;
+  broken = new Set<string>();
+  private pc: RTCPeerConnection | null = null;
+  private views = new Set<HTMLVideoElement>();
+  private listeners = new Set<() => void>();
+  private idle = 0;
+  private retry = 0;
+  private tries = 0;
+  private connecting = false;
+  private id = "";
+
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit() {
+    for (const listener of this.listeners) listener();
+  }
+
+  attach(id: string, video: HTMLVideoElement) {
+    window.clearTimeout(this.idle);
+    if (this.id !== id) {
+      this.id = id;
+      this.tries = 0;
+    }
+    this.views.add(video);
+    if (this.stream) this.show(video);
+    if (!this.pc && !this.connecting) void this.connect();
+    return () => {
+      this.views.delete(video);
+      video.srcObject = null;
+      if (!this.views.size)
+        this.idle = window.setTimeout(() => this.close(), IDLE_UNLOAD_MS);
+    };
+  }
+
+  markShown() {
+    if (this.shown) return;
+    this.shown = true;
+    this.emit();
+  }
+
+  private show(video: HTMLVideoElement) {
+    if (video.srcObject !== this.stream) video.srcObject = this.stream;
+    void video.play().catch(() => undefined);
+  }
+
+  private drop() {
+    window.clearTimeout(this.retry);
+    this.pc?.close();
+    this.pc = null;
+    this.stream = null;
+    this.shown = false;
+  }
+
+  private async connect() {
+    this.connecting = true;
+    const id = this.id;
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      this.pc = pc;
+      const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
+      // Show frames as they come: the sound plays from the same player.
+      (
+        transceiver.receiver as RTCRtpReceiver & { jitterBufferTarget?: number }
+      ).jitterBufferTarget = 0;
+      pc.ontrack = (event) => {
+        this.stream = event.streams[0] ?? new MediaStream([event.track]);
+        for (const video of this.views) this.show(video);
+      };
+      pc.onconnectionstatechange = () => {
+        if (this.pc !== pc) return;
+        if (pc.connectionState === "failed" || pc.connectionState === "closed")
+          this.fail(id);
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+      await new Promise<void>((resolve) => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        pc.addEventListener("icegatheringstatechange", () => {
+          if (pc.iceGatheringState === "complete") resolve();
+        });
+        window.setTimeout(resolve, 2000);
+      });
+      const sdp = await invoke<string>("ytm_rtc_offer", {
+        sdp: pc.localDescription?.sdp ?? "",
+      });
+      if (this.pc !== pc) return;
+      await pc.setRemoteDescription({ type: "answer", sdp });
+      this.tries = 0;
+    } catch {
+      this.fail(id);
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  private fail(id: string) {
+    this.drop();
+    if (!this.views.size || id !== this.id) return this.emit();
+    this.tries += 1;
+    // After a few tries the video goes back to the embed.
+    if (this.tries >= LIVE_TRIES) this.broken.add(id);
+    else
+      this.retry = window.setTimeout(
+        () => void this.connect(),
+        1000 * this.tries,
+      );
+    this.emit();
+  }
+
+  private close() {
+    this.drop();
+    void invoke("ytm_rtc_close").catch(() => undefined);
+    this.emit();
+  }
+}
+
+let liveShared: LiveFeed | null = null;
+const live = () => (liveShared ??= new LiveFeed());
+
+function LiveVideo({
   id,
   poster,
-  playing,
-  syncTimeMs,
   fit,
   onActive,
 }: {
+  id: string;
+  poster?: string;
+  fit: Fit;
+  onActive?: (active: boolean) => void;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => live().subscribe(rerender), []);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    return live().attach(id, element);
+  }, [id]);
+  const shown = live().shown;
+  useEffect(() => {
+    onActive?.(shown);
+  }, [shown, onActive]);
+  return (
+    <div className={`youtube-embed youtube-embed-${fit}`}>
+      {poster && !shown && <img src={poster} alt="" />}
+      <video
+        ref={video}
+        className="youtube-live"
+        muted
+        autoPlay
+        playsInline
+        disablePictureInPicture
+        onLoadedData={() => live().markShown()}
+        style={{ opacity: shown ? 1 : 0 }}
+      />
+    </div>
+  );
+}
+
+let shared: EmbedPlayer | null = null;
+const player = () => (shared ??= new EmbedPlayer());
+
+type VideoProps = {
   id: string;
   poster?: string;
   playing: boolean;
   syncTimeMs?: number;
   fit: Fit;
   onActive?: (active: boolean) => void;
-}) {
+};
+
+/** The music video: live from the YouTube Music player when it plays this
+ *  very video, otherwise a muted embed that follows the song's clock. */
+export function YouTubeVideo(props: VideoProps) {
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => live().subscribe(rerender), []);
+  return liveIds.has(props.id) && !live().broken.has(props.id) ? (
+    <LiveVideo
+      id={props.id}
+      poster={props.poster}
+      fit={props.fit}
+      onActive={props.onActive}
+    />
+  ) : (
+    <EmbedVideo {...props} />
+  );
+}
+
+function EmbedVideo({
+  id,
+  poster,
+  playing,
+  syncTimeMs,
+  fit,
+  onActive,
+}: VideoProps) {
   const host = useRef<HTMLDivElement>(null);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const latest = useRef({ playing, syncTimeMs });

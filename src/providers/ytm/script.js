@@ -1029,6 +1029,17 @@
           data = await fetchMusicVideoForTrack(videoId);
           break;
         }
+        case "rtcOffer": {
+          const sdp = params && typeof params.sdp === "string" ? params.sdp : "";
+          if (!sdp) throw new Error("Missing offer");
+          data = { sdp: await liveVideoAnswer(sdp) };
+          break;
+        }
+        case "rtcClose": {
+          liveVideoClose();
+          data = { ok: true };
+          break;
+        }
         case "streamVideo": {
           videoFrames = !!(params && params.on);
           data = { ok: true };
@@ -1328,6 +1339,118 @@
   let audioAnalyser = null;
   let freqDbBuf = null;
   let lastMetersZero = true;
+
+  // ---- Live video: this player's own picture, sent to Lyssna's window over a
+  // local WebRTC connection. It is the very video whose sound is playing, so
+  // it plays in full and in step, age-restricted ones included.
+  let livePc = null;
+  let liveVideoEl = null;
+  let liveStream = null;
+  let liveSender = null;
+  let liveWatch = 0;
+  const LIVE_MAX_BITRATE = 40000000;
+
+  function liveTrack(video) {
+    try {
+      liveStream = video.captureStream ? video.captureStream() : null;
+    } catch (_err) {
+      liveStream = null;
+    }
+    const track = liveStream ? liveStream.getVideoTracks()[0] || null : null;
+    if (track) track.contentHint = "detail";
+    liveVideoEl = video;
+    return track;
+  }
+
+  // Ask for the best picture: the hidden window is small, which would
+  // otherwise make YouTube pick a low resolution.
+  function liveQuality() {
+    const api = getPlayerApi();
+    try {
+      if (api && typeof api.setPlaybackQualityRange === "function") {
+        api.setPlaybackQualityRange("hd1080", "hd2160");
+      } else if (api && typeof api.setPlaybackQuality === "function") {
+        api.setPlaybackQuality("hd1080");
+      }
+    } catch (_err) {}
+  }
+
+  async function liveTune() {
+    if (!liveSender) return;
+    try {
+      const params = liveSender.getParameters();
+      if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+      params.encodings[0].maxBitrate = LIVE_MAX_BITRATE;
+      params.encodings[0].maxFramerate = 60;
+      params.degradationPreference = "maintain-resolution";
+      await liveSender.setParameters(params);
+    } catch (_err) {}
+  }
+
+  // YouTube swaps the media under the same element, or the element itself,
+  // between songs and ads; the connection keeps going with the new picture.
+  function liveFollow() {
+    if (!livePc || !liveSender) return;
+    const video = findActiveVideo();
+    const current = liveSender.track;
+    const stale =
+      !current ||
+      current.readyState === "ended" ||
+      video !== liveVideoEl ||
+      (liveStream && !liveStream.getVideoTracks().includes(current));
+    if (video && stale) {
+      const track = liveTrack(video);
+      if (track && track !== current) liveSender.replaceTrack(track).catch(() => {});
+    }
+    liveQuality();
+  }
+
+  function liveVideoClose() {
+    window.clearInterval(liveWatch);
+    liveWatch = 0;
+    if (livePc) {
+      try {
+        livePc.close();
+      } catch (_err) {}
+    }
+    livePc = null;
+    liveSender = null;
+    liveStream = null;
+    liveVideoEl = null;
+  }
+
+  async function liveVideoAnswer(offerSdp) {
+    liveVideoClose();
+    const video = findActiveVideo();
+    if (!video) throw new Error("No video playing");
+    const track = liveTrack(video);
+    if (!track) throw new Error("This video can't be captured");
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    livePc = pc;
+    // The offer's receive-only video line must exist before the track is
+    // added, so the track is sent on it rather than on a new, unanswered one.
+    await pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+    liveSender = pc.addTrack(track, new MediaStream([track]));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await new Promise((resolve) => {
+      if (pc.iceGatheringState === "complete") return resolve();
+      const done = () => {
+        if (pc.iceGatheringState === "complete") resolve();
+      };
+      pc.addEventListener("icegatheringstatechange", done);
+      setTimeout(resolve, 2000);
+    });
+    await liveTune();
+    liveQuality();
+    pc.addEventListener("connectionstatechange", () => {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+        if (livePc === pc) liveVideoClose();
+      }
+    });
+    liveWatch = window.setInterval(liveFollow, 1000);
+    return pc.localDescription ? pc.localDescription.sdp : answer.sdp;
+  }
 
   function findActiveVideo() {
     const videos = document.querySelectorAll("video");

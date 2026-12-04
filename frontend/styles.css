@@ -8853,3 +8853,14 @@ button.contributor-avatar {
 .youtube-embed-contain > .youtube-embed-stream {
   object-fit: contain;
 }
+.youtube-embed > .youtube-live {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity 0.3s ease;
+}
+.youtube-embed-contain > .youtube-live {
+  object-fit: contain;
+}
