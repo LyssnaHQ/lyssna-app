@@ -1538,6 +1538,11 @@ function App() {
       (p) => p.id === "youtube_music" && p.state === "connected",
     ),
   );
+  const spotifyProviderConnected = Boolean(
+    state.connected_providers?.some(
+      (p) => p.id === "spotify" && p.state === "connected",
+    ),
+  );
   const anyProviderReady = state.native_ready || ytmConnected;
   const toggleIntent = useRef<ToggleIntent | undefined>(undefined);
   const refreshHome = useCallback(
@@ -1580,6 +1585,9 @@ function App() {
     state.native_ready,
     anyProviderReady,
     ytmConnected,
+    // Spotify's Home is asked for only once Spotify itself reports connected,
+    // which can come after playback is ready.
+    spotifyProviderConnected,
     center,
     state.route,
     refreshHome,
