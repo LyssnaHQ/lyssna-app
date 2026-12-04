@@ -9204,7 +9204,8 @@ button.contributor-avatar {
 .song-video-button:active:not(:disabled) {
   transform: scale(0.97);
 }
-.song-video-button.active {
+.song-video-button.active,
+.song-video-button.active:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.92);
   border-color: transparent;
   color: #000;
