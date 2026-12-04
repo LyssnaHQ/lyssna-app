@@ -1,4 +1,5 @@
-//! Platform credential storage. macOS uses authenticated encrypted local files.
+//! Platform credential storage. Linux Spotify sign-in uses encrypted local files,
+//! as does all credential storage on macOS.
 //!
 //! Lyssna was called SpotiFlex: a credential saved under a `SpotiFlex/...`
 //! service is moved to the same `Lyssna/...` service when first read.
@@ -63,7 +64,14 @@ impl Entry {
     }
 }
 
-#[cfg(target_os = "macos")]
+pub(crate) mod spotify {
+    #[cfg(target_os = "linux")]
+    pub(crate) use super::local::{Entry, Error};
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) use super::{Entry, Error};
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local {
     use anyhow::{Context, Result, ensure};
     use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};

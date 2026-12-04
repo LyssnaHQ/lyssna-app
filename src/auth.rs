@@ -1,4 +1,4 @@
-use crate::credential as keyring;
+use crate::credential::spotify as keyring;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
