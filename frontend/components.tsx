@@ -2050,6 +2050,7 @@ function creditsInView(container: HTMLElement, above: HTMLElement) {
 const UP_NEXT_LEAD_MS = 30_000;
 const OUTRO_DELAY_MS = 1_500;
 const OUTRO_MIN_MS = 8_000;
+const INTRO_LEAD_MS = 1_500;
 /** The longest exit in the Up next styles; content is dropped after it. */
 const UP_NEXT_EXIT_MS = 220;
 type UpNextBody = { track: Track; leaving: boolean; first: boolean };
@@ -2563,20 +2564,32 @@ function SongLyricsPage({
   const coverLayout =
     immersive && !canvas && !narrow && !state.settings.lyrics_hide_artwork;
   const noLyrics = !lyrics && !!state.lyric_error;
-  // Once the last line is sung and the video still has a while to run, the
-  // lyrics step aside and the video takes the page.
-  const lastLineEnd =
-    lyrics?.synced && !lyrics.instrumental
-      ? lyrics.lines.reduce((end, line) => Math.max(end, line.end_ms), 0)
-      : 0;
-  const outroAt = lastLineEnd + OUTRO_DELAY_MS;
-  const outro =
+  // While a music video's intro runs, and once the last line is sung with
+  // video still to come, the lyrics step aside and the video takes the
+  // page; they come back just before the first line.
+  const timed =
     canvas &&
     !narrow &&
     !!track?.uri.startsWith("ytm:track:") &&
-    lastLineEnd > 0 &&
-    current >= outroAt &&
-    (track.duration_ms ?? 0) - (outroAt - offset) >= OUTRO_MIN_MS;
+    !!lyrics?.synced &&
+    !lyrics.instrumental &&
+    lyrics.lines.length > 0;
+  const lastLineEnd = timed
+    ? lyrics!.lines.reduce((end, line) => Math.max(end, line.end_ms), 0)
+    : 0;
+  const firstLineStart = timed
+    ? lyrics!.lines.reduce(
+        (start, line) => Math.min(start, line.start_ms),
+        Infinity,
+      )
+    : 0;
+  const outroAt = lastLineEnd + OUTRO_DELAY_MS;
+  const introUntil = firstLineStart - INTRO_LEAD_MS;
+  const outro =
+    timed &&
+    ((current >= outroAt &&
+      (track.duration_ms ?? 0) - (outroAt - offset) >= OUTRO_MIN_MS) ||
+      (current < introUntil && introUntil - offset >= OUTRO_MIN_MS));
   const alwaysShow = state.settings.fullscreen_always_show ?? "none";
   const seekOutside =
     coverLayout && (noLyrics || alwaysShow === "time" || alwaysShow === "both");
