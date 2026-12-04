@@ -52,21 +52,10 @@ export type EmbedClock = {
 };
 let embedClock: EmbedClock | null = null;
 const clockListeners = new Set<() => void>();
+// The lyrics clock wants a fresh reading at least every half second while
+// playing, as Lyssna's own audio gives, so every reading goes out.
 function publishClock(next: EmbedClock | null) {
-  const last = embedClock;
-  if (last && next) {
-    const expected =
-      last.positionMs + (last.playing ? next.observedAt - last.observedAt : 0);
-    // Only a change a listener can't work out on its own is worth a render.
-    if (
-      last.videoId === next.videoId &&
-      last.playing === next.playing &&
-      last.durationMs === next.durationMs &&
-      last.ended === next.ended &&
-      Math.abs(next.positionMs - expected) < 400
-    )
-      return;
-  } else if (!last && !next) return;
+  if (!embedClock && !next) return;
   embedClock = next;
   clockListeners.forEach((listener) => listener());
 }
@@ -282,7 +271,9 @@ class EmbedPlayer {
     );
     this.frame = frame;
     this.timer = window.setInterval(() => {
-      if (this.ready) this.sync();
+      if (!this.ready) return;
+      this.sync();
+      this.publish();
     }, CHECK_MS);
     this.emit();
   }
