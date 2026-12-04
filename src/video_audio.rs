@@ -4,7 +4,7 @@
 use std::{
     io::Cursor,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -28,6 +28,46 @@ use crate::{audio::AudioBuffer, audio_output::OutputStream};
 
 const CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_AUDIO_BYTES: u64 = 48 * 1024 * 1024;
+const MAX_CACHED_VIDEOS: usize = 3;
+
+type CachedAudio = (String, Arc<Vec<u8>>, u64);
+
+fn audio_cache() -> &'static Mutex<Vec<CachedAudio>> {
+    static CACHE: OnceLock<Mutex<Vec<CachedAudio>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub fn cached_or_download(video_id: &str) -> Result<(Arc<Vec<u8>>, u64)> {
+    if let Ok(cache) = audio_cache().lock()
+        && let Some((_, bytes, dur)) = cache.iter().find(|(id, _, _)| id == video_id)
+    {
+        return Ok((bytes.clone(), *dur));
+    }
+    let meta = resolve_youtube_audio(video_id).context("Music video audio unavailable")?;
+    let duration_ms = meta.duration_ms;
+    let bytes = Arc::new(download_audio_bytes(&meta)?);
+    if let Ok(mut cache) = audio_cache().lock() {
+        cache.retain(|(id, _, _)| id != video_id);
+        if cache.len() >= MAX_CACHED_VIDEOS {
+            cache.remove(0);
+        }
+        cache.push((video_id.to_owned(), bytes.clone(), duration_ms));
+    }
+    Ok((bytes, duration_ms))
+}
+
+pub fn prewarm(video_id: String) {
+    if audio_cache()
+        .lock()
+        .ok()
+        .is_some_and(|c| c.iter().any(|(id, _, _)| id == &video_id))
+    {
+        return;
+    }
+    thread::spawn(move || {
+        let _ = cached_or_download(&video_id);
+    });
+}
 
 pub struct VideoAudioMeta {
     pub url: String,
@@ -205,19 +245,57 @@ impl DecodedAudioSource {
         hint.with_extension("mp4");
         let mut decoder =
             SymphoniaDecoder::new(Cursor::new(bytes.as_ref().clone()), hint).context("decode")?;
+        let mut pending_samples: Vec<f32> = Vec::new();
         let actual_ms = if start_ms > 0 {
-            u64::from(
-                decoder
-                    .seek(u32::try_from(start_ms).unwrap_or(u32::MAX))
-                    .unwrap_or(0),
-            )
+            let sought = decoder
+                .seek(u32::try_from(start_ms).unwrap_or(u32::MAX))
+                .ok()
+                .map(u64::from);
+            match sought {
+                Some(ms) if ms.abs_diff(start_ms) <= 1500 => ms,
+                _ => {
+                    // Fragmented DASH MP4s from googlevideo may not support container seek;
+                    // fast-skip decoded packets in memory for exact positioning.
+                    let base = match sought {
+                        Some(ms) if ms <= start_ms => ms,
+                        _ => {
+                            let mut h = Hint::new();
+                            h.with_extension("mp4");
+                            decoder = SymphoniaDecoder::new(Cursor::new(bytes.as_ref().clone()), h)
+                                .context("decode")?;
+                            0
+                        }
+                    };
+                    let skip_ms = start_ms.saturating_sub(base);
+                    let to_skip =
+                        (skip_ms * u64::from(SAMPLE_RATE) * u64::from(CHANNELS) / 1000) as usize;
+                    let mut skipped = 0usize;
+                    while skipped < to_skip {
+                        match decoder.next_packet() {
+                            Ok(Some((_, AudioPacket::Samples(samples)))) => {
+                                let rem = to_skip - skipped;
+                                if samples.len() <= rem {
+                                    skipped += samples.len();
+                                } else {
+                                    pending_samples =
+                                        samples[rem..].iter().map(|&s| s as f32).collect();
+                                    skipped = to_skip;
+                                }
+                            }
+                            Ok(Some(_)) => continue,
+                            Ok(None) | Err(_) => break,
+                        }
+                    }
+                    base + (skipped as u64) * 1000 / (u64::from(SAMPLE_RATE) * u64::from(CHANNELS))
+                }
+            }
         } else {
             0
         };
         Ok((
             Self {
                 decoder,
-                pending: Vec::new().into_iter(),
+                pending: pending_samples.into_iter(),
                 volume,
                 played_samples,
                 finished,
@@ -275,7 +353,7 @@ impl Source for DecodedAudioSource {
 
 pub struct PlayRequest {
     pub video_id: String,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<Vec<u8>>,
     pub start_ms: u64,
     pub duration_ms: u64,
     pub playing: bool,
@@ -460,7 +538,7 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                 } = *req;
                 let mut track = ActiveTrack {
                     video_id: video_id.clone(),
-                    bytes: Arc::new(bytes),
+                    bytes,
                     base_ms: start_ms,
                     duration_ms,
                     playing,
@@ -510,6 +588,7 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                     *slot = None;
                 }
                 if let Some(old) = active.take() {
+                    old.buffer.set_temporary_volume(None);
                     let _ = old
                         .app
                         .emit("lyssna", json!({ "type": "video_audio_stopped" }));
@@ -529,6 +608,7 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                     if done {
                         let ended_app = track.app.clone();
                         let ended_id = track.video_id.clone();
+                        track.buffer.set_temporary_volume(None);
                         if let Some(old) = sink.take() {
                             old.stop();
                         }

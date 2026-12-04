@@ -6294,35 +6294,57 @@ async fn set_ytm_timing(
     Ok(applied)
 }
 /// Starts playing a YouTube music video's own audio natively through Lyssna's
-/// Spotify audio output, pausing Spotify while the video plays.
+/// Spotify audio output, measuring Spotify's live position after download so
+/// the handoff never replays audio.
 #[tauri::command]
 async fn video_audio_start(
     video_id: String,
-    position_ms: u64,
+    shift_ms: i64,
     playing: bool,
     app: tauri::AppHandle,
     state: State<'_, Desktop>,
 ) -> std::result::Result<u64, String> {
     let inner = state.0.clone();
     let vid = video_id.clone();
-    let (bytes, duration_ms) = tauri::async_runtime::spawn_blocking(move || {
-        let meta = crate::video_audio::resolve_youtube_audio(&vid)
-            .context("Music video audio unavailable")?;
-        let duration = meta.duration_ms;
-        let bytes = crate::video_audio::download_audio_bytes(&meta)?;
-        Ok::<_, anyhow::Error>((bytes, duration))
-    })
-    .await
-    .map_err(|_| "Video audio worker unavailable".to_owned())?
-    .map_err(error)?;
+    let (bytes, duration_ms) =
+        tauri::async_runtime::spawn_blocking(move || crate::video_audio::cached_or_download(&vid))
+            .await
+            .map_err(|_| "Video audio worker unavailable".to_owned())?
+            .map_err(error)?;
+    let (live_spotify_ms, is_playing) = {
+        let snapshot = lock(&inner.snapshot).map_err(error)?;
+        let elapsed = if snapshot.playback.is_playing {
+            now_ms().saturating_sub(snapshot.observed_at)
+        } else {
+            0
+        };
+        let pos = snapshot
+            .playback
+            .progress_ms
+            .unwrap_or(0)
+            .saturating_add(elapsed);
+        (pos, playing || snapshot.playback.is_playing)
+    };
+    let start_ms = (live_spotify_ms as i64 + shift_ms).max(0) as u64;
+    let start_ms = if duration_ms > 0 {
+        start_ms.min(duration_ms)
+    } else {
+        start_ms
+    };
     let buffer = inner.controls.audio_buffer().map_err(error)?;
+    // Silence Spotify immediately so it can never overlap with the video audio.
+    buffer.set_temporary_volume(Some(0));
     let _ = inner.controls.send(PlayerAction::Pause);
+    let _ = inner.commands.send(Command::Player {
+        action: PlayerAction::Pause,
+        device: None,
+    });
     inner.video_audio.play(crate::video_audio::PlayRequest {
         video_id,
         bytes,
-        start_ms: position_ms,
+        start_ms,
         duration_ms,
-        playing,
+        playing: is_playing,
         buffer,
         app,
     });
@@ -6343,6 +6365,9 @@ fn video_audio_seek(position_ms: u64, state: State<'_, Desktop>) {
 #[tauri::command]
 fn video_audio_stop(state: State<'_, Desktop>) {
     state.0.video_audio.stop();
+    if let Ok(output) = state.0.controls.audio_buffer() {
+        output.set_temporary_volume(None);
+    }
 }
 /// Silences or restores Spotify's local audio output while an embedded music
 /// video plays its own audio in sync with Spotify's clock.
@@ -6459,6 +6484,7 @@ async fn spotify_music_video(
         let video =
             video.filter(|id| crate::providers::ytm::innertube::ytm_embed_url(id).is_some());
         Ok(video.map(|id| {
+            crate::video_audio::prewarm(id.clone());
             let video_duration_ms = crate::video_audio::resolve_youtube_audio(&id)
                 .map(|m| m.duration_ms)
                 .filter(|&d| d > 0)

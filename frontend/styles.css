@@ -8971,6 +8971,42 @@ button.contributor-avatar {
 .lyrics-page.ytm-fullscreen-video .lyrics-canvas-cover video {
   object-fit: contain;
 }
+.immersive .lyrics-page.has-video .lyrics-album > .cover.lyrics-canvas-cover {
+  position: absolute;
+  inset: 0;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.immersive .lyrics-page.has-video:not(.ytm-fullscreen-video) .lyrics-album > .cover.lyrics-canvas-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.25) 0%,
+    rgb(0 0 0 / 0.55) 55%,
+    rgb(0 0 0 / 0.68) 100%
+  );
+  pointer-events: none;
+}
+.immersive .lyrics-page.has-video.artwork-right:not(.ytm-fullscreen-video) .lyrics-album > .cover.lyrics-canvas-cover::after {
+  background: linear-gradient(
+    to left,
+    rgb(0 0 0 / 0.25) 0%,
+    rgb(0 0 0 / 0.55) 55%,
+    rgb(0 0 0 / 0.68) 100%
+  );
+}
+.immersive .lyrics-page.has-video .lyrics-body {
+  position: relative;
+  z-index: 2;
+}
 .youtube-embed {
   position: relative;
   width: 100%;

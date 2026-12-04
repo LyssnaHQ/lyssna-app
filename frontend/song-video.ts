@@ -175,17 +175,11 @@ export function useSongVideo(state: AppState) {
     }
     let cancelled = false;
     const current = stateRef.current;
-    const spotifyPos = Math.max(
-      0,
-      (current.playback.progress_ms ?? 0) +
-        (current.playback.is_playing ? Date.now() - current.observed_at : 0),
-    );
     const shift = videoOffset - videoSongOffset;
-    const startPos = Math.max(0, Math.round(spotifyPos + shift));
     const wasPlaying = current.playback.is_playing;
     void rpc<number>("video_audio_start", {
       videoId,
-      positionMs: startPos,
+      shiftMs: shift,
       playing: wasPlaying,
     }).catch(() => {
       if (!cancelled) setEmbedFallback(true);
