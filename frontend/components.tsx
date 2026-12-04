@@ -2236,7 +2236,7 @@ function SongLyricsPage({
   onRetry,
   onCreate,
   notify,
-  lyssnaSignedIn = false,
+  marksInstrumental = false,
   onSave,
   onCanvasActive,
   immersive = false,
@@ -2250,8 +2250,8 @@ function SongLyricsPage({
   /** Opens the TTML Creator to sync this song. */
   onCreate?: () => void;
   notify?: (message: string, error?: boolean) => void;
-  /** Signed in to Lyssna, so the song can be sent as instrumental. */
-  lyssnaSignedIn?: boolean;
+  /** Trusted or higher on Lyssna, so the song can be sent as instrumental. */
+  marksInstrumental?: boolean;
   onSave: (track: Track) => void;
   onCanvasActive?: (active: boolean) => void;
   immersive?: boolean;
@@ -2882,7 +2882,7 @@ function SongLyricsPage({
                         track={state.playback.item}
                         notify={notify}
                       />
-                      {lyssnaSignedIn && (
+                      {marksInstrumental && (
                         <>
                           <span aria-hidden="true">·</span>
                           <MarkInstrumental

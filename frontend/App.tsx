@@ -4670,7 +4670,7 @@ function App() {
               onSpectrogramBar={setTtmlSpectral}
               onClose={() => setCenter("lyrics")}
               reviewer={reviewer}
-              marksInstrumental={!!lyssnaRole}
+              marksInstrumental={marksInstrumental}
               unmarksInstrumental={marksInstrumental}
               onReview={() => {
                 if (!reviewing) toggleSide("review");
@@ -4750,7 +4750,7 @@ function App() {
               onImport={() => setTtmlOpen("load")}
               onRetry={() => void call("retry_lyrics")}
               notify={notify}
-              lyssnaSignedIn={!!lyssnaRole}
+              marksInstrumental={marksInstrumental}
               onCreate={() => {
                 if (!state.settings.ttml_creator)
                   updateSettings({ ttml_creator: true });
