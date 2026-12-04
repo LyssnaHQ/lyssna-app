@@ -5046,15 +5046,35 @@ fn player(
                     snapshot.playback.device.volume_percent = Some(vol.min(100));
                     let _ = snapshot.settings.save();
                 }
+                // The window shows the new mode at once, so the next press of
+                // the button moves on from it rather than asking for it again.
                 PlayerAction::Repeat(ref mode) => {
                     snapshot.settings.repeat = mode.clone();
                     snapshot.playback.repeat_state = mode.clone();
                     let _ = snapshot.settings.save();
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "playback",
+                            "playback": snapshot.playback,
+                            "observed_at": snapshot.observed_at,
+                            "changed": false,
+                        }),
+                    );
                 }
                 PlayerAction::Shuffle(enabled) => {
                     snapshot.settings.shuffle = enabled;
                     snapshot.playback.shuffle_state = enabled;
                     let _ = snapshot.settings.save();
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "playback",
+                            "playback": snapshot.playback,
+                            "observed_at": snapshot.observed_at,
+                            "changed": false,
+                        }),
+                    );
                 }
                 _ => {}
             }
