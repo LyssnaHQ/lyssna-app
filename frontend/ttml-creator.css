@@ -1867,6 +1867,18 @@
   border-top: 8px solid #ff5f8f;
   border-bottom: 0;
 }
+.ttml-spectrum-playhead-grip {
+  position: absolute;
+  top: 0;
+  left: -8px;
+  width: 16px;
+  height: 22px;
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+.ttml-spectrum-playhead.dragging {
+  box-shadow: 0 0 10px 2px #ff5f8fcc;
+}
 .ttml-spectrum-hover {
   width: 1px;
   margin-left: 0;

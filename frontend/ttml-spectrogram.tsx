@@ -268,6 +268,7 @@ export function TtmlSpectrogram({
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const [settings, setSettings] = useState(false);
+  const scrubbing = useRef(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const settingsMenu = useRef<HTMLDivElement>(null);
   // In the top layer, so the lyric cells above can't cover the taller menu.
@@ -394,7 +395,7 @@ export function TtmlSpectrogram({
   useEffect(() => {
     const jumped = Math.abs(shown - last.current) > 1000;
     last.current = shown;
-    if (!width || drag) return;
+    if (!width || drag || scrubbing.current) return;
     const x = (shown / 1000) * target.current.zoom;
     const view = target.current.scroll;
     const outside = x < view || x > view + width - 24;
@@ -523,15 +524,39 @@ export function TtmlSpectrogram({
   const timeAt = (clientX: number) => {
     const box = area.current!.getBoundingClientRect();
     const x = Math.max(0, Math.min(box.width, clientX - box.left));
+    const { scroll, zoom, duration } = live.current;
     return Math.max(0, Math.min(duration, ((scroll + x) / zoom) * 1000));
   };
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  // Pressing on the ruler, the plot or the playhead and dragging moves the
+  // playhead with the pointer, seeking as it goes and once more on release.
   const scrub = (event: React.PointerEvent) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    event.stopPropagation();
+    let lastSeek = 0;
+    scrubbing.current = true;
+    // A glide still under way would slide the song out from under the pointer.
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    target.current = { zoom: live.current.zoom, scroll: live.current.scroll };
+    const follow = (moved: PointerEvent) => {
+      const time = timeAt(moved.clientX);
+      setScrubMs(time);
+      if (moved.timeStamp - lastSeek > 120) {
+        lastSeek = moved.timeStamp;
+        onSeek(time);
+      }
+    };
     const up = (done: PointerEvent) => {
+      window.removeEventListener("pointermove", follow);
       window.removeEventListener("pointerup", up);
       onSeek(timeAt(done.clientX));
+      setScrubMs(null);
+      scrubbing.current = false;
     };
+    setScrubMs(timeAt(event.clientX));
+    window.addEventListener("pointermove", follow);
     window.addEventListener("pointerup", up);
   };
 
@@ -805,9 +830,15 @@ export function TtmlSpectrogram({
               </div>
             ))}
             <div
-              className="ttml-spectrum-playhead"
-              style={{ left: ms(position) }}
-            />
+              className={`ttml-spectrum-playhead${scrubMs !== null ? " dragging" : ""}`}
+              style={{ left: ms(scrubMs ?? position) }}
+            >
+              <span
+                className="ttml-spectrum-playhead-grip"
+                aria-hidden="true"
+                onPointerDown={scrub}
+              />
+            </div>
             {hover && !drag && (
               <div
                 className="ttml-spectrum-hover"

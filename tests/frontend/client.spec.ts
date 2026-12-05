@@ -19132,6 +19132,16 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
     )
     .toMatchObject({ command: "seek" });
 
+  const playhead = panel.locator(".ttml-spectrum-playhead");
+  await page.mouse.move(box.x + 100, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + box.height / 2, { steps: 5 });
+  await expect(playhead).toHaveClass(/dragging/);
+  const held = await playhead.evaluate((element) => element.getBoundingClientRect().x);
+  expect(held).toBeGreaterThan(box.x + 250);
+  await page.mouse.up();
+  await expect(playhead).not.toHaveClass(/dragging/);
+
   await panel.getByRole("button", { name: "Spectrogram colours" }).click();
   await page.getByRole("menuitemradio", { name: "Green" }).click();
   expect(
