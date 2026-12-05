@@ -56,9 +56,44 @@ export interface ReviewComment {
   id: string;
   author_id: string;
   author_name?: string;
+  avatar_url?: string | null;
   body: string;
   created_at: string;
 }
+
+export type ReviewTimelineEvent = {
+  kind: string;
+  comment_id?: string;
+  actor_id?: string;
+  actor_name?: string;
+  avatar_url?: string;
+  note?: string;
+  at: string;
+};
+
+export function timelineComments(
+  events: ReviewTimelineEvent[],
+): ReviewComment[] {
+  return events.flatMap((event) =>
+    event.kind === "comment" && event.comment_id && event.note
+      ? [
+          {
+            id: event.comment_id,
+            author_id: event.actor_id ?? "",
+            author_name: event.actor_name,
+            avatar_url: event.avatar_url ?? null,
+            body: event.note,
+            created_at: event.at,
+          },
+        ]
+      : [],
+  );
+}
+
+export const isReviewDecision = (event: ReviewTimelineEvent) =>
+  event.kind === "changes_requested" ||
+  event.kind === "approved" ||
+  event.kind === "rejected";
 
 const DECISIONS = new Map([
   ["approved", "Approved"],
@@ -102,6 +137,12 @@ export const reviewSubmission = (id: string) =>
   get<ReviewSubmission>(`/v1/submissions/${id}`);
 export const reviewComments = (id: string) =>
   get<ReviewComment[]>(`/v1/submissions/${id}/comments`);
+export const reviewTimeline = async (id: string) =>
+  (
+    await get<{ events: ReviewTimelineEvent[] }>(
+      `/v1/submissions/${encodeURIComponent(id)}/timeline`,
+    )
+  ).events;
 export const addReviewComment = (id: string, body: string) =>
   post<ReviewComment>(`/v1/submissions/${id}/comments`, { body });
 export const revisionTtml = (id: string) =>

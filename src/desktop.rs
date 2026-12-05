@@ -10890,6 +10890,37 @@ fn allowed_link(url: &url::Url) -> bool {
             _ => false,
         }
 }
+/// Links in review comments: Lyssna, Spotify, Genius, Apple Music and
+/// YouTube pages only, so a comment can't send a reviewer anywhere else.
+fn allowed_review_link(url: &url::Url) -> bool {
+    const HOSTS: [&str; 5] = [
+        "lyssna.org",
+        "spotify.com",
+        "genius.com",
+        "music.apple.com",
+        "youtube.com",
+    ];
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.host_str().is_some_and(|host| {
+            HOSTS.iter().any(|allowed| {
+                host == *allowed
+                    || (*allowed != "music.apple.com" && host.ends_with(&format!(".{allowed}")))
+            })
+        })
+}
+#[tauri::command]
+fn open_review_link(url: String) -> std::result::Result<(), String> {
+    let parsed = url::Url::parse(&url).map_err(|_| "Invalid link")?;
+    if !allowed_review_link(&parsed) {
+        return Err("Link is not an allowed review page".into());
+    }
+    webbrowser::open(parsed.as_str())
+        .map(|_| ())
+        .map_err(|_| "Cannot open browser".into())
+}
 #[tauri::command]
 fn open_link(url: String) -> std::result::Result<(), String> {
     let parsed = url::Url::parse(&url).map_err(|_| "Invalid link")?;
@@ -11713,6 +11744,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             move_playlist_song,
             saved_status,
             open_link,
+            open_review_link,
             open_creator_profile,
             open_song_page,
             resolve_album,
@@ -12201,6 +12233,19 @@ mod tests {
         assert!(routes_to_soloist("next", true, false));
         assert!(routes_to_soloist("play_uris", true, true));
         assert!(!routes_to_soloist("play_uris", false, false));
+    }
+    #[test]
+    fn review_links_open_only_known_sites() {
+        let allowed = |url: &str| allowed_review_link(&url::Url::parse(url).unwrap());
+        assert!(allowed("https://genius.com/Artist-song-lyrics"));
+        assert!(allowed("https://www.youtube.com/watch?v=abc"));
+        assert!(allowed("https://open.spotify.com/track/abc"));
+        assert!(allowed("https://music.apple.com/us/album/1"));
+        assert!(!allowed("https://evil.music.apple.com/"));
+        assert!(!allowed("https://genius.com.evil.example/"));
+        assert!(!allowed("http://genius.com/"));
+        assert!(!allowed("https://genius.com:8443/"));
+        assert!(!allowed("https://example.com/"));
     }
     #[test]
     fn links_open_only_spotify_lyrics_and_credited_repositories() {

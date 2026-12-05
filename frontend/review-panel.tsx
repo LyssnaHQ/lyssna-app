@@ -31,6 +31,7 @@ import {
   decideReview,
   diffLines,
   editKinds,
+  isReviewDecision,
   reviewComments,
   reviewHistory,
   reviewPublished,
@@ -39,6 +40,8 @@ import {
   reviewSubmission,
   reviewTrackUri,
   revisionTtml,
+  reviewTimeline,
+  timelineComments,
   type DiffRow,
   type EditKind,
   type RejectReason,
@@ -46,6 +49,7 @@ import {
   type ReviewComment,
   type ReviewLane,
   type ReviewSubmission,
+  type ReviewTimelineEvent,
 } from "./review-api";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
 import { createPortal } from "react-dom";
@@ -55,7 +59,7 @@ import {
   type IgnoreReason,
 } from "./review-ignore";
 import { formatTime } from "./ttml-creator-model";
-import { TimestampText } from "./review-timestamps";
+import { ReviewThread } from "./review-thread";
 import {
   holderName,
   useQueueLocks,
@@ -787,6 +791,8 @@ function ReviewDetail({
   const [kinds, setKinds] = useState<{ kind: EditKind; lines: number }[]>([]);
   const [comments, setComments] = useState<ReviewComment[]>();
   const [commentError, setCommentError] = useState(false);
+  const [reviewNotes, setReviewNotes] = useState<ReviewTimelineEvent[]>([]);
+  const [sentId, setSentId] = useState<string>();
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
   const [grade, setGrade] = useState<1 | 2 | 3>(3);
@@ -832,10 +838,21 @@ function ReviewDetail({
           tell.current(String(error), true);
         },
       );
-    reviewComments(id).then(
-      (list) => live && setComments(list),
-      () => live && setCommentError(true),
-    );
+    setCommentError(false);
+    setReviewNotes([]);
+    const load = async () => {
+      const events = await reviewTimeline(id).catch(() => undefined);
+      if (!live) return;
+      if (events)
+        setReviewNotes(
+          events.filter(
+            (event) => isReviewDecision(event) && event.note?.trim(),
+          ),
+        );
+      const list = events ? timelineComments(events) : await reviewComments(id);
+      if (live) setComments(list);
+    };
+    load().catch(() => live && setCommentError(true));
     return () => {
       live = false;
     };
@@ -956,6 +973,7 @@ function ReviewDetail({
     try {
       const comment = await addReviewComment(id, body);
       setComments((list) => [...(list ?? []), comment]);
+      setSentId(comment.id);
       setReply((current) => (current.trim() === body ? "" : current));
     } catch (error) {
       notify(String(error), true);
@@ -1166,29 +1184,15 @@ function ReviewDetail({
         </section>
       )}
       <section className="review-section">
-        <h4>Comments</h4>
-        {commentError && !comments ? (
-          <p className="review-empty">Couldn't load comments.</p>
-        ) : comments === undefined ? (
-          <p className="review-empty">Loading…</p>
-        ) : !comments.length ? (
-          <p className="review-empty">No comments yet.</p>
-        ) : (
-          <ul className="review-comments">
-            {comments.map((comment) => (
-              <li key={comment.id}>
-                <strong>
-                  {comment.author_name
-                    ? `@${comment.author_name}`
-                    : "Deleted user"}
-                </strong>
-                <p>
-                  <TimestampText body={comment.body} seek={seek} />
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
+        <h4>Conversation</h4>
+        <ReviewThread
+          comments={comments}
+          notes={reviewNotes}
+          submission={submission}
+          failed={commentError}
+          sentId={sentId}
+          seek={seek}
+        />
         <div className="review-reply">
           <input
             value={reply}
@@ -1223,10 +1227,8 @@ function ReviewDetail({
       ) : submission.status !== "pending" ? (
         <section className="review-section">
           <h4>{decisionLabel(submission.status) ?? "Review closed"}</h4>
-          {submission.decision_note && (
-            <p className="review-decision-note">
-              <TimestampText body={submission.decision_note} seek={seek} />
-            </p>
+          {submission.decided_at && (
+            <p className="review-meta">{ago(submission.decided_at)}</p>
           )}
         </section>
       ) : (
