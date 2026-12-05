@@ -14,6 +14,12 @@ const ELIGIBLE: &str = "/campaigns-service/v1/campaigns/wrapped/consumer/eligibl
 const FEED: &str = "/watch-feed-view/v1/feed";
 const LAYOUT: &str = "type.googleapis.com/spotify.wrapped.v1.WrappedLayout";
 
+#[path = "wrapped_scene.rs"]
+mod scene;
+pub use scene::{ArtistCard, Pack, Scene};
+
+type Fields<'a> = Vec<(u64, Value<'a>)>;
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Wrapped {
     pub stories: Vec<Story>,
@@ -53,6 +59,14 @@ pub struct Story {
     /// A playlist the story offers to add to Your Library.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub save: Option<Save>,
+    /// A Listening Place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene: Option<Scene>,
+    /// What an artist cards story draws around its cards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack: Option<Pack>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<ArtistCard>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -666,10 +680,13 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
         let Some(content) = message(value) else {
             continue;
         };
-        for (_, value) in &content {
+        for (template_number, value) in &content {
             let Some(template) = message(value) else {
                 continue;
             };
+            if *number == scene::CONTENT_2026 {
+                scene::read_template(*template_number, &template, &mut story);
+            }
             if story.number.is_none()
                 && let Some(Value::Varint(number)) = field(&template, 1)
                 && *number >= 10
@@ -732,7 +749,9 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
         && story.songs.is_empty()
         && story.pictures.is_empty()
         && story.number.is_none()
-        && story.video.is_none();
+        && story.video.is_none()
+        && story.scene.is_none()
+        && story.pack.is_none();
     (!empty).then_some(story)
 }
 
