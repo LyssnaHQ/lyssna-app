@@ -1409,7 +1409,9 @@
       } catch (_err) {}
     }
 
-    function sendVideoDetails() {
+    let lastReportedVideoId = "";
+    let lastPlayerState = null;
+    function sendVideoDetails(onlyNewVideo = false) {
       try {
         const ytmStore = getStore();
         const state = ytmStore ? ytmStore.getState() : {};
@@ -1417,6 +1419,7 @@
           typeof playerApi.getPlayerResponse === "function" ? playerApi.getPlayerResponse() : null;
         if (!response || !response.videoDetails || !response.videoDetails.videoId) return;
         const vd = response.videoDetails;
+        if (onlyNewVideo && (!vd.title || vd.videoId === lastReportedVideoId)) return;
         const playlistId =
           typeof playerApi.getPlaylistId === "function" ? playerApi.getPlaylistId() || null : null;
 
@@ -1487,6 +1490,7 @@
             releaseDate,
           },
         });
+        lastReportedVideoId = vd.videoId;
       } catch (err) {
         logHost("warn", "sendVideoDetails failed: " + err);
       }
@@ -1502,6 +1506,8 @@
 
     playerApi.addEventListener("onStateChange", (code) => {
       try {
+        const startedPlaying = code === 1 && lastPlayerState !== 1;
+        lastPlayerState = code;
         if (code === 1 && pendingPlaybackRate !== 1.0) {
           applyPlaybackRate(pendingPlaybackRate);
         }
@@ -1512,6 +1518,7 @@
           state: stateName,
           progressSeconds: typeof progress === "number" && Number.isFinite(progress) ? progress : null,
         });
+        if (startedPlaying) sendVideoDetails();
         if (code === 0) {
           postToHost({ type: "signal", signal: "ENDED" });
         }
@@ -1523,6 +1530,7 @@
         if (event && event.playertype === 1) {
           if (event.type === "newdata") {
             postToHost({ type: "signal", signal: "NEW_PLAYBACK" });
+            sendVideoDetails(true);
           }
           if (event.type === "dataloaded" || event.type === "dataupdated") {
             sendVideoDetails();

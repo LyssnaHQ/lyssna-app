@@ -1,5 +1,49 @@
-import { describe, expect, it } from "vitest";
-import { canReview, diffLines, editKinds } from "./review-api";
+import { describe, expect, it, vi } from "vitest";
+import { rpc } from "./bridge";
+import { canReview, diffLines, editKinds, reviewPlayback, type ReviewSubmission } from "./review-api";
+
+vi.mock("./bridge", () => ({ rpc: vi.fn() }));
+
+describe("reviewPlayback", () => {
+  const spotifyId = "0VjIjW4GlUZAMYd2vXMi3b";
+  const spotifyUri = `spotify:track:${spotifyId}`;
+  const submission = {
+    song_id: "song",
+    proposed_links: [{ platform: "spotify", external_id: spotifyId }],
+  } as ReviewSubmission;
+
+  it("uses a linked YouTube Music recording with its offset", async () => {
+    vi.mocked(rpc).mockReset().mockResolvedValueOnce({
+      links: [{
+        platform: "youtube_music",
+        external_id: "4NRXx6U8ABQ",
+        offset_ms: 450,
+      }],
+    });
+    await expect(reviewPlayback({ ...submission, id: "linked" }, "youtube_music"))
+      .resolves.toEqual({ uri: "ytm:track:4NRXx6U8ABQ", spotifyUri, offsetMs: 450 });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("searches for YouTube Music playback and keeps Spotify as the submission target", async () => {
+    const track = { uri: spotifyUri, name: "Blinding Lights", duration_ms: 200_040 };
+    vi.mocked(rpc).mockReset()
+      .mockResolvedValueOnce({ links: [] })
+      .mockResolvedValueOnce(track)
+      .mockResolvedValueOnce("ytm:track:4NRXx6U8ABQ");
+    await expect(reviewPlayback({ ...submission, id: "search" }, "youtube_music"))
+      .resolves.toEqual({ uri: "ytm:track:4NRXx6U8ABQ", spotifyUri });
+    expect(rpc).toHaveBeenNthCalledWith(2, "resolve_track", { uri: spotifyUri });
+    expect(rpc).toHaveBeenNthCalledWith(3, "resolve_review_youtube_music", { track });
+  });
+
+  it("plays the Spotify link directly for Spotify reviewers", async () => {
+    vi.mocked(rpc).mockReset();
+    await expect(reviewPlayback({ ...submission, id: "spotify" }, "spotify"))
+      .resolves.toEqual({ uri: spotifyUri });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
 
 describe("diffLines", () => {
   it("marks added, removed and retimed lines", () => {

@@ -44,6 +44,11 @@ pub fn thumbnails(value: &Value) -> Vec<Artwork> {
     let list = value
         .pointer("/musicThumbnailRenderer/thumbnail/thumbnails")
         .and_then(Value::as_array)
+        .or_else(|| {
+            value
+                .pointer("/croppedSquareThumbnailRenderer/thumbnail/thumbnails")
+                .and_then(Value::as_array)
+        })
         .or_else(|| value.get("thumbnails").and_then(Value::as_array))
         .or_else(|| value.as_array());
     let Some(list) = list else {
@@ -218,6 +223,7 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
         album,
         duration_ms: (details.length_seconds.max(0.0) * 1000.0).round() as u64,
         provider: Some(ProviderId::YouTubeMusic),
+        ytm_video_type: Some(details.video_type),
         ..Default::default()
     }
 }
@@ -1286,6 +1292,10 @@ pub fn public_search_videos(query: &str) -> Result<SearchResults> {
 /// music video, `_UGC` for a user upload, `_ATV` for a song's audio track.
 pub fn public_music_video_type(video_id: &str) -> Option<String> {
     let next = public_ytm_post("/youtubei/v1/next", json!({ "videoId": video_id })).ok()?;
+    music_video_type_from_next(&next, video_id).map(str::to_owned)
+}
+
+fn music_video_type_from_next<'a>(next: &'a Value, video_id: &str) -> Option<&'a str> {
     let contents = next
         .pointer(
             "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents",
@@ -1298,11 +1308,51 @@ pub fn public_music_video_type(video_id: &str) -> Option<String> {
         if renderer.get("videoId").and_then(Value::as_str) != Some(video_id) {
             return None;
         }
-        let kind = renderer
+        renderer
             .pointer("/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
-            .and_then(Value::as_str)?;
-        Some(kind.to_owned())
+            .and_then(Value::as_str)
     })
+}
+
+pub(crate) fn require_audio_for_submission(bridge: &YtmBridge, video_id: &str) -> Result<()> {
+    use super::YtmVideoType;
+
+    let live_type = bridge
+        .snapshot()
+        .video
+        .filter(|details| details.video_id == video_id)
+        .map_or(YtmVideoType::Unknown, |details| details.video_type);
+    if live_type != YtmVideoType::Unknown {
+        return check_submission_type(live_type);
+    }
+
+    let kind = bridge
+        .innertube("/youtubei/v1/next", json!({ "videoId": video_id }))
+        .ok()
+        .and_then(|next| {
+            music_video_type_from_next(&next, video_id).map(YtmVideoType::from_ytm_str)
+        })
+        .filter(|kind| *kind != YtmVideoType::Unknown)
+        .or_else(|| {
+            public_music_video_type(video_id)
+                .as_deref()
+                .map(YtmVideoType::from_ytm_str)
+        });
+    check_submission_type(kind.unwrap_or_default())
+}
+
+fn check_submission_type(kind: super::YtmVideoType) -> Result<()> {
+    use super::YtmVideoType;
+
+    match kind {
+        YtmVideoType::MusicAudio => Ok(()),
+        YtmVideoType::Unknown => {
+            anyhow::bail!(
+                "Couldn't verify this YouTube Music track. Play the Song version and try again."
+            )
+        }
+        _ => anyhow::bail!("Switch to the Song version in YouTube Music to submit this sync."),
+    }
 }
 
 /// Whether YouTube Music has this video as a music video (official or
@@ -3942,6 +3992,45 @@ mod tests {
     }
 
     #[test]
+    fn submissions_allow_audio_tracks_only() {
+        use crate::providers::ytm::YtmVideoType;
+
+        assert!(check_submission_type(YtmVideoType::MusicAudio).is_ok());
+        for kind in [
+            "MUSIC_VIDEO_TYPE_OMV",
+            "MUSIC_VIDEO_TYPE_UGC",
+            "MUSIC_VIDEO_TYPE_PODCAST_EPISODE",
+            "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK",
+            "",
+        ] {
+            assert!(check_submission_type(YtmVideoType::from_ytm_str(kind)).is_err());
+        }
+    }
+
+    #[test]
+    fn album_artwork_uses_the_cropped_thumbnail_in_a_legacy_header() {
+        let album = json!({
+            "header": {
+                "musicDetailHeaderRenderer": {
+                    "thumbnail": {
+                        "croppedSquareThumbnailRenderer": {
+                            "thumbnail": { "thumbnails": [{
+                                "url": "https://lh3.googleusercontent.com/album=w226-h226",
+                                "width": 226
+                            }]}
+                        }
+                    }
+                }
+            }
+        });
+        let (info, _) = parse_album_page("MPREb_album", &album);
+        assert_eq!(
+            info.images[0].url,
+            "https://lh3.googleusercontent.com/album=w226-h226"
+        );
+    }
+
+    #[test]
     fn parses_album_and_artist_pages_and_library_and_history() {
         let album_fixture: Value = serde_json::from_str(
             r#"{
@@ -3955,6 +4044,14 @@ mod tests {
                                         "musicResponsiveHeaderRenderer": {
                                             "title": { "runs": [{ "text": "After Hours" }] },
                                             "subtitle": { "runs": [{ "text": "Album • 2020" }] },
+                                            "thumbnail": {
+                                                "musicThumbnailRenderer": {
+                                                    "thumbnail": { "thumbnails": [{
+                                                        "url": "https://lh3.googleusercontent.com/afterhours=w226-h226",
+                                                        "width": 226
+                                                    }]}
+                                                }
+                                            },
                                             "straplineTextOne": {
                                                 "runs": [{
                                                     "text": "The Weeknd",
@@ -3995,6 +4092,10 @@ mod tests {
         assert_eq!(album_info.key, "album:ytm:MPREb_afterhours");
         assert_eq!(album_info.title, "After Hours");
         assert_eq!(album_info.album.as_ref().unwrap().release_date, "2020");
+        assert_eq!(
+            album_info.images[0].url,
+            "https://lh3.googleusercontent.com/afterhours=w226-h226"
+        );
         assert_eq!(album_tracks.len(), 1);
         assert_eq!(album_tracks[0].artists[0].name, "The Weeknd");
         assert_eq!(album_tracks[0].album.name, "After Hours");
