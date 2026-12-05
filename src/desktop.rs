@@ -5105,6 +5105,15 @@ fn player(
                     snapshot.settings.volume_percent = v;
                     snapshot.playback.device.volume_percent = Some(v);
                     let _ = snapshot.settings.save();
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "playback",
+                            "playback": snapshot.playback,
+                            "observed_at": snapshot.observed_at,
+                            "changed": false,
+                        }),
+                    );
                     return Ok(());
                 }
                 PlayerAction::Shuffle(_) | PlayerAction::Repeat(_) => {}
