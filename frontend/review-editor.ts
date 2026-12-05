@@ -18,7 +18,9 @@ export interface ReviewDraft {
   submit(): Promise<void>;
 }
 
-export type ReviewQuote = { text: string; startMs?: number };
+import type { ReviewQuote } from "./review-quotes";
+
+export type { ReviewQuote };
 /** The open review that right-clicked lyrics quote into. */
 export interface ReviewQuoteContext {
   uri: string;

@@ -58,7 +58,7 @@ import {
   ignoredReviews,
   type IgnoreReason,
 } from "./review-ignore";
-import { formatTime } from "./ttml-creator-model";
+import { formatReviewQuote } from "./review-quotes";
 import { ReviewThread } from "./review-thread";
 import {
   holderName,
@@ -993,11 +993,10 @@ function ReviewDetail({
       comment(quote) {
         const field = noteField.current;
         if (!field) return;
-        const time =
-          quote.startMs !== undefined ? `${formatTime(quote.startMs)} ` : "";
         const previous = field.value;
         const separator = previous && !previous.endsWith("\n") ? "\n" : "";
-        const next = `${previous}${separator}${time}“${quote.text.trim()}”\n`;
+        const next = `${previous}${separator}${formatReviewQuote(quote)}
+`;
         const tooLong = next.length > NOTE_LIMIT;
         setQuoteTooLong(tooLong);
         if (!tooLong) setNote(next);
@@ -1017,8 +1016,10 @@ function ReviewDetail({
       draggable: true,
       title: "Drag into the decision note to quote",
       onDragStart(event: DragEvent<HTMLLIElement>) {
-        const time = startMs !== undefined ? `${formatTime(startMs)} ` : "";
-        event.dataTransfer.setData(QUOTE_TYPE, `${time}“${text.trim()}”`);
+        event.dataTransfer.setData(
+          QUOTE_TYPE,
+          formatReviewQuote({ text, startsMs: [startMs] }),
+        );
         event.dataTransfer.effectAllowed = "copy";
       },
     };

@@ -18238,11 +18238,11 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await quoted.locator(".lyric-word-group").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Comment on word…" }).click();
   const note = panel.getByRole("textbox", { name: "Decision note" });
-  await expect(note).toHaveValue(/^\d+:\d\d\.\d+ “\S+”\n$/);
+  await expect(note).toHaveValue(/^\d+:\d\d\.\d+(, \d+:\d\d\.\d+)* "\S+"\n$/);
   await expect(note).toBeFocused();
   await quoted.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Comment on line…" }).click();
-  await expect(note).toHaveValue(/”\n\d+:\d\d\.\d+ “.+”\n$/);
+  await expect(note).toHaveValue(/"\n\d+:\d\d\.\d+(, \d+:\d\d\.\d+)* ".+"\n$/);
   await note.fill("");
   await panel.getByRole("radio", { name: "Minor fixes" }).click();
   await panel.getByRole("button", { name: "Approve", exact: true }).click();

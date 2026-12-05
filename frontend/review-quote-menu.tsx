@@ -10,11 +10,35 @@ import { createPortal } from "react-dom";
 import { MessageSquareQuote, TextQuote } from "lucide-react";
 import { wordGroups } from "./lyric-motion";
 import { reviewEditor, type ReviewQuote } from "./review-editor";
-import type { Lyrics } from "./types";
+import {
+  matchingReviewLines,
+  matchingWordQuote,
+  type ReviewQuoteWord,
+} from "./review-quotes";
+import type { Line, Lyrics } from "./types";
 
 type Target = { x: number; y: number; line: ReviewQuote; word?: ReviewQuote };
 
 const WORD = ".lyric-main .lyric-word-group";
+
+function lineWords(
+  line: Line,
+  synced: boolean,
+  groups = wordGroups(line.words),
+): ReviewQuoteWord[] {
+  if (groups.length)
+    return groups.map((parts) => ({
+      text: parts
+        .map((part) => part.text)
+        .join("")
+        .trim(),
+      startMs: synced ? parts[0].start_ms : undefined,
+    }));
+  return line.text
+    .trim()
+    .split(/\s+/u)
+    .map((text) => ({ text, startMs: synced ? line.start_ms : undefined }));
+}
 
 function quoteTarget(
   event: MouseEvent<HTMLElement>,
@@ -25,9 +49,10 @@ function quoteTarget(
   if (!row) return;
   const lyric = lyrics.lines[Number(row.dataset.reviewLine)];
   if (!lyric?.text.trim()) return;
+  const matches = matchingReviewLines(lyrics.lines, lyric, (line) => line.text);
   const line = {
     text: lyric.text,
-    startMs: lyrics.synced ? lyric.start_ms : undefined,
+    startsMs: lyrics.synced ? matches.map((match) => match.start_ms) : [],
   };
   const element =
     event.target.closest(WORD) ??
@@ -46,29 +71,29 @@ function quoteTarget(
   );
   const start = Number(first?.dataset.start);
   const firstText = first?.textContent?.trim();
-  // A word split into syllables quotes whole, from its first syllable.
-  const group =
-    Number.isFinite(start) &&
-    wordGroups(lyric.words).find((parts) =>
-      parts.some(
-        (part) => part.start_ms === start && part.text.trim() === firstText,
-      ),
-    );
-  const word = text
-    ? {
-        text: group
-          ? group
-              .map((part) => part.text)
-              .join("")
-              .trim()
-          : text,
-        startMs: group
-          ? group[0].start_ms
-          : Number.isFinite(start) && lyric.words.length
-            ? start
-            : line.startMs,
-      }
-    : undefined;
+  let word: ReviewQuote | undefined;
+  if (element && text) {
+    // A word split into syllables quotes whole, from its first syllable.
+    const groups = wordGroups(lyric.words);
+    const index = groups.length
+      ? groups.findIndex((parts) =>
+          parts.some(
+            (part) => part.start_ms === start && part.text.trim() === firstText,
+          ),
+        )
+      : Array.from(row.querySelectorAll(WORD)).indexOf(element);
+    word = matchingWordQuote(
+      matches,
+      lineWords(lyric, lyrics.synced, groups),
+      index,
+      (match) => lineWords(match, lyrics.synced),
+    ) ?? {
+      text,
+      startsMs: lyrics.synced
+        ? [Number.isFinite(start) && groups.length ? start : lyric.start_ms]
+        : [],
+    };
+  }
   if (event.clientX || event.clientY)
     return { x: event.clientX, y: event.clientY, line, word };
   const { left, bottom } = (element ?? row).getBoundingClientRect();
