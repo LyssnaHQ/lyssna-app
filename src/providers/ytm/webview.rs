@@ -97,7 +97,7 @@ impl YtmWebView {
         })?;
 
         let app_for_nav = self.app.clone();
-        let mut builder = WebviewWindowBuilder::new(
+        let builder = WebviewWindowBuilder::new(
             &self.app,
             YTM_WINDOW_LABEL,
             WebviewUrl::External(initial_url),
@@ -129,11 +129,11 @@ impl YtmWebView {
         });
 
         #[cfg(windows)]
-        {
-            builder = builder
-                .data_directory(ytm_data_dir()?)
-                .additional_browser_args(YTM_BROWSER_ARGS);
-        }
+        let builder = builder
+            .data_directory(ytm_data_dir()?)
+            .additional_browser_args(YTM_BROWSER_ARGS);
+        #[cfg(target_os = "macos")]
+        let builder = builder.user_agent(&crate::desktop::safari_user_agent());
 
         let window = builder
             .build()
@@ -161,8 +161,7 @@ impl YtmWebView {
         let transport = make_host_transport(window.clone());
         self.bridge.attach_transport(transport);
 
-        // Strip Tauri globals, wire native JS -> Rust WebMessage handler, inject script.js,
-        // apply Chrome/Safari UA override, and navigate to YouTube Music.
+        // Replace Tauri's scripts and message handler with the YTM bridge before navigating.
         attach_platform_hooks(&window, self.bridge.clone(), target_url);
 
         Ok(())
@@ -391,12 +390,47 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
 }
 
 #[cfg(target_os = "macos")]
-fn attach_platform_hooks(window: &WebviewWindow, _bridge: YtmBridge, target_url: Url) {
-    let _ = window.with_webview(move |webview| unsafe {
-        use objc2::MainThreadMarker;
-        use objc2_foundation::NSString;
-        use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime, WKWebView};
+fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: Url) {
+    use objc2::{
+        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+        runtime::ProtocolObject,
+    };
+    use objc2_foundation::{NSObject, NSObjectProtocol, NSString, ns_string};
+    use objc2_web_kit::{
+        WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKUserScript,
+        WKUserScriptInjectionTime, WKWebView,
+    };
 
+    define_class!(
+        // NSObject has no subclassing requirements. WebKit calls the handler on the main thread.
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = YtmBridge]
+        struct LyssnaYtmMessageHandler;
+
+        unsafe impl NSObjectProtocol for LyssnaYtmMessageHandler {}
+
+        unsafe impl WKScriptMessageHandler for LyssnaYtmMessageHandler {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            fn did_receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+                let frame = unsafe { message.frameInfo() };
+                if !unsafe { frame.isMainFrame() } {
+                    return;
+                }
+                let origin = unsafe { frame.securityOrigin() };
+                // WebKit reports 0 when the origin uses the default port.
+                if unsafe { origin.protocol() }.isEqualToString(ns_string!("https"))
+                    && unsafe { origin.host() }.isEqualToString(ns_string!("music.youtube.com"))
+                    && matches!(unsafe { origin.port() }, 0 | 443)
+                    && let Ok(payload) = unsafe { message.body() }.downcast::<NSString>()
+                {
+                    self.ivars().on_message(YTM_HOME_URL, &payload.to_string());
+                }
+            }
+        }
+    );
+
+    let _ = window.with_webview(move |webview| unsafe {
         let Some(main) = MainThreadMarker::new() else {
             return;
         };
@@ -404,6 +438,12 @@ fn attach_platform_hooks(window: &WebviewWindow, _bridge: YtmBridge, target_url:
         let content = view.configuration().userContentController();
         content.removeAllUserScripts();
         content.removeAllScriptMessageHandlers();
+        let handler = main.alloc::<LyssnaYtmMessageHandler>().set_ivars(bridge);
+        let handler: objc2::rc::Retained<LyssnaYtmMessageHandler> = msg_send![super(handler), init];
+        content.addScriptMessageHandler_name(
+            ProtocolObject::from_ref(&*handler),
+            ns_string!("lyssnaYtm"),
+        );
         let own = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
             main.alloc(),
             &NSString::from_str(YTM_SCRIPT),

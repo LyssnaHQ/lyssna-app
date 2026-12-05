@@ -9699,7 +9699,7 @@ fn navigate_as_chrome(window: &tauri::WebviewWindow, url: tauri::Url, script: St
 /// Safari's user agent for the installed Safari; WKWebView's own leaves out
 /// the version and Safari tokens.
 #[cfg(target_os = "macos")]
-fn safari_user_agent() -> String {
+pub(crate) fn safari_user_agent() -> String {
     let version = std::process::Command::new("defaults")
         .args([
             "read",
