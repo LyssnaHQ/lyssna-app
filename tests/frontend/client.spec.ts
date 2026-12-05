@@ -18233,6 +18233,12 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await expect(page.getByRole("region", { name: "TTML Creator" })).toBeVisible();
   await expect.poll(opens).toBeGreaterThan(opened);
   await expect(panel).toBeVisible();
+  const creatorLine = page.locator(".ttml-line:not(.empty)").first();
+  await creatorLine.click({ button: "right" });
+  await page.getByText("Comment on line…", { exact: true }).click();
+  const decisionNote = panel.getByRole("textbox", { name: "Decision note" });
+  await expect(decisionNote).toHaveValue(/^(\d+:\d\d\.\d+(, )?)* ?".+"\n$/);
+  await decisionNote.fill("");
   await page.getByTitle("Lyrics", { exact: true }).click();
   const quoted = page.locator(".lyric-line[data-review-line]").first();
   await quoted.locator(".lyric-word-group").first().click({ button: "right" });

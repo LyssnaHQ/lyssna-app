@@ -43,6 +43,11 @@ import {
   X,
 } from "lucide-react";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
+import {
+  matchingReviewLines,
+  matchingWordQuote,
+  type ReviewQuoteWord,
+} from "./review-quotes";
 import { Cover, usePlaybackClock } from "./components";
 import type { AppState } from "./state";
 import type { AppleOriginal, Lyrics, PlayerRequest, Track } from "./types";
@@ -275,6 +280,11 @@ interface LyssnaSubmission {
   kind: "new" | "edit";
   status: string;
 }
+
+const lineWords = (line: CreatorLine) =>
+  line.units
+    .map((unit, index) => (index && !unit.joined ? " " : "") + unit.text)
+    .join("");
 
 const meta = (track: Track): SongMeta => ({
   name: track.name,
@@ -1559,6 +1569,59 @@ export function TtmlCreator({
         : []),
     ];
   };
+  const reviewQuote = useSyncExternalStore(
+    reviewEditor.subscribe,
+    reviewEditor.quoteContext,
+  );
+  // While a review of this song is open, lines and words quote into its note.
+  const commentActions = (index: number, unit?: number): MenuAction[][] => {
+    const line = lines[index];
+    const text = line && lineWords(line);
+    if (!reviewQuote || reviewQuote.uri !== track?.uri || !text?.trim())
+      return [];
+    const comment = reviewQuote.comment;
+    const matches = matchingReviewLines(lines, line, lineWords);
+    const actions: MenuAction[] = [
+      {
+        label: "Comment on line…",
+        run: () =>
+          comment({
+            text,
+            startsMs: matches.map((match) => lineSpan(match)?.start),
+          }),
+      },
+    ];
+    if (unit !== undefined && line.units[unit]) {
+      const wordsOf = (line: CreatorLine): ReviewQuoteWord[] => {
+        const words: ReviewQuoteWord[] = [];
+        const lineStart = lineSpan(line)?.start;
+        for (let at = 0; at < line.units.length; ) {
+          const { end } = wordBounds(line.units, at);
+          const parts = line.units.slice(at, end);
+          words.push({
+            text: parts.map((part) => part.text).join(""),
+            startMs:
+              parts.find((part) => part.start !== undefined)?.start ??
+              lineStart,
+          });
+          at = end;
+        }
+        return words;
+      };
+      const wordIndex = line.units
+        .slice(1, unit + 1)
+        .filter((part) => !part.joined).length;
+      const quote = matchingWordQuote(
+        matches,
+        wordsOf(line),
+        wordIndex,
+        wordsOf,
+      );
+      if (quote)
+        actions.push({ label: "Comment on word…", run: () => comment(quote) });
+    }
+    return [actions];
+  };
   const lineMenuGroups = (index: number): MenuAction[][] => {
     const line = lines[index];
     if (!line) return [];
@@ -1569,6 +1632,7 @@ export function TtmlCreator({
     };
     const span = lineSpan(line);
     return [
+      ...commentActions(index),
       [
         { label: "Insert line above", run: () => addAt(index - 1) },
         { label: "Insert line below", run: () => addAt(index) },
@@ -1633,6 +1697,7 @@ export function TtmlCreator({
       ...group.filter((each) => each.line === at.line).map((each) => each.unit),
     );
     return [
+      ...commentActions(at.line, at.unit),
       [
         {
           label: "Split word…",
