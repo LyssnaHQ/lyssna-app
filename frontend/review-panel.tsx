@@ -1,5 +1,6 @@
 import { clippedTitle } from "./clipped-title";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -44,7 +45,6 @@ import {
   timelineComments,
   type DiffRow,
   type EditKind,
-  type RejectReason,
   type ReviewAction,
   type ReviewComment,
   type ReviewLane,
@@ -59,6 +59,14 @@ import {
   type IgnoreReason,
 } from "./review-ignore";
 import { formatReviewQuote } from "./review-quotes";
+import {
+  NOTE_LIMIT,
+  readReviewDecisionDraft,
+  readReviewDraftText,
+  reviewDraftKeys,
+  saveReviewDraftText,
+  type ReviewDecisionDraft,
+} from "./review-draft-storage";
 import { ReviewThread } from "./review-thread";
 import {
   holderName,
@@ -90,7 +98,6 @@ const ago = (iso: string) => {
 const who = (submission: ReviewSubmission) =>
   submission.submitter_name ? `@${submission.submitter_name}` : "Deleted user";
 const QUOTE_TYPE = "application/x-lyssna-review-quote";
-const NOTE_LIMIT = 2000;
 
 function useReviewSong(
   submission: ReviewSubmission,
@@ -793,16 +800,35 @@ function ReviewDetail({
   const [commentError, setCommentError] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<ReviewTimelineEvent[]>([]);
   const [sentId, setSentId] = useState<string>();
-  const [reply, setReply] = useState("");
+  const { replyKey, decisionKey } = reviewDraftKeys(submission);
+  const [reply, setReply] = useState(() =>
+    readReviewDraftText(replyKey).slice(0, NOTE_LIMIT),
+  );
+  const currentReply = useRef(reply);
+  const updateReply = (text: string) => {
+    saveReviewDraftText(replyKey, text);
+    currentReply.current = text;
+    setReply(text);
+  };
   const [sending, setSending] = useState(false);
-  const [grade, setGrade] = useState<1 | 2 | 3>(3);
-  const [note, setNote] = useState("");
+  const [decisionDraft, setDecisionDraft] = useState(() =>
+    readReviewDecisionDraft(decisionKey),
+  );
+  const currentDecision = useRef(decisionDraft);
+  const { grade, note, outcome, reason } = decisionDraft;
+  const updateDecision = useCallback(
+    (patch: Partial<ReviewDecisionDraft>) => {
+      const next = { ...currentDecision.current, ...patch };
+      saveReviewDraftText(decisionKey, JSON.stringify(next));
+      currentDecision.current = next;
+      setDecisionDraft(next);
+    },
+    [decisionKey],
+  );
   const [quoteTooLong, setQuoteTooLong] = useState(false);
-  const [reason, setReason] = useState<RejectReason>("low_effort");
   const [busy, setBusy] = useState(false);
   const [decisionError, setDecisionError] = useState("");
   const [fixPending, setFixPending] = useState(false);
-  const [outcome, setOutcome] = useState<ReviewAction>("approve");
   const id = submission.id;
   const instrumental = !!submission.instrumental;
   // Our own decision closes the submission too; only someone else's is news.
@@ -934,6 +960,7 @@ function ReviewDetail({
         reason: action === "reject" ? reason : undefined,
         note: note.trim() || undefined,
       });
+      saveReviewDraftText(decisionKey, "", JSON.stringify(decisionDraft));
       if (withEdits) {
         onChanged();
         await submitFix();
@@ -967,14 +994,19 @@ function ReviewDetail({
     }
   };
   const send = async () => {
-    const body = reply.trim();
+    const sent = currentReply.current;
+    const body = sent.trim();
     if (!body || sending) return;
     setSending(true);
     try {
       const comment = await addReviewComment(id, body);
       setComments((list) => [...(list ?? []), comment]);
       setSentId(comment.id);
-      setReply((current) => (current.trim() === body ? "" : current));
+      saveReviewDraftText(replyKey, "", sent);
+      if (currentReply.current === sent) {
+        currentReply.current = "";
+        setReply("");
+      }
     } catch (error) {
       notify(String(error), true);
     } finally {
@@ -999,7 +1031,7 @@ function ReviewDetail({
 `;
         const tooLong = next.length > NOTE_LIMIT;
         setQuoteTooLong(tooLong);
-        if (!tooLong) setNote(next);
+        if (!tooLong) updateDecision({ note: next });
         window.requestAnimationFrame(() => {
           if (!field.isConnected) return;
           field.focus();
@@ -1033,7 +1065,7 @@ function ReviewDetail({
     const separator = note && !note.endsWith("\n") ? "\n" : "";
     const next = note + separator + quote;
     setQuoteTooLong(next.length > NOTE_LIMIT);
-    if (next.length <= NOTE_LIMIT) setNote(next);
+    if (next.length <= NOTE_LIMIT) updateDecision({ note: next });
     event.currentTarget.focus({ preventScroll: true });
   };
 
@@ -1200,7 +1232,7 @@ function ReviewDetail({
             placeholder="Comment to the submitter"
             aria-label="Comment"
             maxLength={2000}
-            onChange={(event) => setReply(event.target.value)}
+            onChange={(event) => updateReply(event.target.value)}
             onKeyDown={(event) => event.key === "Enter" && void send()}
           />
           <button
@@ -1260,7 +1292,7 @@ function ReviewDetail({
                 role="radio"
                 aria-checked={outcome === value}
                 data-outcome={value}
-                onClick={() => setOutcome(value)}
+                onClick={() => updateDecision({ outcome: value })}
               >
                 <Icon size={15} /> {label}
               </button>
@@ -1280,7 +1312,7 @@ function ReviewDetail({
                     role="radio"
                     aria-checked={grade === value}
                     className={grade === value ? "active" : ""}
-                    onClick={() => setGrade(value)}
+                    onClick={() => updateDecision({ grade: value })}
                   >
                     {label}
                   </button>
@@ -1302,7 +1334,7 @@ function ReviewDetail({
                     role="radio"
                     aria-checked={reason === value}
                     className={reason === value ? "active" : ""}
-                    onClick={() => setReason(value)}
+                    onClick={() => updateDecision({ reason: value })}
                   >
                     {label}
                   </button>
@@ -1321,7 +1353,7 @@ function ReviewDetail({
             aria-label="Decision note"
             maxLength={NOTE_LIMIT}
             onChange={(event) => {
-              setNote(event.target.value);
+              updateDecision({ note: event.target.value });
               setQuoteTooLong(false);
             }}
             onDragOver={(event) => {
