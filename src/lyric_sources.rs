@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use reqwest::blocking::Client;
 use serde_json::Value;
 
-use crate::credential as keyring;
+use crate::credential::application as keyring;
 use crate::lyrics::{Line, Lyrics};
 use crate::model::Track;
 

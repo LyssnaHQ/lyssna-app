@@ -89,22 +89,22 @@ fn apple_silicon_on_13() -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn key_entry() -> Result<keyring::Entry> {
     Ok(keyring::Entry::new_with_target(
         KEY_TARGET, KEY_TARGET, KEY_USER,
     )?)
 }
 
-#[cfg(target_os = "macos")]
-fn key_entry() -> Result<crate::credential::Entry> {
-    Ok(crate::credential::Entry::new(KEY_TARGET, KEY_USER)?)
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn key_entry() -> Result<crate::credential::application::Entry> {
+    Ok(crate::credential::application::Entry::new(KEY_TARGET, KEY_USER)?)
 }
 
 pub fn api_key() -> Result<Option<String>> {
     match key_entry()?.get_password() {
         Ok(key) if !key.trim().is_empty() => Ok(Some(key.trim().to_owned())),
-        Ok(_) | Err(crate::credential::Error::NoEntry) => Ok(None),
+        Ok(_) | Err(crate::credential::application::Error::NoEntry) => Ok(None),
         Err(_) => bail!("Cannot read the Soloist key from the secure credential store"),
     }
 }

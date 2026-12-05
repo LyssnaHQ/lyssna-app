@@ -15,7 +15,7 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::credential::Entry;
+use crate::credential::application::Entry;
 
 const SERVICE: &str = "Lyssna/Account";
 const USER: &str = "install";

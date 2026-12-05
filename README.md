@@ -63,7 +63,7 @@ Lyssna Lyrics applies TTML files and preserves standalone LRC and older JSON lyr
 
 ## Privacy
 
-Spotify credentials stay on your computer: Windows Credential Manager on Windows, AES-256-GCM encrypted files on macOS. Lyrics requests carry the Spotify track ID, and Spotify tokens are never sent to Spicy Lyrics.
+Spotify credentials stay on your computer in Windows Credential Manager on Windows and AES-256-GCM encrypted files on Linux and macOS. Lyrics requests carry the Spotify track ID, and Spotify tokens are never sent to Spicy Lyrics.
 
 <details>
 <summary>Lyrics lookups: who receives what</summary>

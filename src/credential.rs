@@ -1,5 +1,4 @@
-//! Platform credential storage. Linux Spotify sign-in uses encrypted local files,
-//! as does all credential storage on macOS.
+//! Credential storage. The Linux and macOS apps use encrypted local files.
 //!
 //! Lyssna was called SpotiFlex: a credential saved under a `SpotiFlex/...`
 //! service is moved to the same `Lyssna/...` service when first read.
@@ -64,7 +63,7 @@ impl Entry {
     }
 }
 
-pub(crate) mod spotify {
+pub(crate) mod application {
     #[cfg(target_os = "linux")]
     pub(crate) use super::local::{Entry, Error};
     #[cfg(not(target_os = "linux"))]

@@ -1,4 +1,4 @@
-use crate::credential::spotify as keyring;
+use crate::credential::application as keyring;
 use std::{
     sync::{
         Arc, Mutex,

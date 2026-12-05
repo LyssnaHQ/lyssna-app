@@ -24,7 +24,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use url::Url;
 
 use crate::auth::{challenge, random_string, read_target, reply};
-use crate::credential::{Entry, Error as CredentialError};
+use crate::credential::application::{Entry, Error as CredentialError};
 use crate::model::Track;
 
 pub const API: &str = "https://api.lyssna.org";
