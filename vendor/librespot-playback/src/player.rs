@@ -1242,6 +1242,7 @@ impl PlayerTrackLoader {
         // Lyssna: a fetch can fail once (audio key, file or metadata
         // request) and work a moment later, as going back to the song
         // showed. Try again once before calling it unavailable.
+        let gain_uri = track_uri.clone();
         let music = async {
             if let Some(loaded) = self.load_bare_track(track_uri.clone(), position_ms).await {
                 return Ok(loaded);
@@ -1268,6 +1269,7 @@ impl PlayerTrackLoader {
             Ok::<(), ()>(())
         };
         let (mut loaded, ()) = tokio::try_join!(music, speech).ok()?;
+        crate::local_file::set_track_gain(&gain_uri, loaded.normalisation_data);
         // Passthrough hands on raw Ogg packets, which decoded lines can't sit between.
         if let Some(narration) = narration.filter(|_| !self.config.passthrough) {
             let config = resolve_auto_normalisation(&self.config, self.normalise_as_album);

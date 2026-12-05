@@ -49,6 +49,27 @@ pub fn set_local_gain(path: PathBuf, gain_db: f64) {
     }
 }
 
+static TRACK_GAIN: RwLock<Option<(String, f64)>> = RwLock::new(None);
+
+pub(crate) fn set_track_gain(uri: &SpotifyUri, data: crate::player::NormalisationData) {
+    // Spotify's default header (0 dB gain, peak 1) means the file carried none.
+    let known = data.track_gain_db != 0.0 || data.track_peak != 1.0;
+    if let Ok(mut slot) = TRACK_GAIN.write() {
+        *slot = known.then(|| (uri.to_uri(), data.track_gain_db));
+    }
+}
+
+/// The ReplayGain-style gain Spotify stores for the song last loaded, which
+/// brings it to Spotify's -14 LUFS reference, if that song is `uri`.
+pub fn track_gain_db(uri: &str) -> Option<f64> {
+    TRACK_GAIN
+        .read()
+        .ok()?
+        .as_ref()
+        .filter(|(loaded, _)| loaded == uri)
+        .map(|(_, gain)| *gain)
+}
+
 pub(crate) fn local_gain(path: &Path) -> f64 {
     GAINS
         .read()

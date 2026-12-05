@@ -6557,13 +6557,21 @@ async fn video_audio_start(
             .await
             .map_err(|_| "Video audio worker unavailable".to_owned())?
             .map_err(error)?;
-    let (live_spotify_ms, is_playing) = {
+    let (live_spotify_ms, is_playing, target_lufs) = {
         let snapshot = lock(&inner.snapshot).map_err(error)?;
         if !snapshot.playback.device.name.is_empty()
             && snapshot.playback.device.name != native::device_name()
         {
             return Err("Playback is on another device".into());
         }
+        // Spotify's stored gain brings a song to -14 LUFS, so the song
+        // itself sits at -14 minus that gain.
+        let target_lufs = snapshot
+            .playback
+            .item
+            .as_ref()
+            .and_then(|track| librespot_playback::track_gain_db(&track.uri))
+            .map(|gain| -14.0 - gain);
         let elapsed = if snapshot.playback.is_playing {
             now_ms().saturating_sub(snapshot.observed_at)
         } else {
@@ -6574,7 +6582,7 @@ async fn video_audio_start(
             .progress_ms
             .unwrap_or(0)
             .saturating_add(elapsed);
-        (pos, playing || snapshot.playback.is_playing)
+        (pos, playing || snapshot.playback.is_playing, target_lufs)
     };
     let start_ms = (live_spotify_ms as i64 + shift_ms).max(0) as u64;
     let start_ms = if duration_ms > 0 {
@@ -6596,6 +6604,7 @@ async fn video_audio_start(
         start_ms,
         duration_ms,
         playing: is_playing,
+        target_lufs,
         buffer,
         app,
     });

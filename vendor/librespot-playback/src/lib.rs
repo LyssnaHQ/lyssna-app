@@ -14,7 +14,7 @@ mod downloads;
 pub use downloads::{Downloaded, set_downloads};
 mod load_cache;
 mod local_file;
-pub use local_file::{set_local_files, set_local_gain};
+pub use local_file::{set_local_files, set_local_gain, track_gain_db};
 pub mod mixer;
 pub mod narration;
 mod narration_cache;

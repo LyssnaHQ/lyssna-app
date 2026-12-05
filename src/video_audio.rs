@@ -7,7 +7,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -33,6 +33,85 @@ const MAX_AUDIO_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_CACHED_VIDEOS: usize = 3;
 
 type CachedAudio = (String, Arc<Vec<u8>>, u64);
+
+/// Most a video is raised or lowered to match the song.
+const MAX_LEVEL_DB: f64 = 12.0;
+
+/// Integrated loudness (LUFS) and sample peak of each video measured so far.
+fn measured() -> &'static Mutex<HashMap<String, (f64, f64)>> {
+    static MEASURED: OnceLock<Mutex<HashMap<String, (f64, f64)>>> = OnceLock::new();
+    MEASURED.get_or_init(Default::default)
+}
+
+fn measure(bytes: &[u8]) -> Result<(f64, f64)> {
+    let mut hint = Hint::new();
+    hint.with_extension("mp4");
+    let mut decoder = SymphoniaDecoder::new(Cursor::new(bytes.to_vec()), hint).context("decode")?;
+    let mut meter = ebur128::EbuR128::new(u32::from(CHANNELS), SAMPLE_RATE, ebur128::Mode::I)?;
+    let mut frames = Vec::new();
+    let mut peak = 0f64;
+    while let Ok(Some((_, packet))) = decoder.next_packet() {
+        if let AudioPacket::Samples(samples) = packet {
+            frames.clear();
+            frames.extend(samples.iter().map(|&sample| {
+                peak = peak.max(sample.abs());
+                sample as f32
+            }));
+            meter.add_frames_f32(&frames)?;
+        }
+    }
+    let lufs = meter.loudness_global()?;
+    anyhow::ensure!(lufs.is_finite(), "silent");
+    Ok((lufs, peak))
+}
+
+/// Linear gain that brings a video at `lufs` to the song's `target`, never
+/// pushing its peaks past full scale.
+fn level(target: f64, lufs: f64, peak: f64) -> f32 {
+    let headroom = if peak > 0.0 {
+        -20.0 * peak.log10()
+    } else {
+        0.0
+    };
+    let db = (target - lufs)
+        .clamp(-MAX_LEVEL_DB, MAX_LEVEL_DB)
+        .min(headroom.max(0.0));
+    10f64.powf(db / 20.0) as f32
+}
+
+/// Sets `gain` so the video plays as loud as the Spotify song it stands in
+/// for, measuring the video in the background the first time.
+fn match_level(video_id: &str, bytes: Arc<Vec<u8>>, target: Option<f64>, gain: Arc<AtomicU32>) {
+    let Some(target) = target else {
+        return;
+    };
+    let known = measured()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(video_id).copied());
+    if let Some((lufs, peak)) = known {
+        gain.store(level(target, lufs, peak).to_bits(), Ordering::Relaxed);
+        return;
+    }
+    let video_id = video_id.to_owned();
+    thread::spawn(move || match measure(&bytes) {
+        Ok((lufs, peak)) => {
+            if let Ok(mut cache) = measured().lock() {
+                if cache.len() >= 50 {
+                    cache.clear();
+                }
+                cache.insert(video_id, (lufs, peak));
+            }
+            let applied = level(target, lufs, peak);
+            crate::native::diagnostic(&format!(
+                "video audio level: video {lufs:.1} LUFS, song {target:.1} LUFS, gain {:.1} dB",
+                20.0 * f64::from(applied).log10()
+            ));
+            gain.store(applied.to_bits(), Ordering::Relaxed);
+        }
+        Err(error) => log::warn!("Could not measure a music video's loudness: {error:#}"),
+    });
+}
 
 fn audio_cache() -> &'static Mutex<Vec<CachedAudio>> {
     static CACHE: OnceLock<Mutex<Vec<CachedAudio>>> = OnceLock::new();
@@ -602,6 +681,8 @@ struct DecodedAudioSource {
     decoder: SymphoniaDecoder,
     pending: std::vec::IntoIter<f32>,
     volume: Box<dyn VolumeGetter + Send>,
+    level: Arc<AtomicU32>,
+    applied_level: f32,
     played_samples: Arc<AtomicU64>,
     finished: Arc<AtomicBool>,
 }
@@ -611,6 +692,7 @@ impl DecodedAudioSource {
         bytes: Arc<Vec<u8>>,
         start_ms: u64,
         volume: Box<dyn VolumeGetter + Send>,
+        level: Arc<AtomicU32>,
         played_samples: Arc<AtomicU64>,
         finished: Arc<AtomicBool>,
     ) -> Result<(Self, u64)> {
@@ -648,6 +730,8 @@ impl DecodedAudioSource {
                 decoder,
                 pending: pending_samples.into_iter(),
                 volume,
+                applied_level: f32::from_bits(level.load(Ordering::Relaxed)),
+                level,
                 played_samples,
                 finished,
             },
@@ -663,7 +747,11 @@ impl Iterator for DecodedAudioSource {
         loop {
             if let Some(sample) = self.pending.next() {
                 self.played_samples.fetch_add(1, Ordering::Relaxed);
-                let gain = self.volume.attenuation_factor() as f32;
+                // Eases to a new level over a few milliseconds, so the
+                // change after measuring doesn't click.
+                let level = f32::from_bits(self.level.load(Ordering::Relaxed));
+                self.applied_level += (level - self.applied_level) * 0.0005;
+                let gain = self.volume.attenuation_factor() as f32 * self.applied_level;
                 return Some(sample * gain);
             }
             match self.decoder.next_packet() {
@@ -708,6 +796,8 @@ pub struct PlayRequest {
     pub start_ms: u64,
     pub duration_ms: u64,
     pub playing: bool,
+    /// Loudness of the Spotify song the video replaces, in LUFS, if known.
+    pub target_lufs: Option<f64>,
     pub buffer: AudioBuffer,
     pub app: tauri::AppHandle,
 }
@@ -728,6 +818,7 @@ struct ActiveTrack {
     playing: bool,
     played_samples: Arc<AtomicU64>,
     finished: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
     buffer: AudioBuffer,
     app: tauri::AppHandle,
 }
@@ -848,6 +939,7 @@ fn open_and_start(
         track.bytes.clone(),
         start_ms,
         track.buffer.volume_getter(),
+        track.level.clone(),
         played_samples.clone(),
         finished.clone(),
     )?;
@@ -885,9 +977,12 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                     start_ms,
                     duration_ms,
                     playing,
+                    target_lufs,
                     buffer,
                     app,
                 } = *req;
+                let level = Arc::new(AtomicU32::new(1f32.to_bits()));
+                match_level(&video_id, bytes.clone(), target_lufs, level.clone());
                 let mut track = ActiveTrack {
                     video_id: video_id.clone(),
                     bytes,
@@ -896,6 +991,7 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
                     playing,
                     played_samples: Arc::new(AtomicU64::new(0)),
                     finished: Arc::new(AtomicBool::new(false)),
+                    level,
                     buffer,
                     app,
                 };
@@ -979,5 +1075,26 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::level;
+
+    fn db(gain: f32) -> f64 {
+        (20.0 * f64::from(gain).log10() * 10.0).round() / 10.0
+    }
+
+    #[test]
+    fn video_matches_the_songs_loudness() {
+        assert_eq!(db(level(-9.0, -6.0, 1.0)), -3.0);
+        assert_eq!(db(level(-9.0, -13.0, 0.5)), 4.0);
+    }
+
+    #[test]
+    fn boost_stops_at_full_scale_and_cuts_are_capped() {
+        assert_eq!(db(level(-6.0, -14.0, 0.708)), 3.0);
+        assert_eq!(db(level(-30.0, -5.0, 1.0)), -12.0);
     }
 }
