@@ -3374,7 +3374,7 @@ impl Desktop {
                             }
                         }
                         updater::Event::Restarted => {
-                            app.exit(0);
+                            exit_cleanly(&app);
                             return;
                         }
                         updater::Event::Error(message) => snapshot.update_status = message,
@@ -11144,7 +11144,7 @@ fn app_update(
                     hand_over_playback(&state.0);
                     updater::relaunch(&executable)
                 })
-                .map(|()| app.exit(0))
+                .map(|()| exit_cleanly(&app))
                 .map_err(error),
             _ => Err("Unknown update action".into()),
         };
@@ -11286,7 +11286,20 @@ async fn set_autostart(launch: crate::autostart::Launch) -> std::result::Result<
 /// Exit for real; the close button may only hide to the tray.
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
-    app.exit(0);
+    exit_cleanly(&app);
+}
+/// Closes the YouTube Music browser and lets it finish before exiting.
+/// Exiting with it still open killed it before it saved the cookies Google
+/// had just rotated, and the next launch came up signed out.
+fn exit_cleanly(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<Desktop>() {
+        state.0.ytm_webview.shutdown();
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        crate::providers::ytm::webview::wait_for_profile(Duration::from_secs(8));
+        app.exit(0);
+    });
 }
 /// Notification-area icon, like Spotify's: click to show the window, or use
 /// the menu to control playback or quit while the window is hidden.
@@ -11318,7 +11331,7 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
                     set_window_shown(&window, true);
                 }
             }
-            "quit" => app.exit(0),
+            "quit" => exit_cleanly(app),
             action @ ("toggle" | "next" | "previous") => {
                 crate::native::diagnostic(&format!("media control {action} from the tray"));
                 let _ = app.emit(
