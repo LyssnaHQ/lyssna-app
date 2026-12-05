@@ -269,13 +269,17 @@ export function useSongVideo(state: AppState) {
         const livePos =
           last.positionMs + (last.playing ? Date.now() - last.observedAt : 0);
         const targetSpotifyMs = Math.max(0, Math.round(livePos - shift));
+        // Seek within what's loaded: playing the song by its URI loads it
+        // alone, and on repeat that one song then loops.
         void rpc("player", {
-          request: {
-            command: "play",
-            uri: videoUri,
-            positionMs: targetSpotifyMs,
-          },
-        }).catch(() => undefined);
+          request: { command: "seek", positionMs: targetSpotifyMs },
+        })
+          .then(() =>
+            last.playing
+              ? rpc("player", { request: { command: "play" } })
+              : undefined,
+          )
+          .catch(() => undefined);
       }
     };
   }, [videoId, videoUri, videoLiveYtm, videoOffset, videoSongOffset, onLocalDevice]);
