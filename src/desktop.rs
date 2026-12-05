@@ -1101,6 +1101,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             .as_ref()
                             .map(|id| format!("ytm:playlist:{id}"));
                         snapshot.observed_at = now_ms();
+                        sync_ytm_discord_presence(&snapshot, &inner.ytm_bridge);
                         if changed {
                             recent_record =
                                 Some((track.clone(), snapshot.playback.context.clone()));
@@ -1249,7 +1250,6 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             details.view_count.filter(|&v| v > 0),
                             details.like_count.filter(|&v| v > 0),
                         );
-                        sync_ytm_discord_presence(&snapshot);
                     }
                     if let Some((recent_track, recent_ctx)) = recent_record {
                         record_ytm_recent(&inner, recent_track, recent_ctx);
@@ -1306,7 +1306,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         snapshot.playback.is_playing = state.is_playing();
                         snapshot.playback.progress_ms = Some(progress_ms);
                         snapshot.observed_at = now_ms();
-                        sync_ytm_discord_presence(&snapshot);
+                        sync_ytm_discord_presence(&snapshot, &inner.ytm_bridge);
                         let uri = snapshot
                             .playback
                             .item
@@ -1528,7 +1528,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     {
                         snapshot.playback.ad = ad;
                         snapshot.observed_at = now_ms();
-                        sync_ytm_discord_presence(&snapshot);
+                        sync_ytm_discord_presence(&snapshot, &inner.ytm_bridge);
                         let _ = app.emit(
                             "lyssna",
                             json!({
@@ -6179,15 +6179,12 @@ async fn wrapped_clip_start(
     .map_err(|_| "Wrapped worker unavailable".to_owned())?
     .map_err(error)
 }
-/// Discord Rich Presence for the TTML Creator; None clears it. Nothing
-/// reaches Discord unless the setting is on.
-fn sync_ytm_discord_presence(snapshot: &Snapshot) {
+fn sync_ytm_discord_presence(snapshot: &Snapshot, bridge: &crate::providers::ytm::YtmBridge) {
     let presence = if snapshot.settings.ytm_discord_presence
         && snapshot.playback.is_playing
         && snapshot.playback.ad.is_none()
         && let Some(track) = snapshot.playback.item.as_ref()
-        && let Some(video_id) = track.uri.strip_prefix("ytm:track:")
-        && !video_id.is_empty()
+        && let Some(video_id) = crate::providers::strip_ytm_track_uri(&track.uri)
     {
         let artists = track
             .artists
@@ -6203,18 +6200,14 @@ fn sync_ytm_discord_presence(snapshot: &Snapshot) {
             song: track.name.clone(),
             artists,
             album: track.album.name.clone(),
-            cover: Some(crate::ttml_presence::ytm_cover(
-                &track.album.images,
-                video_id,
-            )),
-            url: Some(format!("https://music.youtube.com/watch?v={video_id}")),
+            artwork: crate::ttml_presence::YtmArtwork::new(video_id, &track.album),
             start_ms: Some(start),
             end_ms: end,
         })
     } else {
         None
     };
-    crate::ttml_presence::set_listening(presence);
+    crate::ttml_presence::set_listening(presence, bridge);
 }
 
 #[tauri::command]
@@ -7083,31 +7076,55 @@ fn lyssna_review_watch(
 fn lyssna_review_unwatch(stream: String) {
     crate::lyssna_account::unwatch_review(&stream);
 }
+
+#[tauri::command]
+async fn lyssna_check_submission_track(
+    uri: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) else {
+        return Ok(());
+    };
+    let bridge = state.0.ytm_bridge.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::providers::ytm::innertube::require_audio_for_submission(&bridge, &video_id)
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)
+}
+
 #[tauri::command]
 async fn lyssna_submit(
     ttml: Option<String>,
     track: Track,
+    spotify_uri: Option<String>,
     authored_at: Option<String>,
     apple_original: Option<crate::lyrics::AppleOriginal>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<crate::lyssna_account::Submission, String> {
     let controls = state.0.controls.clone();
+    let bridge = state.0.ytm_bridge.clone();
     let submitted = track.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let isrcs = if track.is_local {
-            crate::local_isrc::isrc(&crate::auth::http_client()?, &track)
-                .into_iter()
-                .collect()
-        } else {
-            controls.isrcs(&track.uri).unwrap_or_else(|failure| {
-                crate::native::diagnostic(&format!(
-                    "isrc lookup {} failed: {failure:#}",
-                    track.uri
-                ));
-                Vec::new()
-            })
-        };
         let client = crate::auth::http_client()?;
+        let (track, isrcs) = if track.provider_id() == crate::providers::ProviderId::YouTubeMusic
+            || track.uri.starts_with("ytm:track:")
+        {
+            let video_id = crate::providers::strip_ytm_track_uri(&track.uri)
+                .context("Invalid YouTube Music track")?;
+            crate::providers::ytm::innertube::require_audio_for_submission(&bridge, video_id)?;
+            spotify_submission_track(&client, &controls, &track, spotify_uri.as_deref())?
+        } else {
+            let isrcs = if track.is_local {
+                crate::local_isrc::isrc(&client, &track)
+                    .into_iter()
+                    .collect()
+            } else {
+                submission_isrcs(&controls, &track)
+            };
+            (track, isrcs)
+        };
         let submission = crate::lyssna_account::submit(
             &client,
             ttml.as_deref(),
@@ -7126,13 +7143,87 @@ async fn lyssna_submit(
         {
             crate::native::diagnostic(&format!("cover upload for {song} failed: {failure:#}"));
         }
-        anyhow::Ok(submission)
+        Ok::<_, anyhow::Error>((submission, track))
     })
     .await
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
     .map_err(error)?;
+    if result.1.uri != submitted.uri {
+        lyssna_changed(&state, &result.1);
+    }
     lyssna_changed(&state, &submitted);
-    Ok(result)
+    Ok(result.0)
+}
+
+fn submission_isrcs(controls: &native::NativeControls, track: &Track) -> Vec<String> {
+    controls.isrcs(&track.uri).unwrap_or_else(|failure| {
+        crate::native::diagnostic(&format!("isrc lookup {} failed: {failure:#}", track.uri));
+        track.isrc.iter().cloned().collect()
+    })
+}
+
+fn spotify_submission_track(
+    client: &reqwest::blocking::Client,
+    controls: &native::NativeControls,
+    track: &Track,
+    review_uri: Option<&str>,
+) -> Result<(Track, Vec<String>)> {
+    use crate::{local_isrc, providers::aggregate::sync_match};
+
+    // Review fixes belong to the Spotify track named in the submission.
+    if let Some(uri) = review_uri {
+        let id = uri
+            .strip_prefix("spotify:track:")
+            .filter(|id| crate::providers::is_valid_spotify_id(id))
+            .context("Invalid Spotify track for this review")?;
+        if let Ok(Some(entry)) = local_isrc::spotify_catalogue_track(client, uri) {
+            return Ok((entry.track, entry.isrcs));
+        }
+        let mut spotify = controls
+            .track(uri)
+            .context("Couldn't resolve the Spotify track for this review")?;
+        spotify.id = Some(id.to_owned());
+        spotify.uri = uri.to_owned();
+        let isrcs = submission_isrcs(controls, &spotify);
+        return Ok((spotify, isrcs));
+    }
+
+    let mut source = track.clone();
+    if let Some(artist) = source.artists.first_mut() {
+        artist.name = local_isrc::clean_ytm_artist(&artist.name);
+        source.name =
+            crate::providers::ytm::innertube::strip_artist_from_title(&source.name, &artist.name);
+    }
+    if let Some(alternate) = sync_match(&source, &track.alternates)
+        && let Ok(Some(entry)) = local_isrc::spotify_catalogue_track(client, &alternate.uri)
+    {
+        return Ok((entry.track, entry.isrcs));
+    }
+    let artist = source
+        .artists
+        .first()
+        .map_or("", |artist| artist.name.as_str());
+    let title = local_isrc::ytm_title_candidates(&source.name, artist)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let query = format!("{title} {artist}");
+    if !title.is_empty() && !artist.is_empty() {
+        if let Ok(entries) = local_isrc::spotify_catalogue(client, &query)
+            && let Some(matched) = sync_match(&source, entries.iter().map(|entry| &entry.track))
+            && let Some(entry) = entries.iter().find(|entry| entry.track.uri == matched.uri)
+        {
+            return Ok((entry.track.clone(), entry.isrcs.clone()));
+        }
+        if let Ok(results) = controls.search_catalogue(&query)
+            && let Some(matched) = sync_match(&source, &results.tracks)
+        {
+            return Ok((matched.clone(), submission_isrcs(controls, matched)));
+        }
+    }
+    anyhow::bail!(
+        "Couldn't find a Spotify match with the same recording and length. Your draft is still saved in the editor."
+    )
 }
 /// Drops a song's saved lyrics answers so newly published Lyssna lyrics show
 /// without a manual refresh, refetching at once if the song is playing.
@@ -7841,7 +7932,7 @@ fn apply_settings(
         let takeover = soloist && !snapshot.settings.soloist && snapshot.keys_refused;
         let leaving = !soloist && snapshot.settings.soloist;
         snapshot.settings = settings;
-        sync_ytm_discord_presence(&snapshot);
+        sync_ytm_discord_presence(&snapshot, &state.0.ytm_bridge);
         if leaving {
             keep_soloist_song(&mut snapshot, app);
         }
@@ -10781,15 +10872,59 @@ async fn resolve_track(
         .map_err(error)?
         .profile
         .as_ref()
-        .context("Sign in first")
-        .map_err(error)?
-        .id
-        .clone();
-    let controls = state.0.controls.scoped(&account).map_err(error)?;
-    tauri::async_runtime::spawn_blocking(move || controls.track(&uri))
-        .await
-        .map_err(error)?
-        .map_err(|_| "Song details unavailable. Try again shortly.".to_owned())
+        .map(|profile| profile.id.clone());
+    let controls = account.and_then(|account| state.0.controls.scoped(&account).ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(controls) = controls
+            && let Ok(track) = controls.track(&uri)
+        {
+            return Ok(track);
+        }
+        crate::local_isrc::spotify_catalogue_track(&crate::auth::http_client()?, &uri)?
+            .map(|entry| entry.track)
+            .context("Song details unavailable")
+    })
+    .await
+    .map_err(error)?
+    .map_err(|_| "Song details unavailable. Try again shortly.".to_owned())
+}
+
+#[tauri::command]
+async fn resolve_review_youtube_music(
+    track: Track,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Option<String>, String> {
+    if !state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::YouTubeMusic)
+    {
+        return Err("Connect YouTube Music in Settings to review with it".into());
+    }
+    let bridge = state.0.ytm_bridge.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(artist) = track
+            .artists
+            .first()
+            .filter(|artist| !artist.name.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        let query = format!("{} {}", track.name, artist.name);
+        let results = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)
+            .or_else(|_| crate::providers::ytm::innertube::public_search_catalogue(&query))?;
+        let candidates = results
+            .tracks
+            .iter()
+            .filter(|track| crate::providers::strip_ytm_track_uri(&track.uri).is_some());
+        Ok::<_, anyhow::Error>(
+            crate::providers::aggregate::sync_match(&track, candidates)
+                .map(|track| track.uri.clone()),
+        )
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)
 }
 #[tauri::command]
 async fn resolve_album(
@@ -11722,6 +11857,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_act_as_set,
             lyssna_act_as_clear,
             lyssna_submit,
+            lyssna_check_submission_track,
             lyssna_review,
             lyssna_review_watch,
             lyssna_review_unwatch,
@@ -11796,6 +11932,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             open_song_page,
             resolve_album,
             resolve_track,
+            resolve_review_youtube_music,
             user_profile,
             follow_user,
             playlist_privacy,

@@ -63,8 +63,7 @@ const NOISE_PHRASES: &[&str] = &[
 fn clean_words(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut last_space = true;
-    for ch in input.chars() {
-        let lower = ch.to_ascii_lowercase();
+    for lower in input.chars().flat_map(char::to_lowercase) {
         if lower.is_alphanumeric() {
             out.push(lower);
             last_space = false;
@@ -170,14 +169,16 @@ fn primary_artist_of_track(track: &Track) -> String {
         .unwrap_or_default()
 }
 
+fn same_isrc(a: &Track, b: &Track) -> bool {
+    matches!((a.isrc.as_deref(), b.isrc.as_deref()), (Some(a), Some(b))
+        if !a.is_empty() && a.eq_ignore_ascii_case(b))
+}
+
 fn tracks_match(a: &Track, b: &Track) -> bool {
     if a.provider_id() == b.provider_id() {
         return false;
     }
-    if let (Some(ia), Some(ib)) = (a.isrc.as_deref(), b.isrc.as_deref())
-        && !ia.is_empty()
-        && ia.eq_ignore_ascii_case(ib)
-    {
+    if same_isrc(a, b) {
         return true;
     }
     let artist_a = primary_artist_of_track(a);
@@ -194,6 +195,29 @@ fn tracks_match(a: &Track, b: &Track) -> bool {
         return a.duration_ms.abs_diff(b.duration_ms) <= TRACK_DURATION_SLACK_MS;
     }
     true
+}
+
+/// Finds a version close enough in length to use the same timed lyrics.
+pub(crate) fn sync_match<'a>(
+    source: &Track,
+    candidates: impl IntoIterator<Item = &'a Track>,
+) -> Option<&'a Track> {
+    let album = normalize_album(&source.album.name);
+    candidates
+        .into_iter()
+        .filter(|track| {
+            source.duration_ms > 0
+                && track.duration_ms > 0
+                && source.duration_ms.abs_diff(track.duration_ms) <= TRACK_DURATION_SLACK_MS
+                && tracks_match(source, track)
+        })
+        .min_by_key(|track| {
+            (
+                !same_isrc(source, track),
+                source.duration_ms.abs_diff(track.duration_ms),
+                !album.is_empty() && album != normalize_album(&track.album.name),
+            )
+        })
 }
 
 fn albums_match(a: &Album, b: &Album) -> bool {
@@ -440,6 +464,47 @@ mod tests {
             provider: Some(provider),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn sync_matching_uses_the_same_recording_at_a_compatible_length() {
+        let mut spotify = mk_track(
+            ProviderId::Spotify,
+            "spotify:track:0VjIjW4GlUZAMYd2vXMi3b",
+            "Blinding Lights",
+            "The Weeknd",
+            200_040,
+        );
+        spotify.isrc = Some("USUG11904206".into());
+        let mut music_video = mk_track(
+            ProviderId::YouTubeMusic,
+            "ytm:track:fHI8X4OXluQ",
+            "Blinding Lights (Official Video)",
+            "The Weeknd",
+            261_000,
+        );
+        music_video.isrc = spotify.isrc.clone();
+        let remix = mk_track(
+            ProviderId::YouTubeMusic,
+            "ytm:track:other-remix",
+            "Blinding Lights (Remix)",
+            "The Weeknd",
+            200_000,
+        );
+        let audio = mk_track(
+            ProviderId::YouTubeMusic,
+            "ytm:track:4NRXx6U8ABQ",
+            "Blinding Lights (Official Audio)",
+            "The Weeknd - Topic",
+            200_000,
+        );
+
+        assert!(sync_match(&spotify, [&music_video, &remix]).is_none());
+        assert_eq!(
+            sync_match(&spotify, [&music_video, &remix, &audio]).map(|track| track.uri.as_str()),
+            Some(audio.uri.as_str())
+        );
+        assert!(sync_match(&audio, [&spotify]).is_some());
     }
 
     #[test]

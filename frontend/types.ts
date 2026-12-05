@@ -85,6 +85,12 @@ export interface Track {
   /** Spotify cannot play it for this account; shown dimmed, never started. */
   unavailable?: boolean;
   provider?: ProviderId;
+  ytm_video_type?:
+    | "UNKNOWN"
+    | "MUSIC_AUDIO"
+    | "MUSIC_VIDEO"
+    | "MUSIC_UPLOADED"
+    | "PODCAST_EPISODE";
   alternates?: Track[];
 }
 export interface Device {

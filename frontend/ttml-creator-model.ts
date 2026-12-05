@@ -323,6 +323,7 @@ function headerStyles(raw: string, voices: string[]) {
 export function applySections(
   lines: CreatorLine[],
   genius: string,
+  minimumCoverage = 0,
 ): CreatorLine[] | undefined {
   const text = namedVerses(genius);
   const ours: string[] = [];
@@ -374,6 +375,8 @@ export function applySections(
   }
 
   const pairs = alignWords(ours, theirs);
+  if (pairs.size < Math.min(ours.length, theirs.length) * minimumCoverage)
+    return;
   const parts = new Map<number, SongSection>();
   for (const { section, from, to } of sections) {
     let j = from;
@@ -1869,17 +1872,23 @@ export function shiftLines(
   lines: CreatorLine[],
   picked: ReadonlySet<number>,
   ms: number,
+  clampAtZero = true,
 ): CreatorLine[] {
-  const move = (time?: number) =>
-    time === undefined ? undefined : Math.max(0, time + ms);
+  const move = (time: number) =>
+    clampAtZero ? Math.max(0, time + ms) : time + ms;
   return lines.map((line, index) =>
     picked.has(index)
       ? {
           ...line,
           units: line.units.map((unit) => ({
             ...unit,
-            start: move(unit.start),
-            end: move(unit.end),
+            start: unit.start === undefined ? undefined : move(unit.start),
+            end: unit.end === undefined ? undefined : move(unit.end),
+            ...(unit.romanStarts && {
+              romanStarts: unit.romanStarts.map((start) =>
+                start === null ? null : move(start),
+              ),
+            }),
           })),
         }
       : line,
