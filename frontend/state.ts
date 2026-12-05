@@ -244,6 +244,7 @@ export const emptyState: AppState = {
     lyric_font: "",
     audio_output: null,
     auto_download_updates: true,
+    auto_build_nightly: false,
     update_channel: "stable",
     folders: [],
   },

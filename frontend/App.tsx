@@ -4265,7 +4265,7 @@ function App() {
               }
               report={state.nightly}
               checking={checkingNightly}
-              automatic={state.settings.auto_download_updates}
+              automatic={state.settings.auto_build_nightly}
               onCheck={() => void checkNightly()}
               onShow={() =>
                 installingNightly

@@ -183,7 +183,10 @@ export function UpdatePrompt({
   const downloading =
     status.startsWith("Downloading update") ||
     status.startsWith("Building update") ||
-    (status === "Update available" && state.settings.auto_download_updates);
+    (status === "Update available" &&
+      (nightly
+        ? state.settings.auto_build_nightly
+        : state.settings.auto_download_updates));
   const fetched = /^Downloading update(?:\D+(\d{1,3})%)?/.exec(status);
   const fetchedPercent = fetched?.[1]
     ? Math.min(100, Number(fetched[1]))

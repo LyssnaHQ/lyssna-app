@@ -2047,7 +2047,7 @@ impl Desktop {
                 watched.snapshot.lock().map_or((false, false), |snapshot| {
                     (
                         snapshot.settings.update_channel == "nightly",
-                        snapshot.settings.auto_download_updates,
+                        snapshot.settings.auto_build_nightly,
                     )
                 })
             },

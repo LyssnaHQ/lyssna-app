@@ -17742,7 +17742,7 @@ test("with automatic builds off, a new Nightly turns the button blue instead of 
         settings: {
           ...settings,
           update_channel: "nightly",
-          auto_download_updates: false,
+          auto_build_nightly: false,
         },
       }),
     emptyState.settings,
@@ -17832,7 +17832,11 @@ test("a Nightly copy checks for newer Nightly code from the top bar", async ({
     (settings) =>
       (window as any).__clientTest.emit({
         type: "settings",
-        settings: { ...settings, update_channel: "nightly" },
+        settings: {
+          ...settings,
+          update_channel: "nightly",
+          auto_build_nightly: true,
+        },
       }),
     emptyState.settings,
   );

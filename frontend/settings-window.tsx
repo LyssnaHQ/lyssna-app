@@ -871,9 +871,17 @@ export function SettingsWindow({
                   ? "Build Nightly updates automatically"
                   : "Download updates automatically"
               }
-              checked={settings.auto_download_updates}
-              onChange={(auto_download_updates) =>
-                onSettings({ auto_download_updates })
+              checked={
+                nightly
+                  ? settings.auto_build_nightly
+                  : settings.auto_download_updates
+              }
+              onChange={(on) =>
+                onSettings(
+                  nightly
+                    ? { auto_build_nightly: on }
+                    : { auto_download_updates: on },
+                )
               }
             />
           </SettingRow>

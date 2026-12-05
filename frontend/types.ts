@@ -279,6 +279,7 @@ export interface Settings {
   lyric_font?: string;
   volume_percent?: number;
   auto_download_updates: boolean;
+  auto_build_nightly: boolean;
   /** Nightly copies are built from source and never download updates. */
   update_channel?: "stable" | "nightly";
   keep_playing_on_close?: boolean;

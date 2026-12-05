@@ -381,6 +381,9 @@ pub struct Settings {
     pub webview_mixer_volume: Option<f32>,
     pub audio_output: Option<String>,
     pub auto_download_updates: bool,
+    /// Nightly copies build new code in the background. Off by default:
+    /// a build takes minutes of CPU.
+    pub auto_build_nightly: bool,
     /// Builds to follow: "stable" or "nightly" (built from source).
     pub update_channel: String,
     /// The close button hides Lyssna to the notification area and music
@@ -542,6 +545,7 @@ impl Default for Settings {
             webview_mixer_volume: None,
             audio_output: None,
             auto_download_updates: true,
+            auto_build_nightly: false,
             update_channel: "stable".into(),
             keep_playing_on_close: false,
             cinema_lyrics: false,
