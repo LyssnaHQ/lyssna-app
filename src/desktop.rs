@@ -2923,6 +2923,7 @@ impl Desktop {
                                 if let Some(volume) = volume {
                                     snapshot.settings.volume_percent = volume;
                                     snapshot.playback.device.volume_percent = Some(volume);
+                                    save_volume_soon(&pump);
                                 }
                                 emit(
                                     json!({"type":"playback","playback":snapshot.playback,"observed_at":snapshot.observed_at,"changed":false}),
@@ -3390,20 +3391,10 @@ impl Desktop {
     fn stop(&self) {
         self.0.dj_requests.cancel_all();
         self.0.dj_voice.cancel_all();
-        if let Ok(mut snapshot) = self.0.snapshot.lock() {
-            // A remote speaker's level is not this computer's volume.
-            if snapshot.playback.device.name == native::device_name()
-                || snapshot.playback.device.id.as_deref() == Some("ytm")
-                || (snapshot.settings.soloist
-                    && snapshot.playback.device.name == crate::soloist::DEVICE_NAME)
-            {
-                snapshot.settings.volume_percent = snapshot
-                    .playback
-                    .device
-                    .volume_percent
-                    .unwrap_or(snapshot.settings.volume_percent)
-                    .min(100);
-            }
+        // Every volume change already lands in the settings. The device's
+        // level is not copied back: YouTube Music reports 0 while muted
+        // under a music video, which saved 0 as the volume.
+        if let Ok(snapshot) = self.0.snapshot.lock() {
             let _ = snapshot.settings.save();
         }
         if let Ok(snapshot) = self.0.snapshot.lock()
@@ -5644,6 +5635,7 @@ fn player(
             if let PlayerAction::Volume(volume) = action {
                 snapshot.settings.volume_percent = volume;
                 snapshot.playback.device.volume_percent = Some(volume);
+                save_volume_soon(&state.0);
                 let _ = app.emit(
                     "lyssna",
                     json!({
@@ -5997,6 +5989,7 @@ fn player(
         if soloist && let PlayerAction::Volume(volume) = action {
             snapshot.settings.volume_percent = volume;
             snapshot.playback.device.volume_percent = Some(volume);
+            save_volume_soon(&state.0);
             let _ = app.emit(
                 "lyssna",
                 json!({
@@ -8619,6 +8612,22 @@ fn nightly_build(
 }
 /// Before an update restarts Lyssna: save exactly where the song is, and
 /// whether it is playing here, so the new copy carries on from that spot.
+/// Saves the settings a second after the volume last moved, so a slider
+/// drag writes once and a copy killed before it quits keeps the level.
+fn save_volume_soon(inner: &Arc<Inner>) {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let inner = inner.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(1));
+        PENDING.store(false, Ordering::Release);
+        if let Ok(snapshot) = inner.snapshot.lock() {
+            let _ = snapshot.settings.save();
+        }
+    });
+}
 fn hand_over_playback(inner: &Inner) {
     let Ok(snapshot) = inner.snapshot.lock() else {
         return;
@@ -11426,7 +11435,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             // `--quit` from the build script closes the running copy fully,
             // tray included, so the new build can take its place.
             if args.iter().any(|argument| argument == QUIT_ARG) {
-                app.exit(0);
+                exit_cleanly(app);
                 return;
             }
             // A `lyssna://` link opened while Lyssna runs.
