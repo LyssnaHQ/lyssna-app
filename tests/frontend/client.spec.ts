@@ -18398,7 +18398,7 @@ test("TTML Creator draws only the lines near the view in a long draft", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -18437,7 +18437,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await playLyricTrack(page, false);
   const bar = page.locator(".player-extras");
   await expect(bar.getByTitle("TTML Creator", { exact: true })).toHaveCount(0);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })

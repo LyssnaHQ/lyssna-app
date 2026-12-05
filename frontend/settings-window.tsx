@@ -2075,7 +2075,7 @@ export function SettingsWindow({
       ],
     ],
     [
-      "Sources",
+      "Lyrics",
       "TTML Creator",
       [
         flag(
