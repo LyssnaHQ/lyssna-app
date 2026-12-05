@@ -801,6 +801,7 @@ function ReviewDetail({
   const [reviewNotes, setReviewNotes] = useState<ReviewTimelineEvent[]>([]);
   const [sentId, setSentId] = useState<string>();
   const { replyKey, decisionKey } = reviewDraftKeys(submission);
+  const changesRequested = submission.status === "changes_requested";
   const [reply, setReply] = useState(() =>
     readReviewDraftText(replyKey).slice(0, NOTE_LIMIT),
   );
@@ -1143,17 +1144,32 @@ function ReviewDetail({
           and approve if nobody sings in it.
         </p>
       )}
-      {preview && (
+      {(preview || changesRequested) && (
         <section className="review-section">
-          <div className="review-buttons">
-            <button
-              aria-expanded={showPreview}
-              onClick={() => setShowPreview(!showPreview)}
-            >
-              {showPreview ? "Hide submitted lyrics" : "Show submitted lyrics"}
-            </button>
+          <div className="review-buttons review-preview-actions">
+            {preview && (
+              <button
+                aria-expanded={showPreview}
+                onClick={() => setShowPreview(!showPreview)}
+              >
+                {showPreview
+                  ? "Hide submitted lyrics"
+                  : "Show submitted lyrics"}
+              </button>
+            )}
+            {changesRequested && (
+              <span
+                className="review-decision-label"
+                data-decision={submission.status}
+                title={
+                  submission.decided_at ? ago(submission.decided_at) : undefined
+                }
+              >
+                {decisionLabel(submission.status)}
+              </span>
+            )}
           </div>
-          {showPreview && (
+          {preview && showPreview && (
             <ol className="review-diff review-lyrics">
               {preview.lines
                 .filter((line) => !line.background)
@@ -1257,7 +1273,7 @@ function ReviewDetail({
             </button>
           </div>
         </section>
-      ) : submission.status !== "pending" ? (
+      ) : changesRequested ? null : submission.status !== "pending" ? (
         <section className="review-section">
           <h4>{decisionLabel(submission.status) ?? "Review closed"}</h4>
           {submission.decided_at && (

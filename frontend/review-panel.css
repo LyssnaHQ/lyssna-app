@@ -590,3 +590,8 @@
   -webkit-user-select: text;
   user-select: text;
 }
+
+.review-preview-actions {
+  align-items: center;
+  column-gap: 10px;
+}
