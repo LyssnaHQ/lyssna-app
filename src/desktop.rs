@@ -6206,7 +6206,10 @@ fn sync_ytm_discord_presence(snapshot: &Snapshot) {
             song: track.name.clone(),
             artists,
             album: track.album.name.clone(),
-            cover: track.album.images.first().map(|img| img.url.clone()),
+            cover: Some(crate::ttml_presence::ytm_cover(
+                &track.album.images,
+                video_id,
+            )),
             url: Some(format!("https://music.youtube.com/watch?v={video_id}")),
             start_ms: Some(start),
             end_ms: end,

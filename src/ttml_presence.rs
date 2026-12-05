@@ -73,9 +73,31 @@ fn clip(text: &str) -> String {
     clipped
 }
 
+/// Discord drops an image link longer than this, and YouTube Music's
+/// artwork links often are.
+const MAX_IMAGE_URL: usize = 256;
+
+/// A YouTube Music song's artwork for Discord: the largest thumbnail, asked
+/// for at 544 px, or the video's own thumbnail when that link is too long.
+pub fn ytm_cover(images: &[crate::model::Artwork], video_id: &str) -> String {
+    let best = images
+        .iter()
+        .max_by_key(|image| image.width.unwrap_or(0))
+        .map(|image| match image.url.rsplit_once('=') {
+            Some((base, size))
+                if image.url.contains("googleusercontent.com/") && size.starts_with('w') =>
+            {
+                format!("{base}=w544-h544-l90-rj")
+            }
+            _ => image.url.clone(),
+        });
+    best.filter(|url| cover(Some(url)).is_some())
+        .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"))
+}
+
 fn cover(url: Option<&str>) -> Option<&str> {
     url.filter(|url| {
-        url.len() <= 256
+        url.len() <= MAX_IMAGE_URL
             && (url.starts_with("https://i.scdn.co/image/")
                 || url.starts_with("https://lh3.googleusercontent.com/")
                 || url.starts_with("https://i.ytimg.com/"))
@@ -238,6 +260,37 @@ mod tests {
         };
         assert_eq!(details(&long).1.chars().count(), 128);
         assert_eq!(clip(""), "  ");
+    }
+
+    #[test]
+    fn youtube_music_artwork_is_large_and_short_enough() {
+        let art = |url: &str, width| crate::model::Artwork {
+            url: url.into(),
+            width: Some(width),
+        };
+        let images = [
+            art("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", 60),
+            art(
+                "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj",
+                120,
+            ),
+        ];
+        assert_eq!(
+            ytm_cover(&images, "dQw4w9WgXcQ"),
+            "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"
+        );
+        let long = format!(
+            "https://lh3.googleusercontent.com/{}=w120-h120",
+            "a".repeat(300)
+        );
+        assert_eq!(
+            ytm_cover(&[art(&long, 120)], "dQw4w9WgXcQ"),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        );
+        assert_eq!(
+            ytm_cover(&[], "dQw4w9WgXcQ"),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        );
     }
 
     #[test]
