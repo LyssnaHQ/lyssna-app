@@ -2009,6 +2009,10 @@ impl Desktop {
             }
             let ytm_wv = inner.ytm_webview.clone();
             tauri::async_runtime::spawn(async move {
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    crate::providers::ytm::webview::wait_for_profile(Duration::from_secs(15))
+                })
+                .await;
                 if let Err(err) = ytm_wv.ensure_started(false) {
                     log::warn!("YouTube Music startup restore failed: {err:#}");
                 }

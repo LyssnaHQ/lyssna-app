@@ -46,6 +46,37 @@ pub fn ytm_data_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// Whether a WebView2 browser still holds the YouTube Music profile. After an
+/// update restart the previous copy's browser can still be writing its
+/// cookies; opening the profile then lost the Google sign-in.
+#[cfg(windows)]
+fn profile_in_use() -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    let Ok(dir) = crate::config::data_dir() else {
+        return false;
+    };
+    let lock = dir.join("ytm-webview").join("EBWebView").join("lockfile");
+    lock.exists()
+        && std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&lock)
+            .is_err()
+}
+#[cfg(not(windows))]
+fn profile_in_use() -> bool {
+    false
+}
+
+/// Waits up to `timeout` for any other WebView2 to let go of the profile.
+pub fn wait_for_profile(timeout: std::time::Duration) {
+    let started = std::time::Instant::now();
+    while profile_in_use() && started.elapsed() < timeout {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
 /// Removes persisted YouTube Music WebView cookies/profile data (used on disconnect).
 pub fn clear_ytm_data_dir() -> Result<()> {
     let dir = crate::config::data_dir()?.join("ytm-webview");
