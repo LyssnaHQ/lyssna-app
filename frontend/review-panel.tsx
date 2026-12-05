@@ -88,6 +88,24 @@ const REVIEW_TABS: [ReviewTab, string][] = [
 const remembered: { picked?: ReviewSubmission; tab: ReviewTab } = {
   tab: "priority",
 };
+// The submission left open, so a restart reopens it.
+const OPEN_KEY = "lyssna:review-open";
+function savedOpen() {
+  try {
+    return localStorage.getItem(OPEN_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+function saveOpen(id?: string) {
+  try {
+    if (id) localStorage.setItem(OPEN_KEY, id);
+    else localStorage.removeItem(OPEN_KEY);
+  } catch {
+    // It reopens only while Lyssna stays open.
+  }
+}
+let reopenChecked = false;
 
 const ago = (iso: string) => {
   const minutes = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
@@ -631,8 +649,24 @@ export function ReviewPanel({
   const pick = (submission?: ReviewSubmission) => {
     pickedRef.current = submission;
     remembered.picked = submission;
+    saveOpen(submission?.id);
     setPicked(submission);
   };
+  useEffect(() => {
+    if (reopenChecked) return;
+    reopenChecked = true;
+    const id = savedOpen();
+    if (!id || pickedRef.current) return;
+    reviewSubmission(id).then(
+      (submission) => {
+        if (submission && !pickedRef.current && panel.current) pick(submission);
+      },
+      () => {
+        saveOpen(undefined);
+        if (panel.current) setNotice("Couldn't reopen the last submission.");
+      },
+    );
+  }, []);
   const back = () => {
     const request = reviewEditor.request();
     if (request && request.submission.id === picked?.id)
@@ -685,8 +719,10 @@ export function ReviewPanel({
             onDecided();
             if (approved) notify(message);
             if (!panel.current) {
-              if (remembered.picked?.id === picked.id)
+              if (remembered.picked?.id === picked.id) {
                 remembered.picked = undefined;
+                saveOpen(undefined);
+              }
               return;
             }
             if (pickedRef.current?.id !== picked.id) return;
