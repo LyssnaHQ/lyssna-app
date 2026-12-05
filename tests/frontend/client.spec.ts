@@ -19139,6 +19139,21 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
       localStorage.getItem("lyssna.ttml-spectrum-palette"),
     ),
   ).toBe('"green"');
+  await panel.getByRole("button", { name: "Spectrogram colours" }).click();
+  await page.getByRole("button", { name: "Customize this palette" }).click();
+  await expect(
+    page.getByRole("menuitemradio", { name: "Custom" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Add colour" }).click();
+  expect(
+    await page.evaluate(
+      () =>
+        JSON.parse(
+          localStorage.getItem("lyssna.ttml-spectrum-color-stops") ?? "[]",
+        ).length,
+    ),
+  ).toBe(6);
+  await panel.getByRole("button", { name: "Spectrogram colours" }).click();
   const every = panel.getByRole("button", { name: "Show every line" });
   await expect(every).toHaveAttribute("aria-pressed", "true");
   await every.click();

@@ -1,6 +1,27 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowRightToLine, Eye, EyeOff, Settings2 } from "lucide-react";
+import {
+  ArrowRightToLine,
+  Eye,
+  EyeOff,
+  Plus,
+  Settings2,
+  Trash2,
+} from "lucide-react";
 import { rpc } from "./bridge";
+import {
+  COLOR_STOPS_KEY,
+  DEFAULT_STOPS,
+  MAX_STOPS,
+  PALETTE_KEY,
+  PALETTES,
+  paletteGradient,
+  paletteStops,
+  paletteTable,
+  validColorStops,
+  validPalette,
+  type ColorStop,
+  type Palette,
+} from "./spectrum-palette";
 import {
   type CreatorLine,
   type Cursor,
@@ -24,43 +45,7 @@ const MAX_ZOOM = 10000;
 const KEPT_TILES = 80;
 const NOTES = "C C# D D# E F F# G G# A A# B".split(" ");
 
-export type Palette = "icy" | "green" | "gray";
-export const PALETTES: { id: Palette; name: string }[] = [
-  { id: "icy", name: "Icy Blue" },
-  { id: "green", name: "Green" },
-  { id: "gray", name: "Grayscale" },
-];
-
-function hsl(hue: number, saturation: number, light: number) {
-  const chroma = (1 - Math.abs(2 * light - 1)) * saturation;
-  const sector = (((hue % 360) + 360) % 360) / 60;
-  const second = chroma * (1 - Math.abs((sector % 2) - 1));
-  const [r, g, b] = [
-    [chroma, second, 0],
-    [second, chroma, 0],
-    [0, chroma, second],
-    [0, second, chroma],
-    [second, 0, chroma],
-    [chroma, 0, second],
-  ][Math.min(5, Math.floor(sector))];
-  const base = light - chroma / 2;
-  return [r, g, b].map((part) => Math.round((part + base) * 255));
-}
-
-// Aegisub's colour schemes, which AMLL's TTML tool also offers.
-function colour(palette: Palette, level: number) {
-  if (palette === "gray") return [level * 255, level * 255, level * 255];
-  if (palette === "green") return hsl(120, 1, Math.min(1, (200 * level) / 255));
-  const hue = ((((-128 * level + 191) % 256) + 256) % 256) * (360 / 255);
-  return hsl(hue, Math.min(255, 128 * level + 127) / 255, level);
-}
-
-export function paletteTable(palette: Palette) {
-  const table = new Uint8ClampedArray(256 * 4);
-  for (let index = 0; index < 256; index++)
-    table.set([...colour(palette, index / 255), 255], index * 4);
-  return table;
-}
+export { paletteTable };
 
 export const colourIndex = (encoded: number, gain: number) =>
   Math.min(255, Math.floor((encoded / 65535) * LEVEL_SPAN * gain * 255 + 0.5));
@@ -257,9 +242,14 @@ export function TtmlSpectrogram({
   );
   const [gain, setGain] = useStored("lyssna.ttml-spectrum-gain", 3, isNumber);
   const [palette, setPalette] = useStored<Palette>(
-    "lyssna.ttml-spectrum-palette",
+    PALETTE_KEY,
     "icy",
-    (value) => PALETTES.some((each) => each.id === value),
+    validPalette,
+  );
+  const [customStops, setCustomStops] = useStored<ColorStop[]>(
+    COLOR_STOPS_KEY,
+    DEFAULT_STOPS,
+    validColorStops,
   );
   const [follow, setFollow] = useStored(
     "lyssna.ttml-spectrum-follow",
@@ -278,6 +268,23 @@ export function TtmlSpectrogram({
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const [settings, setSettings] = useState(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const settingsMenu = useRef<HTMLDivElement>(null);
+  // In the top layer, so the lyric cells above can't cover the taller menu.
+  useLayoutEffect(() => {
+    const menu = settingsMenu.current;
+    const button = settingsButton.current;
+    if (!settings || !menu || !button) return;
+    const place = () => {
+      const at = button.getBoundingClientRect();
+      menu.style.right = `${innerWidth - at.left + 8}px`;
+      menu.style.bottom = `${Math.max(8, innerHeight - at.bottom)}px`;
+    };
+    place();
+    menu.showPopover?.();
+    addEventListener("resize", place);
+    return () => removeEventListener("resize", place);
+  }, [settings]);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [preview, setPreview] = useState<CreatorLine[] | null>(null);
   const [, setLoaded] = useState(0);
@@ -450,7 +457,41 @@ export function TtmlSpectrogram({
     }
   }, [uri, firstTile, lastTile, detail, width, failed]);
 
-  const table = useMemo(() => paletteTable(palette), [palette]);
+  const table = useMemo(
+    () => paletteTable(palette, customStops),
+    [palette, customStops],
+  );
+  const updateColorStop = (index: number, patch: Partial<ColorStop>) =>
+    setCustomStops(
+      customStops.map((stop, at) =>
+        at === index ? { ...stop, ...patch } : stop,
+      ),
+    );
+  const addColorStop = () => {
+    if (customStops.length >= MAX_STOPS) return;
+    const sorted = [...customStops].sort((a, b) => a.position - b.position);
+    const positions = [0, ...sorted.map((stop) => stop.position), 1];
+    // The new stop goes in the middle of the widest gap, in the colour
+    // the palette already has there.
+    let position = 0.5;
+    let gap = 0;
+    for (let index = 1; index < positions.length; index++) {
+      const span = positions[index] - positions[index - 1];
+      if (span <= gap) continue;
+      gap = span;
+      position = (positions[index] + positions[index - 1]) / 2;
+    }
+    const at = Math.round(position * 255) * 4;
+    const color =
+      "#" +
+      Array.from(table.subarray(at, at + 3), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+    setCustomStops([
+      ...customStops,
+      { position: Math.round(position * 1000) / 1000, color },
+    ]);
+  };
 
   useLayoutEffect(() => {
     const element = ruler.current;
@@ -811,6 +852,7 @@ export function TtmlSpectrogram({
         </button>
         <div className="ttml-spectrum-settings">
           <button
+            ref={settingsButton}
             className={`ttml-spectrum-tool${settings ? " on" : ""}`}
             aria-expanded={settings}
             aria-label="Spectrogram colours"
@@ -821,9 +863,11 @@ export function TtmlSpectrogram({
           </button>
           {settings && (
             <div
+              ref={settingsMenu}
               className="ttml-spectrum-menu"
               role="menu"
               aria-label="Colours"
+              popover="manual"
             >
               {PALETTES.map((each) => (
                 <button
@@ -832,23 +876,86 @@ export function TtmlSpectrogram({
                   aria-checked={palette === each.id}
                   onClick={() => {
                     setPalette(each.id);
-                    setSettings(false);
+                    if (each.id !== "custom") setSettings(false);
                   }}
                 >
                   <i
                     style={{
-                      background: `linear-gradient(90deg, ${[
-                        0, 0.25, 0.5, 0.75, 1,
-                      ]
-                        .map(
-                          (level) => `rgb(${colour(each.id, level).join(",")})`,
-                        )
-                        .join(",")})`,
+                      background: paletteGradient(
+                        paletteStops(each.id, customStops),
+                      ),
                     }}
                   />
                   {each.name}
                 </button>
               ))}
+              {palette === "custom" ? (
+                <div className="ttml-palette-custom">
+                  <p>0 is the quietest, 1 the loudest.</p>
+                  {customStops.map((stop, index) => (
+                    <div key={index} className="ttml-palette-stop">
+                      <input
+                        type="color"
+                        aria-label={`Colour stop ${index + 1}`}
+                        value={stop.color}
+                        onChange={(event) =>
+                          updateColorStop(index, {
+                            color: event.currentTarget.value,
+                          })
+                        }
+                      />
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.005"
+                        aria-label={`Position of colour stop ${index + 1}`}
+                        value={stop.position}
+                        onChange={(event) =>
+                          updateColorStop(index, {
+                            position: event.currentTarget.valueAsNumber,
+                          })
+                        }
+                      />
+                      <span>{stop.position.toFixed(2)}</span>
+                      <button
+                        className="ttml-palette-remove"
+                        disabled={customStops.length <= 2}
+                        aria-label={`Remove colour stop ${index + 1}`}
+                        title="Remove"
+                        onClick={() =>
+                          setCustomStops(
+                            customStops.filter((_, at) => at !== index),
+                          )
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="ttml-palette-actions">
+                    <button
+                      disabled={customStops.length >= MAX_STOPS}
+                      onClick={addColorStop}
+                    >
+                      <Plus size={13} /> Add colour
+                    </button>
+                    <button onClick={() => setCustomStops(DEFAULT_STOPS)}>
+                      Reset
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  className="ttml-palette-customize"
+                  onClick={() => {
+                    setCustomStops(paletteStops(palette, customStops));
+                    setPalette("custom");
+                  }}
+                >
+                  Customize this palette
+                </button>
+              )}
             </div>
           )}
         </div>

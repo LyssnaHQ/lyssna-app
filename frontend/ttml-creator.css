@@ -2109,6 +2109,74 @@
   height: 10px;
   border-radius: 3px;
 }
+.ttml-spectrum-menu:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  color: #f3f3f3;
+}
+.ttml-spectrum-menu .ttml-palette-customize {
+  margin-top: 4px;
+  border-top: 1px solid #ffffff14;
+  border-radius: 0 0 6px 6px;
+  color: #b3b3b3;
+}
+.ttml-palette-custom {
+  display: grid;
+  gap: 6px;
+  width: 230px;
+  margin-top: 4px;
+  padding: 8px 4px 4px;
+  border-top: 1px solid #ffffff14;
+}
+.ttml-palette-custom p {
+  margin: 0;
+  color: #b3b3b3;
+  font-size: 12px;
+}
+.ttml-palette-stop {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 30px 26px;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #b3b3b3;
+}
+.ttml-palette-stop input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  accent-color: #1ed760;
+}
+.ttml-palette-stop input[type="color"] {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid #ffffff33;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.ttml-spectrum-menu .ttml-palette-remove {
+  justify-content: center;
+  padding: 5px;
+  color: #ff9ba6;
+}
+.ttml-spectrum-menu .ttml-palette-remove:disabled,
+.ttml-palette-actions button:disabled {
+  opacity: 0.35;
+}
+.ttml-palette-actions {
+  display: flex;
+  gap: 6px;
+}
+.ttml-spectrum-menu .ttml-palette-actions button {
+  flex: 1;
+  justify-content: center;
+  border: 1px solid #ffffff24;
+}
 .ttml-edit-bar {
   display: flex;
   flex-wrap: wrap;
