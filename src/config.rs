@@ -285,6 +285,7 @@ pub struct Settings {
     pub lyrics_up_next: bool,
     pub lyrics_compact: bool,
     pub ttml_creator: bool,
+    pub ttml_legacy_word_animations: bool,
     /// Discord shows the song being synced while the TTML Creator is open.
     pub ttml_discord_presence: bool,
     pub ytm_discord_presence: bool,
@@ -486,6 +487,7 @@ impl Default for Settings {
             lyrics_up_next: true,
             lyrics_compact: false,
             ttml_creator: false,
+            ttml_legacy_word_animations: false,
             ttml_discord_presence: false,
             ytm_discord_presence: true,
             lyrics_toolbar_bottom: false,

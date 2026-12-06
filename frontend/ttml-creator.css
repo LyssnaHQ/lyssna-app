@@ -492,6 +492,23 @@
   background: #0000004d;
   color: #fff;
 }
+.ttml-creator.legacy-word-animations .ttml-unit {
+  transition:
+    background 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.ttml-creator.legacy-word-animations .ttml-unit.live {
+  transition: none;
+  animation: ttml-burst 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.ttml-creator.legacy-word-animations .ttml-unit.live .ttml-word {
+  text-shadow: 0 0 12px #ffffff4d;
+}
+@keyframes ttml-burst {
+  from {
+    background: #1ed76066;
+  }
+}
 .ttml-creator .ttml-unit.editing {
   display: inline-flex;
   align-items: center;

@@ -3032,7 +3032,10 @@ export function TtmlCreator({
     );
 
   return (
-    <section className="ttml-creator" aria-label="TTML Creator">
+    <section
+      className={`ttml-creator${state.settings.ttml_legacy_word_animations && !reduceMotion ? " legacy-word-animations" : ""}`}
+      aria-label="TTML Creator"
+    >
       <header className="ttml-head">
         <div className="ttml-song">
           <small>TTML Creator</small>
