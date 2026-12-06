@@ -18572,6 +18572,19 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await at(3000);
   await expect(live).toHaveText("Hello");
 
+  const liveUnit = creator.locator(".ttml-unit.live");
+  await expect(liveUnit).toHaveCSS("animation-name", "none");
+  await openSettings(page, "Lyrics");
+  const legacyAnimations = page.getByRole("switch", {
+    name: "Legacy word animations",
+  });
+  await expect(legacyAnimations).not.toBeChecked();
+  await legacyAnimations.check();
+  await expect(liveUnit).toHaveCSS("animation-name", "ttml-burst");
+  await legacyAnimations.uncheck();
+  await expect(liveUnit).toHaveCSS("animation-name", "none");
+  await page.getByRole("button", { name: "Close settings" }).click();
+
   const last = (command: string) =>
     page.evaluate(
       (command) =>

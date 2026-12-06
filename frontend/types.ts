@@ -225,6 +225,7 @@ export interface Settings {
   lyrics_up_next?: boolean;
   lyrics_compact?: boolean;
   ttml_creator?: boolean;
+  ttml_legacy_word_animations?: boolean;
   lyrics_toolbar_bottom?: boolean;
   lyrics_right_align?: boolean;
   lyrics_flip_duet?: boolean;

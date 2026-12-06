@@ -34,7 +34,7 @@
     background 0.15s,
     box-shadow 0.15s;
 }
-.ttml-creator button:hover:not(:disabled, :where(.ttml-preview *)) {
+.ttml-creator button:hover:not(:disabled, :where(.ttml-unit.live, .ttml-preview *)) {
   background: #ffffff21;
 }
 .ttml-creator button:disabled:not(:where(.ttml-preview *)) {
@@ -466,6 +466,7 @@
   border-radius: 6px;
   background: transparent;
   box-shadow: none;
+  transition: none;
 }
 .ttml-creator .ttml-unit + .ttml-unit:not(.joined) {
   border-left: 1px solid #ffffff12;
@@ -479,12 +480,9 @@
   z-index: 1;
   background: #1ed76038;
   box-shadow: inset 0 0 0 1px #1ed7608c;
-  transition: none;
-  animation: ttml-burst 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .ttml-creator .ttml-unit.live .ttml-word {
   color: #fff;
-  text-shadow: 0 0 12px #ffffff4d;
 }
 .ttml-creator .ttml-unit.live.selected {
   background: #1ed7604d;
@@ -493,6 +491,18 @@
 .ttml-creator .ttml-unit.live .ttml-pill {
   background: #0000004d;
   color: #fff;
+}
+.ttml-creator.legacy-word-animations .ttml-unit {
+  transition:
+    background 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.ttml-creator.legacy-word-animations .ttml-unit.live {
+  transition: none;
+  animation: ttml-burst 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.ttml-creator.legacy-word-animations .ttml-unit.live .ttml-word {
+  text-shadow: 0 0 12px #ffffff4d;
 }
 @keyframes ttml-burst {
   from {
@@ -824,20 +834,13 @@
   background: #ffffff12;
   box-shadow: inset 0 0 0 1px #ffffff2e;
 }
-.ttml-card,
-.ttml-creator .ttml-unit {
+.ttml-card {
   transition:
     background 0.35s ease,
     box-shadow 0.35s ease,
     border-color 0.35s ease;
 }
-.ttml-creator .ttml-unit {
-  transition:
-    background 0.12s ease,
-    box-shadow 0.12s ease;
-}
-.reduce-motion .ttml-card,
-.reduce-motion .ttml-creator .ttml-unit {
+.reduce-motion .ttml-card {
   transition: none;
   animation: none;
 }

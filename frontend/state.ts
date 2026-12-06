@@ -194,6 +194,7 @@ export const emptyState: AppState = {
     lyrics_up_next: true,
     lyrics_compact: false,
     ttml_creator: false,
+    ttml_legacy_word_animations: false,
     lyrics_toolbar_bottom: false,
     lyrics_right_align: false,
     lyrics_flip_duet: false,
