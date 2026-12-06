@@ -1057,12 +1057,14 @@ function LiveVideo({
   playing,
   fit,
   onActive,
+  onVideo,
 }: {
   id: string;
   poster?: string;
   playing: boolean;
   fit: Fit;
   onActive?: (active: boolean) => void;
+  onVideo?: (video: HTMLVideoElement | null) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
@@ -1078,6 +1080,11 @@ function LiveVideo({
   useEffect(() => {
     onActive?.(ready);
   }, [ready, onActive]);
+  useEffect(() => {
+    if (!ready || !onVideo) return;
+    onVideo(live().video);
+    return () => onVideo(null);
+  }, [ready, onVideo, id]);
   return (
     <div ref={host} className={`youtube-embed youtube-embed-${fit}`}>
       {poster && !ready && <img src={poster} alt="" />}
@@ -1095,6 +1102,7 @@ type VideoProps = {
   syncTimeMs?: number;
   fit: Fit;
   onActive?: (active: boolean) => void;
+  onVideo?: (video: HTMLVideoElement | null) => void;
 };
 
 /** The music video: live from the YouTube Music player when it plays this
@@ -1109,6 +1117,7 @@ export function YouTubeVideo(props: VideoProps) {
       playing={props.playing}
       fit={props.fit}
       onActive={props.onActive}
+      onVideo={props.onVideo}
     />
   ) : (
     <EmbedVideo {...props} />

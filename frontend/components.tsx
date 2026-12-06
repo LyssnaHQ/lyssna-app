@@ -2441,6 +2441,7 @@ function SongLyricsPage({
   // Cover art and Artist header put a plain image behind the lyrics; the
   // artist's header falls back to the cover until it is known.
   const background = state.settings.lyrics_background ?? "animated";
+  const videoBackdrop = canvas && background === "animated";
   const cover = artworkFor(track?.album.images, 1280);
   const backgroundImage =
     background === "cover"
@@ -2616,15 +2617,13 @@ function SongLyricsPage({
   return (
     <section
       ref={page}
-      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && isMusicVideo ? "has-video" : ""} ${canvas && noLyrics && isMusicVideo ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${state.settings.lyrics_background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
+      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && isMusicVideo ? "has-video" : ""} ${canvas && noLyrics && isMusicVideo ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {
           // Shared by the lyric lines and, in Space Gravity, its countdown.
           "--lyric-size": `${Math.round(state.settings.lyric_size * 1.6)}px`,
           "--lyrics-cover-color": coverColour,
-          ...(state.settings.lyrics_background === "color"
-            ? { "--hero": coverColour }
-            : {}),
+          ...(background === "color" ? { "--hero": coverColour } : {}),
         } as CSSProperties
       }
       data-seeking={seeking !== null || undefined}
@@ -2640,16 +2639,15 @@ function SongLyricsPage({
     >
       {(!immersive || canvas || narrow || state.settings.lyrics_hide_artwork) &&
         children}
-      {(!canvas || !canvasShown) &&
-        (background === "animated" || background === "static") && (
-          <Ambience
-            track={track}
-            motion={background === "animated" ? motion : null}
-            reduceMotion={state.settings.reduce_motion}
-            animate={state.playback.is_playing && background !== "static"}
-          />
-        )}
-      {(!canvas || !canvasShown) && backgroundImage && (
+      {(background === "animated" || background === "static") && (
+        <Ambience
+          track={track}
+          motion={background === "animated" ? motion : null}
+          reduceMotion={state.settings.reduce_motion}
+          animate={state.playback.is_playing && background === "animated"}
+        />
+      )}
+      {backgroundImage && (
         <div
           className="lyrics-image-background"
           aria-hidden="true"
@@ -2661,7 +2659,7 @@ function SongLyricsPage({
           }
         />
       )}
-      {canvas && background !== "none" && (
+      {videoBackdrop && (
         <canvas
           className="lyrics-canvas-backdrop"
           data-css-blur={IS_MAC || undefined}
@@ -2706,7 +2704,8 @@ function SongLyricsPage({
                 syncTimeMs={
                   youtubeEmbedId(canvasUrl) ? songTime - wait : undefined
                 }
-                backdrop={backdrop}
+                backdrop={videoBackdrop ? backdrop : undefined}
+                fit={isMusicVideo && noLyrics ? "contain" : "cover"}
                 onActive={setCanvasShown}
               />
             ) : (
