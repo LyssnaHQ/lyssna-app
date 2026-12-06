@@ -324,6 +324,7 @@ const rememberedEdit: {
   current?: {
     id: string;
     uri: string;
+    isrc?: string;
     spotifyUri?: string;
     offsetMs?: number;
     baseline?: string;
@@ -2658,6 +2659,7 @@ export function TtmlCreator({
         setReviewEdit({
           id: open.submission.id,
           uri: open.uri,
+          isrc: open.isrc,
           spotifyUri: open.spotifyUri,
           offsetMs: open.offsetMs,
         });
@@ -2678,10 +2680,7 @@ export function TtmlCreator({
     const canonical = reviewEdit.offsetMs
       ? shiftLines(draft, new Set(draft.keys()), -reviewEdit.offsetMs)
       : draft;
-    const song = meta(track);
-    if (reviewEdit.spotifyUri)
-      song.spotifyId = reviewEdit.spotifyUri.slice("spotify:track:".length);
-    return toTtml(canonical, song, entries);
+    return toTtml(canonical, { ...meta(track), spotifyId: undefined }, entries);
   };
   const reviewTtml = useMemo(
     () => renderReviewTtml(lines),
@@ -2705,6 +2704,7 @@ export function TtmlCreator({
     await rpc<LyssnaSubmission>("lyssna_submit", {
       ttml: renderReviewTtml(draft) ?? reviewTtml,
       track,
+      reviewIsrc: reviewEdit.isrc,
       spotifyUri: reviewEdit.spotifyUri,
     });
     setReviewEdit(undefined);
@@ -2874,7 +2874,8 @@ export function TtmlCreator({
     !uploadBlock &&
     (track.is_local
       ? !!localIsrc
-      : !!track.id || track.uri.startsWith("ytm:track:"));
+      : track.uri.startsWith("spotify:track:") ||
+        track.uri.startsWith("ytm:track:"));
   const submit = async () => {
     if (!track || !submittable || submitting) return;
     const submitted = current.current;
@@ -2884,6 +2885,7 @@ export function TtmlCreator({
       const result = await rpc<LyssnaSubmission>("lyssna_submit", {
         ttml: renderReviewTtml(draft) ?? ttml(draft),
         track,
+        reviewIsrc: reviewTtml === undefined ? undefined : reviewEdit?.isrc,
         spotifyUri: reviewTtml === undefined ? undefined : reviewEdit?.spotifyUri,
         authoredAt: savedAt ? new Date(savedAt).toISOString() : undefined,
         appleOriginal,
