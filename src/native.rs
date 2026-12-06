@@ -2033,10 +2033,33 @@ pub fn device_name() -> String {
         return named_device(host);
     }
 
+    #[cfg(target_os = "linux")]
+    if let Some(host) = linux_computer_name() {
+        return named_device(host);
+    }
+
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_default();
     named_device(&host)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_computer_name() -> Option<&'static str> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let mut buffer = [0u8; 256];
+        // gethostname writes at most the supplied buffer length.
+        if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+            return None;
+        }
+        let name = std::ffi::CStr::from_bytes_until_nul(&buffer)
+            .ok()?
+            .to_string_lossy();
+        let name = name.trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    })
+    .as_deref()
 }
 
 /// COMPUTERNAME is the upper-case NetBIOS name; the DNS host name keeps the

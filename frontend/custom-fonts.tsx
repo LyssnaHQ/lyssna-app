@@ -113,12 +113,14 @@ export function useAppFonts(
       () => {},
     );
   }, [settings.ui_font, settings.lyric_font]);
+  const lyrics = fontFamily(settings.lyric_font);
   return {
     fontFamily: fontFamily(settings.ui_font),
-    "--lyric-font": fontFamily(settings.lyric_font) || DEFAULT_LYRIC_FONT,
+    "--lyric-font": lyrics || DEFAULT_LYRIC_FONT,
+    "--custom-lyric-weight": lyrics ? "400" : undefined,
     // Song details beside the lyrics follow a chosen lyrics font, and
     // otherwise keep the app font (Metropolis).
-    "--lyric-detail-font": fontFamily(settings.lyric_font) || undefined,
+    "--lyric-detail-font": lyrics,
   } as CSSProperties;
 }
 const systemFonts = [
