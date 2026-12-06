@@ -3,7 +3,8 @@ import type { ReviewSubmission } from "./review-api";
 export interface ReviewOpen {
   submission: ReviewSubmission;
   uri: string;
-  /** The original Spotify link when reviewing along with YouTube Music. */
+  isrc?: string;
+  /** The metadata lookup for a review with only a legacy Spotify link. */
   spotifyUri?: string;
   /** The linked video's timing shift from the submission. */
   offsetMs?: number;

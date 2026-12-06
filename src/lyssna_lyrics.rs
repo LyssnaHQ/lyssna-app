@@ -113,13 +113,14 @@ static CHANGED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
 /// Skips the edge cache for this song's lookups until the cached answer has expired.
 pub(crate) fn mark_changed(track: &Track) {
-    let Some(id) = spotify_id(track) else {
-        return;
-    };
+    let ids = spotify_id(track)
+        .map(str::to_owned)
+        .into_iter()
+        .chain(track.isrc.as_deref().and_then(crate::local_isrc::normalize));
     if let Ok(mut changed) = CHANGED.lock() {
         let changed = changed.get_or_insert_with(HashMap::new);
         changed.retain(|_, at| at.elapsed() < EDGE_CACHE);
-        changed.insert(id.to_owned(), Instant::now());
+        changed.extend(ids.map(|id| (id, Instant::now())));
     }
 }
 
@@ -239,6 +240,7 @@ pub fn fetch_with_isrcs(
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     });
+    let recording_changed = isrcs.iter().any(|code| recently_changed(code));
     let urls: Vec<String> = if let Some(id) = spotify_id(track) {
         vec![lyrics_url(
             "spotify",
@@ -246,7 +248,7 @@ pub fn fetch_with_isrcs(
             "lyssna",
             isrcs.first().map(String::as_str),
             track.duration_ms,
-            recently_changed(id),
+            recording_changed || recently_changed(id),
         )]
     } else if !isrcs.is_empty() {
         // A YouTube Music video linked to the song carries its own offset;
@@ -259,15 +261,20 @@ pub fn fetch_with_isrcs(
                     "lyssna",
                     isrcs.first().map(String::as_str),
                     track.duration_ms,
-                    false,
+                    recording_changed,
                 )
             })
             .into_iter()
-            .chain(
-                isrcs
-                    .iter()
-                    .map(|code| lyrics_url("isrc", code, "lyssna", None, track.duration_ms, false)),
-            )
+            .chain(isrcs.iter().map(|code| {
+                lyrics_url(
+                    "isrc",
+                    code,
+                    "lyssna",
+                    None,
+                    track.duration_ms,
+                    recording_changed,
+                )
+            }))
             .collect()
     } else {
         bail!("Lyssna needs this song's ISRC to find its lyrics");

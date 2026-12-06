@@ -469,38 +469,29 @@ fn submission_body(
     isrcs: &[String],
     authored: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let id = crate::lyssna_lyrics::spotify_id(track);
-    ensure!(
-        id.is_some() || !isrcs.is_empty(),
-        if track.is_local {
-            "Match this local file to an ISRC before submitting lyrics"
-        } else {
-            "Only Spotify songs can be submitted to Lyssna"
-        }
-    );
-    // The ISRC leads so the song is keyed to the recording rather than one platform's ID; the
-    // Spotify link stays so the app's own lookups still find it.
-    let mut links = Vec::new();
-    if let Some(isrc) = isrcs.first() {
-        links.push(serde_json::json!({ "platform": "isrc", "external_id": isrc }));
-    }
-    if let Some(id) = id {
-        links.push(serde_json::json!({ "platform": "spotify", "external_id": id }));
-    }
+    let mut seen = std::collections::HashSet::new();
+    let isrcs: Vec<_> = isrcs
+        .iter()
+        .filter_map(|isrc| crate::local_isrc::normalize(isrc))
+        .filter(|isrc| seen.insert(isrc.clone()))
+        .collect();
+    let primary = isrcs.first().context(if track.is_local {
+        "Match this local file to an ISRC before submitting lyrics"
+    } else {
+        "Couldn't confirm an ISRC for this recording"
+    })?;
     let mut body = serde_json::json!({
-        "links": links,
+        "links": [{ "platform": "isrc", "external_id": primary }],
+        "extra_isrcs": isrcs,
         "title": track.name,
         "artists": track.artists.iter().map(|artist| &artist.name).collect::<Vec<_>>(),
     });
     match ttml {
-        Some(ttml) => body["ttml"] = crate::lyrics::repair_container_timing(ttml).into(),
-        None => {
-            ensure!(!isrcs.is_empty(), "Spotify has no ISRC for this song");
-            body["instrumental"] = true.into();
+        Some(ttml) => {
+            let ttml = crate::lyric_bulk::without_spotify_id(ttml);
+            body["ttml"] = crate::lyrics::repair_container_timing(&ttml).into();
         }
-    }
-    if !isrcs.is_empty() {
-        body["extra_isrcs"] = isrcs.into();
+        None => body["instrumental"] = true.into(),
     }
     if !track.album.name.is_empty() {
         body["album"] = track.album.name.clone().into();
@@ -518,7 +509,7 @@ fn submit_failure(rejected: Rejection) -> anyhow::Error {
         Some("own_open_edit") => Some("You already have an open submission for this song"),
         Some("no_changes") => Some("These lyrics match what Lyssna already has"),
         Some("has_lyrics") => Some("This song already has lyrics on Lyssna"),
-        Some("missing_isrc") => Some("Spotify has no ISRC for this song"),
+        Some("missing_isrc") => Some("Lyssna could not verify the recording's ISRC"),
         _ => None,
     };
     match known {
@@ -546,7 +537,7 @@ pub fn upload_cover(client: &Client, song_id: &str, picture: Vec<u8>, mime: &str
     Ok(())
 }
 
-/// Uploads a TTML for the song, linked by its ISRC when Spotify knows it, and its Spotify ID.
+/// Uploads a TTML for the song, linked by its ISRC.
 /// Every ISRC of the recording goes along, so the song is found under any of them.
 pub fn submit(
     client: &Client,
@@ -1465,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn submission_links_the_isrc_first_then_spotify_and_names_it() {
+    fn submission_uses_only_valid_isrcs_even_when_the_track_has_a_spotify_id() {
         let track = Track {
             id: Some("4cOdK2wGLETKBW3PvgPWqT".into()),
             name: "Uprising".into(),
@@ -1476,20 +1467,24 @@ mod tests {
             ..Track::default()
         };
         let body = submission_body(
-            Some("<tt/>"),
+            Some(r#"<tt><head><metadata><meta key="spotifyId" value="4cOdK2wGLETKBW3PvgPWqT"/><meta key="musicName" value="Uprising"/></metadata></head></tt>"#),
             &track,
-            &["GBAHT0600097".into(), "GBAHT0600098".into()],
+            &[
+                "gb-aht-06-00097".into(),
+                "GBAHT0600097".into(),
+                "GBAHT0600098".into(),
+                "not-an-isrc".into(),
+            ],
             None,
         )
         .unwrap();
         assert_eq!(body["links"][0]["platform"], "isrc");
         assert_eq!(body["links"][0]["external_id"], "GBAHT0600097");
-        assert_eq!(body["links"][1]["platform"], "spotify");
-        assert_eq!(body["links"][1]["external_id"], "4cOdK2wGLETKBW3PvgPWqT");
-        let without = submission_body(Some("<tt/>"), &track, &[], None).unwrap();
-        assert_eq!(without["links"][0]["platform"], "spotify");
-        assert_eq!(without["links"].as_array().unwrap().len(), 1);
-        assert!(without.get("extra_isrcs").is_none());
+        assert_eq!(body["links"].as_array().unwrap().len(), 1);
+        assert!(submission_body(Some("<tt/>"), &track, &[], None).is_err());
+        let ttml = body["ttml"].as_str().unwrap();
+        assert!(!ttml.contains("4cOdK2wGLETKBW3PvgPWqT"));
+        assert!(ttml.contains(r#"key="musicName" value="Uprising""#));
         assert_eq!(
             body["extra_isrcs"],
             serde_json::json!(["GBAHT0600097", "GBAHT0600098"])
@@ -1570,13 +1565,19 @@ mod tests {
             id: Some("4cOdK2wGLETKBW3PvgPWqT".into()),
             ..Track::default()
         };
-        let body =
-            submission_body(Some("<tt/>"), &track, &[], Some("2024-03-01T09:30:00.000Z")).unwrap();
+        let isrcs = ["GBAHT0600097".into()];
+        let body = submission_body(
+            Some("<tt/>"),
+            &track,
+            &isrcs,
+            Some("2024-03-01T09:30:00.000Z"),
+        )
+        .unwrap();
         assert_eq!(body["authored_at"], "2024-03-01T09:30:00Z");
         let early =
-            submission_body(Some("<tt/>"), &track, &[], Some("2001-01-01T00:00:00Z")).unwrap();
+            submission_body(Some("<tt/>"), &track, &isrcs, Some("2001-01-01T00:00:00Z")).unwrap();
         assert!(early.get("authored_at").is_none());
-        let none = submission_body(Some("<tt/>"), &track, &[], None).unwrap();
+        let none = submission_body(Some("<tt/>"), &track, &isrcs, None).unwrap();
         assert!(none.get("authored_at").is_none());
     }
 

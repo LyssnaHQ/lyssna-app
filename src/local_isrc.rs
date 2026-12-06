@@ -162,7 +162,7 @@ struct CatalogueSong {
 #[derive(Default, Deserialize)]
 struct CatalogueTrack {
     #[serde(default)]
-    spotify_id: String,
+    spotify_id: Option<String>,
     #[serde(default)]
     title: String,
     #[serde(default)]
@@ -211,8 +211,10 @@ pub(crate) fn spotify_catalogue(
 ) -> Result<Vec<SpotifyCatalogueTrack>> {
     Ok(catalogue(client, query)?
         .into_iter()
-        .filter(|item| crate::providers::is_valid_spotify_id(&item.spotify_id))
-        .map(|item| {
+        .filter_map(|item| {
+            let id = item
+                .spotify_id
+                .filter(|id| crate::providers::is_valid_spotify_id(id))?;
             let isrcs: Vec<_> = item
                 .isrcs
                 .iter()
@@ -227,8 +229,8 @@ pub(crate) fn spotify_catalogue(
                 })
                 .collect();
             let track = Track {
-                uri: format!("spotify:track:{}", item.spotify_id),
-                id: Some(item.spotify_id),
+                uri: format!("spotify:track:{id}"),
+                id: Some(id),
                 name: item.title,
                 artists,
                 album: crate::model::Album {
@@ -246,7 +248,7 @@ pub(crate) fn spotify_catalogue(
                 provider: Some(crate::providers::ProviderId::Spotify),
                 ..Default::default()
             };
-            SpotifyCatalogueTrack { track, isrcs }
+            Some(SpotifyCatalogueTrack { track, isrcs })
         })
         .collect())
 }
@@ -659,6 +661,23 @@ pub fn isrc(client: &Client, track: &Track) -> Option<String> {
         return None;
     }
     resolve_for_track(client, track)
+}
+
+/// Matches an upload by the recording's artist, title and duration. The
+/// broader video matches used for lyric lookup can include different edits.
+pub(crate) fn ytm_submission_isrc(client: &Client, track: &Track) -> Option<String> {
+    if let Some(code) = track.isrc.as_deref().and_then(normalize) {
+        return Some(code);
+    }
+    let mut recording = track.clone();
+    let artist = recording.artists.first_mut()?;
+    artist.name = clean_ytm_artist(&artist.name);
+    let title =
+        crate::providers::ytm::innertube::strip_artist_from_title(&track.name, &artist.name);
+    recording.name = ytm_title_candidates(&title, &artist.name)
+        .into_iter()
+        .next()?;
+    resolve_for_track(client, &recording)
 }
 
 /// Resolves all matching ISRCs for any non-Spotify track (local files, YouTube Music, or future

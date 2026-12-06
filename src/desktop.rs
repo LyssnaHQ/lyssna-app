@@ -7098,6 +7098,7 @@ async fn lyssna_check_submission_track(
 async fn lyssna_submit(
     ttml: Option<String>,
     track: Track,
+    review_isrc: Option<String>,
     spotify_uri: Option<String>,
     authored_at: Option<String>,
     apple_original: Option<crate::lyrics::AppleOriginal>,
@@ -7105,25 +7106,30 @@ async fn lyssna_submit(
 ) -> std::result::Result<crate::lyssna_account::Submission, String> {
     let controls = state.0.controls.clone();
     let bridge = state.0.ytm_bridge.clone();
-    let submitted = track.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let mut submitted = track.clone();
+    let (result, isrc) = tauri::async_runtime::spawn_blocking(move || {
         let client = crate::auth::http_client()?;
-        let (track, isrcs) = if track.provider_id() == crate::providers::ProviderId::YouTubeMusic
-            || track.uri.starts_with("ytm:track:")
-        {
+        let youtube_music = track.provider_id() == crate::providers::ProviderId::YouTubeMusic
+            || track.uri.starts_with("ytm:track:");
+        if youtube_music {
             let video_id = crate::providers::strip_ytm_track_uri(&track.uri)
                 .context("Invalid YouTube Music track")?;
             crate::providers::ytm::innertube::require_audio_for_submission(&bridge, video_id)?;
-            spotify_submission_track(&client, &controls, &track, spotify_uri.as_deref())?
+        }
+        let isrcs = if let Some(isrc) = review_isrc {
+            vec![crate::local_isrc::normalize(&isrc).context("Invalid ISRC for this review")?]
+        } else if let Some(uri) = spotify_uri {
+            spotify_upload_isrcs(&client, &controls, &uri, None)
+        } else if youtube_music {
+            crate::local_isrc::ytm_submission_isrc(&client, &track)
+                .into_iter()
+                .collect()
+        } else if track.is_local {
+            crate::local_isrc::isrc(&client, &track)
+                .into_iter()
+                .collect()
         } else {
-            let isrcs = if track.is_local {
-                crate::local_isrc::isrc(&client, &track)
-                    .into_iter()
-                    .collect()
-            } else {
-                submission_isrcs(&controls, &track)
-            };
-            (track, isrcs)
+            spotify_upload_isrcs(&client, &controls, &track.uri, track.isrc.as_deref())
         };
         let submission = crate::lyssna_account::submit(
             &client,
@@ -7143,87 +7149,44 @@ async fn lyssna_submit(
         {
             crate::native::diagnostic(&format!("cover upload for {song} failed: {failure:#}"));
         }
-        Ok::<_, anyhow::Error>((submission, track))
+        let isrc = isrcs
+            .iter()
+            .find_map(|code| crate::local_isrc::normalize(code));
+        Ok::<_, anyhow::Error>((submission, isrc))
     })
     .await
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
     .map_err(error)?;
-    if result.1.uri != submitted.uri {
-        lyssna_changed(&state, &result.1);
-    }
+    submitted.isrc = isrc.or(submitted.isrc);
     lyssna_changed(&state, &submitted);
-    Ok(result.0)
+    Ok(result)
 }
 
-fn submission_isrcs(controls: &native::NativeControls, track: &Track) -> Vec<String> {
-    controls.isrcs(&track.uri).unwrap_or_else(|failure| {
-        crate::native::diagnostic(&format!("isrc lookup {} failed: {failure:#}", track.uri));
-        track.isrc.iter().cloned().collect()
-    })
-}
-
-fn spotify_submission_track(
+fn spotify_upload_isrcs(
     client: &reqwest::blocking::Client,
     controls: &native::NativeControls,
-    track: &Track,
-    review_uri: Option<&str>,
-) -> Result<(Track, Vec<String>)> {
-    use crate::{local_isrc, providers::aggregate::sync_match};
-
-    // Review fixes belong to the Spotify track named in the submission.
-    if let Some(uri) = review_uri {
-        let id = uri
-            .strip_prefix("spotify:track:")
-            .filter(|id| crate::providers::is_valid_spotify_id(id))
-            .context("Invalid Spotify track for this review")?;
-        if let Ok(Some(entry)) = local_isrc::spotify_catalogue_track(client, uri) {
-            return Ok((entry.track, entry.isrcs));
-        }
-        let mut spotify = controls
-            .track(uri)
-            .context("Couldn't resolve the Spotify track for this review")?;
-        spotify.id = Some(id.to_owned());
-        spotify.uri = uri.to_owned();
-        let isrcs = submission_isrcs(controls, &spotify);
-        return Ok((spotify, isrcs));
-    }
-
-    let mut source = track.clone();
-    if let Some(artist) = source.artists.first_mut() {
-        artist.name = local_isrc::clean_ytm_artist(&artist.name);
-        source.name =
-            crate::providers::ytm::innertube::strip_artist_from_title(&source.name, &artist.name);
-    }
-    if let Some(alternate) = sync_match(&source, &track.alternates)
-        && let Ok(Some(entry)) = local_isrc::spotify_catalogue_track(client, &alternate.uri)
-    {
-        return Ok((entry.track, entry.isrcs));
-    }
-    let artist = source
-        .artists
-        .first()
-        .map_or("", |artist| artist.name.as_str());
-    let title = local_isrc::ytm_title_candidates(&source.name, artist)
+    uri: &str,
+    known_isrc: Option<&str>,
+) -> Vec<String> {
+    let codes: Vec<_> = controls
+        .isrcs(uri)
+        .inspect_err(|failure| {
+            crate::native::diagnostic(&format!("isrc lookup {uri} failed: {failure:#}"))
+        })
+        .unwrap_or_default()
         .into_iter()
-        .next()
-        .unwrap_or_default();
-    let query = format!("{title} {artist}");
-    if !title.is_empty() && !artist.is_empty() {
-        if let Ok(entries) = local_isrc::spotify_catalogue(client, &query)
-            && let Some(matched) = sync_match(&source, entries.iter().map(|entry| &entry.track))
-            && let Some(entry) = entries.iter().find(|entry| entry.track.uri == matched.uri)
-        {
-            return Ok((entry.track.clone(), entry.isrcs.clone()));
-        }
-        if let Ok(results) = controls.search_catalogue(&query)
-            && let Some(matched) = sync_match(&source, &results.tracks)
-        {
-            return Ok((matched.clone(), submission_isrcs(controls, matched)));
-        }
+        .filter_map(|isrc| crate::local_isrc::normalize(&isrc))
+        .collect();
+    if !codes.is_empty() {
+        return codes;
     }
-    anyhow::bail!(
-        "Couldn't find a Spotify match with the same recording and length. Your draft is still saved in the editor."
-    )
+    if let Some(isrc) = known_isrc.and_then(crate::local_isrc::normalize) {
+        return vec![isrc];
+    }
+    crate::local_isrc::spotify_catalogue_track(client, uri)
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |entry| entry.isrcs)
 }
 /// Drops a song's saved lyrics answers so newly published Lyssna lyrics show
 /// without a manual refresh, refetching at once if the song is playing.
@@ -7237,7 +7200,8 @@ fn lyssna_changed(state: &State<'_, Desktop>, track: &Track) {
         .ok()
         .and_then(|snapshot| snapshot.playback.item.clone())
         .filter(|item| item.uri == track.uri);
-    if let Some(item) = playing {
+    if let Some(mut item) = playing {
+        item.isrc = track.isrc.clone().or(item.isrc);
         let _ = state.0.commands.send(Command::FetchLyrics(item));
     }
 }
@@ -10862,12 +10826,15 @@ async fn browse_page(
 #[tauri::command]
 async fn resolve_track(
     state: State<'_, Desktop>,
-    uri: String,
+    uri: Option<String>,
+    isrc: Option<String>,
+    duration_ms: Option<u64>,
 ) -> std::result::Result<crate::model::Track, String> {
-    let id = uri.strip_prefix("spotify:track:").unwrap_or_default();
-    if id.len() != 22 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-        return Err("Invalid song".into());
-    }
+    let uri = uri.filter(|uri| {
+        uri.strip_prefix("spotify:track:")
+            .is_some_and(crate::providers::is_valid_spotify_id)
+    });
+    let isrc = isrc.as_deref().and_then(crate::local_isrc::normalize);
     let account = lock(&state.0.snapshot)
         .map_err(error)?
         .profile
@@ -10875,13 +10842,28 @@ async fn resolve_track(
         .map(|profile| profile.id.clone());
     let controls = account.and_then(|account| state.0.controls.scoped(&account).ok());
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(controls) = controls
-            && let Ok(track) = controls.track(&uri)
-        {
-            return Ok(track);
+        let client = crate::auth::http_client()?;
+        if let Some(uri) = uri {
+            if let Some(controls) = controls
+                && let Ok(track) = controls.track(&uri)
+            {
+                return Ok(track);
+            }
+            if let Ok(Some(entry)) = crate::local_isrc::spotify_catalogue_track(&client, &uri) {
+                return Ok(entry.track);
+            }
         }
-        crate::local_isrc::spotify_catalogue_track(&crate::auth::http_client()?, &uri)?
-            .map(|entry| entry.track)
+        let isrc = isrc.context("No ISRC available for this song")?;
+        crate::local_isrc::spotify_catalogue(&client, &isrc)?
+            .into_iter()
+            .filter(|entry| entry.isrcs.contains(&isrc))
+            .min_by_key(|entry| {
+                duration_ms.map_or(0, |duration| entry.track.duration_ms.abs_diff(duration))
+            })
+            .map(|mut entry| {
+                entry.track.isrc = Some(isrc);
+                entry.track
+            })
             .context("Song details unavailable")
     })
     .await
