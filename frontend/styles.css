@@ -3602,6 +3602,7 @@ small {
 }
 .lyrics-title .song-title {
   font-size: clamp(22px, 2.9cqw, 38px);
+  font-weight: var(--custom-lyric-weight, 780);
   line-height: 1.35;
   letter-spacing: -0.8px;
 }
@@ -3821,7 +3822,7 @@ small {
   width: 100%;
   text-align: left;
   font-size: var(--lyric-size);
-  font-weight: 700;
+  font-weight: var(--custom-lyric-weight, 700);
   line-height: 1.1818;
   letter-spacing: 0;
   padding: 0.16em 0;
@@ -3884,7 +3885,7 @@ small {
   --sung-alpha: 0.6;
   --unsung-alpha: 0.3;
   font-size: calc(var(--lyric-size) * 0.58);
-  font-weight: 600;
+  font-weight: var(--custom-lyric-weight, 600);
   padding-top: 0;
   padding-bottom: 0.2em;
   letter-spacing: -0.2px;
