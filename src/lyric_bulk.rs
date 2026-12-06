@@ -78,6 +78,30 @@ pub fn hint(filename: &str, text: &str) -> SongHint {
     hint
 }
 
+/// Removes platform identifiers from the TTML sent with an ISRC submission.
+pub(crate) fn without_spotify_id(text: &str) -> String {
+    let mut result = text.to_owned();
+    if let Ok(document) = roxmltree::Document::parse(text) {
+        let ranges: Vec<_> = document
+            .descendants()
+            .filter(|node| {
+                node.tag_name().name() == "meta"
+                    && node
+                        .attribute("key")
+                        .is_some_and(|key| key.eq_ignore_ascii_case("spotifyId"))
+                    && node
+                        .parent()
+                        .is_some_and(|parent| parent.tag_name().name() == "metadata")
+            })
+            .map(|node| node.range())
+            .collect();
+        for range in ranges.into_iter().rev() {
+            result.replace_range(range, "");
+        }
+    }
+    result
+}
+
 /// The TTML file with `id` recorded as its song's Spotify ID, as AMLL's
 /// files carry it. Unchanged if it already names one, or isn't TTML this
 /// can safely add to.

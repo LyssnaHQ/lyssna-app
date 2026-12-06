@@ -129,6 +129,9 @@ pub struct Track {
     /// Matching versions of this track available on other connected providers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternates: Vec<Track>,
+    /// YouTube Music's classification of the currently loaded recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ytm_video_type: Option<crate::providers::ytm::YtmVideoType>,
 }
 
 impl Track {

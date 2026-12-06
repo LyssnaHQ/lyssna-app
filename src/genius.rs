@@ -32,6 +32,13 @@ fn fetch(
         .first()
         .map(|artist| artist.name.as_str())
         .unwrap_or_default();
+    let cleaned_artist;
+    let artist = if crate::providers::strip_ytm_track_uri(&track.uri).is_some() {
+        cleaned_artist = crate::local_isrc::clean_ytm_artist(artist);
+        cleaned_artist.as_str()
+    } else {
+        artist
+    };
     ensure!(!track.name.is_empty(), "Genius needs the song's title");
     let found: Value = client
         .get("https://genius.com/api/search/song")

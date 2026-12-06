@@ -1,6 +1,6 @@
 import { rpc } from "./bridge";
 import type { ReviewLock } from "./review-lock";
-import type { Line, Lyrics, Track } from "./types";
+import type { Line, Lyrics, ProviderId, Track } from "./types";
 
 export type ReviewLane = "priority" | "backlog";
 export type ReviewAction = "approve" | "reject" | "request-changes";
@@ -23,6 +23,7 @@ export const GRADES: [1 | 2 | 3, string][] = [
 export interface ReviewLink {
   platform: string;
   external_id: string;
+  offset_ms?: number;
 }
 
 export interface ReviewSubmission {
@@ -107,6 +108,8 @@ interface ReviewSong {
   id: string;
   title: string;
   artists?: string[];
+  album?: string;
+  duration_ms?: number;
   links?: ReviewLink[];
 }
 
@@ -153,32 +156,117 @@ export const decideReview = (
   decision: { grade?: number; reason?: RejectReason; note?: string },
 ) => post<ReviewSubmission>(`/v1/submissions/${id}/${action}`, decision);
 
-/** The Spotify track a submission is for: the song's own link, or for a new
- *  song, the one its submitter proposed. */
-export async function reviewTrackUri(submission: ReviewSubmission) {
-  const spotify = (links?: ReviewLink[]) =>
-    links?.find(
-      (link) =>
-        link.platform === "spotify" &&
-        /^[A-Za-z0-9]{22}$/.test(link.external_id),
-    )?.external_id;
-  const proposed = spotify(submission.proposed_links);
-  if (proposed) return `spotify:track:${proposed}`;
-  const song = await get<ReviewSong>(`/v1/songs/${submission.song_id}`).catch(
+function spotifyReviewUri(links?: ReviewLink[]) {
+  const id = links?.find(
+    (link) =>
+      link.platform === "spotify" &&
+      /^[A-Za-z0-9]{22}$/.test(link.external_id),
+  )?.external_id;
+  return id ? `spotify:track:${id}` : undefined;
+}
+
+function reviewIsrc(links?: ReviewLink[]) {
+  return links
+    ?.filter((link) => link.platform === "isrc")
+    .map((link) => link.external_id.replace(/[ -]/g, "").toUpperCase())
+    .find((isrc) => /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc));
+}
+
+const linkedReviewSong = (submission: ReviewSubmission) =>
+  get<ReviewSong>(`/v1/songs/${encodeURIComponent(submission.song_id)}`).catch(
     () => undefined,
   );
-  const linked = spotify(song?.links);
-  return linked ? `spotify:track:${linked}` : undefined;
+
+function reviewRecording(submission: ReviewSubmission, song?: ReviewSong) {
+  return {
+    spotifyUri: spotifyReviewUri(submission.proposed_links) ?? spotifyReviewUri(song?.links),
+    isrc: reviewIsrc(submission.proposed_links) ?? reviewIsrc(song?.links),
+    durationMs: song?.duration_ms,
+  };
+}
+
+type ReviewRecording = ReturnType<typeof reviewRecording>;
+
+export interface ReviewPlayback {
+  uri: string;
+  isrc?: string;
+  /** Metadata lookup for reviews that predate the recording's ISRC link. */
+  spotifyUri?: string;
+  offsetMs?: number;
+}
+
+export async function reviewPlayback(
+  submission: ReviewSubmission,
+  provider: ProviderId,
+): Promise<ReviewPlayback | undefined> {
+  const proposed = reviewRecording(submission);
+  if (provider === "spotify" && proposed.spotifyUri)
+    return { uri: proposed.spotifyUri, isrc: proposed.isrc };
+
+  const song = await linkedReviewSong(submission);
+  const recording = reviewRecording(submission, song);
+  const { isrc, spotifyUri } = recording;
+  if (provider === "spotify") {
+    const uri = spotifyUri ?? (await reviewSong(submission, recording))?.uri;
+    return uri ? { uri, isrc } : undefined;
+  }
+  const target = isrc ? { isrc } : { spotifyUri };
+  const linked = [
+    ...(song?.links ?? []),
+    ...(submission.proposed_links ?? []),
+  ].find(
+    (link) =>
+      link.platform === "youtube_music" &&
+      /^[A-Za-z0-9_-]{11}$/.test(link.external_id),
+  );
+  if (linked) {
+    return {
+      uri: `ytm:track:${linked.external_id}`,
+      ...target,
+      offsetMs: linked.offset_ms,
+    };
+  }
+  const track =
+    (await reviewSong(submission, recording)) ??
+    (isrc && song?.duration_ms && song.artists?.length
+      ? {
+          uri: `isrc:${isrc}`,
+          name: song.title,
+          isrc,
+          artists: song.artists.map((name) => ({ name })),
+          album: { id: "", uri: "", name: song.album ?? "", images: [] },
+          duration_ms: song.duration_ms,
+          is_local: false,
+        }
+      : undefined);
+  if (!track) return undefined;
+  const uri = await rpc<string | null>("resolve_review_youtube_music", { track });
+  return uri ? { uri, ...target } : undefined;
 }
 
 const songs = new Map<string, Promise<Track | undefined>>();
 /** The Spotify song a submission is for, with its artists and cover. */
-export function reviewSong(submission: ReviewSubmission) {
+export function reviewSong(submission: ReviewSubmission, recording?: ReviewRecording) {
   let song = songs.get(submission.id);
   if (!song) {
-    song = reviewTrackUri(submission)
-      .then((uri) => (uri ? rpc<Track>("resolve_track", { uri }) : undefined))
-      .catch(() => undefined);
+    const proposed = reviewRecording(submission);
+    song = (recording || proposed.spotifyUri
+      ? Promise.resolve(recording ?? proposed)
+      : linkedReviewSong(submission).then((song) => reviewRecording(submission, song)))
+      .then(({ spotifyUri, isrc, durationMs }) =>
+        spotifyUri || isrc
+          ? rpc<Track>("resolve_track", {
+              ...(spotifyUri && { uri: spotifyUri }),
+              ...(isrc && { isrc }),
+              ...(durationMs && { durationMs }),
+            })
+          : undefined,
+      )
+      .catch(() => undefined)
+      .then((track) => {
+        if (!track) songs.delete(submission.id);
+        return track;
+      });
     songs.set(submission.id, song);
   }
   return song;

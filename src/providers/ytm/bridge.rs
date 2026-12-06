@@ -130,6 +130,7 @@ impl YtmBridge {
         }
         if let Ok(mut state) = self.inner.state.lock() {
             state.ready = false;
+            state.signed_in = false;
             state.state = YtmVideoState::Unknown;
         }
         self.fail_pending("YouTube Music engine disconnected");

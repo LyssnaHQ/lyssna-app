@@ -567,12 +567,13 @@
   function isSignedIn() {
     try {
       if (window.ytcfg && typeof window.ytcfg.get === "function") {
-        return Boolean(window.ytcfg.get("LOGGED_IN"));
+        const loggedIn = window.ytcfg.get("LOGGED_IN");
+        if (typeof loggedIn === "boolean") return loggedIn;
       }
     } catch (_err) {
       // Ignore
     }
-    return /(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=/.test(document.cookie || "");
+    return /(?:^|;\s*)(?:SAPISID|__Secure-[13]PAPISID)=/.test(document.cookie || "");
   }
 
   function getCookie(name) {
@@ -1409,7 +1410,9 @@
       } catch (_err) {}
     }
 
-    function sendVideoDetails() {
+    let lastReportedVideoId = "";
+    let lastPlayerState = null;
+    function sendVideoDetails(onlyNewVideo = false) {
       try {
         const ytmStore = getStore();
         const state = ytmStore ? ytmStore.getState() : {};
@@ -1417,6 +1420,7 @@
           typeof playerApi.getPlayerResponse === "function" ? playerApi.getPlayerResponse() : null;
         if (!response || !response.videoDetails || !response.videoDetails.videoId) return;
         const vd = response.videoDetails;
+        if (onlyNewVideo && (!vd.title || vd.videoId === lastReportedVideoId)) return;
         const playlistId =
           typeof playerApi.getPlaylistId === "function" ? playerApi.getPlaylistId() || null : null;
 
@@ -1487,6 +1491,7 @@
             releaseDate,
           },
         });
+        lastReportedVideoId = vd.videoId;
       } catch (err) {
         logHost("warn", "sendVideoDetails failed: " + err);
       }
@@ -1502,6 +1507,8 @@
 
     playerApi.addEventListener("onStateChange", (code) => {
       try {
+        const startedPlaying = code === 1 && lastPlayerState !== 1;
+        lastPlayerState = code;
         if (code === 1 && pendingPlaybackRate !== 1.0) {
           applyPlaybackRate(pendingPlaybackRate);
         }
@@ -1512,6 +1519,7 @@
           state: stateName,
           progressSeconds: typeof progress === "number" && Number.isFinite(progress) ? progress : null,
         });
+        if (startedPlaying) sendVideoDetails();
         if (code === 0) {
           postToHost({ type: "signal", signal: "ENDED" });
         }
@@ -1523,6 +1531,7 @@
         if (event && event.playertype === 1) {
           if (event.type === "newdata") {
             postToHost({ type: "signal", signal: "NEW_PLAYBACK" });
+            sendVideoDetails(true);
           }
           if (event.type === "dataloaded" || event.type === "dataupdated") {
             sendVideoDetails();
@@ -2481,25 +2490,28 @@
     }
   }
 
-  // Report auth readiness as soon as ytcfg or document load completes, without blocking
-  // on playerApi.isReady() (which may stay false on Home until playback starts).
+  // The host can fetch the library as soon as a signed-in session has its API context.
+  // The player may stay unready on Home until playback starts.
   let readySent = false;
   let lastSignedIn = null;
   logHost("info", "YTM script initialized on music.youtube.com");
 
   setInterval(() => {
     try {
-      const hasCfg = Boolean(
-        window.ytcfg &&
-          typeof window.ytcfg.get === "function" &&
-          window.ytcfg.get("INNERTUBE_API_KEY"),
-      );
+      const cfg = window.ytcfg;
+      const hasConfig = cfg && typeof cfg.get === "function";
+      const hasApiContext = hasConfig && cfg.get("INNERTUBE_CONTEXT")?.client;
+      const pageLoaded = document.readyState === "complete";
+      const knowsSignIn = hasConfig && typeof cfg.get("LOGGED_IN") === "boolean";
       const signedIn = isSignedIn();
-      if (!readySent && (hasCfg || document.readyState === "complete")) {
+      const sessionReady = signedIn
+        ? hasApiContext && (knowsSignIn || pageLoaded)
+        : (hasApiContext && knowsSignIn) || pageLoaded;
+      if (!readySent && sessionReady) {
         readySent = true;
         lastSignedIn = signedIn;
         postToHost({ type: "ready", signed_in: signedIn });
-      } else if (readySent && signedIn !== lastSignedIn) {
+      } else if (readySent && sessionReady && signedIn !== lastSignedIn) {
         lastSignedIn = signedIn;
         postToHost({ type: "authChanged", signed_in: signedIn });
       }

@@ -2093,6 +2093,12 @@ export function SettingsWindow({
           "ttml creator maker editor sync timing word by word karaoke amll make lyrics",
         ),
         flag(
+          "ttml_legacy_word_animations",
+          "Legacy word animations",
+          "Flash the word highlight at the start and fade it at the end. Reduce motion overrides this setting.",
+          "ttml editor playback highlight animation flash fade",
+        ),
+        flag(
           "ttml_discord_presence",
           "Show syncing on Discord",
           "While the TTML Creator is open, your Discord status shows the song you're syncing and how far along you are. Uses the Discord app on this computer.",

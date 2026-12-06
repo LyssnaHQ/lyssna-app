@@ -3,6 +3,11 @@ import type { ReviewSubmission } from "./review-api";
 export interface ReviewOpen {
   submission: ReviewSubmission;
   uri: string;
+  isrc?: string;
+  /** The metadata lookup for a review with only a legacy Spotify link. */
+  spotifyUri?: string;
+  /** The linked video's timing shift from the submission. */
+  offsetMs?: number;
   ttml: string;
   /** Your own submission, opened to make a reviewer's requested changes. */
   own?: boolean;
@@ -14,6 +19,8 @@ export interface ReviewOpen {
 export interface ReviewDraft {
   id: string;
   changed: boolean;
+  uploadBlock?: string;
+  checkUpload(): Promise<void>;
   /** Submits the editor's lyrics as an edit credited to the reviewer. */
   submit(): Promise<void>;
 }
