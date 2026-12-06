@@ -112,6 +112,7 @@ struct Inner {
     ytm_webview: Arc<crate::providers::ytm::webview::YtmWebView>,
     spotify_playlists: Mutex<Vec<Playlist>>,
     ytm_playlists: Mutex<Vec<Playlist>>,
+    ytm_library_generation: std::sync::atomic::AtomicU64,
     search_merge: SearchMergeSlot,
     recent_merge: TrackMergeSlot,
     ytm_recent: Mutex<std::collections::VecDeque<Track>>,
@@ -386,6 +387,9 @@ fn apply_providers_snapshot(
 }
 
 fn publish_unified_library(inner: &Inner, app: &tauri::AppHandle) {
+    let Ok(mut snapshot) = inner.snapshot.lock() else {
+        return;
+    };
     let mut combined = Vec::new();
     if let Ok(sp) = inner.spotify_playlists.lock() {
         combined.extend(sp.iter().cloned());
@@ -393,22 +397,73 @@ fn publish_unified_library(inner: &Inner, app: &tauri::AppHandle) {
     if let Ok(ytm) = inner.ytm_playlists.lock() {
         combined.extend(ytm.iter().cloned());
     }
-    if let Ok(mut snapshot) = inner.snapshot.lock() {
-        snapshot.playlists = combined;
-        let _ = app.emit(
-            "lyssna",
-            json!({ "type": "library", "playlists": snapshot.playlists }),
+    snapshot.playlists = combined;
+    let _ = app.emit(
+        "lyssna",
+        json!({ "type": "library", "playlists": snapshot.playlists }),
+    );
+}
+
+fn fetch_ytm_playlists(
+    mut fetch: impl FnMut() -> Result<Vec<Playlist>>,
+    mut wait: impl FnMut(Duration) -> bool,
+) -> Option<Result<Vec<Playlist>>> {
+    const DELAYS_MS: [u64; 4] = [0, 350, 1_000, 2_000];
+    for (attempt, delay) in DELAYS_MS.into_iter().enumerate() {
+        if !wait(Duration::from_millis(delay)) {
+            return None;
+        }
+        let result = fetch();
+        if attempt + 1 == DELAYS_MS.len() || result.as_ref().is_ok_and(|lists| !lists.is_empty()) {
+            return Some(result);
+        }
+        // An early response can be empty while the library is still coming online.
+    }
+    None
+}
+
+fn wait_for_ytm_playlist_session(inner: &Inner, generation: u64) -> Result<bool> {
+    use crate::providers::{ConnectionState, ProviderId};
+
+    // Startup can also wait for the previous WebView to release its profile.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if inner.stopped.load(Ordering::Relaxed) || lock(&inner.snapshot)?.generation != generation
+        {
+            return Ok(false);
+        }
+        if inner.ytm_bridge.is_signed_in() {
+            return Ok(true);
+        }
+        let connecting = inner
+            .providers
+            .snapshot()
+            .connected_providers
+            .iter()
+            .any(|status| {
+                status.id == ProviderId::YouTubeMusic && status.state == ConnectionState::Connecting
+            });
+        ensure!(
+            connecting,
+            "Connect YouTube Music in Settings to open this playlist"
         );
+        ensure!(
+            Instant::now() < deadline,
+            "YouTube Music is still connecting. Try opening the playlist again."
+        );
+        thread::sleep(Duration::from_millis(100));
     }
 }
 
 fn refresh_ytm_library(inner: Arc<Inner>, app: tauri::AppHandle) {
-    if !inner
-        .providers
-        .is_connected(crate::providers::ProviderId::YouTubeMusic)
+    if !inner.ytm_bridge.is_signed_in()
+        || !inner
+            .providers
+            .is_connected(crate::providers::ProviderId::YouTubeMusic)
     {
         return;
     }
+    let generation = inner.ytm_library_generation.fetch_add(1, Ordering::AcqRel) + 1;
     let ytm_profile = inner
         .providers
         .snapshot()
@@ -417,7 +472,26 @@ fn refresh_ytm_library(inner: Arc<Inner>, app: tauri::AppHandle) {
         .find(|p| p.id == crate::providers::ProviderId::YouTubeMusic)
         .and_then(|p| p.profile);
     thread::spawn(move || {
-        match crate::providers::ytm::innertube::library_playlists(&inner.ytm_bridge) {
+        let current = || {
+            inner.ytm_library_generation.load(Ordering::Acquire) == generation
+                && inner.ytm_bridge.is_signed_in()
+                && !inner.stopped.load(Ordering::Relaxed)
+        };
+        let Some(result) = fetch_ytm_playlists(
+            || crate::providers::ytm::innertube::library_playlists(&inner.ytm_bridge),
+            |delay| {
+                if !delay.is_zero() {
+                    thread::sleep(delay);
+                }
+                current()
+            },
+        ) else {
+            return;
+        };
+        if !current() {
+            return;
+        }
+        match result {
             Ok(mut lists) => {
                 if let Some(profile) = ytm_profile.as_ref() {
                     let me_name = profile.display_name.as_deref().unwrap_or_default().trim();
@@ -436,6 +510,9 @@ fn refresh_ytm_library(inner: Arc<Inner>, app: tauri::AppHandle) {
                     }
                 }
                 if let Ok(mut slot) = inner.ytm_playlists.lock() {
+                    if !current() {
+                        return;
+                    }
                     *slot = lists;
                 }
                 publish_unified_library(&inner, &app);
@@ -897,6 +974,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             .providers
                             .is_connected(crate::providers::ProviderId::YouTubeMusic);
                         if restoring || was_connected {
+                            inner.ytm_library_generation.fetch_add(1, Ordering::AcqRel);
                             if let Ok(mut ytm) = inner.ytm_playlists.lock() {
                                 ytm.clear();
                             }
@@ -930,6 +1008,9 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             images: Vec::new(),
                             provider: Some(crate::providers::ProviderId::YouTubeMusic),
                         });
+                    if !inner.ytm_bridge.is_signed_in() {
+                        continue;
+                    }
                     inner.ytm_webview.hide();
                     let ps = inner.providers.set_connected(
                         crate::providers::ProviderId::YouTubeMusic,
@@ -1555,6 +1636,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                 }
                 crate::providers::ytm::YtmBridgeEvent::Disconnected => {
                     crate::audio::clear_external_meters();
+                    inner.ytm_library_generation.fetch_add(1, Ordering::AcqRel);
                     if let Ok(mut ytm) = inner.ytm_playlists.lock() {
                         ytm.clear();
                     }
@@ -1909,6 +1991,7 @@ impl Desktop {
             ytm_webview,
             spotify_playlists: Mutex::new(Vec::new()),
             ytm_playlists: Mutex::new(Vec::new()),
+            ytm_library_generation: std::sync::atomic::AtomicU64::new(0),
             search_merge: Mutex::new(None),
             recent_merge: Mutex::new(None),
             ytm_recent: Mutex::new(std::collections::VecDeque::new()),
@@ -4354,6 +4437,25 @@ fn browse(
             let route_key = key.clone();
             thread::spawn(move || {
                 if kind == "playlist" {
+                    let report_failure = |err: anyhow::Error| {
+                        if let Ok(mut snap) = inner.snapshot.lock()
+                            && snap.generation == generation
+                        {
+                            snap.loading = false;
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({ "type": "tracks_failed", "generation": generation, "message": err.to_string() }),
+                            );
+                        }
+                    };
+                    match wait_for_ytm_playlist_session(&inner, generation) {
+                        Ok(true) => {}
+                        Ok(false) => return,
+                        Err(error) => {
+                            report_failure(error);
+                            return;
+                        }
+                    }
                     let streamed = crate::providers::ytm::innertube::browse_playlist_streaming(
                         &inner.ytm_bridge,
                         &raw_id,
@@ -4421,15 +4523,8 @@ fn browse(
                             true
                         },
                     );
-                    if let Err(err) = streamed
-                        && let Ok(mut snap) = inner.snapshot.lock()
-                        && snap.generation == generation
-                    {
-                        snap.loading = false;
-                        let _ = app.emit(
-                            "lyssna",
-                            json!({ "type": "tracks_failed", "generation": generation, "message": err.to_string() }),
-                        );
+                    if let Err(err) = streamed {
+                        report_failure(err);
                     }
                     return;
                 }
@@ -11963,6 +12058,50 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ytm_startup_retries_failed_and_empty_playlist_responses() {
+        let playlist = Playlist {
+            id: "ytm:PLroadtrip99".into(),
+            ..Default::default()
+        };
+        let mut responses = [
+            Err(anyhow::anyhow!("session not ready")),
+            Ok(Vec::new()),
+            Ok(vec![playlist]),
+        ]
+        .into_iter();
+        let mut waits = Vec::new();
+        let loaded = fetch_ytm_playlists(
+            || responses.next().unwrap(),
+            |delay| {
+                waits.push(delay.as_millis());
+                true
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(loaded[0].id, "ytm:PLroadtrip99");
+        assert_eq!(waits, [0, 350, 1_000]);
+    }
+
+    #[test]
+    fn ytm_library_confirms_empty_or_stops_when_superseded() {
+        let mut attempts = 0;
+        let loaded = fetch_ytm_playlists(
+            || {
+                attempts += 1;
+                Ok(Vec::new())
+            },
+            |_| true,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(loaded.is_empty());
+        assert_eq!(attempts, 4);
+
+        assert!(fetch_ytm_playlists(|| panic!("superseded fetch"), |_| false).is_none());
+    }
 
     #[test]
     fn music_video_rank_prefers_official_video() {

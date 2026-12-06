@@ -567,12 +567,13 @@
   function isSignedIn() {
     try {
       if (window.ytcfg && typeof window.ytcfg.get === "function") {
-        return Boolean(window.ytcfg.get("LOGGED_IN"));
+        const loggedIn = window.ytcfg.get("LOGGED_IN");
+        if (typeof loggedIn === "boolean") return loggedIn;
       }
     } catch (_err) {
       // Ignore
     }
-    return /(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=/.test(document.cookie || "");
+    return /(?:^|;\s*)(?:SAPISID|__Secure-[13]PAPISID)=/.test(document.cookie || "");
   }
 
   function getCookie(name) {
@@ -2489,25 +2490,28 @@
     }
   }
 
-  // Report auth readiness as soon as ytcfg or document load completes, without blocking
-  // on playerApi.isReady() (which may stay false on Home until playback starts).
+  // The host can fetch the library as soon as a signed-in session has its API context.
+  // The player may stay unready on Home until playback starts.
   let readySent = false;
   let lastSignedIn = null;
   logHost("info", "YTM script initialized on music.youtube.com");
 
   setInterval(() => {
     try {
-      const hasCfg = Boolean(
-        window.ytcfg &&
-          typeof window.ytcfg.get === "function" &&
-          window.ytcfg.get("INNERTUBE_API_KEY"),
-      );
+      const cfg = window.ytcfg;
+      const hasConfig = cfg && typeof cfg.get === "function";
+      const hasApiContext = hasConfig && cfg.get("INNERTUBE_CONTEXT")?.client;
+      const pageLoaded = document.readyState === "complete";
+      const knowsSignIn = hasConfig && typeof cfg.get("LOGGED_IN") === "boolean";
       const signedIn = isSignedIn();
-      if (!readySent && (hasCfg || document.readyState === "complete")) {
+      const sessionReady = signedIn
+        ? hasApiContext && (knowsSignIn || pageLoaded)
+        : (hasApiContext && knowsSignIn) || pageLoaded;
+      if (!readySent && sessionReady) {
         readySent = true;
         lastSignedIn = signedIn;
         postToHost({ type: "ready", signed_in: signedIn });
-      } else if (readySent && signedIn !== lastSignedIn) {
+      } else if (readySent && sessionReady && signedIn !== lastSignedIn) {
         lastSignedIn = signedIn;
         postToHost({ type: "authChanged", signed_in: signedIn });
       }

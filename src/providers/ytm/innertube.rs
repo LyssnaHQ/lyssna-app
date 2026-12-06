@@ -929,43 +929,52 @@ pub fn parse_search_suggestions(value: &Value) -> crate::search::Suggestions {
 }
 
 /// Parses `FEmusic_liked_playlists` browse JSON into Lyssna `Playlist` entries.
-pub fn parse_library_playlists(value: &Value) -> Vec<Playlist> {
-    let mut playlists = Vec::new();
-    let sections = value
-        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array);
-    let Some(sections) = sections else {
-        return playlists;
-    };
+fn parse_library_playlists(value: &Value) -> Result<Vec<Playlist>> {
+    let tabs = value
+        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs")
+        .and_then(Value::as_array)
+        .context("YouTube Music did not return its playlist library")?;
+    let sections = tabs.iter().filter_map(|tab| {
+        tab.pointer("/tabRenderer/content/sectionListRenderer/contents")
+            .and_then(Value::as_array)
+    });
     for section in sections {
-        if let Some(items) = section
-            .pointer("/gridRenderer/items")
-            .and_then(Value::as_array)
-        {
-            for entry in items {
-                if let Some(two_row) = entry.get("musicTwoRowItemRenderer")
-                    && let Some(playlist) = parse_two_row_playlist(two_row)
-                    && !playlists.iter().any(|p| p.id == playlist.id)
-                {
-                    playlists.push(playlist);
-                }
-            }
+        let renderers = section.iter().flat_map(|entry| {
+            std::iter::once(entry).chain(
+                entry
+                    .pointer("/itemSectionRenderer/contents")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten(),
+            )
+        });
+        let mut shelves = renderers
+            .flat_map(|entry| {
+                ["/gridRenderer/items", "/musicShelfRenderer/contents"]
+                    .into_iter()
+                    .filter_map(|path| entry.pointer(path).and_then(Value::as_array))
+            })
+            .peekable();
+        if shelves.peek().is_none() {
+            continue;
         }
-        if let Some(items) = section
-            .pointer("/musicShelfRenderer/contents")
-            .and_then(Value::as_array)
-        {
-            for entry in items {
-                if let Some(item) = entry.get("musicResponsiveListItemRenderer")
-                    && let Some(playlist) = parse_list_item_playlist(item)
-                    && !playlists.iter().any(|p| p.id == playlist.id)
-                {
-                    playlists.push(playlist);
-                }
-            }
-        }
+        let mut seen = std::collections::HashSet::new();
+        return Ok(shelves
+            .flatten()
+            .filter_map(|entry| {
+                entry
+                    .get("musicTwoRowItemRenderer")
+                    .and_then(parse_two_row_playlist)
+                    .or_else(|| {
+                        entry
+                            .get("musicResponsiveListItemRenderer")
+                            .and_then(parse_list_item_playlist)
+                    })
+            })
+            .filter(|playlist| seen.insert(playlist.id.clone()))
+            .collect());
     }
-    playlists
+    anyhow::bail!("YouTube Music returned no playlist shelf")
 }
 
 fn find_continuation_token(value: &Value) -> Option<String> {
@@ -1415,7 +1424,7 @@ pub fn library_playlists(bridge: &YtmBridge) -> Result<Vec<Playlist>> {
         "/youtubei/v1/browse",
         json!({ "browseId": "FEmusic_liked_playlists" }),
     )?;
-    Ok(parse_library_playlists(&response))
+    parse_library_playlists(&response)
 }
 
 pub fn liked_tracks(bridge: &YtmBridge) -> Result<Vec<Track>> {
@@ -3806,11 +3815,29 @@ mod tests {
                 }
             }
         });
-        let lists = parse_library_playlists(&fixture);
+        let lists = parse_library_playlists(&fixture).unwrap();
         assert_eq!(lists.len(), 1);
         assert_eq!(lists[0].id, "ytm:PLroadtrip99");
         assert_eq!(lists[0].name, "Road Trip");
         assert_eq!(lists[0].owner.display_name.as_deref(), Some("Gio"));
+    }
+
+    #[test]
+    fn playlist_library_distinguishes_an_empty_shelf_from_an_incomplete_response() {
+        let response = |section| {
+            json!({
+                "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [
+                    { "tabRenderer": {} },
+                    { "tabRenderer": { "content": { "sectionListRenderer": {
+                        "contents": [{ "itemSectionRenderer": { "contents": [section] } }]
+                    } } } }
+                ] } }
+            })
+        };
+        let unavailable = response(json!({ "messageRenderer": {} }));
+        assert!(parse_library_playlists(&unavailable).is_err());
+        let empty = response(json!({ "gridRenderer": { "items": [] } }));
+        assert!(parse_library_playlists(&empty).unwrap().is_empty());
     }
 
     #[test]
