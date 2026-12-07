@@ -11791,13 +11791,18 @@ test("NPV uses album artwork while Canvas plays on the lyrics page", async ({
   await page.evaluate(() => {
     const w = window as any;
     w.__canvasFlicker = 0;
+    // The ambience stays mounted under the Canvas and shows until a frame
+    // paints, so only a change in what shows counts.
+    const shown = () =>
+      `${!!document.querySelector(".now-playing video")} ${!!document
+        .querySelector(".lyrics-page .ambience")
+        ?.checkVisibility()}`;
+    let last = shown();
     new MutationObserver(() => {
-      if (
-        document.querySelector(".now-playing video") ||
-        document.querySelector(".lyrics-page .ambience")
-      )
-        w.__canvasFlicker++;
-    }).observe(document.body, { childList: true, subtree: true });
+      const now = shown();
+      if (now !== last) w.__canvasFlicker++;
+      last = now;
+    }).observe(document.body, { childList: true, subtree: true, attributes: true });
   });
   for (const is_playing of [false, true, false])
     await page
@@ -18841,7 +18846,7 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
       },
     });
   });
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -18902,7 +18907,7 @@ test("TTML Creator closes to the lyrics after an upload goes live", async ({
       },
     });
   });
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -18924,7 +18929,7 @@ test("TTML Creator previews an untouched draft until Show preview is off", async
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -18961,7 +18966,7 @@ test("TTML Creator takes plain lyrics from Genius into the text editor", async (
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -18996,7 +19001,7 @@ test("Lyrics from Genius wraps long lines inside its panel", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19047,7 +19052,7 @@ test("TTML Creator names sections from Genius without touching timings", async (
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19146,7 +19151,7 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19270,7 +19275,7 @@ test("TTML Creator spectrogram gives each vocal its own header row", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19337,7 +19342,7 @@ test("a lyric file dropped on the TTML Creator loads into it with word timings",
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19411,7 +19416,7 @@ test("line-synced lyrics show as whole lines on the TTML Creator spectrogram", a
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19484,7 +19489,7 @@ test("right-clicking a word on the TTML Creator spectrogram plays only that word
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19618,7 +19623,7 @@ test("TTML Creator spectrogram waits after scrolling before following again", as
         playback: { ...last.playback, progress_ms },
       });
     }, progress_ms);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19660,7 +19665,7 @@ test("TTML Creator spectrogram retimes words while the song plays", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19775,7 +19780,7 @@ test("layout the TTML Creator borrowed comes back after a restart", async ({
   ).toBe(null);
 
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19835,7 +19840,7 @@ test("TTML Creator plays a paused song itself when Soloist would play it", async
       },
     });
   }, song);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -19907,7 +19912,7 @@ test("TTML Creator plays the song itself, slowed, while Spotify Soloist plays", 
       },
     });
   }, song);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20016,7 +20021,7 @@ test("TTML Creator puts a waveform and speed in the player bar", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20104,7 +20109,7 @@ test("TTML Creator can bring back separate Lyrics, Sync and Preview tabs", async
   await page.setViewportSize({ width: 1280, height: 800 });
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20215,7 +20220,7 @@ test("TTML Creator walkthrough opens once, waits for tried keys and reopens from
   await page.addInitScript(() => sessionStorage.setItem("tour-test", "1"));
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20318,7 +20323,7 @@ test("TTML Creator offers Type word here on the active or hovered line", async (
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20391,7 +20396,7 @@ test("TTML Creator moves Ctrl or Shift picked words as a bunch", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20464,7 +20469,7 @@ test("TTML Creator replaces one word or every identical word", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20537,7 +20542,7 @@ test("TTML Creator word menu splits words and moves them to new lines", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20656,7 +20661,7 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20746,7 +20751,7 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
 test("clicking away from Type word here leaves the box", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20787,7 +20792,7 @@ test("right-clicking a TTML Creator line opens line actions", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20838,7 +20843,7 @@ test("Now playing lyrics card folds while the TTML Creator is open", async ({
   await playLyricTrack(page);
   const card = page.locator(".now-playing .lyric-preview");
   await expect(card).not.toHaveClass(/\bcollapsed\b/);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20880,7 +20885,7 @@ test("TTML Creator holds crossfade so its repeat never fades into itself", async
 }) => {
   await startClient(page);
   await playLyricTrack(page);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20905,7 +20910,7 @@ test("TTML Creator holds crossfade so its repeat never fades into itself", async
 test("TTML Creator Sync follows the playing line", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -20969,7 +20974,7 @@ test("TTML Creator stays on words being worked on while the song plays", async (
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21046,7 +21051,7 @@ test("TTML Creator selects a line by its blank space and keeps it in view", asyn
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21085,7 +21090,7 @@ test("TTML Creator changes several selected lines at once", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21141,7 +21146,7 @@ test("TTML Creator imports and exports other lyric formats", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21225,7 +21230,7 @@ test("TTML Creator never starts from Spicy Lyrics or Apple Music lyrics", async 
       },
     });
   });
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21285,7 +21290,7 @@ test("TTML Creator starts from Apple Music lyrics that came through Lyssna", asy
       },
     });
   });
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21305,7 +21310,7 @@ test("TTML Creator saves drafts with a time and keeps versions", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21776,7 +21781,7 @@ test("TTML Creator reopens at the paused song position", async ({ page }) => {
         playback: { ...last.playback, is_playing: false, progress_ms },
       });
     }, progress_ms);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21902,7 +21907,7 @@ test("TTML Creator follows the lyrics timing offset", async ({ page }) => {
     };
   });
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await openSettings(page, "Lyrics");
   await page.getByLabel("Timing offset").fill("500");
@@ -21931,7 +21936,7 @@ test("TTML Creator follows the lyrics timing offset", async ({ page }) => {
 test("TTML Creator moves selected words to a new line", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -21969,7 +21974,7 @@ test("TTML Creator keyboard shortcuts select, duplicate and save", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -22654,7 +22659,7 @@ async function creatorAs(page: Page, account: { role: string; tier: number }) {
   );
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -22815,7 +22820,7 @@ test("TTML Creator matches a local file to an ISRC before it can be submitted", 
       local_match_isrc: "USAT21811534",
     };
   });
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -22868,7 +22873,7 @@ test("TTML Creator clears the whole draft after a second click", async ({
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -22983,7 +22988,7 @@ test("TTML Creator resets a draft to source lyrics and labels its buttons when w
   await page.setViewportSize({ width: 1920, height: 1080 });
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -23156,7 +23161,7 @@ test("TTML Creator keeps Genius's sections when it starts from nothing", async (
   page,
 }) => {
   await startClient(page);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   await page
     .getByRole("dialog", { name: "Lyssna settings" })
@@ -23192,7 +23197,7 @@ test("Discord status for the TTML Creator needs a Discord-linked Lyssna account 
 }) => {
   await startClient(page);
   await playLyricTrack(page, false);
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
   await dialog.getByRole("switch", { name: "TTML Creator", exact: true }).check();
   const discord = dialog.getByRole("switch", { name: "Show syncing on Discord" });
@@ -23201,7 +23206,7 @@ test("Discord status for the TTML Creator needs a Discord-linked Lyssna account 
   await page.evaluate(() => {
     (window as any).__lyssnaAccount = { id: "me", role: "user", discord: true };
   });
-  await openSettings(page, "Sources");
+  await openSettings(page, "Lyrics");
   await expect(dialog).not.toContainText("Sign in to Lyssna with Discord");
   await discord.check();
   await dialog.getByRole("button", { name: "Close settings" }).click();
