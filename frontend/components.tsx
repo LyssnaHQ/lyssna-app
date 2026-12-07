@@ -1254,6 +1254,7 @@ export function LyricsDisplay({
         {gaps.has(-1) && waitingDots(gaps.get(-1)!)}
         {lyrics.lines.map((line, index) => {
           const playing = active.includes(index);
+          const past = !playing && scrollTime >= song.vocalEnd(index);
           const distance = Math.abs(index - primary);
           const voice = songVoices[index];
           return (
@@ -1270,7 +1271,8 @@ export function LyricsDisplay({
                 line={line}
                 action={lineActions[index]}
                 playing={playing}
-                past={!playing && scrollTime >= song.vocalEnd(index)}
+                past={past}
+                voiceTail={past && distance <= 3}
                 blur={compact || playing ? 0 : lineBlur(distance)}
                 synced={lyrics.synced}
                 highlighter={highlighter}
@@ -1743,6 +1745,7 @@ const LyricRow = memo(function LyricRow({
   action,
   playing,
   past,
+  voiceTail,
   blur,
   synced,
   highlighter,
@@ -1760,6 +1763,7 @@ const LyricRow = memo(function LyricRow({
   };
   playing: boolean;
   past: boolean;
+  voiceTail?: boolean;
   blur: number;
   synced: boolean;
   highlighter: boolean;
@@ -1771,7 +1775,7 @@ const LyricRow = memo(function LyricRow({
   return (
     <button
       ref={action.ref}
-      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${past ? "past" : ""}`}
+      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${voiceRgb && voiceTail ? "voice-tail" : ""} ${past ? "past" : ""}`}
       style={
         {
           "--blur": `${blur}px`,

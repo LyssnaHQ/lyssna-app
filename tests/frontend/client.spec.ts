@@ -4617,10 +4617,11 @@ test("sung words and section singer names glow in each singer's colour", async (
   await expect(lines.nth(2)).not.toHaveClass(/has-voice/);
 
   const activeWords = lines.nth(1).locator(".lyric-syllable");
-  const sungFilter = await activeWords.nth(0).evaluate((el) =>
-    getComputedStyle(el).filter,
-  );
-  expect(sungFilter).toMatch(/rgba\(199, 155, 255, 0\.[89]/);
+  await expect
+    .poll(() =>
+      activeWords.nth(0).evaluate((el) => getComputedStyle(el).filter),
+    )
+    .toMatch(/rgba\(199, 155, 255, 0\.[89]/);
   const unsungFilter = await activeWords.nth(1).evaluate((el) =>
     getComputedStyle(el).filter,
   );
@@ -4637,7 +4638,36 @@ test("sung words and section singer names glow in each singer's colour", async (
     .locator(".lyric-syllable")
     .first()
     .evaluate((el) => getComputedStyle(el).filter);
-  expect(pastFilter).toBe("none");
+  expect(pastFilter).not.toMatch(/rgba\(255, 138, 92, 0\.[1-9]/);
+
+  // When the active line finishes, its voice glow fades out instead of snapping.
+  await page.evaluate(
+    (uri) =>
+      (window as any).__clientTest.emit({
+        type: "native_position",
+        uri,
+        position_ms: 6500,
+        playing: false,
+        observed_at: Date.now(),
+        seeked: true,
+      }),
+    track.uri,
+  );
+  await expect(lines.nth(1)).not.toHaveClass(/active/);
+  await expect(lines.nth(1)).toHaveClass(/voice-tail/);
+  const midPresence = await lines.nth(1).evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).getPropertyValue("--voice-presence")),
+  );
+  expect(midPresence).toBeGreaterThan(0);
+  await expect
+    .poll(() =>
+      lines.nth(1).evaluate((el) =>
+        Number.parseFloat(
+          getComputedStyle(el).getPropertyValue("--voice-presence"),
+        ),
+      ),
+    )
+    .toBe(0);
 
   const headingVoices = page.locator(".lyrics-page .lyric-section-voice");
   await expect(headingVoices).toHaveCount(3);

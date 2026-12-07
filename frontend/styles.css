@@ -3861,8 +3861,27 @@ small {
   --line-gradient: 1;
   opacity: 0.497;
 }
+@property --voice-presence {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.lyric-line.has-voice {
+  --voice-presence: 0;
+  transition:
+    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
+    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
+    --voice-presence 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
 .lyric-line.active {
   opacity: 1;
+}
+.lyric-line.has-voice.active {
+  --voice-presence: 1;
+  transition:
+    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
+    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
+    --voice-presence 0.15s ease-out;
 }
 .lyric-plain {
   -webkit-text-fill-color: rgb(255 255 255 / var(--unsung-alpha));
@@ -4028,6 +4047,16 @@ small {
   filter: none;
   transition: opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1);
 }
+.application.macos .lyric-line.has-voice {
+  transition:
+    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
+    --voice-presence 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.application.macos .lyric-line.has-voice.active {
+  transition:
+    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
+    --voice-presence 0.15s ease-out;
+}
 .application.macos .lyrics-display {
   caret-color: transparent;
 }
@@ -4147,12 +4176,17 @@ small {
 .lyric-letter {
   filter: drop-shadow(var(--glow));
 }
-.lyric-line.active.has-voice .lyric-main .lyric-syllable:not(.emphasis),
-.lyric-line.active.has-voice .lyric-main .lyric-letter {
-  --voice-glow: clamp(
-    0,
-    calc((var(--gradient-ratio, var(--line-gradient, -0.2)) + 0.15) / 0.55),
-    1
+.lyric-line:is(.active, .voice-tail).has-voice
+  .lyric-main
+  .lyric-syllable:not(.emphasis),
+.lyric-line:is(.active, .voice-tail).has-voice .lyric-main .lyric-letter {
+  --voice-glow: calc(
+    clamp(
+        0,
+        calc((var(--gradient-ratio, var(--line-gradient, -0.2)) + 0.15) / 0.55),
+        1
+      ) *
+      var(--voice-presence)
   );
   filter: drop-shadow(var(--glow, 0 0 0 transparent))
     drop-shadow(0 0 4px rgb(var(--voice-rgb) / calc(var(--voice-glow) * 0.9)))
@@ -4196,10 +4230,11 @@ small {
   background-clip: text;
   -webkit-background-clip: text;
 }
-.lyric-line.active.has-voice .lyric-main .lyric-paint {
+.lyric-line:is(.active, .voice-tail).has-voice .lyric-main .lyric-paint {
   --sung-color: color-mix(
     in srgb,
-    rgb(var(--voice-rgb) / var(--sung-alpha)) 35%,
+    rgb(var(--voice-rgb) / var(--sung-alpha))
+      calc(var(--voice-presence) * 35%),
     rgb(var(--lyric-rgb, 255 255 255) / var(--sung-alpha))
   );
 }
@@ -4839,7 +4874,8 @@ small {
   --line-gradient: 1;
   opacity: 1;
 }
-.reduce-motion .lyric-line {
+.reduce-motion .lyric-line,
+.reduce-motion .lyric-line.has-voice {
   --blur: 0px !important;
   transition: none;
 }
@@ -8712,8 +8748,27 @@ button.contributor-avatar {
 .lyrics-display.simple-lyrics .lyric-line.past {
   opacity: 0.35;
 }
-.lyrics-display.simple-lyrics .lyric-line.active {
+.lyrics-display.simple-lyrics @property --voice-presence {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.lyric-line.has-voice {
+  --voice-presence: 0;
+  transition:
+    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
+    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
+    --voice-presence 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lyric-line.active {
   opacity: 1;
+}
+.lyric-line.has-voice.active {
+  --voice-presence: 1;
+  transition:
+    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
+    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
+    --voice-presence 0.15s ease-out;
 }
 
 /* A line-synced line being sung fills top to bottom. */
@@ -8731,19 +8786,26 @@ button.contributor-avatar {
   background-clip: text;
   -webkit-background-clip: text;
 }
-.lyric-line.active.has-voice .lyric-plain {
+.lyric-line:is(.active, .voice-tail).has-voice .lyric-plain {
   --sung-color: color-mix(
     in srgb,
-    rgb(var(--voice-rgb) / var(--sung-alpha)) 35%,
+    rgb(var(--voice-rgb) / var(--sung-alpha))
+      calc(var(--voice-presence) * 35%),
     rgb(255 255 255 / var(--sung-alpha))
   );
-  --voice-glow: clamp(0, calc((var(--line-wipe-ratio, 1) + 0.15) / 0.35), 1);
+  --voice-glow: calc(
+    clamp(0, calc((var(--line-wipe-ratio, 1) + 0.15) / 0.35), 1) *
+      var(--voice-presence)
+  );
   filter: drop-shadow(
       0 0 4px rgb(var(--voice-rgb) / calc(var(--voice-glow) * 0.9))
     )
     drop-shadow(
       0 0 18px rgb(var(--voice-rgb) / calc(var(--voice-glow) * 0.85))
     );
+}
+.lyric-line.voice-tail.has-voice:not(.active) .lyric-plain {
+  -webkit-text-fill-color: var(--sung-color);
 }
 /* At the bottom, clear of the lyrics toolbar and full-screen controls. */
 .lyrics-page {
