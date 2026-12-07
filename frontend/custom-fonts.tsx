@@ -132,13 +132,10 @@ const systemFonts = [
   "Consolas",
 ];
 export function FontSettings({
-  field,
   settings,
   onSettings,
   onNotice,
 }: {
-  /** Which font this panel sets: the app's or the lyrics'. */
-  field: "ui_font" | "lyric_font";
   settings: Settings;
   onSettings: (patch: Partial<Settings>) => void;
   onNotice: (message: string) => void;
@@ -192,12 +189,8 @@ export function FontSettings({
         ...previous.filter((font) => font.family !== family),
         font,
       ]);
-      onSettings({ [field]: family });
-      onNotice(
-        field === "lyric_font"
-          ? "Font imported and applied to lyrics."
-          : "Font imported and applied to the app.",
-      );
+      onSettings({ lyric_font: family });
+      onNotice("Font imported and applied to lyrics.");
     } catch (error) {
       onNotice(
         error instanceof Error ? error.message : "Could not import this font.",
@@ -211,12 +204,10 @@ export function FontSettings({
     <>
       {(
         [
-          ["ui_font", "App font", "Used across menus, lists and the player."],
           ["lyric_font", "Lyrics font", "Used for lyric lines only."],
+          ["ui_font", "App font", "Used across menus, lists and the player."],
         ] as const
-      )
-        .filter(([key]) => key === field)
-        .map(([key, label, help]) => (
+      ).map(([key, label, help]) => (
           <SettingRow
             key={key}
             label={label}
@@ -260,7 +251,7 @@ export function FontSettings({
         ))}
       <SettingRow
         label="Custom fonts"
-        help="Import a TTF, OTF, WOFF or WOFF2 file up to 5 MB."
+        help="Import a TTF, OTF, WOFF or WOFF2 file up to 5 MB. It applies to lyrics and can be picked as the app font too."
         keywords="font import upload"
       >
         <input

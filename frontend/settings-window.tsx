@@ -8,46 +8,55 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  Activity,
+  AlignLeft,
   AppWindow,
+  Archive,
+  ArrowDown,
+  ArrowUp,
   AudioLines,
-  FileText,
-  FlaskConical,
+  AudioWaveform,
+  BadgeInfo,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  ArrowUp,
-  ArrowDown,
   ExternalLink,
-  LibraryBig,
-  LogOut,
-  Pin,
-  Search,
-  Settings2,
-  Palette,
-  X,
-  AlignLeft,
-  Wrench,
-  ArrowDownUp,
-  AudioWaveform,
-  Code,
-  Eye,
   EyeOff,
+  FileText,
+  Film,
+  FlaskConical,
+  Gauge,
   Hammer,
   HardDrive,
   Headphones,
+  Highlighter,
+  Image,
   Languages,
   LayoutTemplate,
+  LibraryBig,
+  ListFilter,
   ListMusic,
-  Monitor,
+  LogOut,
+  Maximize,
+  Orbit,
+  Palette,
+  PanelRight,
+  PanelsTopLeft,
   PenLine,
+  Pin,
   Power,
   RefreshCw,
+  Search,
+  Settings2,
+  SlidersHorizontal,
   Sparkles,
   Speaker,
   Star,
   Timer,
   Type,
   UserRound,
+  Wrench,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import type { AppState } from "./state";
@@ -128,14 +137,15 @@ export const SOURCES: Record<string, { name: string; help: string }> = {
 
 const TABS = [
   ["General", Settings2],
-  ["Playback", AudioLines],
   ["Appearance", Palette],
-  ["Library", LibraryBig],
   ["Lyrics", AlignLeft],
   ["Effects", FlaskConical],
-  ["Layout", AppWindow],
+  ["Views", AppWindow],
+  ["Playback", AudioLines],
+  ["Library", LibraryBig],
   ["Sources", FileText],
-  ["Advanced", Wrench],
+  ["Tools", Wrench],
+  ["Advanced", SlidersHorizontal],
 ] as const;
 const SECTION_ICONS: Record<string, LucideIcon> = {
   Account: UserRound,
@@ -145,22 +155,35 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   "Quality and crossfade": AudioWaveform,
   Output: Headphones,
   "Downloads and storage": HardDrive,
-  Theme: Palette,
-  Font: Type,
   "Your Library": LibraryBig,
-  Look: Eye,
-  Timing: Timer,
-  "Romanization and translations": Languages,
-  Scrolling: ArrowDownUp,
-  Display: Monitor,
-  "Lyric effects": Sparkles,
-  "Lyrics layout": LayoutTemplate,
-  "Lyric sources": ListMusic,
-  "Your lyrics": FileText,
-  "TTML Creator": PenLine,
-  Builds: Hammer,
-  "Settings window": AppWindow,
-  Developer: Code,
+  Fonts: Type,
+  Background: Palette,
+  Artwork: Image,
+  "Spotify Canvas": Film,
+  Interface: PanelsTopLeft,
+  "Animation performance": Gauge,
+  Language: Languages,
+  Credits: BadgeInfo,
+  "Timing and scrolling": Timer,
+  "Line layout": LayoutTemplate,
+  "Loading and missing lyrics": ListFilter,
+  "Animation and text effects": Sparkles,
+  "Lyric modes": AlignLeft,
+  "Space Gravity": Orbit,
+  Highlighter: Highlighter,
+  "Music effects": AudioLines,
+  "Artwork and layout": LayoutTemplate,
+  "Controls and details": SlidersHorizontal,
+  "Full screen": Maximize,
+  "Separate windows": AppWindow,
+  "Now Playing sidebar": PanelRight,
+  "Providers and imports": ListMusic,
+  "Refresh and cache": RefreshCw,
+  "Creator and recording": PenLine,
+  Diagnostics: Activity,
+  Backups: Archive,
+  Preferences: Settings2,
+  "Settings and build information": Hammer,
   "Hidden settings": EyeOff,
 };
 /** About opens from the footer card rather than the tab bar. */
@@ -172,6 +195,7 @@ const PLACE_KEY = "lyssna.settings-place";
 function readPlace(): { tab: Tab; scroll: number } {
   try {
     const place = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null");
+    if (place?.tab === "Layout") return { tab: "Views", scroll: 0 };
     if (
       place &&
       [...TABS.map(([label]) => label), "About"].includes(place.tab) &&
@@ -622,6 +646,908 @@ export function SettingsWindow({
     [next[index], next[to]] = [next[to], next[index]];
     onSettings({ lyrics_source_order: next });
   };
+  const pool: React.ReactNode[] = [
+    <SettingRow
+      key="lyrics-cache"
+      label="Lyrics cache"
+      help="Saved lyrics are reused for three days. Clear them to fetch newly uploaded lyrics for every song. Imported lyrics are kept."
+      keywords="lyrics cache clear refresh upload spicy stale"
+    >
+      <button
+        className="pill outline"
+        onClick={() =>
+          void onCall("clear_lyrics_cache").then(() =>
+            onNotice("Cleared saved lyrics."),
+          )
+        }
+      >
+        Clear lyrics
+      </button>
+    </SettingRow>,
+    <SettingRow
+      key="theme"
+      label="Theme"
+      help="Light or dark, or follow Windows. Lyrics and artwork headers stay dark."
+      keywords="theme light dark mode colour color system appearance"
+    >
+      <select
+        className="settings-select"
+        aria-label="Theme"
+        value={settings.theme ?? "dark"}
+        onChange={(event) =>
+          onSettings({
+            theme: event.target.value as "dark" | "light" | "system",
+          })
+        }
+      >
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+        <option value="system">Match Windows</option>
+      </select>
+    </SettingRow>,
+    flag(
+      "liquid_glass",
+      "Liquid Glass",
+      "Frosted, translucent panels that pick up colour from the artwork you're playing.",
+      "theme glass blur translucent apple transparency",
+    ),
+    flag(
+      "reduce_motion",
+      "Reduce motion",
+      "Turn off animated backgrounds and word animations.",
+      "animation accessibility",
+    ),
+    flag(
+      "animation_fps_cap_enabled",
+      "Limit animation frame rate",
+      "Cap how often lyrics, scrolling and the moving background redraw, to save power.",
+      "fps frame rate limit cap animation power battery",
+    ),
+    range(
+      "animation_fps_cap",
+      "Animation frame rate",
+      "The most frames per second animations draw while the limit is on.",
+      "fps frame rate limit cap animation",
+      [15, 240, 5],
+      60,
+      " fps",
+      !settings.animation_fps_cap_enabled,
+    ),
+    flag(
+      "background_fps_cap",
+      "Slower animations in the background",
+      "Animations run at 30 fps while you're using another window, leaving more for what you're doing there.",
+      "fps frame rate background unfocused battery power",
+    ),
+    <FontSettings
+      key="fonts"
+      settings={settings}
+      onSettings={onSettings}
+      onNotice={onNotice}
+    />,
+    <SettingRow
+      key="size"
+      label="Lyric text size"
+      help="Make room for every word."
+      keywords="lyrics size font scale"
+    >
+      <span className="settings-range">
+        <input
+          type="range"
+          aria-label="Lyric text size"
+          min="18"
+          max="60"
+          value={lyricSize}
+          style={
+            {
+              "--fill": `${((lyricSize - 18) / 42) * 100}%`,
+            } as CSSProperties
+          }
+          onChange={(event) =>
+            onSettings({ lyric_size: Number(event.target.value) })
+          }
+        />
+        <output>{Math.round(lyricSize)}</output>
+      </span>
+    </SettingRow>,
+    <SettingRow
+      key="background"
+      label="Background"
+      help="Moving artwork, still artwork, the cover or the artist's header photo, one colour from the cover, or nothing behind the lyrics."
+      keywords="background ambience dynamic static colour color"
+    >
+      <select
+        className="settings-select"
+        aria-label="Lyrics background"
+        value={settings.lyrics_background ?? "animated"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_background: event.target
+              .value as Settings["lyrics_background"],
+          })
+        }
+      >
+        <option value="animated">Animated artwork</option>
+        <option value="static">Still artwork</option>
+        <option value="cover">Cover art</option>
+        <option value="artist">Artist header</option>
+        <option value="color">Cover colour</option>
+        <option value="none">None</option>
+      </select>
+    </SettingRow>,
+    range(
+      "lyrics_background_brightness",
+      "Dynamic background brightness",
+      "Brighten or dim the animated and still artwork backgrounds.",
+      "background brightness ambience dynamic animated artwork dim",
+      [0, MAX_BACKGROUND_BRIGHTNESS, 1],
+      100,
+      "%",
+    ),
+    range(
+      "lyrics_background_blur",
+      "Background blur",
+      "Blur the Cover art and Artist header backgrounds.",
+      "background blur cover artist header image",
+      [0, 48, 1],
+      0,
+      " px",
+      !["cover", "artist"].includes(settings.lyrics_background ?? ""),
+    ),
+    <SettingRow
+      key="pinned-footer"
+      label="Pinned Lyrics Footer"
+      help="Keep source and community credits visible. Full also pins writers."
+      keywords="pinned footer written by writers credits source community"
+    >
+      <select
+        className="settings-select"
+        aria-label="Pinned Lyrics Footer"
+        value={settings.lyrics_pinned_footer ?? "off"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_pinned_footer: event.target
+              .value as Settings["lyrics_pinned_footer"],
+          })
+        }
+      >
+        <option value="off">Off</option>
+        <option value="no_writers">No Writers</option>
+        <option value="full">Full</option>
+      </select>
+    </SettingRow>,
+    <SettingRow
+      key="year"
+      label="Release year position"
+      help="Show the year before or after the artists beside the lyrics, or leave it out."
+      keywords="year date metadata release hide"
+    >
+      <select
+        className="settings-select"
+        aria-label="Release year position"
+        value={settings.lyrics_year_position ?? "left"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_year_position: event.target
+              .value as Settings["lyrics_year_position"],
+          })
+        }
+      >
+        <option value="off">Off</option>
+        <option value="left">Left</option>
+        <option value="right">Right</option>
+      </select>
+    </SettingRow>,
+    <OffsetSetting
+      key="offset"
+      settings={settings}
+      uri={state.playback.item?.uri}
+      title={state.playback.item?.name}
+      onSettings={onSettings}
+    />,
+    flag(
+      "lyrics_seek_compensation",
+      "Space Gravity seek fade-in compensation",
+      "Clicking a floating word seeks 300 ms early, so a speaker that fades in after a seek is at full volume when the word begins.",
+      "seek fade in compensation click lyric early volume",
+    ),
+    flag(
+      "experimental_word_sync",
+      "Experimental word sync",
+      "Estimate word timing for line-synced or plain lyrics. Timing may be off.",
+      "word timing estimate",
+    ),
+    flag(
+      "lyrics_keep_overlaps",
+      "Keep overlapping lines",
+      "In Minimal lyrics mode, a line sung over an earlier one stays dimmed instead of fading away.",
+      "minimal overlapping lines background vocals keep",
+    ),
+    flag(
+      "romanized",
+      "Show romanized lyrics",
+      "Display Latin-alphabet readings. Supplied readings are preferred; automatic transliteration is approximate.",
+      "romanization transliteration",
+    ),
+    flag(
+      "romanization_below",
+      "Romanization under each line",
+      "Show the reading as a smaller row under the lyrics as written. Off puts it in place of the line. Space Gravity always shows it in place.",
+      "romanization under below line reading row in place replace",
+      settings.romanized
+        ? undefined
+        : "Turn on Show romanized lyrics first",
+    ),
+    flag(
+      "romaji_as_written",
+      "Romaji as written",
+      "Spell Japanese the way romanized lyrics usually are: long vowels as written (kyou, koohii) and particles as said (wa, e, wo). Off uses kyō and tōkyō.",
+      "romaji japanese long vowels macron particles wa wo hepburn",
+      settings.romanized
+        ? undefined
+        : "Turn on Show romanized lyrics first",
+    ),
+    flag(
+      "lyrics_translations",
+      "Show translations",
+      "Show translations that come with the lyrics under each line.",
+      "translation translate language",
+    ),
+    flag(
+      "lyrics_early_scroll",
+      "Early scroll",
+      "Start moving to the next line a moment before it is sung.",
+      "scroll ahead",
+    ),
+    range(
+      "lyrics_early_scroll_ms",
+      "Early scroll time",
+      "How far ahead Early scroll moves to the next line.",
+      "scroll ahead lead milliseconds",
+      [0, 800, 10],
+      200,
+      " ms",
+      !settings.lyrics_early_scroll,
+    ),
+    flag(
+      "lyrics_smooth_scroll",
+      "Smooth scrolling",
+      "Glide between lines on a spring. Off uses plain smooth scrolling.",
+      "smooth scroll spring glide",
+    ),
+    flag(
+      "lyrics_follow_button",
+      "Show scroll to active button",
+      "While you scroll through lyrics, show a button that returns to the current line.",
+      "scroll return follow current line button arrow",
+    ),
+    flag(
+      "lyrics_discord_usernames",
+      "Discord usernames in credits",
+      "Credit community lyrics makers by their Discord username instead of their display name. Their Discord ID is looked up on an unofficial third-party service.",
+      "discord username display name community credits maker uploader",
+    ),
+    flag(
+      "lyrics_sections",
+      "Sections and singers",
+      "Show song section headings and colour each singer's glow. Off shows basic white lyrics without section labels.",
+      "sections singers artists chorus verse glow colours colors",
+    ),
+    flag(
+      "lyrics_simple",
+      "Simple lyrics mode",
+      "Words fill with a softer gradient and rise gently, without the bounce and glow, and resting lines are dimmer.",
+      "simple minimal animation",
+    ),
+    flag(
+      "lyrics_minimal",
+      "Minimal lyrics mode",
+      "In full screen, sung lines fade away and the lines still to come stay dim.",
+      "minimal fullscreen full screen hide sung",
+    ),
+    pinnable(
+      "lyrics_visualiser",
+      "Show bars that move with the music behind the lyrics, coloured by the album cover.",
+      "visualiser visualizer bars spectrum equalizer audio",
+      soloistPlays,
+    ),
+    flag(
+      "lyrics_snowfall",
+      "Winter snowfall",
+      "Snow drifts behind the lyrics of winter songs while Lyssna's winter season runs.",
+      "snow snowfall christmas winter seasonal festive holiday effect",
+    ),
+    settings.lyrics_visualiser && !soloistPlays
+      ? range(
+          "lyrics_visualiser_opacity",
+          "Visualiser opacity",
+          "How strongly the visualiser bars show behind the lyrics.",
+          "visualiser visualizer opacity transparency bars",
+          [5, 100, 5],
+          40,
+          "%",
+        )
+      : null,
+    flag(
+      "lyrics_right_align",
+      "Right align lyrics",
+      "Line lyrics up on the right instead of the left.",
+      "alignment",
+    ),
+    flag(
+      "lyrics_flip_duet",
+      "Flip duet sides",
+      "Swap which side each duet voice sits on.",
+      "duet opposite alignment",
+    ),
+    flag(
+      "lyrics_wide_duet",
+      "Wide duet line padding",
+      "Separate duet voices into wider columns.",
+      "duet padding",
+    ),
+    flag(
+      "lyrics_credits_follow",
+      "Credits follow the last singer",
+      "Put the credits on the side of the song's last line, so a duet ending on the right keeps them there.",
+      "credits duet side align right",
+    ),
+    flag(
+      "lyrics_line_hover",
+      "Line hover background",
+      "Highlight a line when you point at it.",
+      "hover highlight",
+    ),
+    flag(
+      "lyrics_skeleton",
+      "Lyrics loading skeleton",
+      "Show placeholder lines while lyrics load, instead of a message.",
+      "loading placeholder skeleton",
+    ),
+    flag(
+      "lyrics_no_lyrics_notice",
+      "No lyrics notice",
+      "Say when a song has no lyrics. Off shows only the song; problems reaching a source still show.",
+      "no lyrics notice message unavailable missing",
+    ),
+    pinnable(
+      "space_gravity",
+      "Words float in zero gravity, drift as they're sung and react when you move the window.",
+      "gravity float",
+    ),
+    range(
+      "gravity_word_density",
+      "Word density",
+      "How many words float around the current line.",
+      "space gravity float words density fewer more",
+      [50, 150, 5],
+      100,
+      "%",
+      !settings.space_gravity,
+    ),
+    pinnable(
+      "lyrics_highlighter",
+      "A marker pen sweeps behind each line as it's sung, row by row, and over each floating word in Space Gravity.",
+      "highlighter marker highlight pen lyrics player style",
+    ),
+    settings.lyrics_highlighter ? (
+      <MarkerColourRow
+        key="highlighter-colour"
+        value={settings.lyrics_highlighter_color ?? DEFAULT_MARKER}
+        onChange={(lyrics_highlighter_color) =>
+          onSettings({ lyrics_highlighter_color })
+        }
+      />
+    ) : null,
+    ...(settings.lyrics_highlighter && settings.space_gravity
+      ? [
+          flag(
+            "gravity_links",
+            "Connecting lines",
+            "In Space Gravity, a marker line joins each sung word to the next.",
+            "highlighter space gravity line link connect brainstorm",
+          ),
+          range(
+            "gravity_link_width",
+            "Connecting line thickness",
+            "How broad the lines are, as a share of the Highlighter's band.",
+            "highlighter space gravity line link thickness width",
+            [10, 100, 5],
+            100,
+            "%",
+            settings.gravity_links === false,
+          ),
+        ]
+      : []),
+    <AnimatorPresetRow
+      key="animator"
+      animator={settings.lyrics_animator}
+      onChange={(lyrics_animator) => onSettings({ lyrics_animator })}
+      onManage={onManageAnimator}
+    />,
+    <SettingRow
+      key="word-filter"
+      label="Unique word filters"
+      help="Show every lyric word in lower case or upper case, or respell lyrics as gibberish the way they sound."
+      keywords="word filter lowercase uppercase case meme gibberish wenomechainsama"
+    >
+      <select
+        className="settings-select"
+        aria-label="Unique word filters"
+        value={settings.lyrics_word_filter ?? "off"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_word_filter: event.target
+              .value as Settings["lyrics_word_filter"],
+          })
+        }
+      >
+        <option value="off">Off</option>
+        <option value="gibberish">Gibberish</option>
+        <option value="lower">all lowercase</option>
+        <option value="upper">ALL UPPERCASE</option>
+      </select>
+    </SettingRow>,
+    flag(
+      "canvas_lyrics",
+      "Canvas in lyrics",
+      "Play the track's Canvas video behind the lyrics page.",
+      "video background",
+    ),
+    flag(
+      "animated_covers",
+      "Animated covers",
+      "Play Apple Music's animated album covers where an album has one. Lyssna looks each album up on Apple Music, so Apple sees which albums you play.",
+      "motion artwork animated album cover video apple music",
+    ),
+    flag(
+      "npv_ambience",
+      "Dynamic background in Now playing",
+      "Draw the moving artwork, or the Canvas, behind the Now playing panel.",
+      "now playing sidebar ambience background dynamic",
+    ),
+    flag(
+      "glass_seek",
+      "Glass seek bar",
+      "Give the full screen seek bar a frosted glass track and a glowing fill.",
+      "seek bar slider progress glass styling fullscreen full screen",
+    ),
+    flag(
+      "cover_animation",
+      "Cover art animation",
+      "Crossfade the artwork beside the lyrics when the song changes.",
+      "cover artwork album fade transition",
+    ),
+    flag(
+      "cinema_lyrics",
+      "Enable Cinema Lyrics Window",
+      "Show or hide the Cinema Lyrics button in the playback bar. It opens the full screen lyrics in a window you can move and resize.",
+      "cinema window external popup big",
+    ),
+    flag(
+      "lyrics_compact",
+      "Compact lyrics",
+      "Use the narrow lyrics layout at any window size.",
+      "narrow layout",
+    ),
+    flag(
+      "lyrics_hide_artwork",
+      "Hide artwork",
+      "Show only the lyrics, without the album cover.",
+      "cover",
+    ),
+    flag(
+      "lyrics_artwork_right",
+      "Artwork on the right",
+      "Put the album cover on the right of the lyrics.",
+      "cover side swap",
+    ),
+    flag(
+      "lyrics_up_next",
+      "Show Up next",
+      "Show the next song beside the lyric credits during the last 30 seconds. Click it to skip to that song.",
+      "queue next song upcoming",
+    ),
+    <SettingRow
+      key="toolbar-position"
+      label="View controls position"
+      help="Where the lyrics toolbar sits outside full screen."
+      keywords="toolbar view controls top bottom position"
+    >
+      <select
+        className="settings-select"
+        aria-label="View controls position"
+        value={settings.lyrics_toolbar_bottom ? "bottom" : "top"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_toolbar_bottom: event.target.value === "bottom",
+          })
+        }
+      >
+        <option value="top">Top</option>
+        <option value="bottom">Bottom</option>
+      </select>
+    </SettingRow>,
+    <SettingRow
+      key="always-show"
+      label="Always show in full screen"
+      help="Keep the playback controls, the time, or both on screen instead of hiding them when the mouse rests."
+      keywords="fullscreen full screen controls time seek hide idle"
+    >
+      <select
+        className="settings-select"
+        aria-label="Always show in full screen"
+        value={settings.fullscreen_always_show ?? "none"}
+        onChange={(event) =>
+          onSettings({
+            fullscreen_always_show: event.target
+              .value as Settings["fullscreen_always_show"],
+          })
+        }
+      >
+        <option value="none">None</option>
+        <option value="controls">Controls</option>
+        <option value="time">Time</option>
+        <option value="both">Both</option>
+      </select>
+    </SettingRow>,
+    <SettingRow
+      key="fullscreen-volume"
+      label="Full screen volume slider"
+      help="Add a volume slider to the full screen controls."
+      keywords="fullscreen full screen volume slider sound"
+    >
+      <select
+        className="settings-select"
+        aria-label="Full screen volume slider"
+        value={settings.fullscreen_volume ?? "off"}
+        onChange={(event) =>
+          onSettings({
+            fullscreen_volume: event.target
+              .value as Settings["fullscreen_volume"],
+          })
+        }
+      >
+        <option value="off">Off</option>
+        <option value="left">Left</option>
+        <option value="right">Right</option>
+        <option value="below">Below</option>
+      </select>
+    </SettingRow>,
+    <SettingRow
+      key="escape"
+      label="Escape key function"
+      help="What Escape does on the lyrics page: leave full screen only, or leave the lyrics too."
+      keywords="escape key esc exit fullscreen full screen lyrics close"
+    >
+      <select
+        className="settings-select"
+        aria-label="Escape key function"
+        value={settings.lyrics_escape_exits ? "fully" : "fullscreen"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_escape_exits: event.target.value === "fully",
+          })
+        }
+      >
+        <option value="fullscreen">Exit full screen</option>
+        <option value="fully">Exit fully</option>
+      </select>
+    </SettingRow>,
+    flag(
+      "fullscreen_animate_close",
+      "Animate closing full screen",
+      "Slide the lyrics away before full screen closes.",
+      "fullscreen full screen close exit animation slide",
+    ),
+    flag(
+      "lyrics_hide_npv",
+      "Hide lyrics in Now playing",
+      "Never show the lyrics card in the Now playing panel.",
+      "now playing card sidebar",
+    ),
+    flag(
+      "lyrics_hide_npv_empty",
+      "Hide the Now playing card without lyrics",
+      "Remove the lyrics card when the current song has no lyrics.",
+      "now playing card empty",
+    ),
+    <SettingRow
+      key="sources"
+      stacked
+      label="Lyric sources"
+      help="Tried top to bottom until one has lyrics for the song."
+      keywords="sources priority order lrclib spicy provider"
+    >
+      <ol className="lyric-sources">
+        {order.map((id, index) => {
+          const source = SOURCES[id];
+          if (!source) return null;
+          const on = !disabled.has(id);
+          return (
+            <li key={id} className={on ? "" : "off"}>
+              <span className="lyric-source-rank" aria-hidden="true">
+                {index + 1}
+              </span>
+              <span className="lyric-source-name">
+                <strong>{source.name}</strong>
+                <small>{source.help}</small>
+              </span>
+              <button
+                className="icon-button"
+                title={`Move ${source.name} up`}
+                disabled={index === 0}
+                onClick={() => move(id, -1)}
+              >
+                <ArrowUp size={16} />
+              </button>
+              <button
+                className="icon-button"
+                title={`Move ${source.name} down`}
+                disabled={index === order.length - 1}
+                onClick={() => move(id, 1)}
+              >
+                <ArrowDown size={16} />
+              </button>
+              <Toggle
+                label={source.name}
+                checked={on}
+                onChange={(checked) => {
+                  const next = new Set(disabled);
+                  if (checked) next.delete(id);
+                  else next.add(id);
+                  onSettings({ lyrics_sources_disabled: [...next] });
+                }}
+              />
+            </li>
+          );
+        })}
+      </ol>
+      <footer className="lyric-sources-footer">
+        <span className="lyric-source-name">
+          <strong>Source priority</strong>
+          <small>
+            Lyssna uses the first available source. Disabled sources are
+            skipped.
+          </small>
+        </span>
+        <button
+          className="pill outline"
+          onClick={() =>
+            onSettings({
+              lyrics_source_order: DEFAULT_SOURCES,
+              lyrics_sources_disabled: DEFAULT_SOURCES_OFF,
+            })
+          }
+        >
+          Reset sources
+        </button>
+      </footer>
+    </SettingRow>,
+    <LyricsProvider
+      key="provider"
+      state={state}
+      onCall={onCall}
+      onNotice={onNotice}
+    />,
+    <SettingRow
+      key="ttml"
+      label="Load TTML"
+      help="Use your own lyrics file for the playing song."
+      keywords="import file"
+    >
+      <button className="pill outline" onClick={onLoadTtml}>
+        Load
+      </button>
+    </SettingRow>,
+    flag(
+      "lyrics_cache_button",
+      "Lyrics cache button",
+      "Show the refresh button in the lyrics toolbar.",
+      "cache refresh button toolbar clear reload",
+    ),
+    <SettingRow
+      key="cache-action"
+      label="Lyrics cache button action"
+      help="What the toolbar's refresh button clears before fetching the song's lyrics again."
+      keywords="cache refresh button toolbar clear reload saved"
+    >
+      <select
+        className="settings-select"
+        aria-label="Lyrics cache button action"
+        value={settings.lyrics_cache_action ?? "song"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_cache_action: event.target
+              .value as Settings["lyrics_cache_action"],
+          })
+        }
+      >
+        <option value="song">Clear current song</option>
+        <option value="reload">Reload current song</option>
+        <option value="all">Clear all saved lyrics</option>
+      </select>
+    </SettingRow>,
+    <SettingRow
+      key="database"
+      label="Browse TTML Database"
+      help="Lyrics you loaded, with play, download and delete."
+      keywords="saved lyrics database"
+    >
+      <button className="pill outline" onClick={onDatabase}>
+        Browse
+      </button>
+    </SettingRow>,
+    flag(
+      "ttml_creator",
+      "TTML Creator",
+      "Add a button beside Lyrics in the playback bar that turns the lyrics page into a word-by-word TTML maker for the playing song. No download needed, and it can slow the song down while you time it.",
+      "ttml creator maker editor sync timing word by word karaoke amll make lyrics",
+    ),
+    flag(
+      "ttml_legacy_word_animations",
+      "Legacy word animations",
+      "Flash the word highlight at the start and fade it at the end. Reduce motion overrides this setting.",
+      "ttml editor playback highlight animation flash fade",
+    ),
+    flag(
+      "ttml_discord_presence",
+      "Show syncing on Discord",
+      "While the TTML Creator is open, your Discord status shows the song you're syncing and how far along you are. Uses the Discord app on this computer.",
+      "discord rich presence rpc status activity ttml creator syncing",
+      discordLinked
+        ? undefined
+        : "Sign in to Lyssna with Discord to use this.",
+    ),
+    <SettingRow
+      key="credits-view"
+      label="Credits"
+      help="The people behind Lyssna, the projects it builds on and their licences."
+      keywords="about credits licence license people contributors"
+    >
+      <button className="pill outline" onClick={() => select("About")}>
+        View
+      </button>
+    </SettingRow>,
+    <SettingRow
+      key="update-channel"
+      label="Version"
+      help={
+        nightlyChosen
+          ? "Nightly: the newest changes, built by Lyssna on this computer from the latest code."
+          : IS_LINUX
+            ? "Stable: install Linux builds manually."
+            : "Stable: tested releases that update automatically."
+      }
+      keywords="build version channel stable nightly beta updates source"
+    >
+      <select
+        className="settings-select"
+        aria-label="Version"
+        value={nightlyChosen ? "nightly" : "stable"}
+        onChange={(event) =>
+          chooseChannel(event.target.value as "stable" | "nightly")
+        }
+      >
+        <option value="stable">Stable</option>
+        <option value="nightly">Nightly</option>
+      </select>
+    </SettingRow>,
+    nightly || nightlyBuilding ? (
+      <SettingRow
+        key="nightly-build"
+        label={
+          nightlyBuilding
+            ? `Building Nightly · ${nightlyReport ? Math.round(nightlyProgress(nightlyReport) * 100) : 0}%`
+            : "Nightly build"
+        }
+        help={
+          nightlyBuilding
+            ? "Lyssna restarts into it when it's done."
+            : "Build the newest code now."
+        }
+        keywords="nightly build latest source update"
+      >
+        <button
+          className="pill outline"
+          onClick={() =>
+            nightlyBuilding ? setNightlyOpen(true) : buildNightly()
+          }
+        >
+          {nightlyBuilding ? "Show progress" : "Build latest"}
+        </button>
+      </SettingRow>
+    ) : null,
+    nightly ? (
+      <SettingRow
+        key="nightly-cache"
+        label="Nightly build cache"
+        help="Files kept so the next build is quicker. Clear them if a build keeps failing; the next build starts from scratch and takes longer. Rust and the other build tools are kept."
+        keywords="nightly build cache clear target source disk space failing"
+      >
+        <button
+          className="pill outline"
+          disabled={clearingNightly || nightlyBuilding}
+          onClick={() => {
+            setClearingNightly(true);
+            void onCall<number>("nightly_clear_cache")
+              .then((freed) => {
+                if (freed !== undefined)
+                  onNotice(
+                    `Cleared ${Math.round(freed / 1_048_576).toLocaleString()} MB of Nightly build files.`,
+                  );
+              })
+              .finally(() => setClearingNightly(false));
+          }}
+        >
+          Clear cache
+        </button>
+      </SettingRow>
+    ) : null,
+    <SettingRow
+      key="settings-transfer"
+      label="Import and export settings"
+      help="Move preferences, animator presets, per-song offsets and saved lyrics between Lyssna and Lyssna Lyrics. Files can hold saved provider tokens, so keep them private."
+      keywords="backup restore migrate transfer import export spotify plugin ttml"
+    >
+      <SettingsTransferControls settings={settings} />
+    </SettingRow>,
+    flag(
+      "settings_remember_place",
+      "Remember settings location",
+      "Reopen Settings on the tab and at the place it was closed.",
+      "settings menu tab location remember reopen",
+    ),
+    flag(
+      "settings_allow_hiding",
+      "Allow hiding settings",
+      "Hide settings you never change. Hidden ones are listed below, where they can be shown again.",
+      "hide hidden settings manage",
+    ),
+    settings.settings_allow_hiding ? (
+      <SettingRow
+        key="hide-buttons"
+        label="Show hide buttons"
+        help="Put a hide button beside each setting's name."
+        keywords="hide hidden settings buttons eye"
+      >
+        <Toggle
+          label="Show hide buttons"
+          checked={settings.settings_hide_buttons !== false}
+          onChange={(checked) =>
+            onSettings({ settings_hide_buttons: checked })
+          }
+        />
+      </SettingRow>
+    ) : null,
+    flag(
+      "developer_mode",
+      "Developer mode",
+      "Allow the developer tools, opened with F12 or the button below, for inspecting the interface.",
+      "developer mode devtools debug inspect console",
+    ),
+    settings.developer_mode ? (
+      <SettingRow
+        key="devtools"
+        label="Developer tools"
+        help="Inspect Lyssna's interface. Anything you run there acts as you."
+        keywords="developer devtools debug inspect console"
+      >
+        <button
+          className="pill outline"
+          onClick={() => void onCall("open_devtools")}
+        >
+          Open
+        </button>
+      </SettingRow>
+    ) : null,
+  ];
+  const rows = new Map(
+    pool.flatMap((row): [string, React.ReactNode][] =>
+      isValidElement(row) && row.key !== null ? [[String(row.key), row]] : [],
+    ),
+  );
+  const rowsFor = (...keys: string[]) => keys.map((key) => rows.get(key));
   const sections: [Tab, string, React.ReactNode[]][] = [
     [
       "General",
@@ -1150,97 +2076,6 @@ export function SettingsWindow({
             Clear cache
           </button>
         </SettingRow>,
-        <SettingRow
-          key="lyrics-cache"
-          label="Lyrics cache"
-          help="Saved lyrics are reused for three days. Clear them to fetch newly uploaded lyrics for every song. Imported lyrics are kept."
-          keywords="lyrics cache clear refresh upload spicy stale"
-        >
-          <button
-            className="pill outline"
-            onClick={() =>
-              void onCall("clear_lyrics_cache").then(() =>
-                onNotice("Cleared saved lyrics."),
-              )
-            }
-          >
-            Clear lyrics
-          </button>
-        </SettingRow>,
-      ],
-    ],
-    [
-      "Appearance",
-      "Theme",
-      [
-        <SettingRow
-          key="theme"
-          label="Theme"
-          help="Light or dark, or follow Windows. Lyrics and artwork headers stay dark."
-          keywords="theme light dark mode colour color system appearance"
-        >
-          <select
-            className="settings-select"
-            aria-label="Theme"
-            value={settings.theme ?? "dark"}
-            onChange={(event) =>
-              onSettings({
-                theme: event.target.value as "dark" | "light" | "system",
-              })
-            }
-          >
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
-            <option value="system">Match Windows</option>
-          </select>
-        </SettingRow>,
-        flag(
-          "liquid_glass",
-          "Liquid Glass",
-          "Frosted, translucent panels that pick up colour from the artwork you're playing.",
-          "theme glass blur translucent apple transparency",
-        ),
-        flag(
-          "reduce_motion",
-          "Reduce motion",
-          "Turn off animated backgrounds and word animations.",
-          "animation accessibility",
-        ),
-        flag(
-          "animation_fps_cap_enabled",
-          "Limit animation frame rate",
-          "Cap how often lyrics, scrolling and the moving background redraw, to save power.",
-          "fps frame rate limit cap animation power battery",
-        ),
-        range(
-          "animation_fps_cap",
-          "Animation frame rate",
-          "The most frames per second animations draw while the limit is on.",
-          "fps frame rate limit cap animation",
-          [15, 240, 5],
-          60,
-          " fps",
-          !settings.animation_fps_cap_enabled,
-        ),
-        flag(
-          "background_fps_cap",
-          "Slower animations in the background",
-          "Animations run at 30 fps while you're using another window, leaving more for what you're doing there.",
-          "fps frame rate background unfocused battery power",
-        ),
-      ],
-    ],
-    [
-      "Appearance",
-      "Font",
-      [
-        <FontSettings
-          key="ui-font"
-          field="ui_font"
-          settings={settings}
-          onSettings={onSettings}
-          onNotice={onNotice}
-        />,
       ],
     ],
     [
@@ -1375,747 +2210,6 @@ export function SettingsWindow({
       ],
     ],
     [
-      "Lyrics",
-      "Look",
-      [
-        <SettingRow
-          key="size"
-          label="Lyric text size"
-          help="Make room for every word."
-          keywords="lyrics size font scale"
-        >
-          <span className="settings-range">
-            <input
-              type="range"
-              aria-label="Lyric text size"
-              min="18"
-              max="60"
-              value={lyricSize}
-              style={
-                {
-                  "--fill": `${((lyricSize - 18) / 42) * 100}%`,
-                } as CSSProperties
-              }
-              onChange={(event) =>
-                onSettings({ lyric_size: Number(event.target.value) })
-              }
-            />
-            <output>{Math.round(lyricSize)}</output>
-          </span>
-        </SettingRow>,
-        <FontSettings
-          key="font"
-          field="lyric_font"
-          settings={settings}
-          onSettings={onSettings}
-          onNotice={onNotice}
-        />,
-        <SettingRow
-          key="background"
-          label="Background"
-          help="Moving artwork, still artwork, the cover or the artist's header photo, one colour from the cover, or nothing behind the lyrics."
-          keywords="background ambience dynamic static colour color"
-        >
-          <select
-            className="settings-select"
-            aria-label="Lyrics background"
-            value={settings.lyrics_background ?? "animated"}
-            onChange={(event) =>
-              onSettings({
-                lyrics_background: event.target
-                  .value as Settings["lyrics_background"],
-              })
-            }
-          >
-            <option value="animated">Animated artwork</option>
-            <option value="static">Still artwork</option>
-            <option value="cover">Cover art</option>
-            <option value="artist">Artist header</option>
-            <option value="color">Cover colour</option>
-            <option value="none">None</option>
-          </select>
-        </SettingRow>,
-        range(
-          "lyrics_background_brightness",
-          "Dynamic background brightness",
-          "Brighten or dim the animated and still artwork backgrounds.",
-          "background brightness ambience dynamic animated artwork dim",
-          [0, MAX_BACKGROUND_BRIGHTNESS, 1],
-          100,
-          "%",
-        ),
-        range(
-          "lyrics_background_blur",
-          "Background blur",
-          "Blur the Cover art and Artist header backgrounds.",
-          "background blur cover artist header image",
-          [0, 48, 1],
-          0,
-          " px",
-          !["cover", "artist"].includes(settings.lyrics_background ?? ""),
-        ),
-        <SettingRow
-          key="pinned-footer"
-          label="Pinned Lyrics Footer"
-          help="Keep source and community credits visible. Full also pins writers."
-          keywords="pinned footer written by writers credits source community"
-        >
-          <select
-            className="settings-select"
-            aria-label="Pinned Lyrics Footer"
-            value={settings.lyrics_pinned_footer ?? "off"}
-            onChange={(event) =>
-              onSettings({
-                lyrics_pinned_footer: event.target
-                  .value as Settings["lyrics_pinned_footer"],
-              })
-            }
-          >
-            <option value="off">Off</option>
-            <option value="no_writers">No Writers</option>
-            <option value="full">Full</option>
-          </select>
-        </SettingRow>,
-        <SettingRow
-          key="year"
-          label="Release year position"
-          help="Show the year before or after the artists beside the lyrics, or leave it out."
-          keywords="year date metadata release hide"
-        >
-          <select
-            className="settings-select"
-            aria-label="Release year position"
-            value={settings.lyrics_year_position ?? "left"}
-            onChange={(event) =>
-              onSettings({
-                lyrics_year_position: event.target
-                  .value as Settings["lyrics_year_position"],
-              })
-            }
-          >
-            <option value="off">Off</option>
-            <option value="left">Left</option>
-            <option value="right">Right</option>
-          </select>
-        </SettingRow>,
-      ],
-    ],
-    [
-      "Lyrics",
-      "Timing",
-      [
-        <OffsetSetting
-          key="offset"
-          settings={settings}
-          uri={state.playback.item?.uri}
-          title={state.playback.item?.name}
-          onSettings={onSettings}
-        />,
-        flag(
-          "lyrics_seek_compensation",
-          "Space Gravity seek fade-in compensation",
-          "Clicking a floating word seeks 300 ms early, so a speaker that fades in after a seek is at full volume when the word begins.",
-          "seek fade in compensation click lyric early volume",
-        ),
-        flag(
-          "experimental_word_sync",
-          "Experimental word sync",
-          "Estimate word timing for line-synced or plain lyrics. Timing may be off.",
-          "word timing estimate",
-        ),
-        flag(
-          "lyrics_keep_overlaps",
-          "Keep overlapping lines",
-          "In Minimal lyrics mode, a line sung over an earlier one stays dimmed instead of fading away.",
-          "minimal overlapping lines background vocals keep",
-        ),
-      ],
-    ],
-    [
-      "Lyrics",
-      "Romanization and translations",
-      [
-        flag(
-          "romanized",
-          "Show romanized lyrics",
-          "Display Latin-alphabet readings. Supplied readings are preferred; automatic transliteration is approximate.",
-          "romanization transliteration",
-        ),
-        flag(
-          "romanization_below",
-          "Romanization under each line",
-          "Show the reading as a smaller row under the lyrics as written. Off puts it in place of the line. Space Gravity always shows it in place.",
-          "romanization under below line reading row in place replace",
-          settings.romanized
-            ? undefined
-            : "Turn on Show romanized lyrics first",
-        ),
-        flag(
-          "romaji_as_written",
-          "Romaji as written",
-          "Spell Japanese the way romanized lyrics usually are: long vowels as written (kyou, koohii) and particles as said (wa, e, wo). Off uses kyō and tōkyō.",
-          "romaji japanese long vowels macron particles wa wo hepburn",
-          settings.romanized
-            ? undefined
-            : "Turn on Show romanized lyrics first",
-        ),
-        flag(
-          "lyrics_translations",
-          "Show translations",
-          "Show translations that come with the lyrics under each line.",
-          "translation translate language",
-        ),
-      ],
-    ],
-    [
-      "Lyrics",
-      "Scrolling",
-      [
-        flag(
-          "lyrics_early_scroll",
-          "Early scroll",
-          "Start moving to the next line a moment before it is sung.",
-          "scroll ahead",
-        ),
-        range(
-          "lyrics_early_scroll_ms",
-          "Early scroll time",
-          "How far ahead Early scroll moves to the next line.",
-          "scroll ahead lead milliseconds",
-          [0, 800, 10],
-          200,
-          " ms",
-          !settings.lyrics_early_scroll,
-        ),
-        flag(
-          "lyrics_smooth_scroll",
-          "Smooth scrolling",
-          "Glide between lines on a spring. Off uses plain smooth scrolling.",
-          "smooth scroll spring glide",
-        ),
-        flag(
-          "lyrics_follow_button",
-          "Show scroll to active button",
-          "While you scroll through lyrics, show a button that returns to the current line.",
-          "scroll return follow current line button arrow",
-        ),
-      ],
-    ],
-    [
-      "Lyrics",
-      "Display",
-      [
-        flag(
-          "lyrics_discord_usernames",
-          "Discord usernames in credits",
-          "Credit community lyrics makers by their Discord username instead of their display name. Their Discord ID is looked up on an unofficial third-party service.",
-          "discord username display name community credits maker uploader",
-        ),
-        flag(
-          "lyrics_sections",
-          "Sections and singers",
-          "Show song section headings and colour each singer's glow. Off shows basic white lyrics without section labels.",
-          "sections singers artists chorus verse glow colours colors",
-        ),
-        flag(
-          "lyrics_simple",
-          "Simple lyrics mode",
-          "Words fill with a softer gradient and rise gently, without the bounce and glow, and resting lines are dimmer.",
-          "simple minimal animation",
-        ),
-        flag(
-          "lyrics_minimal",
-          "Minimal lyrics mode",
-          "In full screen, sung lines fade away and the lines still to come stay dim.",
-          "minimal fullscreen full screen hide sung",
-        ),
-        pinnable(
-          "lyrics_visualiser",
-          "Show bars that move with the music behind the lyrics, coloured by the album cover.",
-          "visualiser visualizer bars spectrum equalizer audio",
-          soloistPlays,
-        ),
-        flag(
-          "lyrics_snowfall",
-          "Winter snowfall",
-          "Snow drifts behind the lyrics of winter songs while Lyssna's winter season runs.",
-          "snow snowfall christmas winter seasonal festive holiday effect",
-        ),
-        settings.lyrics_visualiser && !soloistPlays
-          ? range(
-              "lyrics_visualiser_opacity",
-              "Visualiser opacity",
-              "How strongly the visualiser bars show behind the lyrics.",
-              "visualiser visualizer opacity transparency bars",
-              [5, 100, 5],
-              40,
-              "%",
-            )
-          : null,
-        flag(
-          "lyrics_right_align",
-          "Right align lyrics",
-          "Line lyrics up on the right instead of the left.",
-          "alignment",
-        ),
-        flag(
-          "lyrics_flip_duet",
-          "Flip duet sides",
-          "Swap which side each duet voice sits on.",
-          "duet opposite alignment",
-        ),
-        flag(
-          "lyrics_wide_duet",
-          "Wide duet line padding",
-          "Separate duet voices into wider columns.",
-          "duet padding",
-        ),
-        flag(
-          "lyrics_credits_follow",
-          "Credits follow the last singer",
-          "Put the credits on the side of the song's last line, so a duet ending on the right keeps them there.",
-          "credits duet side align right",
-        ),
-        flag(
-          "lyrics_line_hover",
-          "Line hover background",
-          "Highlight a line when you point at it.",
-          "hover highlight",
-        ),
-        flag(
-          "lyrics_skeleton",
-          "Lyrics loading skeleton",
-          "Show placeholder lines while lyrics load, instead of a message.",
-          "loading placeholder skeleton",
-        ),
-        flag(
-          "lyrics_no_lyrics_notice",
-          "No lyrics notice",
-          "Say when a song has no lyrics. Off shows only the song; problems reaching a source still show.",
-          "no lyrics notice message unavailable missing",
-        ),
-      ],
-    ],
-    [
-      "Effects",
-      "Lyric effects",
-      [
-        pinnable(
-          "space_gravity",
-          "Words float in zero gravity, drift as they're sung and react when you move the window.",
-          "gravity float",
-        ),
-        range(
-          "gravity_word_density",
-          "Word density",
-          "How many words float around the current line.",
-          "space gravity float words density fewer more",
-          [50, 150, 5],
-          100,
-          "%",
-          !settings.space_gravity,
-        ),
-        pinnable(
-          "lyrics_highlighter",
-          "A marker pen sweeps behind each line as it's sung, row by row, and over each floating word in Space Gravity.",
-          "highlighter marker highlight pen lyrics player style",
-        ),
-        settings.lyrics_highlighter ? (
-          <MarkerColourRow
-            key="highlighter-colour"
-            value={settings.lyrics_highlighter_color ?? DEFAULT_MARKER}
-            onChange={(lyrics_highlighter_color) =>
-              onSettings({ lyrics_highlighter_color })
-            }
-          />
-        ) : null,
-        ...(settings.lyrics_highlighter && settings.space_gravity
-          ? [
-              flag(
-                "gravity_links",
-                "Connecting lines",
-                "In Space Gravity, a marker line joins each sung word to the next.",
-                "highlighter space gravity line link connect brainstorm",
-              ),
-              range(
-                "gravity_link_width",
-                "Connecting line thickness",
-                "How broad the lines are, as a share of the Highlighter's band.",
-                "highlighter space gravity line link thickness width",
-                [10, 100, 5],
-                100,
-                "%",
-                settings.gravity_links === false,
-              ),
-            ]
-          : []),
-        <AnimatorPresetRow
-          key="animator"
-          animator={settings.lyrics_animator}
-          onChange={(lyrics_animator) => onSettings({ lyrics_animator })}
-          onManage={onManageAnimator}
-        />,
-        <SettingRow
-          key="word-filter"
-          label="Unique word filters"
-          help="Show every lyric word in lower case or upper case, or respell lyrics as gibberish the way they sound."
-          keywords="word filter lowercase uppercase case meme gibberish wenomechainsama"
-        >
-          <select
-            className="settings-select"
-            aria-label="Unique word filters"
-            value={settings.lyrics_word_filter ?? "off"}
-            onChange={(event) =>
-              onSettings({
-                lyrics_word_filter: event.target
-                  .value as Settings["lyrics_word_filter"],
-              })
-            }
-          >
-            <option value="off">Off</option>
-            <option value="gibberish">Gibberish</option>
-            <option value="lower">all lowercase</option>
-            <option value="upper">ALL UPPERCASE</option>
-          </select>
-        </SettingRow>,
-        flag(
-          "canvas_lyrics",
-          "Canvas in lyrics",
-          "Play the track's Canvas video behind the lyrics page.",
-          "video background",
-        ),
-        flag(
-          "animated_covers",
-          "Animated covers",
-          "Play Apple Music's animated album covers where an album has one. Lyssna looks each album up on Apple Music, so Apple sees which albums you play.",
-          "motion artwork animated album cover video apple music",
-        ),
-        flag(
-          "npv_ambience",
-          "Dynamic background in Now playing",
-          "Draw the moving artwork, or the Canvas, behind the Now playing panel.",
-          "now playing sidebar ambience background dynamic",
-        ),
-        flag(
-          "glass_seek",
-          "Glass seek bar",
-          "Give the full screen seek bar a frosted glass track and a glowing fill.",
-          "seek bar slider progress glass styling fullscreen full screen",
-        ),
-        flag(
-          "cover_animation",
-          "Cover art animation",
-          "Crossfade the artwork beside the lyrics when the song changes.",
-          "cover artwork album fade transition",
-        ),
-      ],
-    ],
-    [
-      "Layout",
-      "Lyrics layout",
-      [
-        flag(
-          "cinema_lyrics",
-          "Enable Cinema Lyrics Window",
-          "Show or hide the Cinema Lyrics button in the playback bar. It opens the full screen lyrics in a window you can move and resize.",
-          "cinema window external popup big",
-        ),
-        flag(
-          "lyrics_compact",
-          "Compact lyrics",
-          "Use the narrow lyrics layout at any window size.",
-          "narrow layout",
-        ),
-        flag(
-          "lyrics_hide_artwork",
-          "Hide artwork",
-          "Show only the lyrics, without the album cover.",
-          "cover",
-        ),
-        flag(
-          "lyrics_artwork_right",
-          "Artwork on the right",
-          "Put the album cover on the right of the lyrics.",
-          "cover side swap",
-        ),
-        flag(
-          "lyrics_up_next",
-          "Show Up next",
-          "Show the next song beside the lyric credits during the last 30 seconds. Click it to skip to that song.",
-          "queue next song upcoming",
-        ),
-        <SettingRow
-          key="toolbar-position"
-          label="View controls position"
-          help="Where the lyrics toolbar sits outside full screen."
-          keywords="toolbar view controls top bottom position"
-        >
-          <select
-            className="settings-select"
-            aria-label="View controls position"
-            value={settings.lyrics_toolbar_bottom ? "bottom" : "top"}
-            onChange={(event) =>
-              onSettings({
-                lyrics_toolbar_bottom: event.target.value === "bottom",
-              })
-            }
-          >
-            <option value="top">Top</option>
-            <option value="bottom">Bottom</option>
-          </select>
-        </SettingRow>,
-        <SettingRow
-          key="always-show"
-          label="Always show in full screen"
-          help="Keep the playback controls, the time, or both on screen instead of hiding them when the mouse rests."
-          keywords="fullscreen full screen controls time seek hide idle"
-        >
-          <select
-            className="settings-select"
-            aria-label="Always show in full screen"
-            value={settings.fullscreen_always_show ?? "none"}
-            onChange={(event) =>
-              onSettings({
-                fullscreen_always_show: event.target
-                  .value as Settings["fullscreen_always_show"],
-              })
-            }
-          >
-            <option value="none">None</option>
-            <option value="controls">Controls</option>
-            <option value="time">Time</option>
-            <option value="both">Both</option>
-          </select>
-        </SettingRow>,
-        <SettingRow
-          key="fullscreen-volume"
-          label="Full screen volume slider"
-          help="Add a volume slider to the full screen controls."
-          keywords="fullscreen full screen volume slider sound"
-        >
-          <select
-            className="settings-select"
-            aria-label="Full screen volume slider"
-            value={settings.fullscreen_volume ?? "off"}
-            onChange={(event) =>
-              onSettings({
-                fullscreen_volume: event.target
-                  .value as Settings["fullscreen_volume"],
-              })
-            }
-          >
-            <option value="off">Off</option>
-            <option value="left">Left</option>
-            <option value="right">Right</option>
-            <option value="below">Below</option>
-          </select>
-        </SettingRow>,
-        <SettingRow
-          key="escape"
-          label="Escape key function"
-          help="What Escape does on the lyrics page: leave full screen only, or leave the lyrics too."
-          keywords="escape key esc exit fullscreen full screen lyrics close"
-        >
-          <select
-            className="settings-select"
-            aria-label="Escape key function"
-            value={settings.lyrics_escape_exits ? "fully" : "fullscreen"}
-            onChange={(event) =>
-              onSettings({
-                lyrics_escape_exits: event.target.value === "fully",
-              })
-            }
-          >
-            <option value="fullscreen">Exit full screen</option>
-            <option value="fully">Exit fully</option>
-          </select>
-        </SettingRow>,
-        flag(
-          "fullscreen_animate_close",
-          "Animate closing full screen",
-          "Slide the lyrics away before full screen closes.",
-          "fullscreen full screen close exit animation slide",
-        ),
-        flag(
-          "lyrics_hide_npv",
-          "Hide lyrics in Now playing",
-          "Never show the lyrics card in the Now playing panel.",
-          "now playing card sidebar",
-        ),
-        flag(
-          "lyrics_hide_npv_empty",
-          "Hide the Now playing card without lyrics",
-          "Remove the lyrics card when the current song has no lyrics.",
-          "now playing card empty",
-        ),
-      ],
-    ],
-    [
-      "Sources",
-      "Lyric sources",
-      [
-        <SettingRow
-          key="sources"
-          stacked
-          label="Lyric sources"
-          help="Tried top to bottom until one has lyrics for the song."
-          keywords="sources priority order lrclib spicy provider"
-        >
-          <ol className="lyric-sources">
-            {order.map((id, index) => {
-              const source = SOURCES[id];
-              if (!source) return null;
-              const on = !disabled.has(id);
-              return (
-                <li key={id} className={on ? "" : "off"}>
-                  <span className="lyric-source-rank" aria-hidden="true">
-                    {index + 1}
-                  </span>
-                  <span className="lyric-source-name">
-                    <strong>{source.name}</strong>
-                    <small>{source.help}</small>
-                  </span>
-                  <button
-                    className="icon-button"
-                    title={`Move ${source.name} up`}
-                    disabled={index === 0}
-                    onClick={() => move(id, -1)}
-                  >
-                    <ArrowUp size={16} />
-                  </button>
-                  <button
-                    className="icon-button"
-                    title={`Move ${source.name} down`}
-                    disabled={index === order.length - 1}
-                    onClick={() => move(id, 1)}
-                  >
-                    <ArrowDown size={16} />
-                  </button>
-                  <Toggle
-                    label={source.name}
-                    checked={on}
-                    onChange={(checked) => {
-                      const next = new Set(disabled);
-                      if (checked) next.delete(id);
-                      else next.add(id);
-                      onSettings({ lyrics_sources_disabled: [...next] });
-                    }}
-                  />
-                </li>
-              );
-            })}
-          </ol>
-          <footer className="lyric-sources-footer">
-            <span className="lyric-source-name">
-              <strong>Source priority</strong>
-              <small>
-                Lyssna uses the first available source. Disabled sources are
-                skipped.
-              </small>
-            </span>
-            <button
-              className="pill outline"
-              onClick={() =>
-                onSettings({
-                  lyrics_source_order: DEFAULT_SOURCES,
-                  lyrics_sources_disabled: DEFAULT_SOURCES_OFF,
-                })
-              }
-            >
-              Reset sources
-            </button>
-          </footer>
-        </SettingRow>,
-      ],
-    ],
-    [
-      "Sources",
-      "Your lyrics",
-      [
-        <LyricsProvider
-          key="provider"
-          state={state}
-          onCall={onCall}
-          onNotice={onNotice}
-        />,
-        <SettingRow
-          key="ttml"
-          label="Load TTML"
-          help="Use your own lyrics file for the playing song."
-          keywords="import file"
-        >
-          <button className="pill outline" onClick={onLoadTtml}>
-            Load
-          </button>
-        </SettingRow>,
-        flag(
-          "lyrics_cache_button",
-          "Lyrics cache button",
-          "Show the refresh button in the lyrics toolbar.",
-          "cache refresh button toolbar clear reload",
-        ),
-        <SettingRow
-          key="cache-action"
-          label="Lyrics cache button action"
-          help="What the toolbar's refresh button clears before fetching the song's lyrics again."
-          keywords="cache refresh button toolbar clear reload saved"
-        >
-          <select
-            className="settings-select"
-            aria-label="Lyrics cache button action"
-            value={settings.lyrics_cache_action ?? "song"}
-            onChange={(event) =>
-              onSettings({
-                lyrics_cache_action: event.target
-                  .value as Settings["lyrics_cache_action"],
-              })
-            }
-          >
-            <option value="song">Clear current song</option>
-            <option value="reload">Reload current song</option>
-            <option value="all">Clear all saved lyrics</option>
-          </select>
-        </SettingRow>,
-        <SettingRow
-          key="database"
-          label="Browse TTML Database"
-          help="Lyrics you loaded, with play, download and delete."
-          keywords="saved lyrics database"
-        >
-          <button className="pill outline" onClick={onDatabase}>
-            Browse
-          </button>
-        </SettingRow>,
-      ],
-    ],
-    [
-      "Lyrics",
-      "TTML Creator",
-      [
-        flag(
-          "ttml_creator",
-          "TTML Creator",
-          "Add a button beside Lyrics in the playback bar that turns the lyrics page into a word-by-word TTML maker for the playing song. No download needed, and it can slow the song down while you time it.",
-          "ttml creator maker editor sync timing word by word karaoke amll make lyrics",
-        ),
-        flag(
-          "ttml_legacy_word_animations",
-          "Legacy word animations",
-          "Flash the word highlight at the start and fade it at the end. Reduce motion overrides this setting.",
-          "ttml editor playback highlight animation flash fade",
-        ),
-        flag(
-          "ttml_discord_presence",
-          "Show syncing on Discord",
-          "While the TTML Creator is open, your Discord status shows the song you're syncing and how far along you are. Uses the Discord app on this computer.",
-          "discord rich presence rpc status activity ttml creator syncing",
-          discordLinked
-            ? undefined
-            : "Sign in to Lyssna with Discord to use this.",
-        ),
-      ],
-    ],
-    [
       "About",
       "About",
       [
@@ -2129,178 +2223,188 @@ export function SettingsWindow({
         </SettingRow>,
       ],
     ],
+    ["Appearance", "Fonts", rowsFor("fonts", "size")],
+    [
+      "Appearance",
+      "Background",
+      rowsFor(
+        "background",
+        "lyrics_background_brightness",
+        "lyrics_background_blur",
+      ),
+    ],
+    ["Appearance", "Artwork", rowsFor("animated_covers", "cover_animation")],
+    ["Appearance", "Spotify Canvas", rowsFor("canvas_lyrics")],
+    [
+      "Appearance",
+      "Interface",
+      rowsFor("theme", "liquid_glass", "reduce_motion"),
+    ],
+    [
+      "Appearance",
+      "Animation performance",
+      rowsFor(
+        "animation_fps_cap_enabled",
+        "animation_fps_cap",
+        "background_fps_cap",
+      ),
+    ],
+    [
+      "Lyrics",
+      "Language",
+      rowsFor(
+        "romanized",
+        "lyrics_translations",
+        "romanization_below",
+        "romaji_as_written",
+      ),
+    ],
+    [
+      "Lyrics",
+      "Credits",
+      rowsFor(
+        "pinned-footer",
+        "lyrics_credits_follow",
+        "lyrics_discord_usernames",
+      ),
+    ],
+    [
+      "Lyrics",
+      "Timing and scrolling",
+      rowsFor(
+        "offset",
+        "experimental_word_sync",
+        "lyrics_early_scroll",
+        "lyrics_early_scroll_ms",
+        "lyrics_smooth_scroll",
+        "lyrics_follow_button",
+      ),
+    ],
+    [
+      "Lyrics",
+      "Line layout",
+      rowsFor(
+        "lyrics_right_align",
+        "lyrics_flip_duet",
+        "lyrics_wide_duet",
+        "lyrics_line_hover",
+        "lyrics_sections",
+      ),
+    ],
+    [
+      "Lyrics",
+      "Loading and missing lyrics",
+      rowsFor("lyrics_skeleton", "lyrics_no_lyrics_notice"),
+    ],
+    [
+      "Effects",
+      "Animation and text effects",
+      rowsFor("animator", "word-filter"),
+    ],
+    [
+      "Effects",
+      "Lyric modes",
+      rowsFor("lyrics_simple", "lyrics_minimal", "lyrics_keep_overlaps"),
+    ],
+    [
+      "Effects",
+      "Space Gravity",
+      rowsFor(
+        "space_gravity",
+        "gravity_word_density",
+        "lyrics_seek_compensation",
+      ),
+    ],
+    [
+      "Effects",
+      "Highlighter",
+      rowsFor(
+        "lyrics_highlighter",
+        "highlighter-colour",
+        "gravity_links",
+        "gravity_link_width",
+      ),
+    ],
+    [
+      "Effects",
+      "Music effects",
+      rowsFor(
+        "lyrics_snowfall",
+        "lyrics_visualiser",
+        "lyrics_visualiser_opacity",
+      ),
+    ],
+    [
+      "Views",
+      "Artwork and layout",
+      rowsFor(
+        "lyrics_compact",
+        "lyrics_hide_artwork",
+        "lyrics_artwork_right",
+        "lyrics_up_next",
+      ),
+    ],
+    ["Views", "Controls and details", rowsFor("toolbar-position", "year")],
+    [
+      "Views",
+      "Full screen",
+      rowsFor(
+        "always-show",
+        "fullscreen-volume",
+        "escape",
+        "fullscreen_animate_close",
+        "glass_seek",
+      ),
+    ],
+    ["Views", "Separate windows", rowsFor("cinema_lyrics")],
+    [
+      "Views",
+      "Now Playing sidebar",
+      rowsFor("lyrics_hide_npv", "lyrics_hide_npv_empty", "npv_ambience"),
+    ],
+    [
+      "Sources",
+      "Providers and imports",
+      rowsFor("sources", "provider", "ttml", "database"),
+    ],
+    [
+      "Sources",
+      "Refresh and cache",
+      rowsFor("lyrics_cache_button", "cache-action", "lyrics-cache"),
+    ],
+    [
+      "Tools",
+      "Creator and recording",
+      rowsFor(
+        "ttml_creator",
+        "ttml_legacy_word_animations",
+        "ttml_discord_presence",
+      ),
+    ],
+    ["Tools", "Diagnostics", rowsFor("developer_mode", "devtools")],
+    ["Advanced", "Backups", rowsFor("settings-transfer")],
     [
       "Advanced",
-      "About",
-      [
-        <SettingRow
-          key="credits-view"
-          label="Credits"
-          help="The people behind Lyssna, the projects it builds on and their licences."
-          keywords="about credits licence license people contributors"
-        >
-          <button className="pill outline" onClick={() => select("About")}>
-            View
-          </button>
-        </SettingRow>,
-      ],
+      "Preferences",
+      rowsFor(
+        "settings_remember_place",
+        "settings_allow_hiding",
+        "hide-buttons",
+      ),
     ],
     [
       "Advanced",
-      "Builds",
-      [
-        <SettingRow
-          key="update-channel"
-          label="Version"
-          help={
-            nightlyChosen
-              ? "Nightly: the newest changes, built by Lyssna on this computer from the latest code."
-              : IS_LINUX
-                ? "Stable: install Linux builds manually."
-                : "Stable: tested releases that update automatically."
-          }
-          keywords="build version channel stable nightly beta updates source"
-        >
-          <select
-            className="settings-select"
-            aria-label="Version"
-            value={nightlyChosen ? "nightly" : "stable"}
-            onChange={(event) =>
-              chooseChannel(event.target.value as "stable" | "nightly")
-            }
-          >
-            <option value="stable">Stable</option>
-            <option value="nightly">Nightly</option>
-          </select>
-        </SettingRow>,
-        nightly || nightlyBuilding ? (
-          <SettingRow
-            key="nightly-build"
-            label={
-              nightlyBuilding
-                ? `Building Nightly · ${nightlyReport ? Math.round(nightlyProgress(nightlyReport) * 100) : 0}%`
-                : "Nightly build"
-            }
-            help={
-              nightlyBuilding
-                ? "Lyssna restarts into it when it's done."
-                : "Build the newest code now."
-            }
-            keywords="nightly build latest source update"
-          >
-            <button
-              className="pill outline"
-              onClick={() =>
-                nightlyBuilding ? setNightlyOpen(true) : buildNightly()
-              }
-            >
-              {nightlyBuilding ? "Show progress" : "Build latest"}
-            </button>
-          </SettingRow>
-        ) : null,
-        nightly ? (
-          <SettingRow
-            key="nightly-cache"
-            label="Nightly build cache"
-            help="Files kept so the next build is quicker. Clear them if a build keeps failing; the next build starts from scratch and takes longer. Rust and the other build tools are kept."
-            keywords="nightly build cache clear target source disk space failing"
-          >
-            <button
-              className="pill outline"
-              disabled={clearingNightly || nightlyBuilding}
-              onClick={() => {
-                setClearingNightly(true);
-                void onCall<number>("nightly_clear_cache")
-                  .then((freed) => {
-                    if (freed !== undefined)
-                      onNotice(
-                        `Cleared ${Math.round(freed / 1_048_576).toLocaleString()} MB of Nightly build files.`,
-                      );
-                  })
-                  .finally(() => setClearingNightly(false));
-              }}
-            >
-              Clear cache
-            </button>
-          </SettingRow>
-        ) : null,
-      ],
-    ],
-    [
-      "Advanced",
-      "Settings window",
-      [
-        <SettingRow
-          key="settings-transfer"
-          label="Import and export settings"
-          help="Move preferences, animator presets, per-song offsets and saved lyrics between Lyssna and Lyssna Lyrics. Files can hold saved provider tokens, so keep them private."
-          keywords="backup restore migrate transfer import export spotify plugin ttml"
-        >
-          <SettingsTransferControls settings={settings} />
-        </SettingRow>,
-        flag(
-          "settings_remember_place",
-          "Remember settings location",
-          "Reopen Settings on the tab and at the place it was closed.",
-          "settings menu tab location remember reopen",
-        ),
-        flag(
-          "settings_allow_hiding",
-          "Allow hiding settings",
-          "Hide settings you never change. Hidden ones are listed below, where they can be shown again.",
-          "hide hidden settings manage",
-        ),
-        settings.settings_allow_hiding ? (
-          <SettingRow
-            key="hide-buttons"
-            label="Show hide buttons"
-            help="Put a hide button beside each setting's name."
-            keywords="hide hidden settings buttons eye"
-          >
-            <Toggle
-              label="Show hide buttons"
-              checked={settings.settings_hide_buttons !== false}
-              onChange={(checked) =>
-                onSettings({ settings_hide_buttons: checked })
-              }
-            />
-          </SettingRow>
-        ) : null,
-      ],
-    ],
-    [
-      "Advanced",
-      "Developer",
-      [
-        flag(
-          "developer_mode",
-          "Developer mode",
-          "Allow the developer tools, opened with F12 or the button below, for inspecting the interface.",
-          "developer mode devtools debug inspect console",
-        ),
-        settings.developer_mode ? (
-          <SettingRow
-            key="devtools"
-            label="Developer tools"
-            help="Inspect Lyssna's interface. Anything you run there acts as you."
-            keywords="developer devtools debug inspect console"
-          >
-            <button
-              className="pill outline"
-              onClick={() => void onCall("open_devtools")}
-            >
-              Open
-            </button>
-          </SettingRow>
-        ) : null,
-      ],
+      "Settings and build information",
+      rowsFor("credits-view", "update-channel", "nightly-build", "nightly-cache"),
     ],
   ];
   // Rows built from SettingRow can be hidden, named by their React key.
   const hidden = new Set(settings.hidden_settings ?? []);
   const named: { id: string; label: string }[] = [];
-  // Advanced rows stay, so hiding can always be turned off again.
-  for (const section of sections.filter(([tab]) => tab !== "Advanced"))
+  // Tools and Advanced rows stay, so hiding can always be turned off again.
+  for (const section of sections.filter(
+    ([tab]) => tab !== "Tools" && tab !== "Advanced",
+  ))
     section[2] = section[2].map((row) => {
       if (!isValidElement(row) || row.type !== SettingRow || row.key === null)
         return row;
