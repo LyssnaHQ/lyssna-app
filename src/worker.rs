@@ -593,7 +593,6 @@ impl Worker {
                             let client = client.clone();
                             thread::spawn(move || {
                                 crate::lyssna_lyrics::record_play(&client, &song);
-                                crate::lyssna_lyrics::record_view(&client, &song);
                             });
                         }
                         if let Ok(found) = &result
@@ -602,7 +601,7 @@ impl Worker {
                         {
                             let (client, apple) = (client.clone(), original.apple_id.clone());
                             thread::spawn(move || {
-                                crate::lyssna_lyrics::record_apple(&client, &apple);
+                                crate::lyssna_lyrics::record_apple_play(&client, &apple);
                             });
                         }
                         (track, result)
@@ -637,7 +636,7 @@ impl Worker {
                         {
                             let (client, apple) = (client.clone(), original.apple_id.clone());
                             thread::spawn(move || {
-                                crate::lyssna_lyrics::record_apple(&client, &apple);
+                                crate::lyssna_lyrics::record_apple_play(&client, &apple);
                             });
                         }
                         (track, result)
