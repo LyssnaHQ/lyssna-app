@@ -15608,6 +15608,26 @@ test("every settings tab keeps its icon and label", async ({ page }) => {
       expect(tab.clipped, `${tab.label} label at ${width}px`).toBeLessThan(1);
     }
   }
+  // The footer rule spans exactly the width of the setting cards, even
+  // while the list scrolls.
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await openSettings(page, "Lyrics");
+  const edges = await page.evaluate(() => {
+    const card = document
+      .querySelector(".lyrics-settings-group")!
+      .getBoundingClientRect();
+    const footer = document
+      .querySelector(".lyrics-settings-footer")!
+      .getBoundingClientRect();
+    return [card.left - footer.left, card.right - footer.right];
+  });
+  expect(Math.abs(edges[0])).toBeLessThan(1);
+  expect(Math.abs(edges[1])).toBeLessThan(1);
+  // A native scrollbar would narrow the cards in WebView2.
+  await expect(page.locator(".lyrics-settings-scroll")).toHaveCSS(
+    "scrollbar-width",
+    "none",
+  );
 });
 
 test("the Settings footer links to Discord, Ko-fi and GitHub and shows the build", async ({
