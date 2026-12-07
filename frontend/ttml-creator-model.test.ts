@@ -795,6 +795,28 @@ describe("TTML Creator model", () => {
     expect(toLyrics(parseText("untimed")).lines).toEqual([]);
   });
 
+  it("previews each section and its voices from its first timed line", () => {
+    const [first, second, third] = timeAll("a\nb c\nd");
+    const lines = [
+      { ...first, units: first.units.map(({ start: _, end: __, ...unit }) => unit), part: "Verse", singer: "X" },
+      second,
+      {
+        ...third,
+        part: "Chorus",
+        singer: "X, X & Y, Y",
+        sungBy: "X & Y",
+        units: third.units.map((unit) => ({ ...unit, sungBy: "Y" })),
+      },
+    ];
+    const preview = toLyrics(lines).lines;
+    expect(preview.map((line) => [line.text, line.section, line.section_singer])).toEqual([
+      ["b c", "Verse", "X"],
+      ["d", "Chorus", "X, X & Y, Y"],
+    ]);
+    expect(preview[1].sung_by).toBe("second");
+    expect(preview[1].words[0].sung_by).toBe("third");
+  });
+
   it("starts from shown lyrics, keeping authored word timing only", () => {
     const lyrics: Lyrics = {
       source: "x",

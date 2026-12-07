@@ -2844,19 +2844,36 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
   const shown: Line[] = [];
   // Background vocals sit with the singer before them, as in the TTML file.
   let leadOpposite = false;
+  let voices: string[] = [];
+  // A section whose first line isn't timed yet starts at its next timed one.
+  let section: { part: string; singer?: string } | null = null;
+  const styleOf = (voice?: string) => {
+    const at = voice && voices.length > 1 ? voices.indexOf(voice) : -1;
+    return at === 1 ? "second" : at === 2 ? "third" : undefined;
+  };
   for (const line of lines) {
     if (!line.background && line.units.length) leadOpposite = line.opposite;
+    if (line.part) {
+      section = { part: line.part, ...(line.singer && { singer: line.singer }) };
+      voices = line.singer ? voicesOf(line.singer) : [];
+    }
+    const lineStyle = styleOf(line.sungBy);
     const words: Word[] = [];
     line.units.forEach((unit, index) => {
       if (unit.start === undefined) return;
+      const own = unit.sungBy && unit.sungBy !== line.sungBy ? voices.indexOf(unit.sungBy) : -1;
       words.push({
         start_ms: unit.start,
         end_ms: Math.max(unit.start, unit.end ?? unit.start),
         text: index > 0 && !unit.joined ? ` ${unit.text}` : unit.text,
+        ...(voices.length > 1 &&
+          own >= 0 && { sung_by: (["first", "second", "third"] as const)[own] }),
       });
     });
     const span = lineSpan(line);
     if (!span || !words.length) continue;
+    const starts = section;
+    section = null;
     shown.push({
       start_ms: span.start,
       end_ms: span.end,
@@ -2888,6 +2905,9 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
       words,
       background: line.background,
       opposite: line.background ? leadOpposite : line.opposite,
+      ...(lineStyle && { sung_by: lineStyle }),
+      ...(starts && { section: starts.part }),
+      ...(starts?.singer && { section_singer: starts.singer }),
     });
   }
   return {
