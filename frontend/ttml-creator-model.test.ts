@@ -1728,6 +1728,22 @@ describe("TTML Creator metadata", () => {
 });
 
 describe("TTML Creator line selection", () => {
+  it("preserves early timestamps and syllable timings when moving between review clocks", () => {
+    const [line] = parseText("word");
+    const lines = [{
+      ...line,
+      units: [{ ...line.units[0], start: 200, end: 1000, romanStarts: [400, null] }],
+    }];
+    const picked = new Set([0]);
+    const shifted = shiftLines(lines, picked, -500, false);
+    expect(shifted[0].units[0]).toMatchObject({
+      start: -300,
+      end: 500,
+      romanStarts: [-100, null],
+    });
+    expect(shiftLines(shifted, picked, 500)).toEqual(lines);
+  });
+
   it("changes only the selected lines", () => {
     const lines = timeAll(["one", "two", "three"].join("\n"));
     const picked = new Set([0, 2]);

@@ -6691,13 +6691,22 @@ input[type="range"]:hover {
   border-radius: inherit;
 }
 .lyrics-canvas-backdrop {
+  --canvas-brightness: min(1, calc(166 / 255 * var(--ambience-brightness, 1)));
   position: absolute;
   right: 0;
   top: 0;
   width: 100%;
   height: 100%;
   z-index: -1;
-  mask-image: none;
+  pointer-events: none;
+  filter: brightness(var(--canvas-brightness));
+}
+.lyrics-canvas-backdrop:not([data-painted]) {
+  visibility: hidden;
+}
+/* Keep the artwork visible until a video frame can take over. */
+.lyrics-page:has(> .lyrics-canvas-backdrop[data-painted]) > .ambience {
+  display: none;
 }
 /* Filter the backdrop in CSS on macOS. Extend it beyond the clipped page
    so the blur has pixels to sample along each visible edge. */
@@ -6708,7 +6717,8 @@ input[type="range"]:hover {
   top: calc(-1 * var(--canvas-bleed));
   width: calc(100% + 2 * var(--canvas-bleed));
   height: calc(100% + 2 * var(--canvas-bleed));
-  filter: blur(var(--canvas-blur)) saturate(2.5) brightness(0.65);
+  filter: blur(var(--canvas-blur)) saturate(2.5)
+    brightness(var(--canvas-brightness));
 }
 .lyrics-canvas-cover::after {
   content: "";
@@ -9000,7 +9010,10 @@ button.contributor-avatar {
 .lyrics-page.ytm-fullscreen-video .lyrics-canvas-cover video {
   object-fit: contain;
 }
-.immersive .lyrics-page.has-video .lyrics-album > .cover.lyrics-canvas-cover {
+.immersive
+  .lyrics-page.has-video.instrumental
+  .lyrics-album
+  > .cover.lyrics-canvas-cover {
   position: absolute;
   inset: 0;
   left: 0;
@@ -9012,30 +9025,9 @@ button.contributor-avatar {
   -webkit-mask-image: none;
   mask-image: none;
 }
-.immersive .lyrics-page.has-video:not(.ytm-fullscreen-video) .lyrics-album > .cover.lyrics-canvas-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    to right,
-    rgb(0 0 0 / 0.12) 0%,
-    rgb(0 0 0 / 0.4) 55%,
-    rgb(0 0 0 / 0.52) 100%
-  );
-  pointer-events: none;
-  transition: opacity 0.6s ease;
-}
 /* With the lyrics stepped aside the video has the page to itself. */
 .immersive .lyrics-page.has-video.lyrics-outro .lyrics-album > .cover.lyrics-canvas-cover::after {
   opacity: 0;
-}
-.immersive .lyrics-page.has-video.artwork-right:not(.ytm-fullscreen-video) .lyrics-album > .cover.lyrics-canvas-cover::after {
-  background: linear-gradient(
-    to left,
-    rgb(0 0 0 / 0.12) 0%,
-    rgb(0 0 0 / 0.4) 55%,
-    rgb(0 0 0 / 0.52) 100%
-  );
 }
 .immersive .lyrics-page.has-video .lyrics-body {
   position: relative;

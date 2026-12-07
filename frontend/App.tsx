@@ -190,6 +190,7 @@ import { useAppFonts } from "./custom-fonts";
 import { UpdatePrompt } from "./update-prompt";
 import { ReviewPanel } from "./review-panel";
 import { reviewEditor } from "./review-editor";
+import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
 import { NightlyDialog } from "./nightly-dialog";
 import { GlassBackdrop } from "./liquid-glass";
@@ -6351,6 +6352,14 @@ function App() {
               <aside className="now-playing review-sidebar">
                 <ReviewPanel
                   playing={state.playback.item ?? undefined}
+                  provider={
+                    ytmConnected &&
+                    (!spotifyConnected ||
+                      browseService === "youtube_music" ||
+                      state.playback.item?.uri.startsWith("ytm:track:"))
+                      ? "youtube_music"
+                      : "spotify"
+                  }
                   onPlay={playReviewSong}
                   onOpen={(open) => {
                     reviewEditor.open(open);
@@ -7419,7 +7428,7 @@ function App() {
                   ? "Only Uploaders and above can submit from here"
                   : !state.playback.item
                     ? "Play the song you want to submit lyrics for"
-                    : null
+                    : youtubeMusicUploadBlock(state.playback.item) ?? null
           }
           onReset={() => {
             clearTemporaryLoad(state.playback.item?.uri);

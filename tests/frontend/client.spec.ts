@@ -11924,6 +11924,22 @@ test("a paused Canvas backdrop survives entering and leaving full screen", async
   await page.keyboard.press("Escape");
   await expect(page.locator(".application")).not.toHaveClass(/immersive/);
   await expect.poll(painted).toBe(true);
+
+  await openSettings(page, "Lyrics");
+  await page
+    .getByLabel("Dynamic background brightness", { exact: true })
+    .fill("50");
+  await expect(page.locator(".lyrics-canvas-backdrop")).toHaveCSS(
+    "filter",
+    /brightness\(0\.325/,
+  );
+  const background = page.getByLabel("Lyrics background", { exact: true });
+  await background.selectOption("static");
+  await expect(page.locator(".lyrics-canvas-backdrop")).toHaveCount(0);
+  await expect(page.locator(".lyrics-page .ambience")).toBeVisible();
+  await background.selectOption("animated");
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect.poll(painted).toBe(true);
 });
 
 for (const canvas of [false, true]) {
@@ -15196,6 +15212,62 @@ test("lyrics can sit over the cover, the artist's header or nothing", async ({
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect(image).toHaveCount(0);
   await expect(section.locator(".ambience")).toHaveCount(0);
+});
+
+test("fullscreen lyrics keep the selected background beside an embedded video", async ({
+  page,
+}) => {
+  const url = "https://www.youtube-nocookie.com/embed/lyssna-test";
+  await page.route(`${url}**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script>parent.postMessage(JSON.stringify({
+        event: "infoDelivery", info: { playerState: 1 }
+      }), "*");</script>`,
+    }),
+  );
+  await startClient(page);
+  await showLyrics(page);
+  await page.evaluate(
+    ({ uri, url }) => {
+      const host = window as any;
+      void host.__TAURI_INTERNALS__.invoke("import_lyrics");
+      host.__clientTest.emit({ type: "canvas", uri, url });
+    },
+    { uri: track.uri, url },
+  );
+  await page.keyboard.press("F11");
+  await expect(page.locator(".application")).toHaveClass(/immersive/);
+  const section = page.locator(".lyrics-page");
+  const cover = section.locator(".lyrics-canvas-cover");
+  const frame = cover.locator("iframe");
+  const ambience = section.locator(".ambience");
+  await expect(frame).toHaveCSS("opacity", "1");
+  await expect(ambience).toBeVisible();
+  await expect(section.locator(".lyrics-canvas-backdrop")).toBeHidden();
+  await expect
+    .poll(() =>
+      cover.evaluate((element) => element.getBoundingClientRect().width),
+    )
+    .toBeLessThan((await section.boundingBox())!.width * 0.6);
+
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(page.getByRole("dialog", { name: "Lyssna settings" })).toBeVisible();
+  await openSettings(page, "Lyrics");
+  const background = page.getByLabel("Lyrics background", { exact: true });
+  await background.selectOption("cover");
+  await expect(section.locator(".lyrics-image-background")).toHaveCSS(
+    "background-image",
+    /cover\.svg/,
+  );
+  await expect(ambience).toHaveCount(0);
+  await background.selectOption("color");
+  await expect(section).toHaveCSS("background-image", /linear-gradient/);
+  await background.selectOption("none");
+  await expect(section).toHaveCSS("background-image", "none");
+  await expect(ambience).toHaveCount(0);
+  await expect(section.locator(".lyrics-canvas-backdrop")).toHaveCount(0);
+  await expect(frame).toHaveCSS("opacity", "1");
 });
 
 test("animation frame rate can be capped", async ({ page }) => {
@@ -18571,6 +18643,19 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await expect(live).toHaveText("wor");
   await at(3000);
   await expect(live).toHaveText("Hello");
+
+  const liveUnit = creator.locator(".ttml-unit.live");
+  await expect(liveUnit).toHaveCSS("animation-name", "none");
+  await openSettings(page, "Lyrics");
+  const legacyAnimations = page.getByRole("switch", {
+    name: "Legacy word animations",
+  });
+  await expect(legacyAnimations).not.toBeChecked();
+  await legacyAnimations.check();
+  await expect(liveUnit).toHaveCSS("animation-name", "ttml-burst");
+  await legacyAnimations.uncheck();
+  await expect(liveUnit).toHaveCSS("animation-name", "none");
+  await page.getByRole("button", { name: "Close settings" }).click();
 
   const last = (command: string) =>
     page.evaluate(

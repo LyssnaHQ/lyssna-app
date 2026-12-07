@@ -35,11 +35,11 @@ import {
   isReviewDecision,
   reviewComments,
   reviewHistory,
+  reviewPlayback,
   reviewPublished,
   reviewQueue,
   reviewSong,
   reviewSubmission,
-  reviewTrackUri,
   revisionTtml,
   reviewTimeline,
   timelineComments,
@@ -48,10 +48,11 @@ import {
   type ReviewAction,
   type ReviewComment,
   type ReviewLane,
+  type ReviewPlayback,
   type ReviewSubmission,
   type ReviewTimelineEvent,
 } from "./review-api";
-import { reviewEditor, type ReviewOpen } from "./review-editor";
+import { reviewEditor, type ReviewDraft, type ReviewOpen } from "./review-editor";
 import { createPortal } from "react-dom";
 import {
   IGNORE_REASONS,
@@ -606,6 +607,7 @@ function ReviewSongRow({
  *  comments and decision. */
 export function ReviewPanel({
   playing,
+  provider,
   onPlay,
   onOpen,
   onParse,
@@ -614,6 +616,7 @@ export function ReviewPanel({
   onClose,
 }: {
   playing?: Track;
+  provider: "spotify" | "youtube_music";
   onPlay: (uri: string, positionMs?: number) => void;
   /** Loads a submission into the TTML Creator. */
   onOpen: (open: ReviewOpen) => void;
@@ -706,6 +709,7 @@ export function ReviewPanel({
           key={picked.id}
           submission={picked}
           playing={playing}
+          provider={provider}
           editing={editing?.id === picked.id ? editing : undefined}
           opening={opening?.submission.id === picked.id}
           onPlay={onPlay}
@@ -801,6 +805,7 @@ function ReviewLockBar({ view }: { view: ReviewLockView }) {
 function ReviewDetail({
   submission,
   playing,
+  provider,
   editing,
   opening,
   onPlay,
@@ -814,7 +819,8 @@ function ReviewDetail({
 }: {
   submission: ReviewSubmission;
   playing?: Track;
-  editing?: { changed: boolean; submit(): Promise<void> };
+  provider: "spotify" | "youtube_music";
+  editing?: ReviewDraft;
   opening: boolean;
   onPlay: (uri: string, positionMs?: number) => void;
   onOpen: (open: ReviewOpen) => void;
@@ -826,7 +832,12 @@ function ReviewDetail({
   onDecided: (message: string, approved?: boolean) => void;
 }) {
   const song = useReviewSong(submission);
-  const [uri, setUri] = useState<string | null>();
+  const [resolved, setResolved] = useState<{
+    provider: typeof provider;
+    playback: ReviewPlayback | null;
+  }>();
+  const playback = resolved?.provider === provider ? resolved.playback : undefined;
+  const uri = playback?.uri;
   const [ttml, setTtml] = useState<string | null>();
   const [preview, setPreview] = useState<Lyrics>();
   const [showPreview, setShowPreview] = useState(false);
@@ -889,9 +900,23 @@ function ReviewDetail({
   const duration = song?.duration_ms ?? 0;
   useEffect(() => {
     let live = true;
-    void reviewTrackUri(submission).then(
-      (found) => live && setUri(found ?? null),
+    setResolved(undefined);
+    void reviewPlayback(submission, provider).then(
+      (playback) => {
+        if (live) setResolved({ provider, playback: playback ?? null });
+      },
+      (error) => {
+        if (!live) return;
+        setResolved({ provider, playback: null });
+        tell.current(String(error), true);
+      },
     );
+    return () => {
+      live = false;
+    };
+  }, [submission, provider]);
+  useEffect(() => {
+    let live = true;
     if (submission.head_revision_id && !instrumental)
       revisionTtml(submission.head_revision_id).then(
         (text) => live && setTtml(text),
@@ -958,7 +983,8 @@ function ReviewDetail({
 
   const playingIt = !!uri && playing?.uri === uri;
   const seek = uri
-    ? (positionMs: number) => onPlay(uri, positionMs)
+    ? (positionMs: number) =>
+        onPlay(uri, Math.max(0, positionMs + (playback?.offsetMs ?? 0)))
     : undefined;
   const canDecide = (instrumental || !!ttml) && lock.free;
   const submitFix = async () => {
@@ -976,11 +1002,12 @@ function ReviewDetail({
   };
   const decide = async (action: ReviewAction, withEdits = false) => {
     if (busy || submission.status !== "pending" || !canDecide) return;
-    if (withEdits && !editing?.changed) return;
+    if (withEdits && (!editing?.changed || editing.uploadBlock)) return;
     setBusy(true);
     deciding.current = true;
     setDecisionError("");
     try {
+      if (withEdits) await editing?.checkUpload();
       const latest = await reviewSubmission(id);
       if (
         latest.status !== "pending" ||
@@ -1064,7 +1091,15 @@ function ReviewDetail({
         if (!field) return;
         const previous = field.value;
         const separator = previous && !previous.endsWith("\n") ? "\n" : "";
-        const next = `${previous}${separator}${formatReviewQuote(quote)}
+        const canonical = {
+          ...quote,
+          startsMs: quote.startsMs.map((ms) =>
+            ms === undefined
+              ? undefined
+              : Math.max(0, ms - (playback?.offsetMs ?? 0)),
+          ),
+        };
+        const next = `${previous}${separator}${formatReviewQuote(canonical)}
 `;
         const tooLong = next.length > NOTE_LIMIT;
         setQuoteTooLong(tooLong);
@@ -1076,7 +1111,7 @@ function ReviewDetail({
         });
       },
     });
-  }, [canQuote, uri, ttml]);
+  }, [canQuote, uri, ttml, playback?.offsetMs]);
   // Lines drag into the decision note as quotes.
   const quoteDrag = (text: string, startMs?: number) => {
     if (submission.status !== "pending" || fixPending || busy || !text.trim())
@@ -1149,21 +1184,34 @@ function ReviewDetail({
               !!submission.head_revision_id &&
               ttml === undefined)
           }
-          title={uri === null ? "No Spotify link for this song" : undefined}
+          title={
+            playback === null
+              ? provider === "youtube_music"
+                ? "No matching YouTube Music recording found"
+                : "No Spotify link for this song"
+              : undefined
+          }
           onClick={() => {
-            if (!uri) return;
+            if (!playback) return;
             // Playing a submission opens it, unless it already is open.
             if (ttml && !editing && !instrumental && !fixPending)
-              onOpen({ submission, uri, ttml });
-            else onPlay(uri);
+              onOpen({ submission, ...playback, ttml });
+            else onPlay(playback.uri);
           }}
         >
-          <Play size={14} /> {playingIt ? "Playing" : "Play song"}
+          <Play size={14} />
+          {playingIt
+            ? "Playing"
+            : playback === undefined
+              ? "Finding song…"
+              : "Play song"}
         </button>
         {!instrumental && !fixPending && (
           <button
             disabled={!uri || !ttml || !!editing || opening || busy}
-            onClick={() => uri && ttml && onOpen({ submission, uri, ttml })}
+            onClick={() =>
+              playback && ttml && onOpen({ submission, ...playback, ttml })
+            }
           >
             <SquarePen size={14} />{" "}
             {opening
@@ -1174,6 +1222,9 @@ function ReviewDetail({
           </button>
         )}
       </div>
+      {provider === "youtube_music" && playback === null && (
+        <p className="review-empty">No matching YouTube Music recording found.</p>
+      )}
       {instrumental && (
         <p className="review-instrumental">
           No lyrics sent. The submitter says this song is instrumental. Play it
@@ -1440,11 +1491,14 @@ function ReviewDetail({
                 </button>
                 {!instrumental && (
                   <button
-                    disabled={busy || !canDecide || !editing?.changed}
+                    disabled={
+                      busy || !canDecide || !editing?.changed || !!editing.uploadBlock
+                    }
                     title={
-                      editing?.changed
+                      editing?.uploadBlock ??
+                      (editing?.changed
                         ? "Approve, then submit your corrections as an edit credited to you"
-                        : "Open it in the editor and make corrections first"
+                        : "Open it in the editor and make corrections first")
                     }
                     onClick={() => void decide("approve", true)}
                   >

@@ -85,6 +85,12 @@ export interface Track {
   /** Spotify cannot play it for this account; shown dimmed, never started. */
   unavailable?: boolean;
   provider?: ProviderId;
+  ytm_video_type?:
+    | "UNKNOWN"
+    | "MUSIC_AUDIO"
+    | "MUSIC_VIDEO"
+    | "MUSIC_UPLOADED"
+    | "PODCAST_EPISODE";
   alternates?: Track[];
 }
 export interface Device {
@@ -219,6 +225,7 @@ export interface Settings {
   lyrics_up_next?: boolean;
   lyrics_compact?: boolean;
   ttml_creator?: boolean;
+  ttml_legacy_word_animations?: boolean;
   lyrics_toolbar_bottom?: boolean;
   lyrics_right_align?: boolean;
   lyrics_flip_duet?: boolean;

@@ -159,8 +159,10 @@ struct CatalogueSong {
     has_lyrics: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct CatalogueTrack {
+    #[serde(default)]
+    spotify_id: Option<String>,
     #[serde(default)]
     title: String,
     #[serde(default)]
@@ -169,6 +171,8 @@ struct CatalogueTrack {
     album: Option<String>,
     #[serde(default)]
     duration_ms: Option<u64>,
+    #[serde(default)]
+    cover_url: Option<String>,
     #[serde(default)]
     isrcs: Vec<String>,
     #[serde(default)]
@@ -193,6 +197,73 @@ fn catalogue(client: &Client, query: &str) -> Result<Vec<CatalogueTrack>> {
         );
     }
     Ok(response.json::<Resolved>()?.tracks)
+}
+
+pub(crate) struct SpotifyCatalogueTrack {
+    pub track: Track,
+    pub isrcs: Vec<String>,
+}
+
+/// Resolves Spotify metadata through Lyssna's public catalogue.
+pub(crate) fn spotify_catalogue(
+    client: &Client,
+    query: &str,
+) -> Result<Vec<SpotifyCatalogueTrack>> {
+    Ok(catalogue(client, query)?
+        .into_iter()
+        .filter_map(|item| {
+            let id = item
+                .spotify_id
+                .filter(|id| crate::providers::is_valid_spotify_id(id))?;
+            let isrcs: Vec<_> = item
+                .isrcs
+                .iter()
+                .filter_map(|isrc| normalize(isrc))
+                .collect();
+            let artists = item
+                .artists
+                .into_iter()
+                .map(|name| crate::model::Artist {
+                    name,
+                    ..Default::default()
+                })
+                .collect();
+            let track = Track {
+                uri: format!("spotify:track:{id}"),
+                id: Some(id),
+                name: item.title,
+                artists,
+                album: crate::model::Album {
+                    name: item.album.unwrap_or_default(),
+                    images: item
+                        .cover_url
+                        .filter(|url| url.starts_with("https://"))
+                        .into_iter()
+                        .map(|url| crate::model::Artwork { url, width: None })
+                        .collect(),
+                    ..Default::default()
+                },
+                duration_ms: item.duration_ms.unwrap_or_default(),
+                isrc: isrcs.first().cloned(),
+                provider: Some(crate::providers::ProviderId::Spotify),
+                ..Default::default()
+            };
+            Some(SpotifyCatalogueTrack { track, isrcs })
+        })
+        .collect())
+}
+
+pub(crate) fn spotify_catalogue_track(
+    client: &Client,
+    uri: &str,
+) -> Result<Option<SpotifyCatalogueTrack>> {
+    let id = uri
+        .strip_prefix("spotify:track:")
+        .filter(|id| crate::providers::is_valid_spotify_id(id))
+        .context("Invalid Spotify track")?;
+    Ok(spotify_catalogue(client, id)?
+        .into_iter()
+        .find(|entry| entry.track.uri == uri))
 }
 
 #[derive(Deserialize)]
@@ -592,6 +663,23 @@ pub fn isrc(client: &Client, track: &Track) -> Option<String> {
     resolve_for_track(client, track)
 }
 
+/// Matches an upload by the recording's artist, title and duration. The
+/// broader video matches used for lyric lookup can include different edits.
+pub(crate) fn ytm_submission_isrc(client: &Client, track: &Track) -> Option<String> {
+    if let Some(code) = track.isrc.as_deref().and_then(normalize) {
+        return Some(code);
+    }
+    let mut recording = track.clone();
+    let artist = recording.artists.first_mut()?;
+    artist.name = clean_ytm_artist(&artist.name);
+    let title =
+        crate::providers::ytm::innertube::strip_artist_from_title(&track.name, &artist.name);
+    recording.name = ytm_title_candidates(&title, &artist.name)
+        .into_iter()
+        .next()?;
+    resolve_for_track(client, &recording)
+}
+
 /// Resolves all matching ISRCs for any non-Spotify track (local files, YouTube Music, or future
 /// providers). For YouTube Music tracks, normalizes YouTube-formatted video/channel names and
 /// returns all regional ISRCs of the matched recording.
@@ -860,6 +948,7 @@ mod tests {
                 duration_ms: Some(238_080),
                 isrcs: vec!["QZHN31912352".into()],
                 song: None,
+                ..Default::default()
             },
             // Original studio recording with lyrics on Lyssna
             CatalogueTrack {
@@ -873,6 +962,7 @@ mod tests {
                     "USHM81124957".into(),
                 ],
                 song: Some(CatalogueSong { has_lyrics: true }),
+                ..Default::default()
             },
         ];
         let codes = pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, 265_000);

@@ -43,6 +43,7 @@ import {
   X,
 } from "lucide-react";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
+import { sectionsForUpload, youtubeMusicUploadBlock } from "./ttml-submission";
 import {
   matchingReviewLines,
   matchingWordQuote,
@@ -290,7 +291,7 @@ const meta = (track: Track): SongMeta => ({
   name: track.name,
   artists: track.artists.map((artist) => artist.name),
   album: track.album?.name,
-  spotifyId: track.id,
+  spotifyId: track.uri.startsWith("ytm:track:") ? undefined : track.id,
   durationMs: track.duration_ms,
   songwriters: track.songwriters,
 });
@@ -320,7 +321,14 @@ function TimePill({ ms, end }: { ms?: number; end?: boolean }) {
 // The submission in the editor and how it opened, kept while the creator is
 // closed so fixes are still told apart from the original afterwards.
 const rememberedEdit: {
-  current?: { id: string; uri: string; baseline?: string };
+  current?: {
+    id: string;
+    uri: string;
+    isrc?: string;
+    spotifyUri?: string;
+    offsetMs?: number;
+    baseline?: string;
+  };
 } = {};
 
 /** Section names offered when naming a section; any other can be typed. */
@@ -2603,7 +2611,11 @@ export function TtmlCreator({
         : (metadata ?? []),
     [metadata, track],
   );
-  const ttml = () => (track ? toTtml(lines, meta(track), entries) : "");
+  const ttml = (draft = lines) =>
+    track ? toTtml(draft, meta(track), entries) : "";
+  const uploadBlock = youtubeMusicUploadBlock(
+    playing?.uri === track?.uri && playing?.ytm_video_type ? playing : track,
+  );
 
   const pendingReview = useSyncExternalStore(
     reviewEditor.subscribe,
@@ -2636,12 +2648,23 @@ export function TtmlCreator({
     reviewEditor.cancel(open);
     void onParse("review.ttml", open.ttml, track.duration_ms)
       .then((lyrics) => {
-        const loaded = fromLyrics(lyrics);
+        const canonical = fromLyrics(lyrics);
+        const loaded = open.offsetMs
+          ? shiftLines(canonical, new Set(canonical.keys()), open.offsetMs, false)
+          : canonical;
         setLines(loaded);
         setText(toText(loaded));
+        setAppleOriginal(undefined);
         setCursor({ line: 0, unit: 0 });
-        setReviewEdit({ id: open.submission.id, uri: open.uri });
-        if (open.positionMs !== undefined) seek(open.positionMs);
+        setReviewEdit({
+          id: open.submission.id,
+          uri: open.uri,
+          isrc: open.isrc,
+          spotifyUri: open.spotifyUri,
+          offsetMs: open.offsetMs,
+        });
+        if (open.positionMs !== undefined)
+          seek(open.positionMs + (open.offsetMs ?? 0));
         notify(
           open.own
             ? `Opened your ${open.submission.song_title} submission. Ctrl+Z goes back to your draft.`
@@ -2652,40 +2675,59 @@ export function TtmlCreator({
         notify(`Couldn't open the submission: ${String(error)}`, true),
       );
   }, [pendingReview, playing, track]);
+  const renderReviewTtml = (draft: CreatorLine[]) => {
+    if (!reviewEdit || !track || track.uri !== reviewEdit.uri) return undefined;
+    const canonical = reviewEdit.offsetMs
+      ? shiftLines(draft, new Set(draft.keys()), -reviewEdit.offsetMs)
+      : draft;
+    return toTtml(canonical, { ...meta(track), spotifyId: undefined }, entries);
+  };
+  const reviewTtml = useMemo(
+    () => renderReviewTtml(lines),
+    [reviewEdit, track, lines, entries],
+  );
   // What the editor makes of the submission untouched, to tell real fixes apart.
   useEffect(() => {
     if (
       reviewEdit &&
       reviewEdit.baseline === undefined &&
-      track?.uri === reviewEdit.uri
+      reviewTtml !== undefined
     )
-      setReviewEdit({ ...reviewEdit, baseline: ttml() });
-  }, [reviewEdit, lines]);
-  const reviewTtml = useMemo(
-    () =>
-      reviewEdit?.baseline !== undefined && track?.uri === reviewEdit.uri
-        ? ttml()
-        : undefined,
-    [reviewEdit, track, lines, entries],
-  );
+      setReviewEdit({ ...reviewEdit, baseline: reviewTtml });
+  }, [reviewEdit, reviewTtml]);
   const submitFix = useRef(async () => {});
   submitFix.current = async () => {
-    if (!track || track.uri !== reviewEdit?.uri)
+    if (!track || !reviewEdit || reviewTtml === undefined)
       throw new Error("Play the submission's song to submit your fixes.");
-    await rpc<LyssnaSubmission>("lyssna_submit", { ttml: ttml(), track });
+    if (uploadBlock) throw new Error(uploadBlock);
+    const draft = await sectionsForUpload(lines, track);
+    await rpc<LyssnaSubmission>("lyssna_submit", {
+      ttml: renderReviewTtml(draft) ?? reviewTtml,
+      track,
+      reviewIsrc: reviewEdit.isrc,
+      spotifyUri: reviewEdit.spotifyUri,
+    });
     setReviewEdit(undefined);
   };
   useEffect(() => {
     reviewEditor.publish(
-      reviewEdit && reviewTtml !== undefined
+      reviewEdit?.baseline !== undefined && reviewTtml !== undefined
         ? {
             id: reviewEdit.id,
             changed: reviewTtml !== reviewEdit.baseline,
+            uploadBlock,
+            checkUpload: async () => {
+              if (uploadBlock) throw new Error(uploadBlock);
+              if (reviewEdit.uri.startsWith("ytm:track:"))
+                await rpc("lyssna_check_submission_track", {
+                  uri: reviewEdit.uri,
+                });
+            },
             submit: () => submitFix.current(),
           }
         : undefined,
     );
-  }, [reviewEdit, reviewTtml]);
+  }, [reviewEdit, reviewTtml, uploadBlock]);
   useEffect(() => () => reviewEditor.publish(), []);
   const reviewButton = reviewer && onReview && (
     <button onClick={onReview} title="Review submissions">
@@ -2827,15 +2869,24 @@ export function TtmlCreator({
       setMatching(false);
     }
   };
-  const submittable = !!track && (track.is_local ? !!localIsrc : !!track.id);
+  const submittable =
+    !!track &&
+    !uploadBlock &&
+    (track.is_local
+      ? !!localIsrc
+      : track.uri.startsWith("spotify:track:") ||
+        track.uri.startsWith("ytm:track:"));
   const submit = async () => {
-    if (!track || submitting) return;
+    if (!track || !submittable || submitting) return;
     const submitted = current.current;
     setSubmitting(true);
     try {
+      const draft = await sectionsForUpload(lines, track);
       const result = await rpc<LyssnaSubmission>("lyssna_submit", {
-        ttml: ttml(),
+        ttml: renderReviewTtml(draft) ?? ttml(draft),
         track,
+        reviewIsrc: reviewTtml === undefined ? undefined : reviewEdit?.isrc,
+        spotifyUri: reviewTtml === undefined ? undefined : reviewEdit?.spotifyUri,
         authoredAt: savedAt ? new Date(savedAt).toISOString() : undefined,
         appleOriginal,
       });
@@ -3032,7 +3083,10 @@ export function TtmlCreator({
     );
 
   return (
-    <section className="ttml-creator" aria-label="TTML Creator">
+    <section
+      className={`ttml-creator${state.settings.ttml_legacy_word_animations && !reduceMotion ? " legacy-word-animations" : ""}`}
+      aria-label="TTML Creator"
+    >
       <header className="ttml-head">
         <div className="ttml-song">
           <small>TTML Creator</small>
@@ -3137,11 +3191,12 @@ export function TtmlCreator({
             disabled={!done || !submittable || submitting}
             aria-busy={submitting}
             title={
-              submittable
+              uploadBlock ??
+              (submittable
                 ? "Send these lyrics to Lyssna so everyone gets them"
                 : track?.is_local
                   ? "Match this local file to an ISRC first"
-                  : "Only Spotify songs can be sent to Lyssna"
+                  : "Choose a Spotify or YouTube Music song")
             }
           >
             <Send size={15} />
