@@ -4682,6 +4682,19 @@ test("sung words and section singer names glow in each singer's colour", async (
   expect(shadows[0]).toContain("255, 138, 92");
   expect(shadows[1]).toContain("199, 155, 255");
   expect(shadows[2]).toContain("106, 184, 255");
+
+  // Turning off Sections and singers in settings hides headings and singer glows.
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_sections: false },
+      }),
+    emptyState.settings,
+  );
+  await expect(page.locator(".lyrics-page .lyric-section")).toHaveCount(0);
+  await expect(lines.nth(0)).not.toHaveClass(/has-voice/);
+  await expect(lines.nth(1)).not.toHaveClass(/has-voice/);
 });
 
 test("fullscreen moves lyrics right and Escape restores normal layout", async ({

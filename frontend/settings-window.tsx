@@ -1612,6 +1612,12 @@ export function SettingsWindow({
           "discord username display name community credits maker uploader",
         ),
         flag(
+          "lyrics_sections",
+          "Sections and singers",
+          "Show song section headings and colour each singer's glow. Off shows basic white lyrics without section labels.",
+          "sections singers artists chorus verse glow colours colors",
+        ),
+        flag(
           "lyrics_simple",
           "Simple lyrics mode",
           "Words fill with a softer gradient and rise gently, without the bounce and glow, and resting lines are dimmer.",

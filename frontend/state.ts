@@ -207,6 +207,7 @@ export const emptyState: AppState = {
     lyrics_keep_overlaps: true,
     lyrics_word_filter: "off",
     lyrics_line_hover: false,
+    lyrics_sections: true,
     lyrics_skeleton: true,
     lyrics_no_lyrics_notice: true,
     lyrics_cache_button: true,

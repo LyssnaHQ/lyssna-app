@@ -1187,7 +1187,11 @@ export function LyricsDisplay({
       setFollowing(true);
   }, [positionMs, following, primary, lyrics.synced]);
   const highlighter = !!settings.lyrics_highlighter && lyrics.synced;
-  const songVoices = useMemo(() => resolveSongVoices(lyrics.lines), [lyrics]);
+  const showSections = settings.lyrics_sections !== false;
+  const songVoices = useMemo(
+    () => (showSections ? resolveSongVoices(lyrics.lines) : undefined),
+    [lyrics, showSections],
+  );
   if (lyrics.instrumental) return null;
   return (
     <div
@@ -1256,10 +1260,10 @@ export function LyricsDisplay({
           const playing = active.includes(index);
           const past = !playing && scrollTime >= song.vocalEnd(index);
           const distance = Math.abs(index - primary);
-          const voice = songVoices[index];
+          const voice = songVoices?.[index];
           return (
             <Fragment key={`${line.start_ms}-${index}`}>
-              {line.section && (
+              {showSections && line.section && (
                 <SectionHeading
                   line={line}
                   blur={compact || playing ? 0 : lineBlur(distance)}
