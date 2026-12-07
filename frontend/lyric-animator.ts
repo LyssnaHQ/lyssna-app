@@ -58,7 +58,7 @@ function show(target: Piece, values: Float64Array, at: number) {
     write(
       target,
       "--glow",
-      `0 0 ${radius.toFixed(2)}px rgb(255 255 255 / ${opacity.toFixed(1)}%)`,
+      `0 0 ${radius.toFixed(2)}px rgb(var(--voice-rgb, 255 255 255) / ${opacity.toFixed(1)}%)`,
     );
 }
 
@@ -111,12 +111,14 @@ export class LyricAnimator {
     const element = this.line(index);
     if (Number.isNaN(position)) {
       element?.style.removeProperty("--line-wipe");
+      element?.style.removeProperty("--line-wipe-ratio");
       this.wiping.delete(index);
       return;
     }
     const value = `${position.toFixed(2)}%`;
     if (this.wiping.get(index) === value) return;
     element?.style.setProperty("--line-wipe", value);
+    element?.style.setProperty("--line-wipe-ratio", (position / 100).toFixed(4));
     this.wiping.set(index, value);
   }
 

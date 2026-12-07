@@ -4531,13 +4531,122 @@ test("section headings name each section and its singers above its first line", 
     "Bridge",
   ]);
   await expect(headings.nth(1)).toHaveCSS("justify-content", "flex-end");
-  await expect(headings.nth(1).locator("em")).toHaveText("Kai West & Dante");
-  await expect(headings.nth(1).locator("strong")).toHaveText("Dante");
+  const chorusVoices = headings.nth(1).locator(".lyric-section-voice");
+  await expect(chorusVoices).toHaveText([
+    "Kai West",
+    "Kai West & Dante",
+    "Dante",
+  ]);
+  await expect(chorusVoices.nth(0)).not.toHaveCSS("text-shadow", "none");
+  await expect(chorusVoices.nth(1)).not.toHaveCSS("text-shadow", "none");
+  await expect(chorusVoices.nth(2)).not.toHaveCSS("text-shadow", "none");
   const [heading, line] = await Promise.all([
     headings.first().boundingBox(),
     page.locator(".lyrics-page .lyric-line").first().boundingBox(),
   ]);
   expect(heading!.y + heading!.height).toBeLessThanOrEqual(line!.y + 1);
+});
+
+test("sung words and section singer names glow in each singer's colour", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await startClient(page);
+  await page.evaluate(
+    (uri) => {
+      const api = (window as any).__clientTest;
+      api.emit({
+        type: "native_position",
+        uri,
+        position_ms: 4500,
+        playing: false,
+        observed_at: Date.now(),
+        seeked: true,
+      });
+      api.emit({
+        type: "lyrics",
+        uri,
+        lyrics: {
+          source: "Test",
+          synced: true,
+          instrumental: false,
+          lines: [
+            {
+              text: "We were running out of daylight",
+              start_ms: 0,
+              end_ms: 3000,
+              words: [
+                { start_ms: 0, end_ms: 3000, text: "We were running out of daylight" },
+              ],
+              background: false,
+              opposite: false,
+              section: "Chorus",
+              section_singer: "Kai West, Kai West & Dante, Dante",
+            },
+            {
+              text: "So we lit the whole sky up",
+              start_ms: 3000,
+              end_ms: 6000,
+              words: [
+                { start_ms: 3000, end_ms: 4400, text: "So we lit the whole" },
+                { start_ms: 4600, end_ms: 6000, text: " sky up", sung_by: "third" },
+              ],
+              background: false,
+              opposite: false,
+              sung_by: "second",
+            },
+            {
+              text: "Bridge line",
+              start_ms: 6000,
+              end_ms: 9000,
+              words: [{ start_ms: 6000, end_ms: 9000, text: "Bridge line" }],
+              background: false,
+              opposite: false,
+              section: "Bridge",
+            },
+          ],
+        },
+      });
+    },
+    track.uri,
+  );
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const lines = page.locator(".lyrics-page .lyric-line");
+  await expect(lines.nth(1)).toHaveClass(/active/);
+  await expect(lines.nth(1)).toHaveClass(/has-voice/);
+  await expect(lines.nth(2)).not.toHaveClass(/has-voice/);
+
+  const activeWords = lines.nth(1).locator(".lyric-syllable");
+  const sungFilter = await activeWords.nth(0).evaluate((el) =>
+    getComputedStyle(el).filter,
+  );
+  expect(sungFilter).toMatch(/rgba\(199, 155, 255, 0\.[89]/);
+  const unsungFilter = await activeWords.nth(1).evaluate((el) =>
+    getComputedStyle(el).filter,
+  );
+  expect(unsungFilter).toContain("rgba(106, 184, 255, 0)");
+  expect(unsungFilter).not.toMatch(/rgba\(106, 184, 255, 0\.[1-9]/);
+  expect(
+    await activeWords.nth(1).evaluate((el) =>
+      getComputedStyle(el).getPropertyValue("--voice-rgb").trim(),
+    ),
+  ).toBe("106 184 255");
+
+  const pastFilter = await lines
+    .nth(0)
+    .locator(".lyric-syllable")
+    .first()
+    .evaluate((el) => getComputedStyle(el).filter);
+  expect(pastFilter).toBe("none");
+
+  const headingVoices = page.locator(".lyrics-page .lyric-section-voice");
+  await expect(headingVoices).toHaveCount(3);
+  const shadows = await headingVoices.evaluateAll((nodes) =>
+    nodes.map((node) => getComputedStyle(node).textShadow),
+  );
+  expect(shadows[0]).toContain("255, 138, 92");
+  expect(shadows[1]).toContain("199, 155, 255");
+  expect(shadows[2]).toContain("106, 184, 255");
 });
 
 test("fullscreen moves lyrics right and Escape restores normal layout", async ({

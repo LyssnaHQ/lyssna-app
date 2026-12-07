@@ -20,7 +20,7 @@ import { LyricsCanvas } from "./canvas-lyrics";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics } from "./word-sync";
-import { voicesOf } from "./song-parts";
+import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
@@ -1187,6 +1187,7 @@ export function LyricsDisplay({
       setFollowing(true);
   }, [positionMs, following, primary, lyrics.synced]);
   const highlighter = !!settings.lyrics_highlighter && lyrics.synced;
+  const songVoices = useMemo(() => resolveSongVoices(lyrics.lines), [lyrics]);
   if (lyrics.instrumental) return null;
   return (
     <div
@@ -1254,12 +1255,14 @@ export function LyricsDisplay({
         {lyrics.lines.map((line, index) => {
           const playing = active.includes(index);
           const distance = Math.abs(index - primary);
+          const voice = songVoices[index];
           return (
             <Fragment key={`${line.start_ms}-${index}`}>
               {line.section && (
                 <SectionHeading
                   line={line}
                   blur={compact || playing ? 0 : lineBlur(distance)}
+                  voices={voice?.headingVoices}
                 />
               )}
               <LyricRow
@@ -1271,6 +1274,8 @@ export function LyricsDisplay({
                 blur={compact || playing ? 0 : lineBlur(distance)}
                 synced={lyrics.synced}
                 highlighter={highlighter}
+                voiceRgb={voice?.lineRgb}
+                voiceRgbs={voice?.voiceRgbs}
                 // A line keeps following the song until its last word ends,
                 // even after the next line takes over, so the pen finishes
                 // at the singing's pace; then it keeps all its ink. Lines
@@ -1688,17 +1693,17 @@ const LyricCredits = memo(function LyricCredits({
   );
 });
 
-/** "Chorus · Dante" above the line a section starts, on its singer's side.
- *  Several voices read like their lines: the second italic, the third bold. */
+/** "Chorus · Dante" above the line a section starts, on its singer's side. */
 const SectionHeading = memo(function SectionHeading({
   line,
   blur,
+  voices,
 }: {
   line: Line;
   blur: number;
+  voices?: readonly HeadingVoice[];
 }) {
   const singer = line.section_singer?.trim() ?? "";
-  const voices = singer.includes(",") ? voicesOf(singer) : [];
   return (
     <div
       className={`lyric-section ${line.opposite ? "opposite" : ""}`}
@@ -1709,17 +1714,16 @@ const SectionHeading = memo(function SectionHeading({
         <>
           <span aria-hidden="true">·</span>
           <span className="lyric-section-singer">
-            {voices.length > 1
+            {voices?.length
               ? voices.map((voice, index) => (
                   <Fragment key={index}>
-                    {index > 0 && ", "}
-                    {index === 1 ? (
-                      <em>{voice}</em>
-                    ) : index === 2 ? (
-                      <strong>{voice}</strong>
-                    ) : (
-                      voice
-                    )}
+                    {voice.before}
+                    <span
+                      className="lyric-section-voice"
+                      style={{ "--voice-rgb": voice.rgb } as CSSProperties}
+                    >
+                      {voice.name}
+                    </span>
                   </Fragment>
                 ))
               : singer}
@@ -1742,6 +1746,8 @@ const LyricRow = memo(function LyricRow({
   blur,
   synced,
   highlighter,
+  voiceRgb,
+  voiceRgbs,
   time,
   translation,
   index,
@@ -1757,14 +1763,21 @@ const LyricRow = memo(function LyricRow({
   blur: number;
   synced: boolean;
   highlighter: boolean;
+  voiceRgb?: string;
+  voiceRgbs?: readonly string[];
   time: number;
   translation?: boolean;
 }) {
   return (
     <button
       ref={action.ref}
-      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${past ? "past" : ""}`}
-      style={{ "--blur": `${blur}px` } as CSSProperties}
+      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${past ? "past" : ""}`}
+      style={
+        {
+          "--blur": `${blur}px`,
+          ...(voiceRgb && { "--voice-rgb": voiceRgb }),
+        } as CSSProperties
+      }
       data-review-line={index}
       onClick={action.click}
       disabled={!synced}
@@ -1776,7 +1789,7 @@ const LyricRow = memo(function LyricRow({
         {highlighter ? (
           <HighlighterWords line={line} time={time} />
         ) : (
-          <LyricWords line={line} />
+          <LyricWords line={line} voiceRgbs={voiceRgbs} />
         )}
       </span>
       {/* Lyrics can carry translations, such as Chinese under English; like
@@ -1794,7 +1807,13 @@ const LyricRow = memo(function LyricRow({
   );
 });
 
-const LyricWords = memo(function LyricWords({ line }: { line: Line }) {
+const LyricWords = memo(function LyricWords({
+  line,
+  voiceRgbs,
+}: {
+  line: Line;
+  voiceRgbs?: readonly string[];
+}) {
   const groups = useMemo(() => wordGroups(line.words), [line]);
   if (!line.words.length)
     return <span className="lyric-plain">{line.text}</span>;
@@ -1819,6 +1838,7 @@ const LyricWords = memo(function LyricWords({ line }: { line: Line }) {
               words={run}
               offset={at}
               total={group.length}
+              voiceRgbs={voiceRgbs}
             />
           );
         });
