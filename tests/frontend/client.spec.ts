@@ -22288,6 +22288,66 @@ test("TTML Creator keyboard shortcuts select, duplicate and save", async ({
   ).toHaveCount(2);
 });
 
+test("TTML Creator copies, pastes and duplicates picked lines, and undoes from controls", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const cards = creator.locator(".ttml-card");
+  const total = await cards.count();
+  const words = (index: number) =>
+    cards.nth(index).locator(".ttml-word").allTextContents();
+  const first = await words(0);
+  const second = await words(1);
+  const number = (index: number) =>
+    cards.nth(index).locator(".ttml-card-number");
+  await number(0).click({ modifiers: ["Control"] });
+  await number(1).click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Control+d");
+  await expect(cards).toHaveCount(total + 2);
+  expect(await words(2)).toEqual(first);
+  expect(await words(3)).toEqual(second);
+  // A paste goes below the line picked last.
+  await number(5).click({ modifiers: ["Control"] });
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Pasted one\nPasted two");
+    document.body.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
+    );
+  });
+  await expect(cards).toHaveCount(total + 4);
+  await expect(cards.nth(6).locator(".ttml-word")).toHaveText([
+    "Pasted",
+    "one",
+  ]);
+  await expect(cards.nth(7).locator(".ttml-word")).toHaveText([
+    "Pasted",
+    "two",
+  ]);
+  // Undo still works while a switch or untouched field has focus.
+  await page.keyboard.press("Escape");
+  await creator.locator("input[type=text], input:not([type])").first().focus();
+  await page.keyboard.press("Control+z");
+  await expect(cards).toHaveCount(total + 2);
+  await page.getByRole("slider", { name: "Playback speed" }).first().focus();
+  await page.keyboard.press("Control+z");
+  await expect(cards).toHaveCount(total);
+  await page.keyboard.press("Control+y");
+  await expect(cards).toHaveCount(total + 2);
+});
+
 // Song time holds between the first two lines, so only the first line's
 // words come to rest and nothing scrolls.
 async function finishedLineRest(page: Page, view: string) {

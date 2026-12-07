@@ -76,6 +76,7 @@ import {
   toLyrics,
   clearTiming,
   duplicateLine,
+  insertLineCopies,
   editUnit,
   appendWords,
   fileName,
@@ -287,6 +288,20 @@ const lineWords = (line: CreatorLine) =>
     .map((unit, index) => (index && !unit.joined ? " " : "") + unit.text)
     .join("");
 
+function selectedLineIndexes(
+  lines: CreatorLine[],
+  picked: ReadonlySet<number>,
+  active: number,
+) {
+  const indexes = [...picked]
+    .filter((index) => lines[index])
+    .sort((a, b) => a - b);
+  return indexes.length ? indexes : lines[active] ? [active] : [];
+}
+const isTextInput = (target: unknown): target is HTMLInputElement =>
+  target instanceof HTMLInputElement &&
+  /^(text|search|number|password|email|url|tel)$/.test(target.type);
+
 const meta = (track: Track): SongMeta => ({
   name: track.name,
   artists: track.artists.map((artist) => artist.name),
@@ -440,7 +455,14 @@ export function TtmlCreator({
     if (!track && playing) setTrack(playing);
   }, [track, playing]);
 
-  const [lines, setLinesRaw] = useState<CreatorLine[]>([]);
+  const [lines, setLinesState] = useState<CreatorLine[]>([]);
+  // History is kept beside the state, not inside updaters, which React may
+  // run twice.
+  const linesNow = useRef(lines);
+  const setLinesRaw = useCallback((value: CreatorLine[]) => {
+    linesNow.current = value;
+    setLinesState(value);
+  }, []);
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState<Cursor>({ line: 0, unit: 0 });
   // Where timing last left the cursor. A word picked anywhere else is the
@@ -605,8 +627,6 @@ export function TtmlCreator({
   // asks Genius for its sections once, without a word to the user either
   // way, and only lands while the draft is still untouched.
   const quietSections = useRef(new Set<string>());
-  const linesNow = useRef(lines);
-  linesNow.current = lines;
   const sectionQuietly = (song: Track, seeded: CreatorLine[], again = false) => {
     if (quietSections.current.has(song.uri) && !again) return;
     quietSections.current.add(song.uri);
@@ -854,37 +874,33 @@ export function TtmlCreator({
 
   const setLines = useCallback(
     (next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[])) =>
-      setLinesRaw((previous) => {
-        const value = joinHyphenated(
-          typeof next === "function" ? next(previous) : next,
-        );
-        if (value !== previous) {
-          history.current.past = [
-            ...history.current.past.slice(-HISTORY_LIMIT),
-            previous,
-          ];
-          history.current.future = [];
-        }
-        return value;
-      }),
-    [],
+    {
+      const previous = linesNow.current;
+      const value = joinHyphenated(
+        typeof next === "function" ? next(previous) : next,
+      );
+      if (value === previous) return;
+      history.current.past = [
+        ...history.current.past.slice(-HISTORY_LIMIT),
+        previous,
+      ];
+      history.current.future = [];
+      setLinesRaw(value);
+    },
+    [setLinesRaw],
   );
   const undo = useCallback(() => {
     const previous = history.current.past.pop();
     if (!previous) return;
-    setLinesRaw((current) => {
-      history.current.future.push(current);
-      return previous;
-    });
-  }, []);
+    history.current.future.push(linesNow.current);
+    setLinesRaw(previous);
+  }, [setLinesRaw]);
   const redo = useCallback(() => {
     const next = history.current.future.pop();
     if (!next) return;
-    setLinesRaw((current) => {
-      history.current.past.push(current);
-      return next;
-    });
-  }, []);
+    history.current.past.push(linesNow.current);
+    setLinesRaw(next);
+  }, [setLinesRaw]);
 
   const [textMode, setTextMode] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -2141,6 +2157,73 @@ export function TtmlCreator({
   stateRef.current = { lines, cursor };
   const wordField = useRef<HTMLInputElement>(null);
   const editable = !textMode && lines.length > 0 && !previewing;
+  const copiedLines = useRef<{ text: string; lines: CreatorLine[] }>(undefined);
+  const insertCopiedLines = (
+    after: number,
+    copies: CreatorLine[],
+    unit = 0,
+  ) => {
+    const next = insertLineCopies(stateRef.current.lines, after, copies);
+    setLines(next);
+    setCursor(clampCursor(next, { line: after + 1, unit }));
+    setGroup([]);
+    setSpaces([]);
+  };
+  const insertCopiesRef = useRef(insertCopiedLines);
+  insertCopiesRef.current = insertCopiedLines;
+  // Once typing begins in a field, its own undo owns Ctrl+Z, even if an undo
+  // brings back the value it started with.
+  const typedIn = useRef<HTMLInputElement>(undefined);
+  useEffect(() => {
+    const remember = (event: Event) => {
+      if (
+        isTextInput(event.target) &&
+        event.target.closest(".ttml-creator")
+      )
+        typedIn.current = event.target;
+    };
+    const forget = (event: FocusEvent) => {
+      if (typedIn.current === event.target) typedIn.current = undefined;
+    };
+    document.addEventListener("input", remember, true);
+    document.addEventListener("focusout", forget, true);
+    return () => {
+      document.removeEventListener("input", remember, true);
+      document.removeEventListener("focusout", forget, true);
+    };
+  }, []);
+  useEffect(() => {
+    if (!editable) return;
+    const usable = (target: EventTarget | null) =>
+      target instanceof Element &&
+      !target.closest(
+        "input, textarea, select, [contenteditable=true], .lyrics-settings-backdrop, .review-panel",
+      ) &&
+      !document.querySelector(".ttml-menu, .ttml-dialog");
+    const destination = () => {
+      const last = pickedFrom.current;
+      const index = pickedRef.current.has(last)
+        ? last
+        : stateRef.current.cursor.line;
+      return stateRef.current.lines[index] ? index : undefined;
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      if (!usable(event.target)) return;
+      const text = event.clipboardData
+        ?.getData("text/plain")
+        .replace(/\r\n?/g, "\n");
+      if (!text) return;
+      const copied = copiedLines.current;
+      const copies = copied?.text === text ? copied.lines : parseText(text);
+      const after = destination();
+      if (after === undefined || !copies.length) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      insertCopiesRef.current(after, copies);
+    };
+    window.addEventListener("paste", onPaste, true);
+    return () => window.removeEventListener("paste", onPaste, true);
+  }, [editable]);
   useEffect(() => {
     if (!editable || readStorage(TOUR_KEY)) return;
     // Seen once is enough, even if the walkthrough is never finished.
@@ -2176,6 +2259,26 @@ export function TtmlCreator({
         event.preventDefault();
         event.stopPropagation();
         saveNow.current();
+        return;
+      }
+      const historyKey = event.key.toLowerCase();
+      if (
+        (historyKey === "z" || historyKey === "y") &&
+        (IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey) &&
+        !event.altKey &&
+        target?.closest("input, select") &&
+        !target.closest(
+          "textarea, [contenteditable=true], .lyrics-settings-backdrop, .review-panel",
+        ) &&
+        (!isTextInput(target) ||
+          (typedIn.current !== target &&
+            target.value === target.defaultValue &&
+            !!target.closest(".ttml-creator")))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (isTextInput(target)) target.blur();
+        (historyKey === "y" || event.shiftKey ? redo : undo)();
         return;
       }
       // Shortcuts take Cmd on macOS, where Ctrl is no modifier of ours.
@@ -2229,9 +2332,35 @@ export function TtmlCreator({
           setPicked(new Set());
           setGroup(all);
         }
-      } else if (ctrl && key === "d" && lines[cursor.line]) {
-        setLines(duplicateLine(lines, cursor.line));
-        setCursor({ line: cursor.line + 1, unit: cursor.unit });
+      } else if (ctrl && key === "d") {
+        const indexes = selectedLineIndexes(
+          lines,
+          pickedRef.current,
+          cursor.line,
+        );
+        const after = indexes.at(-1);
+        if (after === undefined) handled = false;
+        else
+          insertCopiedLines(
+            after,
+            indexes.map((index) => lines[index]),
+            indexes[0] === cursor.line ? cursor.unit : 0,
+          );
+      } else if (ctrl && key === "c" && !event.shiftKey) {
+        const selected = selectedLineIndexes(
+          lines,
+          pickedRef.current,
+          cursor.line,
+        ).map((index) => lines[index]);
+        const text = selected.map(lineWords).join("\n");
+        if (window.getSelection()?.toString() || !text) handled = false;
+        else {
+          copiedLines.current = { text, lines: selected };
+          void navigator.clipboard.writeText(text).then(
+            () => notify("Lyrics copied."),
+            () => notify("Lyrics copied within the TTML Creator."),
+          );
+        }
       } else if (ctrl) handled = false;
       else if (erase && linesPicked) {
         const next = removeLines(lines, pickedRef.current);

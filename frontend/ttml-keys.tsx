@@ -180,7 +180,9 @@ const EDIT_TIPS: [string, ReactNode][] = [
     "Select the line's words, then every line",
     [...caps(MODIFIER), plus, ...caps("A")],
   ],
-  ["Duplicate the line", [...caps(MODIFIER), plus, ...caps("D")]],
+  ["Copy selected lines", [...caps(MODIFIER), plus, ...caps("C")]],
+  ["Paste lines below the selection", [...caps(MODIFIER), plus, ...caps("V")]],
+  ["Duplicate selected lines", [...caps(MODIFIER), plus, ...caps("D")]],
   ["Move words or lines", <em>Drag</em>],
 ];
 
