@@ -305,6 +305,65 @@ describe("TTML Creator model", () => {
     ]);
   });
 
+  it("keeps styled group voices joined by ampersand intact in Genius headers", () => {
+    const lines = timeAll(
+      "Now I'm the villain in your story\nAn angel fell from glory\nWas a hero in your eyes",
+    );
+    const singleSpan = applySections(
+      lines,
+      "[Chorus: John Michael Howell & \uE000John Michael Howell & ZVC\uE001]\n\uE000Now I'm the villain in your story\uE001\n\uE000An angel fell from glory\uE001\nWas a hero in your eyes",
+    )!;
+    expect(singleSpan[0].singer).toBe(
+      "John Michael Howell, John Michael Howell & ZVC",
+    );
+    expect(singleSpan.map((line) => line.sungBy)).toEqual([
+      "John Michael Howell & ZVC",
+      "John Michael Howell & ZVC",
+      undefined,
+    ]);
+
+    const splitSpans = applySections(
+      lines,
+      "[Chorus: John Michael Howell & \uE000John Michael Howell\uE001 & \uE000ZVC\uE001]\n\uE000Now I'm the villain in your story\uE001\n\uE000An angel fell from glory\uE001\nWas a hero in your eyes",
+    )!;
+    expect(splitSpans[0].singer).toBe(
+      "John Michael Howell, John Michael Howell & ZVC",
+    );
+    expect(splitSpans.map((line) => line.sungBy)).toEqual([
+      "John Michael Howell & ZVC",
+      "John Michael Howell & ZVC",
+      undefined,
+    ]);
+  });
+
+  it("assigns the matched Genius voice to overlapping duplicate harmony lines", () => {
+    const base = timeAll(
+      "Now I'm the villain in your story\nNow I'm the villain in your story\nWas a hero in your eyes",
+    );
+    // Line 1 overlaps line 0 (e.g. a layered harmony track starting 30ms later).
+    const layered = base.map((line, index) =>
+      index !== 1
+        ? line
+        : {
+            ...line,
+            units: base[0].units.map((unit) => ({
+              ...unit,
+              start: (unit.start ?? 0) + 30,
+              end: (unit.end ?? 0) + 30,
+            })),
+          },
+    );
+    const tagged = applySections(
+      layered,
+      "[Chorus: John Michael Howell & \uE000John Michael Howell\uE001 & \uE000ZVC\uE001]\n\uE000Now I'm the villain in your story\uE001\nWas a hero in your eyes",
+    )!;
+    expect(tagged.map((line) => line.sungBy)).toEqual([
+      "John Michael Howell & ZVC",
+      "John Michael Howell & ZVC",
+      undefined,
+    ]);
+  });
+
   it("ends an earlier line's word that was timed to end too late", () => {
     // "mine" (1400) ran past "closing" (1800); the retiming tap ends it.
     const lines = markEnd(timeAll("of mine\nclosing the"), { line: 0, unit: 1 }, 2400)

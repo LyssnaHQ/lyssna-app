@@ -1,6 +1,7 @@
 import type { Line, Lyrics, Word } from "./types";
 import { repeatedPieces, symbolPieces } from "./ttml-syllables";
 import {
+  artistNames,
   sectionLabel,
   songSection,
   voicesOf,
@@ -302,15 +303,96 @@ function styleVoice(
   return voices[0];
 }
 
-/** The voices a styled header line sets in italic and in bold. */
-function headerStyles(raw: string, voices: string[]) {
-  const named = (open: string, close: string) => {
-    const spans = [...raw.matchAll(new RegExp(`${open}([^${close}]*)${close}`, "g"))]
-      .map((match) => match[1].replace(/^[\s,&]+|[\s,&\]]+$/g, ""))
-      .filter(Boolean);
-    return voices.find((voice) => spans.includes(voice));
+const HEADER_SINGER = /:| [-–—] /;
+
+/** Parses a styled Genius section header, grouping artists that share a style into one voice. */
+function parseStyledSection(raw: string):
+  | {
+      section: SongSection;
+      styled: { italic?: string; bold?: string };
+    }
+  | undefined {
+  const bare = unmark(raw).trim();
+  const base = sectionOf(bare);
+  if (!base) return undefined;
+  if (!base.singer) return { section: base, styled: {} };
+
+  const open = raw.indexOf("[");
+  const close = raw.lastIndexOf("]");
+  if (open < 0 || close <= open) return { section: base, styled: {} };
+
+  let italic = false;
+  let bold = false;
+  const chars: { ch: string; style: number }[] = [];
+  for (let i = 0; i < close; i++) {
+    const ch = raw[i];
+    const mark = STYLE_MARKS[ch];
+    if (mark) {
+      if (mark[0] === 1) italic = mark[1];
+      else bold = mark[1];
+      continue;
+    }
+    if (i > open) chars.push({ ch, style: bold ? 2 : italic ? 1 : 0 });
+  }
+
+  const inner = chars.map((entry) => entry.ch).join("");
+  const sep = HEADER_SINGER.exec(inner);
+  if (!sep) return { section: base, styled: {} };
+
+  const singerChars = chars.slice(sep.index + sep[0].length);
+  const byStyle: [string[], string[], string[]] = [[], [], []];
+  const order: number[] = [];
+  const addRun = (style: number, text: string) => {
+    const cleaned = text
+      .replace(/^[\s,&+]+|[\s,&+]+$/g, "")
+      .replace(/^(?:and\b\s*)+|(?:\s*\band)+$/gi, "")
+      .trim();
+    if (!cleaned) return;
+    const target = byStyle[style];
+    if (!target.length) order.push(style);
+    for (const name of artistNames(cleaned)) {
+      if (!target.includes(name)) target.push(name);
+    }
   };
-  return { italic: named("\uE000", "\uE001"), bold: named("\uE002", "\uE003") };
+
+  let runStyle = -1;
+  let runText = "";
+  for (const { ch, style } of singerChars) {
+    if (style !== runStyle) {
+      if (runText) addRun(runStyle, runText);
+      runStyle = style;
+      runText = ch;
+    } else {
+      runText += ch;
+    }
+  }
+  if (runText) addRun(runStyle, runText);
+
+  const plainVoice = byStyle[0].join(" & ");
+  const italicVoice = byStyle[1].join(" & ");
+  const boldVoice = byStyle[2].join(" & ");
+  if (order.length < 2) return { section: base, styled: {} };
+
+  const styleNames = [plainVoice, italicVoice, boldVoice];
+  // Plain text always maps to voice 0; if there is no plain style, keep header order.
+  const orderedStyles = plainVoice
+    ? [0, ...order.filter((style) => style !== 0)]
+    : order;
+  const present = orderedStyles.map((style) => styleNames[style]);
+
+  const existingVoices = voicesOf(base.singer);
+  const sameVoices =
+    existingVoices.length === present.length &&
+    existingVoices.every((voice, index) => voice === present[index]);
+  const singer = sameVoices ? base.singer : present.join(", ");
+
+  return {
+    section: { part: base.part, singer },
+    styled: {
+      ...(italicVoice && { italic: italicVoice }),
+      ...(boldVoice && { bold: boldVoice }),
+    },
+  };
 }
 
 /**
@@ -341,10 +423,16 @@ export function applySections(
     }
   });
 
-  // Section headers lose their styling here; it says which voice is which.
+  // Section headers lose their styling here; normalize grouped styled voices first.
   const headers = styledHeaders(text);
   const unstyled = balanceStyles(text)
-    .map((raw) => (isSectionLine(unmark(raw)) ? unmark(raw) : raw))
+    .map((raw) => {
+      if (!isSectionLine(unmark(raw))) return raw;
+      const parsed = parseStyledSection(raw);
+      return parsed
+        ? `[${parsed.section.part}${parsed.section.singer ? `: ${parsed.section.singer}` : ""}]`
+        : unmark(raw);
+    })
     .join("\n");
   // Backing vocals don't line up with the draft's leads, unless they are
   // all a section has: Genius writes an intro of ad-libs as "(Giga)".
@@ -601,9 +689,9 @@ function styledHeaders(text: string) {
   for (const raw of balanceStyles(text)) {
     const bare = unmark(raw);
     if (!isSectionLine(bare)) continue;
-    const singer = sectionOf(bare)?.singer;
-    if (singer && !headers.has(singer))
-      headers.set(singer, headerStyles(raw, voicesOf(singer)));
+    const parsed = parseStyledSection(raw);
+    const singer = parsed?.section.singer;
+    if (singer && !headers.has(singer)) headers.set(singer, parsed.styled);
   }
   return headers;
 }
@@ -622,7 +710,7 @@ function alignGenius(
   for (const raw of balanceStyles(text)) {
     const bare = unmark(raw).trim();
     if (isSectionLine(bare)) {
-      who = sectionOf(bare)?.singer;
+      who = parseStyledSection(raw)?.section.singer;
       section++;
       continue;
     }
@@ -1027,6 +1115,7 @@ function geniusVoices(
     };
   });
 
+  const matchedLines = new Set<number>();
   const voicedLines = tagged.map((unpunctuated, index) => {
     if (!sections) {
       // Genius ends a line where a draft split it after a comma ("廻れ、").
@@ -1058,6 +1147,7 @@ function geniusVoices(
         if (!unitVoices.has(unit)) unitVoices.set(unit, voice);
     }
     if (!lineVoice) return line;
+    matchedLines.add(index);
     const { sungBy: _, ...rest } = line;
     return {
       ...rest,
@@ -1071,7 +1161,38 @@ function geniusVoices(
     };
   });
 
-  if (sections) return voicedLines;
+  if (sections) {
+    // Layered/harmony drafts can repeat the same line simultaneously while Genius lists it once.
+    const sameText = (a: CreatorLine, b: CreatorLine) => {
+      const aw = lineWords(a);
+      const bw = lineWords(b);
+      return aw.length > 0 && aw.length === bw.length && aw.every((word, at) => word === bw[at]);
+    };
+    const overlaps = (a: CreatorLine, b: CreatorLine) => {
+      const sa = lineSpan(a);
+      const sb = lineSpan(b);
+      return !!sa && !!sb && sa.start < sb.end && sb.start < sa.end;
+    };
+    return voicedLines.map((line, index) => {
+      if (matchedLines.has(index)) return line;
+      const voices = sectionVoices(voicedLines, index);
+      if (voices.length < 2) return line;
+      const peer = [index - 1, index + 1].find(
+        (other) =>
+          matchedLines.has(other) &&
+          sectionVoices(voicedLines, other).join("\0") === voices.join("\0") &&
+          sameText(line, voicedLines[other]) &&
+          overlaps(line, voicedLines[other]),
+      );
+      if (peer === undefined) return line;
+      const source = voicedLines[peer];
+      const { sungBy: _, ...rest } = line;
+      return {
+        ...rest,
+        ...(source.sungBy && { sungBy: source.sungBy }),
+      };
+    });
+  }
   return voicedLines.flatMap((line, index) => {
     const runs = bracketRuns(line, tokensOf[index], match, groupSize);
     if (!runs.length) return [line];
