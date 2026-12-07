@@ -4241,6 +4241,13 @@ small {
 .lyric-line.active:hover .lyric-letter {
   text-shadow: 0 0 12px rgb(var(--voice-rgb, 255 255 255) / 0.8);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .lyrics-display:not(.reduce-motion)
+    .lyric-line
+    :is(.lyric-syllable:not(.emphasis), .lyric-letter) {
+    transition: text-shadow 150ms ease-in-out;
+  }
+}
 .lyric-letter {
   display: inline-block;
   transform-origin: center 75%;

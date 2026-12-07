@@ -558,7 +558,7 @@ export function songSection(header: string): SongSection | undefined {
           .replace(/^(:| [-–—] )/, "")
           .replace(/\s+/g, " ")
           .trim()
-          .slice(0, 80);
+          .slice(0, 2000);
   return singer ? { part, singer } : { part };
 }
 

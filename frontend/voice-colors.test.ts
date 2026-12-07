@@ -118,4 +118,56 @@ describe("resolveSongVoices", () => {
     ]);
     expect(resolved.every((entry) => entry.lineRgb === undefined)).toBe(true);
   });
+
+  it("scales cleanly to 100 distinct artists with unique, contrasting colours", () => {
+    const lines = Array.from({ length: 100 }, (_, index) =>
+      line({
+        section: `Verse ${index + 1}`,
+        section_singer: `Artist ${index + 1}`,
+      }),
+    );
+    const resolved = resolveSongVoices(lines);
+    const colors = resolved.map((entry) => entry.lineRgb!);
+
+    expect(new Set(colors).size).toBe(100);
+
+    const parse = (rgb: string) => rgb.split(" ").map(Number);
+    for (const rgb of colors) {
+      const [r, g, b] = parse(rgb);
+      expect(r).toBeGreaterThanOrEqual(0);
+      expect(r).toBeLessThanOrEqual(255);
+      expect(g).toBeGreaterThanOrEqual(0);
+      expect(g).toBeLessThanOrEqual(255);
+      expect(b).toBeGreaterThanOrEqual(0);
+      expect(b).toBeLessThanOrEqual(255);
+      // Every glow stays luminous enough to read on dark backgrounds.
+      expect(Math.max(r, g, b)).toBeGreaterThanOrEqual(150);
+    }
+
+    // Back-to-back singers should be clearly distinct from each other.
+    for (let index = 1; index < colors.length; index++) {
+      const [r1, g1, b1] = parse(colors[index - 1]);
+      const [r2, g2, b2] = parse(colors[index]);
+      const distance = Math.hypot(r1 - r2, g1 - g2, b1 - b2);
+      expect(distance).toBeGreaterThan(60);
+    }
+  });
+
+  it("supports 4+ voices within a single section", () => {
+    const resolved = resolveSongVoices([
+      line({
+        section: "Cypher",
+        section_singer: "Dan Bull, Boyinaband, Roomie, JT Music, DaddyPhatSnaps",
+      }),
+      line({ sung_by: "voice-4" }),
+      line({ sung_by: "voice-5" }),
+    ]);
+
+    expect(resolved[0].headingVoices).toHaveLength(5);
+    expect(resolved[1].lineRgb).toBe(resolved[0].headingVoices?.[3].rgb);
+    expect(resolved[2].lineRgb).toBe(resolved[0].headingVoices?.[4].rgb);
+    expect(wordVoiceRgb({ sung_by: "voice-4" }, resolved[0].voiceRgbs)).toBe(
+      resolved[0].headingVoices?.[3].rgb,
+    );
+  });
 });

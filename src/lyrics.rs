@@ -463,7 +463,14 @@ fn node_voice(
     }
 }
 
-const VOICE_STYLES: [&str; 3] = ["first", "second", "third"];
+fn voice_style(index: usize) -> String {
+    match index {
+        0 => "first".to_owned(),
+        1 => "second".to_owned(),
+        2 => "third".to_owned(),
+        _ => format!("voice-{}", index + 1),
+    }
+}
 
 fn sung_by(
     paragraph: roxmltree::Node<'_, '_>,
@@ -471,8 +478,7 @@ fn sung_by(
 ) -> Option<String> {
     node_voice(paragraph, paragraph, artists)
         .filter(|index| *index > 0)
-        .and_then(|index| VOICE_STYLES.get(index))
-        .map(|style| (*style).to_owned())
+        .map(voice_style)
 }
 
 /// The section a paragraph starts, when it is the first in a tagged div.
@@ -906,9 +912,8 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                         let voice = own
                             .then(|| node_voice(paragraph, owner, &artists))
                             .flatten()
-                            .and_then(|index| VOICE_STYLES.get(index))
-                            .filter(|style| **style != "first")
-                            .map(|style| (*style).to_owned());
+                            .filter(|index| *index > 0)
+                            .map(voice_style);
                         backgrounds.push((
                             id,
                             Line {
@@ -992,8 +997,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                         sung_by: named
                             .then(|| node_voice(paragraph, span, &artists))
                             .flatten()
-                            .and_then(|index| VOICE_STYLES.get(index))
-                            .map(|style| (*style).to_owned()),
+                            .map(voice_style),
                     });
                 }
             }

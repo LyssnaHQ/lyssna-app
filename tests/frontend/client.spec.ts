@@ -4617,6 +4617,11 @@ test("sung words and section singer names glow in each singer's colour", async (
   await expect(lines.nth(2)).not.toHaveClass(/has-voice/);
 
   const activeWords = lines.nth(1).locator(".lyric-syllable");
+  await expect(activeWords.nth(0)).toHaveCSS(
+    "transition-property",
+    "text-shadow",
+  );
+  await expect(activeWords.nth(0)).toHaveCSS("transition-duration", "0.15s");
   await expect
     .poll(() =>
       activeWords.nth(0).evaluate((el) => getComputedStyle(el).filter),

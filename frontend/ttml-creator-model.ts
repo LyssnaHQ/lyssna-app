@@ -6,6 +6,7 @@ import {
   voicesOf,
   type SongSection,
 } from "./song-parts";
+import { voiceStyleFor, voiceStyleIndex } from "./voice-colors";
 
 export interface CreatorUnit {
   text: string;
@@ -1422,16 +1423,18 @@ export function canSeed(lyrics: Lyrics) {
   return !["spicy_lyrics", "apple_music", "aml"].includes(lyrics.source);
 }
 
-const STYLE_INDEX = { first: 0, second: 1, third: 2 } as const;
-
 export function fromLyrics(lyrics: Lyrics): CreatorLine[] {
   let voices: string[] = [];
   const firstLine = lyrics.lines.findIndex((line) => line.text.trim());
   return lyrics.lines
     .flatMap((line, lineIndex): CreatorLine[] => {
       if (line.section) voices = voicesOf(line.section_singer ?? "");
-      const voiceFor = (style?: keyof typeof STYLE_INDEX) =>
-        style && voices.length > 1 ? voices[STYLE_INDEX[style]] : undefined;
+      const voiceFor = (style?: string) => {
+        const index = voiceStyleIndex(style);
+        return index !== undefined && voices.length > 1
+          ? voices[index]
+          : undefined;
+      };
       const authored =
         lyrics.synced &&
         !lyrics.estimated_words &&
@@ -2849,7 +2852,7 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
   let section: { part: string; singer?: string } | null = null;
   const styleOf = (voice?: string) => {
     const at = voice && voices.length > 1 ? voices.indexOf(voice) : -1;
-    return at === 1 ? "second" : at === 2 ? "third" : undefined;
+    return at > 0 ? (voiceStyleFor(at) as Line["sung_by"]) : undefined;
   };
   for (const line of lines) {
     if (!line.background && line.units.length) leadOpposite = line.opposite;
@@ -2866,8 +2869,7 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
         start_ms: unit.start,
         end_ms: Math.max(unit.start, unit.end ?? unit.start),
         text: index > 0 && !unit.joined ? ` ${unit.text}` : unit.text,
-        ...(voices.length > 1 &&
-          own >= 0 && { sung_by: (["first", "second", "third"] as const)[own] }),
+        ...(voices.length > 1 && own >= 0 && { sung_by: voiceStyleFor(own) }),
       });
     });
     const span = lineSpan(line);

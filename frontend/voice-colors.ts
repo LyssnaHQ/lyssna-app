@@ -1,7 +1,7 @@
 import { artistNames, voicesOf } from "./song-parts";
 import type { Line, Word } from "./types";
 
-const SOLO_PALETTE = [
+const SOLO_SEEDS = [
   "255 138 92",
   "106 184 255",
   "110 231 183",
@@ -10,14 +10,110 @@ const SOLO_PALETTE = [
   "165 180 252",
 ] as const;
 
-const GROUP_PALETTE = [
-  "199 155 255",
-  "244 166 255",
-  "134 239 222",
-  "255 178 138",
-] as const;
+const GROUP_SEEDS = ["199 155 255"] as const;
 
-const STYLE_INDEX = { first: 0, second: 1, third: 2 } as const;
+const GOLDEN_ANGLE = 137.50776405003785;
+
+const SOLO_TIERS: readonly [number, number][] = [
+  [0.78, 0.16],
+  [0.84, 0.125],
+  [0.72, 0.19],
+  [0.81, 0.15],
+  [0.75, 0.14],
+];
+
+const GROUP_TIERS: readonly [number, number][] = [
+  [0.8, 0.145],
+  [0.74, 0.175],
+  [0.85, 0.115],
+  [0.77, 0.16],
+];
+
+export type VoiceStyle = "first" | "second" | "third" | `voice-${number}`;
+
+export function voiceStyleFor(index: number): VoiceStyle {
+  if (index === 0) return "first";
+  if (index === 1) return "second";
+  if (index === 2) return "third";
+  return `voice-${index + 1}`;
+}
+
+export function voiceStyleIndex(sungBy?: string): number | undefined {
+  if (!sungBy) return undefined;
+  if (sungBy === "first") return 0;
+  if (sungBy === "second") return 1;
+  if (sungBy === "third") return 2;
+  const match = /^voice-(\d+)$/.exec(sungBy);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return parsed >= 1 ? parsed - 1 : undefined;
+}
+
+function oklchToLinearRgb(l: number, c: number, hueDeg: number): [number, number, number] {
+  const rad = (hueDeg * Math.PI) / 180;
+  const a = c * Math.cos(rad);
+  const b = c * Math.sin(rad);
+  const l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = l - 0.0894841775 * a - 1.291485548 * b;
+  const l3 = l_ * l_ * l_;
+  const m3 = m_ * m_ * m_;
+  const s3 = s_ * s_ * s_;
+  return [
+    +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+    -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+    -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3,
+  ];
+}
+
+function inGamut([r, g, b]: [number, number, number]): boolean {
+  return r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1;
+}
+
+function linearToSrgbByte(value: number): number {
+  const clamped = Math.min(1, Math.max(0, value));
+  const encoded =
+    clamped <= 0.0031308
+      ? 12.92 * clamped
+      : 1.055 * clamped ** (1 / 2.4) - 0.055;
+  return Math.round(encoded * 255);
+}
+
+/** Converts OKLCH to an sRGB triplet, reducing chroma to stay in gamut without shifting hue. */
+function oklchToRgbString(l: number, targetC: number, hueDeg: number): string {
+  let rgb = oklchToLinearRgb(l, targetC, hueDeg);
+  if (!inGamut(rgb)) {
+    let low = 0;
+    let high = targetC;
+    for (let step = 0; step < 10; step++) {
+      const mid = (low + high) / 2;
+      const candidate = oklchToLinearRgb(l, mid, hueDeg);
+      if (inGamut(candidate)) {
+        low = mid;
+        rgb = candidate;
+      } else {
+        high = mid;
+      }
+    }
+  }
+  return `${linearToSrgbByte(rgb[0])} ${linearToSrgbByte(rgb[1])} ${linearToSrgbByte(rgb[2])}`;
+}
+
+function soloColorAt(index: number): string {
+  if (index < SOLO_SEEDS.length) return SOLO_SEEDS[index];
+  const n = index - SOLO_SEEDS.length;
+  const [l, c] = SOLO_TIERS[n % SOLO_TIERS.length];
+  const hue = (195 + n * GOLDEN_ANGLE) % 360;
+  return oklchToRgbString(l, c, hue);
+}
+
+function groupColorAt(index: number): string {
+  if (index < GROUP_SEEDS.length) return GROUP_SEEDS[index];
+  const n = index - GROUP_SEEDS.length;
+  const [l, c] = GROUP_TIERS[n % GROUP_TIERS.length];
+  const hue = (295 + (n + 1) * GOLDEN_ANGLE) % 360;
+  return oklchToRgbString(l, c, hue);
+}
 
 export interface HeadingVoice {
   name: string;
@@ -67,8 +163,9 @@ export function wordVoiceRgb(
   word: Pick<Word, "sung_by">,
   voiceRgbs?: readonly string[],
 ): string | undefined {
-  if (!word.sung_by || !voiceRgbs?.length) return undefined;
-  return voiceRgbs[STYLE_INDEX[word.sung_by]];
+  const index = voiceStyleIndex(word.sung_by);
+  if (index === undefined || !voiceRgbs?.length) return undefined;
+  return voiceRgbs[index];
 }
 
 /** Assigns a consistent RGB colour per distinct singer/group across the song. */
@@ -82,9 +179,7 @@ export function resolveSongVoices(lines: readonly Line[]): LineVoice[] {
     let rgb = palette.get(key);
     if (!rgb) {
       const isGroup = artistNames(voice).length > 1;
-      rgb = isGroup
-        ? GROUP_PALETTE[groupIndex++ % GROUP_PALETTE.length]
-        : SOLO_PALETTE[soloIndex++ % SOLO_PALETTE.length];
+      rgb = isGroup ? groupColorAt(groupIndex++) : soloColorAt(soloIndex++);
       palette.set(key, rgb);
     }
     return rgb;
@@ -113,7 +208,7 @@ export function resolveSongVoices(lines: readonly Line[]): LineVoice[] {
         currentRgbs = undefined;
       }
     }
-    const voiceIndex = line.sung_by ? STYLE_INDEX[line.sung_by] : 0;
+    const voiceIndex = voiceStyleIndex(line.sung_by) ?? 0;
     const lineRgb = currentRgbs
       ? (currentRgbs[voiceIndex] ?? currentRgbs[0])
       : undefined;
