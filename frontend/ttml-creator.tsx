@@ -443,6 +443,9 @@ export function TtmlCreator({
   const [lines, setLinesRaw] = useState<CreatorLine[]>([]);
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState<Cursor>({ line: 0, unit: 0 });
+  // Where timing last left the cursor. A word picked anywhere else is the
+  // one a timing key times, even if an earlier line is still being sung.
+  const timedTo = useRef<Cursor | null>(null);
   const history = useRef<{ past: CreatorLine[][]; future: CreatorLine[][] }>({
     past: [],
     future: [],
@@ -2276,6 +2279,18 @@ export function TtmlCreator({
         };
         const action = arrows[event.key] ?? actionFor(keysRef.current, key);
         const timing = ["start", "next", "end"].includes(action ?? "");
+        if (
+          action &&
+          [
+            "previous",
+            "following",
+            "lineUp",
+            "lineDown",
+            "jumpBack",
+            "jumpForward",
+          ].includes(action)
+        )
+          timedTo.current = null;
         if (action === "previous")
           setCursor(previousCursor(lines, cursor) ?? cursor);
         else if (action === "following")
@@ -2299,10 +2314,14 @@ export function TtmlCreator({
         } else if (event.repeat && timing) handled = true;
         else if (timing) {
           const time = tap(event.timeStamp);
-          const at = timingCursor(lines, cursor, time);
+          const flowing =
+            timedTo.current?.line === cursor.line &&
+            timedTo.current.unit === cursor.unit;
+          const at = flowing ? timingCursor(lines, cursor, time) : cursor;
           if (action === "start") {
             setLines(markStart(lines, at, time));
             if (at !== cursor) setCursor(at);
+            timedTo.current = at;
           } else {
             const result = (action === "next" ? markNext : markEnd)(
               lines,
@@ -2311,6 +2330,7 @@ export function TtmlCreator({
             );
             setLines(result.lines);
             setCursor(result.cursor);
+            timedTo.current = result.cursor;
           }
         } else if (action === "replay") {
           const line = lines[cursor.line];
@@ -3086,6 +3106,7 @@ export function TtmlCreator({
     <section
       className={`ttml-creator${state.settings.ttml_legacy_word_animations && !reduceMotion ? " legacy-word-animations" : ""}`}
       aria-label="TTML Creator"
+      onPointerDownCapture={() => (timedTo.current = null)}
     >
       <header className="ttml-head">
         <div className="ttml-song">

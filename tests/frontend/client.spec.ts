@@ -18723,6 +18723,20 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await at(3000);
   await expect(live).toHaveText("Hello");
 
+  // A picked word is the one F times, even when the tap lands while the
+  // line before is still being sung.
+  const lineSides = creator.locator(".ttml-line .ttml-line-side");
+  await creator.getByRole("button", { name: "ooh", exact: true }).click();
+  await at(4400);
+  await expect(creator.locator(".ttml-time")).toHaveText("00:04.400");
+  await page.keyboard.press("f");
+  await expect(lineSides.nth(1)).toHaveText(/00:04\.400\s*00:05\.000/);
+  await expect(lineSides.nth(0)).toHaveText(/00:03\.000\s*00:04\.500/);
+  await page.keyboard.press("Control+z");
+  await expect(lineSides.nth(1)).toHaveText(/00:04\.600\s*00:05\.000/);
+  await at(3000);
+  await expect(live).toHaveText("Hello");
+
   const liveUnit = creator.locator(".ttml-unit.live");
   await expect(liveUnit).toHaveCSS("animation-name", "none");
   await openSettings(page, "Lyrics");
