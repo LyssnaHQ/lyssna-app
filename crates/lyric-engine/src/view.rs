@@ -23,9 +23,11 @@ pub fn active_lines(lines: &[Line], time: f64) -> Vec<usize> {
 }
 
 /// The line the view centres: a cued line, else a backing vocal sung ahead
-/// of its own lead line, else the first lead line being sung, else the last
-/// lead line already reached. A backing vocal follows its lead in the list,
-/// so the view drops to it early and comes back up when the lead starts.
+/// of its own lead line, else the latest lead line reached. When the next
+/// lead line starts while the last is still sung, the view moves down to it
+/// and stays there as the earlier one finishes. A backing vocal follows its
+/// lead in the list, so the view drops to it early and comes back up when
+/// the lead starts.
 pub fn primary_line(lines: &[Line], time: f64, cued: Option<usize>) -> usize {
     let active = active_lines(lines, time);
     let ahead = active.iter().rev().copied().find(|&index| {
@@ -35,14 +37,12 @@ pub fn primary_line(lines: &[Line], time: f64, cued: Option<usize>) -> usize {
                 .rposition(|line| !line.background)
                 .is_some_and(|lead| lines[lead].start > time)
     });
-    cued.or(ahead)
-        .or_else(|| active.into_iter().find(|&index| !lines[index].background))
-        .unwrap_or_else(|| {
-            lines
-                .iter()
-                .rposition(|line| line.start <= time && !line.background)
-                .unwrap_or(0)
-        })
+    cued.or(ahead).unwrap_or_else(|| {
+        lines
+            .iter()
+            .rposition(|line| line.start <= time && !line.background)
+            .unwrap_or(0)
+    })
 }
 
 pub fn jumped(last: f64, now: f64) -> bool {
@@ -255,6 +255,19 @@ mod tests {
         assert_eq!(primary_line(&lines, 3500.0, None), 2);
         assert_eq!(primary_line(&lines, 3500.0, Some(1)), 1);
         assert_eq!(primary_line(&lines, -10.0, None), 0);
+    }
+
+    #[test]
+    fn an_overlapping_lead_line_takes_the_view_and_keeps_it() {
+        let lines = [
+            line(0.0, 3000.0, false),
+            line(2000.0, 5000.0, false),
+            line(6000.0, 7000.0, false),
+        ];
+        assert_eq!(primary_line(&lines, 1500.0, None), 0);
+        assert_eq!(primary_line(&lines, 2500.0, None), 1);
+        assert_eq!(primary_line(&lines, 4000.0, None), 1);
+        assert_eq!(primary_line(&lines, 5500.0, None), 1);
     }
 
     #[test]
