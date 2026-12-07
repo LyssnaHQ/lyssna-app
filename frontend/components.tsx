@@ -20,6 +20,7 @@ import { LyricsCanvas } from "./canvas-lyrics";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics } from "./word-sync";
+import { voicesOf } from "./song-parts";
 import { romanizeFor, useRomanization } from "./romanization";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
@@ -1255,6 +1256,12 @@ export function LyricsDisplay({
           const distance = Math.abs(index - primary);
           return (
             <Fragment key={`${line.start_ms}-${index}`}>
+              {line.section && (
+                <SectionHeading
+                  line={line}
+                  blur={compact || playing ? 0 : lineBlur(distance)}
+                />
+              )}
               <LyricRow
                 index={index}
                 line={line}
@@ -1677,6 +1684,48 @@ const LyricCredits = memo(function LyricCredits({
             </span>
           );
         })}
+    </div>
+  );
+});
+
+/** "Chorus · Dante" above the line a section starts, on its singer's side.
+ *  Several voices read like their lines: the second italic, the third bold. */
+const SectionHeading = memo(function SectionHeading({
+  line,
+  blur,
+}: {
+  line: Line;
+  blur: number;
+}) {
+  const singer = line.section_singer?.trim() ?? "";
+  const voices = singer.includes(",") ? voicesOf(singer) : [];
+  return (
+    <div
+      className={`lyric-section ${line.opposite ? "opposite" : ""}`}
+      style={{ "--blur": `${blur}px` } as CSSProperties}
+    >
+      <span>{line.section}</span>
+      {singer && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="lyric-section-singer">
+            {voices.length > 1
+              ? voices.map((voice, index) => (
+                  <Fragment key={index}>
+                    {index > 0 && ", "}
+                    {index === 1 ? (
+                      <em>{voice}</em>
+                    ) : index === 2 ? (
+                      <strong>{voice}</strong>
+                    ) : (
+                      voice
+                    )}
+                  </Fragment>
+                ))
+              : singer}
+          </span>
+        </>
+      )}
     </div>
   );
 });

@@ -4466,6 +4466,80 @@ test("seek drag released outside slider resumes the audio clock", async ({
   );
   await expect(slider).toHaveValue("62000");
 });
+test("section headings name each section and its singers above its first line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await startClient(page);
+  await page.evaluate(
+    (uri) =>
+      (window as any).__clientTest.emit({
+        type: "lyrics",
+        uri,
+        lyrics: {
+          source: "Test",
+          synced: true,
+          instrumental: false,
+          lines: [
+            {
+              text: "First verse line",
+              start_ms: 0,
+              end_ms: 2000,
+              words: [],
+              background: false,
+              opposite: false,
+              section: "Verse 1",
+              section_singer: "Kai West",
+            },
+            {
+              text: "Second verse line",
+              start_ms: 2000,
+              end_ms: 4000,
+              words: [],
+              background: false,
+              opposite: false,
+            },
+            {
+              text: "Chorus line",
+              start_ms: 4000,
+              end_ms: 6000,
+              words: [],
+              background: false,
+              opposite: true,
+              section: "Chorus",
+              section_singer: "Kai West, Kai West & Dante, Dante",
+            },
+            {
+              text: "Bridge line",
+              start_ms: 6000,
+              end_ms: 8000,
+              words: [],
+              background: false,
+              opposite: false,
+              section: "Bridge",
+            },
+          ],
+        },
+      }),
+    track.uri,
+  );
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const headings = page.locator(".lyrics-page .lyric-section");
+  await expect(headings).toHaveText([
+    "Verse 1·Kai West",
+    "Chorus·Kai West, Kai West & Dante, Dante",
+    "Bridge",
+  ]);
+  await expect(headings.nth(1)).toHaveCSS("justify-content", "flex-end");
+  await expect(headings.nth(1).locator("em")).toHaveText("Kai West & Dante");
+  await expect(headings.nth(1).locator("strong")).toHaveText("Dante");
+  const [heading, line] = await Promise.all([
+    headings.first().boundingBox(),
+    page.locator(".lyrics-page .lyric-line").first().boundingBox(),
+  ]);
+  expect(heading!.y + heading!.height).toBeLessThanOrEqual(line!.y + 1);
+});
+
 test("fullscreen moves lyrics right and Escape restores normal layout", async ({
   page,
 }) => {
