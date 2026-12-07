@@ -291,6 +291,10 @@
   position: relative;
   z-index: 1;
 }
+.lyrics-settings > .overlay-scrollbar {
+  position: absolute;
+  z-index: 5;
+}
 /* Static sheen and a curved specular rim match the app's glass panels. */
 .lyrics-settings::before,
 .lyrics-settings::after {
