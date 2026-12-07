@@ -602,7 +602,7 @@ impl Worker {
                         {
                             let (client, apple) = (client.clone(), original.apple_id.clone());
                             thread::spawn(move || {
-                                crate::lyssna_lyrics::record_apple_view(&client, &apple);
+                                crate::lyssna_lyrics::record_apple(&client, &apple);
                             });
                         }
                         (track, result)
@@ -637,7 +637,7 @@ impl Worker {
                         {
                             let (client, apple) = (client.clone(), original.apple_id.clone());
                             thread::spawn(move || {
-                                crate::lyssna_lyrics::record_apple_view(&client, &apple);
+                                crate::lyssna_lyrics::record_apple(&client, &apple);
                             });
                         }
                         (track, result)

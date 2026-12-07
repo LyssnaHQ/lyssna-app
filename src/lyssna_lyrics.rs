@@ -690,12 +690,20 @@ pub fn record_view(client: &Client, song_id: &str) {
     .send();
 }
 
-/// Counts a view of Apple Music's lyrics, which have no Lyssna song, under
-/// the Apple song's ID.
-pub fn record_apple_view(client: &Client, apple_id: &str) {
+/// Counts a play and a view of Apple Music's lyrics, which have no Lyssna
+/// song, under the Apple song's ID.
+pub fn record_apple(client: &Client, apple_id: &str) {
     if apple_id.is_empty() || !apple_id.bytes().all(|b| b.is_ascii_digit()) {
         return;
     }
+    let mut play = crate::lyssna_account::keyed(client.post(format!(
+        "{}/v1/external/apple_music/{apple_id}/play",
+        crate::lyssna_account::API
+    )));
+    if let Some(id) = client_id() {
+        play = play.json(&serde_json::json!({ "client_id": id }));
+    }
+    let _ = play.send();
     let _ = crate::lyssna_account::keyed(client.post(format!(
         "{}/v1/external/apple_music/{apple_id}/views",
         crate::lyssna_account::API
