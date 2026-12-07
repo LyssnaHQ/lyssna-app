@@ -8748,27 +8748,8 @@ button.contributor-avatar {
 .lyrics-display.simple-lyrics .lyric-line.past {
   opacity: 0.35;
 }
-.lyrics-display.simple-lyrics @property --voice-presence {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 0;
-}
-.lyric-line.has-voice {
-  --voice-presence: 0;
-  transition:
-    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
-    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
-    --voice-presence 0.6s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.lyric-line.active {
+.lyrics-display.simple-lyrics .lyric-line.active {
   opacity: 1;
-}
-.lyric-line.has-voice.active {
-  --voice-presence: 1;
-  transition:
-    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
-    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
-    --voice-presence 0.15s ease-out;
 }
 
 /* A line-synced line being sung fills top to bottom. */
