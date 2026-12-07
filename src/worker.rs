@@ -596,6 +596,15 @@ impl Worker {
                                 crate::lyssna_lyrics::record_view(&client, &song);
                             });
                         }
+                        if let Ok(found) = &result
+                            && found.source == "apple_music"
+                            && let Some(original) = &found.apple_original
+                        {
+                            let (client, apple) = (client.clone(), original.apple_id.clone());
+                            thread::spawn(move || {
+                                crate::lyssna_lyrics::record_apple_view(&client, &apple);
+                            });
+                        }
                         (track, result)
                     }
                     LyricCommand::Source(track, token, reply) => {
@@ -622,6 +631,14 @@ impl Worker {
                                 retry_apple_later(&lyrics_again, &current, &track, &token);
                             }
                             continue;
+                        }
+                        if let Ok(Some(original)) =
+                            result.as_ref().map(|found| &found.apple_original)
+                        {
+                            let (client, apple) = (client.clone(), original.apple_id.clone());
+                            thread::spawn(move || {
+                                crate::lyssna_lyrics::record_apple_view(&client, &apple);
+                            });
                         }
                         (track, result)
                     }
