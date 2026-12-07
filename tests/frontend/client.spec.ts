@@ -18791,8 +18791,9 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await expect(card.locator(".ttml-word")).toHaveText(
     "I am just a lyric line number 1".split(" "),
   );
-  await creator.getByRole("button", { name: "Controls", exact: true }).click();
-  const help = page.getByRole("dialog", { name: "Controls" });
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
+  const help = page.getByRole("dialog", { name: "TTML Creator settings" });
+  await help.getByRole("tab", { name: "Controls" }).click();
   for (const text of [
     "Split a word into syllables",
     "Start word",
@@ -18801,7 +18802,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
     "F2",
   ])
     await expect(help).toContainText(text);
-  await help.getByRole("button", { name: "Close controls" }).click();
+  await help.getByRole("button", { name: "Close settings" }).click();
   await expect(help).toHaveCount(0);
   const firstLine = creator.locator(".ttml-line").first();
   await expect(firstLine.locator(".ttml-line-side")).toHaveText(
@@ -18985,14 +18986,15 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
       .poll(async () => (await requests()).at(-1))
       .toEqual({ command: "seek", positionMs });
   }
-  await creator.getByRole("button", { name: "Controls", exact: true }).click();
-  const keys = page.getByRole("dialog", { name: "Controls" });
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
+  const keys = page.getByRole("dialog", { name: "TTML Creator settings" });
+  await keys.getByRole("tab", { name: "Controls" }).click();
   await keys.getByRole("button", { name: "Jump to previous word key" }).click();
   await page.keyboard.press("q");
   await expect(
     keys.getByRole("button", { name: "Jump to previous word key" }),
   ).toHaveText("Q");
-  await keys.getByRole("button", { name: "Close controls" }).click();
+  await keys.getByRole("button", { name: "Close settings" }).click();
   await page.keyboard.press("q");
   await expect
     .poll(async () => (await requests()).at(-1))
@@ -20393,18 +20395,14 @@ test("TTML Creator can bring back separate Lyrics, Sync and Preview tabs", async
   await bar.getByTitle("TTML Creator", { exact: true }).click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   await expect(creator.getByRole("tab")).toHaveCount(0);
-  await creator.getByRole("button", { name: "Controls", exact: true }).click();
-  const help = page.getByRole("dialog", { name: "Controls" });
-  const body = help.locator(".ttml-meta-body");
-  expect(
-    await body.evaluate((node) => node.scrollHeight - node.clientHeight),
-  ).toBeLessThanOrEqual(0);
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
+  const help = page.getByRole("dialog", { name: "TTML Creator settings" });
   const toggle = help.getByRole("switch", {
     name: "Separate Lyrics, Sync and Preview tabs",
   });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
-  await help.getByRole("button", { name: "Close controls" }).click();
+  await help.getByRole("button", { name: "Close settings" }).click();
   const tab = (name: string) => creator.getByRole("tab", { name });
   await expect(tab("Lyrics")).toHaveAttribute("aria-selected", "true");
   // The Lyrics tab edits words as chips, with no timing in sight.
@@ -20579,15 +20577,15 @@ test("TTML Creator walkthrough opens once, waits for tried keys and reopens from
   await bar.getByTitle("TTML Creator", { exact: true }).click();
   await expect(creator).toBeVisible();
   await expect(tour).toHaveCount(0);
-  await creator.getByRole("button", { name: "Controls", exact: true }).click();
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
   await page
-    .getByRole("dialog", { name: "Controls" })
-    .getByRole("button", { name: "Walkthrough" })
+    .getByRole("dialog", { name: "TTML Creator settings" })
+    .getByRole("button", { name: "Start walkthrough" })
     .click();
   await expect(tour).toContainText("1 of 13");
   for (let step = 1; step < 13; step++)
     await tour.getByRole("button", { name: "Next" }).click();
-  await expect(tour).toContainText("Every control");
+  await expect(tour).toContainText("Settings and controls");
   await tour.getByRole("button", { name: "Finish" }).click();
   await expect(tour).toHaveCount(0);
 });

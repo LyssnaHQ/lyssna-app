@@ -85,6 +85,7 @@ import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
 import { popPin } from "./pin-pop";
+import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
 
 /** Default source order; LRCLIB and Netease start off. */
@@ -329,9 +330,6 @@ export function SettingsWindow({
     };
   }, [onCall, tab]);
   const scroll = useRef<HTMLDivElement>(null);
-  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
-  // The highlight slides under the selected tab; hidden while searching.
-  const [marker, setMarker] = useState<{ left: number; width: number }>();
   const searching = !!query.trim();
   // Closing records the place too: a scroll right before closing may not
   // have reported yet.
@@ -497,29 +495,6 @@ export function SettingsWindow({
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [buildMenu]);
-  useLayoutEffect(() => {
-    const index = TABS.findIndex(([label]) => label === tab);
-    const button = tabs.current[index];
-    const list = button?.parentElement;
-    const measure = () => {
-      if (button)
-        setMarker({ left: button.offsetLeft, width: button.offsetWidth });
-    };
-    measure();
-    if (button && list) {
-      if (button.offsetLeft < list.scrollLeft)
-        list.scrollLeft = button.offsetLeft;
-      else if (
-        button.offsetLeft + button.offsetWidth >
-        list.scrollLeft + list.clientWidth
-      )
-        list.scrollLeft =
-          button.offsetLeft + button.offsetWidth - list.clientWidth;
-    }
-    const observer = new ResizeObserver(measure);
-    if (list) observer.observe(list);
-    return () => observer.disconnect();
-  }, [tab]);
   const select = (next: Tab) => {
     setTab(next);
     setQuery("");
@@ -2462,21 +2437,6 @@ export function SettingsWindow({
         : undefined;
   const commit = import.meta.env.DEV ? null : nightlyStatus?.commit;
   const build = `${import.meta.env.DEV ? "Development" : commit ? "Nightly" : "Stable"} · v${__APP_VERSION__}${commit ? `-${commit.slice(0, 7)}` : ""}`;
-  const toggleGrid = (rows: React.ReactNode[]) => {
-    const shown = rows.filter(Boolean);
-    return (
-      shown.length > 1 &&
-      shown.every((row) => {
-        if (!isValidElement(row) || row.type !== SettingRow) return false;
-        const props = row.props as { stacked?: boolean; children?: unknown };
-        return (
-          !props.stacked &&
-          isValidElement(props.children) &&
-          props.children.type === Toggle
-        );
-      })
-    );
-  };
   return (
     <>
     <div className="modal-backdrop lyrics-settings-backdrop" onClick={onClose}>
@@ -2512,53 +2472,11 @@ export function SettingsWindow({
             <X size={18} />
           </button>
         </header>
-        <div
-          className="lyrics-settings-tabs"
-          role="tablist"
-          aria-label="Settings categories"
-        >
-          <span
-            className="lyrics-settings-marker"
-            aria-hidden="true"
-            style={
-              marker && !searching && tab !== "About"
-                ? {
-                    opacity: 1,
-                    transform: `translateX(${marker.left}px)`,
-                    width: marker.width,
-                  }
-                : { opacity: 0 }
-            }
-          />
-          {TABS.map(([label, Icon], index) => (
-            <button
-              key={label}
-              ref={(element) => {
-                tabs.current[index] = element;
-              }}
-              role="tab"
-              aria-selected={tab === label && !searching}
-              className={tab === label && !searching ? "active" : ""}
-              onClick={() => select(label)}
-              onKeyDown={(event) => {
-                const step =
-                  event.key === "ArrowRight"
-                    ? 1
-                    : event.key === "ArrowLeft"
-                      ? -1
-                      : 0;
-                if (!step) return;
-                event.preventDefault();
-                const next = (index + step + TABS.length) % TABS.length;
-                select(TABS[next][0]);
-                tabs.current[next]?.focus();
-              }}
-            >
-              <Icon size={16} />
-              {label}
-            </button>
-          ))}
-        </div>
+        <SettingsTabs
+          tabs={TABS}
+          active={searching || tab === "About" ? null : tab}
+          onSelect={select}
+        />
         <div
           className="lyrics-settings-scroll"
           ref={scroll}
@@ -2580,30 +2498,11 @@ export function SettingsWindow({
                   <Credits onOpen={onOpen} />
                 </section>
               ) : (
-                <div role="tabpanel">
-                  {visible.map(([key, title, rows]) => (
-                    <section
-                      key={`${key}-${title}`}
-                      className="lyrics-settings-section"
-                    >
-                      <h3>
-                        {(() => {
-                          const Icon = SECTION_ICONS[title];
-                          return Icon && <Icon size={14} aria-hidden="true" />;
-                        })()}
-                        {searching && key !== title
-                          ? `${key} › ${title}`
-                          : title}
-                      </h3>
-                      <div
-                        className={`lyrics-settings-group${toggleGrid(rows) ? " settings-toggle-grid" : ""}`}
-                      >
-                        {rows}
-                      </div>
-                    </section>
-                  ))}
-                  <p className="lyrics-settings-empty">No settings match.</p>
-                </div>
+                <SettingsSections
+                  sections={visible}
+                  searching={searching}
+                  icons={SECTION_ICONS}
+                />
               )}
             </SettingsQuery.Provider>
           </HiddenSettings.Provider>

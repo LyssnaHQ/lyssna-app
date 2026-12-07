@@ -185,7 +185,7 @@ const FORMAT_NAMES: Record<ExportFormat | "ttml", string> = {
 import {
   type KeyAction,
   type KeyMap,
-  KeysDialog,
+  CreatorSettingsDialog,
   actionFor,
   loadKeys,
   saveKeys,
@@ -3149,9 +3149,9 @@ export function TtmlCreator({
             <span className="ttml-label">Saves</span>
           </button>
           {reviewButton}
-          <button onClick={() => setEditingKeys(true)} title="Controls">
+          <button onClick={() => setEditingKeys(true)} title="Settings">
             <Settings size={15} />
-            <span className="ttml-label">Controls</span>
+            <span className="ttml-label">Settings</span>
           </button>
           <button onClick={() => setEditingMeta(true)} title="Metadata">
             <Tags size={15} />
@@ -4496,7 +4496,7 @@ export function TtmlCreator({
       {savesDialog}
       {touring && editable && <TtmlTour keys={keys} onClose={endTour} />}
       {editingKeys && (
-        <KeysDialog
+        <CreatorSettingsDialog
           onTour={() => {
             setEditingKeys(false);
             setTextMode(false);

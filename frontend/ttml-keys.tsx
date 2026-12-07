@@ -1,7 +1,24 @@
 import { Fragment, type ReactNode, useEffect, useState } from "react";
-import { GraduationCap, Keyboard, RotateCcw, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import {
+  Gauge,
+  GraduationCap,
+  Keyboard,
+  LayoutTemplate,
+  Move,
+  RotateCcw,
+  Search,
+  Settings2,
+  Timer,
+  X,
+} from "lucide-react";
 import { IS_MAC, MODIFIER } from "./platform";
-import { Toggle } from "./setting-row";
+import { SettingRow, SettingsQuery, Toggle } from "./setting-row";
+import {
+  SettingsSections,
+  SettingsTabs,
+  type SettingsSection,
+} from "./settings-frame";
 
 export const KEY_ACTIONS = [
   ["start", "Start word"],
@@ -167,28 +184,33 @@ const EDIT_TIPS: [string, ReactNode][] = [
   ["Move words or lines", <em>Drag</em>],
 ];
 
-function Rows({ title, rows }: { title: string; rows: ReactNode }) {
-  return (
-    <section className="ttml-settings-group">
-      <h4>{title}</h4>
-      <div className="ttml-settings-rows">{rows}</div>
-    </section>
-  );
-}
-
 const comboRows = (rows: [string, ReactNode][]) =>
   rows.map(([label, combo]) => (
-    <div key={label} className="ttml-settings-row">
-      <span>{label}</span>
+    <SettingRow key={label} label={label}>
       <span className="ttml-settings-combo">
         {Array.isArray(combo)
           ? combo.map((part, index) => <Fragment key={index}>{part}</Fragment>)
           : combo}
       </span>
-    </div>
+    </SettingRow>
   ));
 
-export function KeysDialog({
+const TABS = [
+  ["Settings", Settings2],
+  ["Controls", Keyboard],
+] as const;
+type Tab = (typeof TABS)[number][0];
+const ICONS = {
+  Timing: Timer,
+  Layout: LayoutTemplate,
+  Help: GraduationCap,
+  Always: Keyboard,
+  Moving: Move,
+  Speed: Gauge,
+  Editing: Keyboard,
+};
+
+export function CreatorSettingsDialog({
   onTour,
   classic,
   onClassic,
@@ -203,7 +225,10 @@ export function KeysDialog({
   onChange: (keys: KeyMap) => void;
   onClose: () => void;
 }) {
+  const [tab, setTab] = useState<Tab>("Settings");
+  const [query, setQuery] = useState("");
   const [listening, setListening] = useState<KeyAction | null>(null);
+  const searching = !!query.trim();
   useEffect(() => {
     if (!listening) return;
     const onKey = (event: KeyboardEvent) => {
@@ -219,113 +244,141 @@ export function KeysDialog({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [listening, keys, onChange]);
+  useEffect(() => {
+    if (listening) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [listening, onClose]);
   const changed = KEY_ACTIONS.some(
     ([action]) => keys[action] !== DEFAULT_KEYS[action],
   );
-  return (
-    <div className="ttml-dialog-backdrop" onClick={onClose}>
-      <div
-        className="ttml-dialog ttml-metadata ttml-settings"
-        role="dialog"
-        aria-label="Controls"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.key === "Escape" && !listening && onClose()}
+  const keyRows = (group: keyof typeof GROUPS) =>
+    GROUPS[group].map((action) => (
+      <SettingRow
+        key={action}
+        label={LABELS[action]}
+        keywords={keyLabel(keys[action])}
       >
-        <header>
-          <span className="ttml-meta-icon">
-            <Keyboard size={18} />
-          </span>
-          <div>
-            <h3>Controls</h3>
-            <p>Keyboard and mouse shortcuts</p>
-          </div>
+        <button
+          type="button"
+          className={`ttml-keycap${listening === action ? " listening" : ""}${keys[action] !== DEFAULT_KEYS[action] ? " custom" : ""}`}
+          aria-label={`${LABELS[action]} key`}
+          title="Click, then press a new key. Keys already in use swap actions."
+          onClick={() => setListening(listening === action ? null : action)}
+          onBlur={() => setListening(null)}
+        >
+          {listening === action ? "Press a key" : keyLabel(keys[action])}
+        </button>
+      </SettingRow>
+    ));
+  const sections: SettingsSection<Tab>[] = [
+    [
+      "Settings",
+      "Layout",
+      [
+        <SettingRow key="classic" label="Separate Lyrics, Sync and Preview tabs">
+          <Toggle
+            label="Separate Lyrics, Sync and Preview tabs"
+            checked={classic}
+            onChange={onClassic}
+          />
+        </SettingRow>,
+      ],
+    ],
+    [
+      "Settings",
+      "Help",
+      [
+        <SettingRow
+          key="walkthrough"
+          label="Walkthrough"
+          help="Learn how to time words and use the editor."
+        >
+          <button type="button" className="pill outline" onClick={onTour}>
+            Start walkthrough
+          </button>
+        </SettingRow>,
+      ],
+    ],
+    ["Controls", "Timing", keyRows("Timing")],
+    ["Controls", "Always", comboRows(FIXED_KEYS)],
+    ["Controls", "Moving", keyRows("Moving")],
+    ["Controls", "Speed", keyRows("Speed")],
+    ["Controls", "Editing", comboRows(EDIT_TIPS)],
+  ];
+  const root = document.querySelector(".application") ?? document.body;
+  return createPortal(
+    <div className="modal-backdrop lyrics-settings-backdrop" onClick={onClose}>
+      <section
+        className="lyrics-settings ttml-creator-settings"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ttml-settings-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="lyrics-settings-head">
+          <h2 id="ttml-settings-title">
+            <Settings2 size={20} />
+            TTML Creator settings
+          </h2>
+          {tab === "Controls" && !searching && (
+            <button
+              type="button"
+              className="pill outline ttml-reset-keys"
+              disabled={!changed}
+              onClick={() => onChange({ ...DEFAULT_KEYS })}
+              title="Reset keys"
+              aria-label="Reset keys"
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              <span>Reset keys</span>
+            </button>
+          )}
+          <label className="lyrics-settings-search">
+            <Search size={15} />
+            <input
+              aria-label="Search settings"
+              placeholder="Search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
           <button
-            className="ttml-meta-close"
+            className="icon-button"
+            aria-label="Close settings"
             onClick={onClose}
-            aria-label="Close controls"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
         </header>
-        <div className="ttml-meta-body ttml-settings-body">
-          {[["Timing", "Always"], ["Moving", "Speed"], ["Editing"]].map(
-            (column) => (
-              <div key={column[0]} className="ttml-settings-col">
-                {column.map((title) =>
-                  title === "Editing" ? (
-                    <Rows
-                      key={title}
-                      title={title}
-                      rows={comboRows(EDIT_TIPS)}
-                    />
-                  ) : title === "Always" ? (
-                    <Rows
-                      key={title}
-                      title={title}
-                      rows={comboRows(FIXED_KEYS)}
-                    />
-                  ) : (
-                    <Rows
-                      key={title}
-                      title={title}
-                      rows={GROUPS[title].map((action) => (
-                        <div key={action} className="ttml-settings-row">
-                          <span>{LABELS[action]}</span>
-                          <button
-                            className={`ttml-keycap${listening === action ? " listening" : ""}${keys[action] !== DEFAULT_KEYS[action] ? " custom" : ""}`}
-                            aria-label={`${LABELS[action]} key`}
-                            title="Click, then press a new key"
-                            onClick={() =>
-                              setListening(listening === action ? null : action)
-                            }
-                          >
-                            {listening === action
-                              ? "Press a key"
-                              : keyLabel(keys[action])}
-                          </button>
-                        </div>
-                      ))}
-                    />
-                  ),
-                )}
-              </div>
-            ),
-          )}
-          <div className="ttml-settings-layout">
-            <Rows
-              title="Layout"
-              rows={
-                <label className="ttml-settings-row">
-                  <span>Separate Lyrics, Sync and Preview tabs</span>
-                  <Toggle
-                    label="Separate Lyrics, Sync and Preview tabs"
-                    checked={classic}
-                    onChange={onClassic}
-                  />
-                </label>
+        <SettingsTabs
+          tabs={TABS}
+          active={searching ? null : tab}
+          onSelect={(next) => {
+            setTab(next);
+            setQuery("");
+          }}
+        />
+        <div className="lyrics-settings-scroll">
+          <SettingsQuery.Provider value={query}>
+            <SettingsSections
+              sections={sections.filter(([key]) => searching || key === tab)}
+              searching={searching}
+              icons={ICONS}
+              className={
+                tab === "Controls" && !searching ? "ttml-controls-grid" : ""
               }
             />
-          </div>
+          </SettingsQuery.Provider>
         </div>
-        <footer className="ttml-meta-actions">
-          <span className="ttml-settings-note">
-            Click a key to change it. A key in use swaps over.
-          </span>
-          <span className="ttml-meta-spacer" />
-          <button className="ttml-meta-quiet" onClick={onTour}>
-            <GraduationCap size={14} />
-            Walkthrough
-          </button>
-          <button
-            className="ttml-meta-quiet"
-            disabled={!changed}
-            onClick={() => onChange({ ...DEFAULT_KEYS })}
-          >
-            <RotateCcw size={14} />
-            Reset keys
-          </button>
-        </footer>
-      </div>
-    </div>
+      </section>
+    </div>,
+    root,
   );
 }
