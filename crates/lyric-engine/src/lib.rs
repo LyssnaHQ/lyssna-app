@@ -1,6 +1,7 @@
 //! Lyssna's lyric timing and motion. The web view loads this as WebAssembly
 //! and keeps only DOM work in TypeScript.
 
+pub mod formats;
 pub mod gravity;
 pub mod motion;
 pub mod view;
@@ -1179,4 +1180,20 @@ mod tests {
         let values = syllable.values();
         assert!(!values[0].is_nan() && values[1].is_nan() && values[2].is_nan());
     }
+}
+
+#[wasm_bindgen(js_name = parseWordFormat)]
+pub fn parse_word_format(format: &str, source: &str) -> String {
+    let lines = formats::Format::named(format)
+        .map(|format| formats::parse(format, source))
+        .unwrap_or_default();
+    serde_json::Value::Array(lines.iter().map(formats::Line::to_json).collect()).to_string()
+}
+
+#[wasm_bindgen(js_name = exportLyrics)]
+pub fn export_lyrics(format: &str, lines: &str) -> String {
+    let lines: Vec<serde_json::Value> = serde_json::from_str(lines).unwrap_or_default();
+    formats::Format::named(format)
+        .map(|format| formats::export(format, &lines))
+        .unwrap_or_default()
 }

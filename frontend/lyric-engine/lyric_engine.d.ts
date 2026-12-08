@@ -147,6 +147,8 @@ export function distribute(start: number, end: number, weights: Float64Array): F
 
 export function effectiveLineEnd(lines: string, index: number): number;
 
+export function exportLyrics(format: string, lines: string): string;
+
 export function extractBracketBacking(lyrics: string): string;
 
 export function glideScroll(from: number, to: number, elapsed: number): number;
@@ -189,6 +191,8 @@ export function motionCurve(curve: number, x: number): number;
 export function motionSettings(): Float64Array;
 
 export function needsWordSync(lyrics: string, duration_ms: number): boolean;
+
+export function parseWordFormat(format: string, source: string): string;
 
 export function positionJumped(last: number, now: number): boolean;
 
@@ -272,6 +276,7 @@ export interface InitOutput {
     readonly cueHolds: (a: number, b: number, c: number, d: number) => number;
     readonly distribute: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly effectiveLineEnd: (a: number, b: number, c: number) => number;
+    readonly exportLyrics: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly extractBracketBacking: (a: number, b: number, c: number) => void;
     readonly glideScroll: (a: number, b: number, c: number) => number;
     readonly gravityHash: (a: number, b: number) => number;
@@ -299,6 +304,7 @@ export interface InitOutput {
     readonly motionCurve: (a: number, b: number) => number;
     readonly motionSettings: (a: number) => void;
     readonly needsWordSync: (a: number, b: number, c: number) => number;
+    readonly parseWordFormat: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly positionJumped: (a: number, b: number) => number;
     readonly resumeFollowing: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly scrollFocus: (a: number, b: number) => number;
