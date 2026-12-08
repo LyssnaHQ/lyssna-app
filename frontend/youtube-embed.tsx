@@ -148,11 +148,15 @@ class EmbedPlayer {
       this.setSpotifyMuted(false);
       return;
     }
-    if (this.ready && this.shown && !this.failed && this.playing) {
-      this.send("setVolume", [this.volume]);
-      this.send("unMute");
-      this.setSpotifyMuted(true);
-    }
+    if (this.ready && this.shown && !this.failed && this.playing)
+      this.applyVolume();
+  }
+
+  // YouTube's unMute brings back the last audible level, so 0% stays muted.
+  private applyVolume() {
+    this.send("setVolume", [this.volume]);
+    this.send(this.volume > 0 ? "unMute" : "mute");
+    this.setSpotifyMuted(true);
   }
 
   resync() {
@@ -501,11 +505,7 @@ class EmbedPlayer {
             this.frame.style.opacity = "1";
             this.emit();
           }
-          if (this.audioEnabled && this.playing) {
-            this.send("setVolume", [this.volume]);
-            this.send("unMute");
-            this.setSpotifyMuted(true);
-          }
+          if (this.audioEnabled && this.playing) this.applyVolume();
         }
       }
       this.publish();

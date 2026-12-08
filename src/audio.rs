@@ -90,16 +90,6 @@ impl AudioBuffer {
     pub(crate) fn output_choice(&self) -> crate::audio_output::OutputChoice {
         self.output.clone()
     }
-    pub(crate) fn volume_getter(&self) -> Box<dyn VolumeGetter + Send> {
-        self.mixer
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone())
-            .map_or_else(
-                || Box::new(NoOpVolume) as Box<dyn VolumeGetter + Send>,
-                |m| m.get_soft_volume(),
-            )
-    }
     pub(crate) fn set_mixer(&self, mixer: Arc<dyn Mixer>) {
         if let Ok(mut slot) = self.mixer.lock() {
             *slot = Some(mixer);

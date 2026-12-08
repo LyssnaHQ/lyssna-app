@@ -3007,6 +3007,7 @@ impl Desktop {
                                 if let Some(volume) = volume {
                                     snapshot.settings.volume_percent = volume;
                                     snapshot.playback.device.volume_percent = Some(volume);
+                                    crate::video_audio::set_volume(volume);
                                     save_volume_soon(&pump);
                                 }
                                 emit(
@@ -5144,6 +5145,9 @@ fn player(
             anyhow::bail!("Connect Spotify in Settings to use Spotify DJ.");
         }
         let mut action = request.action()?;
+        if let PlayerAction::Volume(volume) = action {
+            crate::video_audio::set_volume(volume);
+        }
         if state
             .0
             .live_video_id
@@ -5193,6 +5197,10 @@ fn player(
                 PlayerAction::Volume(vol) => {
                     let v = vol.min(100);
                     let _ = state.0.ytm_bridge.send_command("setVolume", vec![json!(v)]);
+                    let _ = state
+                        .0
+                        .ytm_bridge
+                        .send_command(if v > 0 { "unmute" } else { "mute" }, vec![]);
                     snapshot.settings.volume_percent = v;
                     snapshot.playback.device.volume_percent = Some(v);
                     let _ = snapshot.settings.save();
@@ -6632,6 +6640,11 @@ async fn video_audio_start(
     state: State<'_, Desktop>,
 ) -> std::result::Result<u64, String> {
     let inner = state.0.clone();
+    native::diagnostic(if live_ytm.unwrap_or(false) {
+        "music video sound: YouTube Music player"
+    } else {
+        "music video sound: Lyssna player"
+    });
     if live_ytm.unwrap_or(false) {
         let (live_spotify_ms, is_playing, volume) = {
             let snapshot = lock(&inner.snapshot).map_err(error)?;
@@ -6672,7 +6685,9 @@ async fn video_audio_start(
         let _ = inner
             .ytm_bridge
             .send_command("setVolume", vec![json!(volume)]);
-        let _ = inner.ytm_bridge.send_command("unmute", vec![]);
+        if volume > 0 {
+            let _ = inner.ytm_bridge.send_command("unmute", vec![]);
+        }
         crate::playback_coordinator::execute_ytm_command(
             &inner.ytm_bridge,
             &crate::playback_coordinator::YtmCommand::PlayVideo {
@@ -6717,6 +6732,7 @@ async fn video_audio_start(
             .as_ref()
             .and_then(|track| librespot_playback::track_gain_db(&track.uri))
             .map(|gain| -14.0 - gain);
+        crate::video_audio::set_volume(snapshot.settings.volume_percent);
         let elapsed = if snapshot.playback.is_playing {
             now_ms().saturating_sub(snapshot.observed_at)
         } else {
@@ -6783,6 +6799,9 @@ fn video_audio_stop(state: State<'_, Desktop>) {
 /// video plays its own audio in sync with Spotify's clock.
 #[tauri::command]
 fn set_video_audio_mute(muted: bool, state: State<'_, Desktop>) -> std::result::Result<(), String> {
+    if muted {
+        native::diagnostic("music video sound: YouTube embed");
+    }
     if let Ok(output) = state.0.controls.audio_buffer() {
         output.set_temporary_volume(muted.then_some(0));
     }

@@ -1,5 +1,5 @@
 //! Plays a YouTube music video's own `audio/mp4` stream natively through
-//! Lyssna's configured WASAPI/CoreAudio output device and master volume mixer.
+//! Lyssna's configured WASAPI/CoreAudio output device at Lyssna's volume.
 
 use std::{
     collections::HashMap,
@@ -17,10 +17,28 @@ use std::{
 use anyhow::{Context, Result};
 use librespot_playback::{
     SAMPLE_RATE,
+    config::VolumeCtrl,
     decoder::{AudioDecoder, AudioPacket, SymphoniaDecoder},
-    mixer::VolumeGetter,
+    mixer::mappings::MappedCtrl,
 };
 const CHANNELS: u16 = 2;
+
+// Spotify's mixer can lag Lyssna's slider while Spotify sits paused under a
+// video, so the video follows Lyssna's own volume instead.
+static GAIN: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000);
+
+/// Sets the music video's volume, in percent, on the same curve as songs.
+pub fn set_volume(percent: u8) {
+    let raw = (u32::from(percent.min(100)) * u32::from(u16::MAX) / 100) as u16;
+    GAIN.store(
+        VolumeCtrl::default().to_mapped(raw).to_bits(),
+        Ordering::Relaxed,
+    );
+}
+
+fn gain() -> f32 {
+    f64::from_bits(GAIN.load(Ordering::Relaxed)) as f32
+}
 use rodio::Source;
 use serde_json::{Value, json};
 use symphonia::core::probe::Hint;
@@ -680,7 +698,6 @@ pub fn download_audio_bytes(meta: &VideoAudioMeta) -> Result<Vec<u8>> {
 struct DecodedAudioSource {
     decoder: SymphoniaDecoder,
     pending: std::vec::IntoIter<f32>,
-    volume: Box<dyn VolumeGetter + Send>,
     level: Arc<AtomicU32>,
     applied_level: f32,
     played_samples: Arc<AtomicU64>,
@@ -691,7 +708,6 @@ impl DecodedAudioSource {
     fn new(
         bytes: Arc<Vec<u8>>,
         start_ms: u64,
-        volume: Box<dyn VolumeGetter + Send>,
         level: Arc<AtomicU32>,
         played_samples: Arc<AtomicU64>,
         finished: Arc<AtomicBool>,
@@ -729,7 +745,6 @@ impl DecodedAudioSource {
             Self {
                 decoder,
                 pending: pending_samples.into_iter(),
-                volume,
                 applied_level: f32::from_bits(level.load(Ordering::Relaxed)),
                 level,
                 played_samples,
@@ -751,7 +766,7 @@ impl Iterator for DecodedAudioSource {
                 // change after measuring doesn't click.
                 let level = f32::from_bits(self.level.load(Ordering::Relaxed));
                 self.applied_level += (level - self.applied_level) * 0.0005;
-                let gain = self.volume.attenuation_factor() as f32 * self.applied_level;
+                let gain = gain() * self.applied_level;
                 return Some(sample * gain);
             }
             match self.decoder.next_packet() {
@@ -938,7 +953,6 @@ fn open_and_start(
     let (source, actual_ms) = DecodedAudioSource::new(
         track.bytes.clone(),
         start_ms,
-        track.buffer.volume_getter(),
         track.level.clone(),
         played_samples.clone(),
         finished.clone(),
@@ -1080,7 +1094,18 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
 
 #[cfg(test)]
 mod tests {
-    use super::level;
+    use super::{gain, level, set_volume};
+
+    #[test]
+    fn video_volume_follows_lyssna_slider() {
+        set_volume(0);
+        assert_eq!(gain(), 0.0);
+        set_volume(35);
+        let quiet = gain();
+        assert!(quiet > 0.0 && quiet < 0.5);
+        set_volume(100);
+        assert!((gain() - 1.0).abs() < 1e-6);
+    }
 
     fn db(gain: f32) -> f64 {
         (20.0 * f64::from(gain).log10() * 10.0).round() / 10.0
