@@ -165,6 +165,14 @@ export function findTempos(onsets: Float64Array, hint: Float64Array): Float64Arr
  */
 export function fitTaps(taps: Float64Array): Float64Array;
 
+export function gibberishDictionaryCount(): number;
+
+export function gibberishLine(text: string): string;
+
+export function gibberishSyllables(syllables: string[]): string[];
+
+export function gibberishWords(words: string[]): string[];
+
 export function glideScroll(from: number, to: number, elapsed: number): number;
 
 export function gravityHash(text: string): number;
@@ -295,6 +303,10 @@ export interface InitOutput {
     readonly extractBracketBacking: (a: number, b: number, c: number) => void;
     readonly findTempos: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly fitTaps: (a: number, b: number, c: number) => void;
+    readonly gibberishDictionaryCount: () => number;
+    readonly gibberishLine: (a: number, b: number, c: number) => void;
+    readonly gibberishSyllables: (a: number, b: number, c: number) => void;
+    readonly gibberishWords: (a: number, b: number, c: number) => void;
     readonly glideScroll: (a: number, b: number, c: number) => number;
     readonly gravityHash: (a: number, b: number) => number;
     readonly gravityRandom: (a: number) => number;

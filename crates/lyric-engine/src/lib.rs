@@ -2,6 +2,7 @@
 //! and keeps only DOM work in TypeScript.
 
 pub mod formats;
+pub mod gibberish;
 pub mod gravity;
 pub mod motion;
 pub mod tempo;
@@ -999,6 +1000,26 @@ fn with_lyrics(json: &str, change: impl FnOnce(&serde_json::Value) -> serde_json
     } else {
         changed.to_string()
     }
+}
+
+#[wasm_bindgen(js_name = gibberishDictionaryCount)]
+pub fn gibberish_dictionary_count() -> usize {
+    gibberish::dictionary_count()
+}
+
+#[wasm_bindgen(js_name = gibberishWords)]
+pub fn gibberish_words(words: Vec<String>) -> Vec<String> {
+    gibberish::gibberish_words(&words)
+}
+
+#[wasm_bindgen(js_name = gibberishLine)]
+pub fn gibberish_line(text: &str) -> String {
+    gibberish::gibberish_line(text)
+}
+
+#[wasm_bindgen(js_name = gibberishSyllables)]
+pub fn gibberish_syllables(syllables: Vec<String>) -> Vec<String> {
+    gibberish::gibberish_syllables(&syllables)
 }
 
 #[wasm_bindgen(js_name = wordSyncDisplay)]

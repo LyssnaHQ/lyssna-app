@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { gibberishLine, gibberishSyllables, gibberishWords } from "./gibberish";
-import { GIBBERISH_ENTRIES } from "./gibberish-dictionary";
+import {
+  gibberishDictionaryCount,
+  gibberishLine,
+  gibberishSyllables,
+  gibberishWords,
+} from "./gibberish";
 
 describe("gibberish", () => {
   it("carries the fork's whole dictionary", () => {
-    expect(GIBBERISH_ENTRIES).toHaveLength(2113);
+    expect(gibberishDictionaryCount()).toBe(2113);
     expect(gibberishLine("beautiful")).toBe("byutifo");
   });
 
