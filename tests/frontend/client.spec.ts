@@ -23138,7 +23138,11 @@ test(`credits in view stay whole when a pause's dots open near the end (${room}p
     (settings) =>
       (window as any).__clientTest.emit({
         type: "settings",
-        settings: { ...settings, lyrics_pinned_footer: "no_writers" },
+        settings: {
+          ...settings,
+          lyrics_pinned_footer: "no_writers",
+          lyric_size: 20,
+        },
       }),
     emptyState.settings,
   );
