@@ -4702,6 +4702,11 @@ export function TtmlCreator({
           learned={learned}
           onClose={() => setSplitting(null)}
           onConfirm={(choice) => confirmSplit(splitting, choice)}
+          onForget={(key) => {
+            const { [key]: _forgotten, ...next } = learned;
+            setLearned(next);
+            writeStorage(SPLITS_KEY, JSON.stringify(next));
+          }}
         />
       )}
       {review && (

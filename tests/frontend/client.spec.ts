@@ -20956,6 +20956,48 @@ test("TTML Creator replaces one word or every identical word", async ({
   await expect(replaceAll).toBeChecked();
 });
 
+test("TTML Creator split dialog forgets a remembered split", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("lyssna.ttml-splits", '{"lyric":[1],"line":[2]}'),
+  );
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const card = creator.locator(".ttml-card").first();
+  await card.getByRole("button", { name: "lyric", exact: true }).click({
+    button: "right",
+  });
+  await page
+    .getByRole("menu", { name: "Word actions" })
+    .getByRole("menuitem", { name: "Split word…" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Split word" });
+  const pressed = (letter: number) =>
+    dialog.getByRole("button", { name: `Split before letter ${letter}` });
+  await expect(pressed(2)).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: "Forget split" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Forget split" }),
+  ).toHaveCount(0);
+  await expect(pressed(2)).toHaveAttribute("aria-pressed", "false");
+  await expect(pressed(3)).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await page.evaluate(() => localStorage.getItem("lyssna.ttml-splits")),
+  ).toBe('{"line":[2]}');
+});
+
 test("TTML Creator word menu splits words and moves them to new lines", async ({
   page,
 }) => {
