@@ -98,7 +98,9 @@ fn key_entry() -> Result<keyring::Entry> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn key_entry() -> Result<crate::credential::application::Entry> {
-    Ok(crate::credential::application::Entry::new(KEY_TARGET, KEY_USER)?)
+    Ok(crate::credential::application::Entry::new(
+        KEY_TARGET, KEY_USER,
+    )?)
 }
 
 pub fn api_key() -> Result<Option<String>> {

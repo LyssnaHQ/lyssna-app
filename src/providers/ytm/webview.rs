@@ -443,7 +443,11 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
 
         unsafe impl WKScriptMessageHandler for LyssnaYtmMessageHandler {
             #[unsafe(method(userContentController:didReceiveScriptMessage:))]
-            fn did_receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            fn did_receive(
+                &self,
+                _controller: &WKUserContentController,
+                message: &WKScriptMessage,
+            ) {
                 let frame = unsafe { message.frameInfo() };
                 if !unsafe { frame.isMainFrame() } {
                     return;
