@@ -130,11 +130,11 @@ export const SOURCES: Record<string, { name: string; help: string }> = {
 
 const TABS = [
   ["General", Settings2],
+  ["Playback", AudioLines],
   ["Appearance", Palette],
   ["Lyrics", AlignLeft],
   ["Effects", FlaskConical],
   ["Views", AppWindow],
-  ["Playback", AudioLines],
   ["Library", LibraryBig],
   ["Sources", FileText],
   ["Tools", Wrench],

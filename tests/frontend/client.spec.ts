@@ -15600,6 +15600,18 @@ test("settings can be hidden and shown again", async ({ page }) => {
 test("every settings tab keeps its icon and label", async ({ page }) => {
   await startClient(page);
   await openSettings(page, "Appearance");
+  await expect(page.locator(".lyrics-settings-tabs button")).toHaveText([
+    "General",
+    "Playback",
+    "Appearance",
+    "Lyrics",
+    "Effects",
+    "Views",
+    "Library",
+    "Sources",
+    "Tools",
+    "Advanced",
+  ]);
   // Narrow windows drop the icons so all ten labels still fit at once.
   for (const [width, icons] of [
     [700, false],
