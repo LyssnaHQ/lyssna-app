@@ -839,6 +839,48 @@ pub fn set_youtube_music_offset(
     Ok(applies_at_once(&me))
 }
 
+// The syncs pulled at one source's request; their authors may want copies.
+const PULL_ID: &str = "01a251fa-638f-7758-a7c5-f61436211478";
+
+fn notified_of_pull(notifications: &serde_json::Value) -> bool {
+    notifications.as_array().is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|entry| entry["kind"] == "lyrics.pulled" && entry["payload"]["pull_id"] == PULL_ID)
+    })
+}
+
+fn authored_pulled(contributions: &[serde_json::Value], account: &str) -> bool {
+    contributions
+        .iter()
+        .any(|entry| entry["pull"]["pull_id"] == PULL_ID && entry["pull"]["author_id"] == account)
+}
+
+/// The signed-in account's id when some of its syncs were in the pull.
+pub fn pulled_syncs(client: &Client) -> Result<Option<String>> {
+    if act_as().is_some() {
+        return Ok(None);
+    }
+    let Some(me) = account(client)? else {
+        return Ok(None);
+    };
+    let Some(token) = access_token(client)? else {
+        return Ok(None);
+    };
+    let notifications: serde_json::Value =
+        get_page(client, &token, "/v1/me/notifications?limit=200")?;
+    let affected = notified_of_pull(&notifications)
+        || authored_pulled(
+            &every::<serde_json::Value>(
+                client,
+                &token,
+                &format!("/v1/users/{}/contributions", me.id),
+            )?,
+            &me.id,
+        );
+    Ok(affected.then_some(me.id))
+}
+
 /// Adds an `isrc` link to every song that only has a Spotify one. There is no
 /// endpoint listing all songs, so they are gathered from every account's credits.
 pub fn backfill_isrc(
@@ -1305,6 +1347,20 @@ pub fn sign_out(client: &Client) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pulled_syncs_come_from_the_notice_or_the_author_credit() {
+        let notice = serde_json::json!([
+            { "kind": "lyrics.pulled", "payload": { "pull_id": PULL_ID } }
+        ]);
+        assert!(notified_of_pull(&notice));
+        assert!(!notified_of_pull(&serde_json::json!([
+            { "kind": "lyrics.pulled", "payload": { "pull_id": "other" } }
+        ])));
+        let credits = [serde_json::json!({ "pull": { "pull_id": PULL_ID, "author_id": "me" } })];
+        assert!(authored_pulled(&credits, "me"));
+        assert!(!authored_pulled(&credits, "someone-else"));
+    }
+
     use super::*;
 
     #[test]

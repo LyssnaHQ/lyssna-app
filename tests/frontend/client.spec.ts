@@ -1096,6 +1096,7 @@ async function startClient(
               status: (window as any).__lyssnaSubmitStatus ?? "pending",
             };
           if (command === "lyssna_account") return (window as any).__lyssnaAccount ?? null;
+          if (command === "lyssna_pulled_syncs") return (window as any).__pulledSyncs ?? null;
           if (command === "lyssna_review") return (window as any).__lyssnaReview?.(args);
           if (command === "resolve_track")
             return {
@@ -23959,4 +23960,36 @@ test("Advanced resets settings to their defaults after asking, keeping sign-ins"
     "remove_account",
   ])
     expect(await commandArgs(page, command), command).toHaveLength(0);
+});
+
+test("authors whose syncs were pulled are told how to ask for copies, once", async ({
+  page,
+}) => {
+  await page.addInitScript(() => ((window as any).__pulledSyncs = "author-1"));
+  await startClient(page);
+  const notice = page.getByRole("alertdialog", {
+    name: "Request copies of your Spicy Lyrics syncs",
+  });
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Open request form" }).click();
+  await expect(notice).toHaveCount(0);
+  const opened = await page.evaluate(() =>
+    (window as any).__clientTest.commands
+      .filter((entry: any) => entry.command === "open_link")
+      .map((entry: any) => entry.args.url),
+  );
+  expect(opened).toEqual(["https://lyssna.org/spicy-email-request-generate"]);
+  await page.reload();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest?.commands.filter(
+            (entry: any) => entry.command === "lyssna_pulled_syncs",
+          ).length ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0);
+  await page.waitForTimeout(200);
+  await expect(notice).toHaveCount(0);
 });

@@ -193,6 +193,7 @@ import { reviewEditor } from "./review-editor";
 import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
 import { NightlyDialog } from "./nightly-dialog";
+import { PulledSyncsNotice } from "./pulled-syncs-notice";
 import { GlassBackdrop } from "./liquid-glass";
 import { BrowsePage } from "./BrowsePage";
 import {
@@ -7802,6 +7803,7 @@ function App() {
         enabled={sessionScreen(state) !== "restoring"}
         current={nightlyCommit}
       />
+      {sessionScreen(state) === "client" && <PulledSyncsNotice />}
       {firstBuildOpen && installingNightly && (
         <NightlyDialog
           report={state.nightly ?? null}

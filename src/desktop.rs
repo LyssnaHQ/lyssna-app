@@ -7122,6 +7122,18 @@ fn plain_words(text: &str) -> String {
 }
 static LYSSNA_SIGN_IN_CANCELLED: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
+async fn lyssna_pulled_syncs() -> std::result::Result<Option<String>, String> {
+    if !crate::lyssna_account::signed_in() {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::lyssna_account::pulled_syncs(&crate::auth::http_client()?)
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
 async fn lyssna_account() -> std::result::Result<Option<crate::lyssna_account::Account>, String> {
     if !crate::lyssna_account::signed_in() {
         return Ok(None);
@@ -12001,6 +12013,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             genius_lyrics,
             genius_romanized,
             lyssna_account,
+            lyssna_pulled_syncs,
             lyssna_sign_in,
             lyssna_cancel_sign_in,
             lyssna_sign_out,
