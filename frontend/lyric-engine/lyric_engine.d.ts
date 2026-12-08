@@ -315,6 +315,16 @@ export function wordSyncDisplay(lyrics: string, duration_ms: number): string;
 
 export function wordWindow(anchor: number, total: number, count: number): Float64Array;
 
+export function wrappedCountdownPlaces(stories_json: string): string;
+
+export function wrappedStoryChoices(story_json: string): string;
+
+export function wrappedStoryDuration(story_json: string): number;
+
+export function wrappedStoryLayout(story_json: string): string;
+
+export function wrappedStoryWaits(story_json: string): boolean;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -447,6 +457,11 @@ export interface InitOutput {
     readonly wordGroupSizes: (a: number, b: number, c: number) => void;
     readonly wordSyncDisplay: (a: number, b: number, c: number, d: number) => void;
     readonly wordWindow: (a: number, b: number, c: number, d: number) => void;
+    readonly wrappedCountdownPlaces: (a: number, b: number, c: number) => void;
+    readonly wrappedStoryChoices: (a: number, b: number, c: number) => void;
+    readonly wrappedStoryDuration: (a: number, b: number) => number;
+    readonly wrappedStoryLayout: (a: number, b: number, c: number) => void;
+    readonly wrappedStoryWaits: (a: number, b: number) => number;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_export3: (a: number) => void;

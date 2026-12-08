@@ -14,6 +14,7 @@ pub mod tuning;
 pub mod view;
 pub mod voice_colors;
 pub mod word_sync;
+pub mod wrapped_layout;
 
 use std::cell::RefCell;
 
@@ -1029,6 +1030,41 @@ pub fn gibberish_syllables(syllables: Vec<String>) -> Vec<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = wrappedStoryLayout)]
+pub fn wrapped_story_layout_wasm(story_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(story_json).unwrap_or(serde_json::Value::Null);
+    wrapped_layout::story_layout(&parsed).to_string()
+}
+
+#[wasm_bindgen(js_name = wrappedStoryDuration)]
+pub fn wrapped_story_duration_wasm(story_json: &str) -> f64 {
+    let parsed: serde_json::Value =
+        serde_json::from_str(story_json).unwrap_or(serde_json::Value::Null);
+    wrapped_layout::story_duration(&parsed)
+}
+
+#[wasm_bindgen(js_name = wrappedStoryWaits)]
+pub fn wrapped_story_waits_wasm(story_json: &str) -> bool {
+    let parsed: serde_json::Value =
+        serde_json::from_str(story_json).unwrap_or(serde_json::Value::Null);
+    wrapped_layout::story_waits(&parsed)
+}
+
+#[wasm_bindgen(js_name = wrappedStoryChoices)]
+pub fn wrapped_story_choices_wasm(story_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(story_json).unwrap_or(serde_json::Value::Null);
+    wrapped_layout::story_choices(&parsed).to_string()
+}
+
+#[wasm_bindgen(js_name = wrappedCountdownPlaces)]
+pub fn wrapped_countdown_places_wasm(stories_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(stories_json).unwrap_or(serde_json::Value::Null);
+    wrapped_layout::countdown_places(&parsed).to_string()
+}
+
 #[wasm_bindgen(js_name = parseTransfer)]
 pub fn parse_transfer_wasm(text: &str) -> String {
     match transfer::parse_transfer(text) {
