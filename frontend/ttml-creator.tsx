@@ -2712,13 +2712,22 @@ export function TtmlCreator({
       }),
     [lines, cursor.line, picked],
   );
-  const playingLine = useMemo(() => {
+  const { playingLine, followLine } = useMemo(() => {
     let found = -1;
+    let lead = -1;
+    let leadStart = -Infinity;
     lines.forEach((line, index) => {
       const span = lineSpan(line);
-      if (span && span.start <= position) found = index;
+      if (!span || span.start > position) return;
+      found = index;
+      if (!line.background && span.start >= leadStart) {
+        lead = index;
+        leadStart = span.start;
+      }
     });
-    return found;
+    // Follow the newest lead line through gaps and overlaps, even while an
+    // older or background line is still being sung.
+    return { playingLine: found, followLine: lead >= 0 ? lead : found };
   }, [lines, position]);
   // Clicking a line in the preview seeks there, so coming back from it
   // picks up at the line and word the song is on.
@@ -2755,8 +2764,8 @@ export function TtmlCreator({
   const geniusPanel = !!review;
   const geniusPanelRef = useRef(geniusPanel);
   geniusPanelRef.current = geniusPanel;
-  const following = useRef({ playingLine, isPlaying });
-  following.current = { playingLine, isPlaying };
+  const following = useRef({ followLine, isPlaying });
+  following.current = { followLine, isPlaying };
   const geniusPanelWas = useRef(false);
   useEffect(() => {
     if (geniusPanel) {
@@ -2766,15 +2775,15 @@ export function TtmlCreator({
     if (!geniusPanelWas.current) return;
     geniusPanelWas.current = false;
     const timer = window.setTimeout(() => {
-      const { playingLine, isPlaying } = following.current;
-      if (isPlaying && playingLine >= 0 && !geniusPanelRef.current)
-        centre(playingLine);
+      const { followLine, isPlaying } = following.current;
+      if (isPlaying && followLine >= 0 && !geniusPanelRef.current)
+        centre(followLine);
     }, 3000);
     return () => window.clearTimeout(timer);
   }, [geniusPanel, centre]);
   useEffect(() => {
     if (
-      playingLine < 0 ||
+      followLine < 0 ||
       touringRef.current ||
       !isPlaying ||
       workingRef.current ||
@@ -2784,11 +2793,11 @@ export function TtmlCreator({
     )
       return;
     if (holdLine.current !== null) {
-      if (playingLine < holdLine.current) return;
+      if (followLine < holdLine.current) return;
       holdLine.current = null;
     }
-    centre(playingLine);
-  }, [playingLine, isPlaying, centre]);
+    centre(followLine);
+  }, [followLine, isPlaying, centre]);
   const toured = useRef(false);
   useEffect(() => {
     if (touring) {
@@ -2797,7 +2806,7 @@ export function TtmlCreator({
     }
     if (!toured.current) return;
     toured.current = false;
-    centre(isPlaying && playingLine >= 0 ? playingLine : cursor.line);
+    centre(isPlaying && followLine >= 0 ? followLine : cursor.line);
     // Only the walkthrough closing moves the list here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [touring]);
