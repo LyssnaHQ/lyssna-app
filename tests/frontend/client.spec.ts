@@ -15585,13 +15585,18 @@ test("settings can be hidden and shown again", async ({ page }) => {
 test("every settings tab keeps its icon and label", async ({ page }) => {
   await startClient(page);
   await openSettings(page, "Appearance");
-  // Narrow windows drop the icons so all eight labels still fit.
+  // Narrow windows drop the icons so all ten labels still fit at once.
   for (const [width, icons] of [
     [700, false],
+    [900, false],
     [1024, true],
     [1920, true],
   ] as const) {
     await page.setViewportSize({ width, height: 900 });
+    const overflow = await page
+      .locator(".lyrics-settings-tabs")
+      .evaluate((list) => list.scrollWidth - list.clientWidth);
+    expect(overflow, `tab bar overflow at ${width}px`).toBeLessThan(1);
     const tabs = await page
       .locator(".lyrics-settings-tabs button")
       .evaluateAll((buttons) =>
