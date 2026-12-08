@@ -642,6 +642,7 @@
 /* Every control shares one height, radius, fill and type size; fields and
    selects also share one width so their right edges line up. */
 .lyrics-settings .pill,
+.settings-build-menu .pill,
 .lyrics-settings .settings-select,
 .lyrics-settings .number-field {
   height: 32px;

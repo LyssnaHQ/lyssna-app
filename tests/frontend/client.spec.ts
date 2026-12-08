@@ -15733,6 +15733,21 @@ test("the Settings footer links to Discord, Ko-fi and GitHub and shows the build
   await expect(menu).toBeVisible();
   await expect(menu.getByText("Stable", { exact: true })).toBeVisible();
   await expect(menu.getByText("Nightly", { exact: true })).toBeVisible();
+  // Channel buttons match the Settings controls and hold their label.
+  for (const button of await menu.locator(".setting-row button").all()) {
+    const size = await button.evaluate((node) => {
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      return {
+        height: node.getBoundingClientRect().height,
+        text: text.getBoundingClientRect().height,
+        font: getComputedStyle(node).fontSize,
+      };
+    });
+    expect(size.height).toBe(32);
+    expect(size.font).toBe("13px");
+    expect(size.text).toBeLessThan(size.height - 8);
+  }
   // Escape closes the menu before Settings.
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
