@@ -15462,7 +15462,7 @@ test("lyrics can sit over the cover, the artist's header or nothing", async ({
   await expect(section.locator(".ambience")).toHaveCount(0);
 });
 
-test("fullscreen lyrics play an embedded video across the whole page", async ({
+test("fullscreen lyrics keep an embedded video beside them unless it's the background", async ({
   page,
 }) => {
   const url = "https://www.youtube-nocookie.com/embed/lyssna-test";
@@ -15497,7 +15497,7 @@ test("fullscreen lyrics play an embedded video across the whole page", async ({
     .poll(() =>
       cover.evaluate((element) => element.getBoundingClientRect().width),
     )
-    .toBeGreaterThan((await section.boundingBox())!.width * 0.95);
+    .toBeLessThan((await section.boundingBox())!.width * 0.6);
 
   await page.keyboard.press("ControlOrMeta+,");
   await expect(page.getByRole("dialog", { name: "Lyssna settings" })).toBeVisible();
@@ -15516,6 +15516,18 @@ test("fullscreen lyrics play an embedded video across the whole page", async ({
   await expect(ambience).toHaveCount(0);
   await expect(section.locator(".lyrics-canvas-backdrop")).toHaveCount(0);
   await expect(frame).toHaveCSS("opacity", "1");
+
+  await openSettings(page, "Views");
+  const videoBackground = page.getByRole("switch", {
+    name: "Music video as background",
+  });
+  await expect(videoBackground).not.toBeChecked();
+  await videoBackground.check();
+  await expect
+    .poll(() =>
+      cover.evaluate((element) => element.getBoundingClientRect().width),
+    )
+    .toBeGreaterThan((await section.boundingBox())!.width * 0.95);
 });
 
 test("animation frame rate can be capped", async ({ page }) => {

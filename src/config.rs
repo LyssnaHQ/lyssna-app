@@ -250,6 +250,8 @@ pub struct Settings {
     pub animation_fps_cap: u16,
     /// Animations drop to 30 fps while the window is unfocused.
     pub background_fps_cap: bool,
+    /// In fullscreen, a music video fills the page behind the lyrics.
+    pub fullscreen_video_background: bool,
     /// lrc.red syncs a model timed count as lyrics.
     pub lrcred_allow_ai_syncs: bool,
     /// The lyrics page artwork crossfades when the song changes.
@@ -471,6 +473,7 @@ impl Default for Settings {
             animation_fps_cap: 60,
             background_fps_cap: false,
             lrcred_allow_ai_syncs: false,
+            fullscreen_video_background: false,
             cover_animation: true,
             liquid_glass: false,
             theme: "dark".into(),

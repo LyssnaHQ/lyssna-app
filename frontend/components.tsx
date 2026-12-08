@@ -2694,7 +2694,7 @@ function SongLyricsPage({
   return (
     <section
       ref={page}
-      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && isMusicVideo ? "has-video" : ""} ${canvas && noLyrics && isMusicVideo ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
+      className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && isMusicVideo ? "has-video" : ""} ${canvas && isMusicVideo && state.settings.fullscreen_video_background ? "video-background" : ""} ${canvas && noLyrics && isMusicVideo ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {
           // Shared by the lyric lines and, in Space Gravity, its countdown.

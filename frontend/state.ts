@@ -240,6 +240,7 @@ export const emptyState: AppState = {
     ],
     lyrics_sources_disabled: ["lrclib"],
     lrcred_allow_ai_syncs: false,
+    fullscreen_video_background: false,
     settings_remember_place: true,
     ui_font: "",
     lyric_font: "",

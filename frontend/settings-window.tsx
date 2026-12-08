@@ -1215,6 +1215,12 @@ export function SettingsWindow({
       "fullscreen full screen close exit animation slide",
     ),
     flag(
+      "fullscreen_video_background",
+      "Music video as background",
+      "In full screen, a music video fills the screen behind the lyrics instead of sitting beside them.",
+      "fullscreen full screen music video background behind lyrics",
+    ),
+    flag(
       "lyrics_hide_npv",
       "Hide lyrics in Now playing",
       "Never show the lyrics card in the Now playing panel.",
@@ -2345,6 +2351,7 @@ export function SettingsWindow({
         "fullscreen-volume",
         "escape",
         "fullscreen_animate_close",
+        "fullscreen_video_background",
         "glass_seek",
       ),
     ],
