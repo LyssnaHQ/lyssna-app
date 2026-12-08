@@ -18817,8 +18817,8 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await expect(firstLine.locator(".ttml-line-side")).toHaveText(
     /00:10\.000\s*00:13\.000/,
   );
-  await expect(firstLine.locator(".ttml-pill").first()).toHaveText("00:10.000");
-  await expect(firstLine.locator(".ttml-pill.empty").first()).toHaveText(
+  // A line-synced line keeps its line's time; its words have none of their own.
+  await expect(firstLine.locator(".ttml-unit .ttml-pill").first()).toHaveText(
     "--:--.---",
   );
   await card

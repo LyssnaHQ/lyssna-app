@@ -2,6 +2,8 @@ import {
   type CreatorLine,
   type CreatorUnit,
   lineSpan,
+  lineTimingOnly,
+  textOf,
 } from "./ttml-creator-model";
 
 // Word-timed formats AMLL TTML Tool reads and writes:
@@ -177,9 +179,16 @@ export function exportLyrics(
 ): string {
   return lines
     .map((line) => {
-      const words = spaced(line);
       const span = lineSpan(line);
-      if (!words.length || !span) return null;
+      if (!span) return null;
+      if (lineTimingOnly(line)) {
+        const text = textOf(line);
+        return format === "lrc"
+          ? `[${lrcStamp(span.start)}]${line.background ? `(${text})` : text}`
+          : null;
+      }
+      const words = spaced(line);
+      if (!words.length) return null;
       const length = span.end - span.start;
       if (format === "lrc")
         return `[${lrcStamp(span.start)}]${words.map((word) => word.text).join("")}`;

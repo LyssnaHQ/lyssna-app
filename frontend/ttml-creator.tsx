@@ -100,6 +100,7 @@ import {
   cursorAt,
   keepTimings,
   lineSpan,
+  lineTimingOnly,
   singingAt,
   markEnd,
   markNext,
@@ -2812,7 +2813,7 @@ export function TtmlCreator({
   }, [touring]);
 
   const issues = useMemo(() => problems(lines), [lines]);
-  const { done, total } = progress(lines);
+  const { done, total, lineTimed } = progress(lines);
   const entries = useMemo(
     () =>
       track
@@ -3377,6 +3378,14 @@ export function TtmlCreator({
                   <button
                     key={format}
                     role="menuitem"
+                    disabled={
+                      lineTimed > 0 && format !== "ttml" && format !== "lrc"
+                    }
+                    title={
+                      lineTimed > 0 && format !== "ttml" && format !== "lrc"
+                        ? "This format needs word timestamps"
+                        : undefined
+                    }
                     onClick={() => download(format)}
                   >
                     {FORMAT_NAMES[format]}
@@ -3624,7 +3633,8 @@ export function TtmlCreator({
                 Romanization
               </button>
               <span className="ttml-progress">
-                {done}/{total} timed
+                {done}/{total}{" "}
+                {lineTimed > 0 && lineTimed === total ? "lines timed" : "timed"}
               </span>
               <button
                 onClick={undo}
@@ -4524,6 +4534,7 @@ export function TtmlCreator({
                         <TimePill ms={lineSpan(line)?.start} />
                         <TimePill
                           ms={
+                            lineTimingOnly(line) ||
                             line.units.some((unit) => unit.end !== undefined)
                               ? lineSpan(line)?.end
                               : undefined

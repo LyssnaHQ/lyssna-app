@@ -44,6 +44,9 @@ import {
   sectionStart,
   addMissing,
   clearLines,
+  clearAll,
+  progress,
+  lineSpan,
   removeLines,
   setLineFlag,
   shiftLines,
@@ -925,9 +928,10 @@ describe("TTML Creator model", () => {
       ["world", false, 500],
     ]);
     expect(lines[1].units.map((unit) => [unit.start, unit.end])).toEqual([
-      [900, undefined],
-      [undefined, 1500],
+      [undefined, undefined],
+      [undefined, undefined],
     ]);
+    expect(lines[1].lineTiming).toEqual({ start: 900, end: 1500 });
   });
 
   it("moves bracketed words of a line-timed line to a background line", () => {
@@ -957,7 +961,10 @@ describe("TTML Creator model", () => {
       [false, true],
       [true, true],
     ]);
-    expect(lines[0].units[2].end).toBe(1000);
+    expect(lines.map((line) => line.lineTiming)).toEqual([
+      { start: 0, end: 1000 },
+      { start: 0, end: 1000 },
+    ]);
   });
 
   it("keeps a supplied reading per syllable", () => {
@@ -1061,7 +1068,7 @@ describe("TTML Creator model", () => {
     ]);
   });
 
-  it("keeps real line times on a line's edges and leaves static lyrics untimed", () => {
+  it("keeps real line times on the line and leaves static lyrics untimed", () => {
     const line = {
       start_ms: 2000,
       end_ms: 3500,
@@ -1072,26 +1079,20 @@ describe("TTML Creator model", () => {
       opposite: false,
       words: [],
     };
-    const edges = (lyrics: Lyrics) =>
-      fromLyrics(lyrics)[0].units.map((unit) => [unit.start, unit.end]);
+    const timing = (lyrics: Lyrics) => {
+      const [first] = fromLyrics(lyrics);
+      expect(first.units.every((unit) => unit.start === undefined)).toBe(true);
+      return first.lineTiming;
+    };
     const lyrics: Lyrics = {
       source: "x",
       instrumental: false,
       synced: true,
       lines: [line],
     };
-    expect(edges(lyrics)).toEqual([
-      [2000, undefined],
-      [undefined, undefined],
-      [undefined, 3500],
-    ]);
-    const untimed = [
-      [undefined, undefined],
-      [undefined, undefined],
-      [undefined, undefined],
-    ];
-    expect(edges({ ...lyrics, synced: false })).toEqual(untimed);
-    expect(edges({ ...lyrics, estimated_lines: true })).toEqual(untimed);
+    expect(timing(lyrics)).toEqual({ start: 2000, end: 3500 });
+    expect(timing({ ...lyrics, synced: false })).toBeUndefined();
+    expect(timing({ ...lyrics, estimated_lines: true })).toBeUndefined();
   });
 
   it("formats times and reports untimed words", () => {
@@ -2061,5 +2062,70 @@ describe("dragging lines into sections", () => {
 
   it("won't join when the moving lines carry a heading", () => {
     expect(moveLines(song(), new Set([0]), 2, true)).toBeUndefined();
+  });
+});
+
+describe("line-synced drafts", () => {
+  const lineSynced = (): Lyrics => ({
+    source: "x",
+    instrumental: false,
+    synced: true,
+    lines: [
+      {
+        start_ms: 2000,
+        end_ms: 3500,
+        text: "line synced words",
+        translation: "",
+        romanization: "",
+        background: false,
+        opposite: false,
+        words: [],
+      },
+    ],
+  });
+
+  it("counts and exports a line-synced line as timed", () => {
+    const lines = fromLyrics(lineSynced());
+    expect(progress(lines)).toEqual({ done: 1, total: 1, lineTimed: 1 });
+    expect(problems(lines)).toEqual([]);
+    const shown = toLyrics(lines).lines[0];
+    expect(shown).toMatchObject({
+      start_ms: 2000,
+      end_ms: 3500,
+      text: "line synced words",
+      words: [],
+    });
+    const ttml = toTtml(lines, { name: "Song", artists: ["Someone"] });
+    expect(ttml).toContain('itunes:timing="Line"');
+    expect(ttml).toContain(
+      '<p begin="00:02.000" end="00:03.500" ttm:agent="v1" itunes:key="L1">line synced words</p>',
+    );
+  });
+
+  it("moves and clears a line's own time", () => {
+    const lines = fromLyrics(lineSynced());
+    expect(shiftLines(lines, new Set([0]), 500)[0].lineTiming).toEqual({
+      start: 2500,
+      end: 4000,
+    });
+    expect(clearLines(lines, new Set([0]))[0].lineTiming).toBeUndefined();
+    expect(clearAll(lines)[0].lineTiming).toBeUndefined();
+  });
+
+  it("switches to word timing once every word is timed", () => {
+    let lines = fromLyrics(lineSynced());
+    lines = lines.map((line) => ({
+      ...line,
+      units: line.units.map((unit, index) => ({
+        ...unit,
+        start: 2000 + index * 500,
+        end: 2500 + index * 500,
+      })),
+    }));
+    expect(lineSpan(lines[0])).toEqual({ start: 2000, end: 3500 });
+    expect(progress(lines)).toMatchObject({ done: 3, total: 3, lineTimed: 0 });
+    expect(toTtml(lines, { name: "Song", artists: [] })).toContain(
+      'itunes:timing="Word"',
+    );
   });
 });
