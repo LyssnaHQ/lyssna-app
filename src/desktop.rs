@@ -292,6 +292,13 @@ fn set_soloist(inner: &Inner, wanted: bool) {
                         let _ = events.send(Event::SoloistQueueChanged);
                     }
                 },
+                {
+                    let events = inner.events_in.clone();
+                    move |message| {
+                        native::diagnostic(message);
+                        let _ = events.send(Event::Error(message.to_owned()));
+                    }
+                },
             ));
         }
     } else if !wanted && let Some(supervisor) = slot.take() {
@@ -5729,6 +5736,37 @@ fn player(
             );
             return Ok(());
         }
+        // Explicit lists (including filtered playlists) use an empty context
+        // over Connect. Soloist accepts that request but drops playback.
+        let soloist_list = if soloist && !free && lock(&state.0.jam_commands)?.is_none() {
+            crate::soloist_link::ListStart::for_action(&action)
+        } else {
+            None
+        };
+        if let Some(start) = soloist_list {
+            if snapshot.soloist == Some(crate::soloist::Status::Ready)
+                && lock(&state.0.soloist_link)?
+                    .as_ref()
+                    .is_some_and(|link| link.start_list(&start))
+            {
+                native::diagnostic("starting picked list through Soloist's local link");
+                return Ok(());
+            }
+            native::diagnostic(
+                "Soloist link unavailable; starting the picked track through Connect",
+            );
+            action = start.connect_fallback();
+        } else if matches!(
+            action,
+            PlayerAction::Play(Some(_))
+                | PlayerAction::PlayUris { .. }
+                | PlayerAction::PlayContext { .. }
+                | PlayerAction::Resume { .. }
+                | PlayerAction::Transfer(_)
+        ) && let Some(link) = lock(&state.0.soloist_link)?.as_ref()
+        {
+            link.cancel_list();
+        }
         if soloist
             && lock(&state.0.soloist_link)?.as_ref().is_some_and(|link| {
                 if free && link.live() {
@@ -6439,7 +6477,9 @@ async fn track_spectrogram(
                 crate::waveform::track_spectrogram(&session, &uri, from_ms, to_ms, columns, rows)
             })
             .inspect_err(|failure| {
-                crate::native::diagnostic(&format!("spectrogram {uri} failed: {failure:#}"))
+                if !crate::waveform::is_audio_key_refusal(failure) {
+                    crate::native::diagnostic(&format!("spectrogram {uri} failed: {failure:#}"));
+                }
             })
     })
     .await

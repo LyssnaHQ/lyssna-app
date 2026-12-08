@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use librespot_audio::{AudioDecrypt, AudioFile};
+use librespot_core::audio_key::AudioKeyError;
 use librespot_core::{Session, SpotifyId, SpotifyUri};
 use librespot_metadata::audio::{AudioFileFormat, AudioFiles, AudioItem};
 use librespot_metadata::track::Tracks;
@@ -10,6 +11,7 @@ use std::{
     io::{Cursor, Read},
     ops::Range,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use symphonia::core::probe::Hint;
 
@@ -38,6 +40,29 @@ pub(crate) const LEVEL_SPAN: f64 = 4.0;
 const KEPT_PCM: usize = 2;
 
 static RECENT: Mutex<VecDeque<(String, Arc<Vec<u8>>)>> = Mutex::new(VecDeque::new());
+
+// Waveform, spectrum, and tempo requests can all ask for the same audio.
+// Hold a refusal briefly, scoped to the Spotify session that received it.
+const KEY_REFUSAL_TTL: Duration = Duration::from_secs(30);
+struct RefusedKey {
+    session: String,
+    uri: String,
+    at: Instant,
+}
+static REFUSED_KEYS: Mutex<VecDeque<RefusedKey>> = Mutex::new(VecDeque::new());
+
+fn refused_audio_key(failure: &librespot_core::Error) -> bool {
+    matches!(
+        failure.error.downcast_ref::<AudioKeyError>(),
+        Some(AudioKeyError::AesKey)
+    )
+}
+
+pub(crate) fn is_audio_key_refusal(failure: &anyhow::Error) -> bool {
+    failure
+        .downcast_ref::<librespot_core::Error>()
+        .is_some_and(refused_audio_key)
+}
 
 fn remembered(key: String, make: impl FnOnce() -> Result<Vec<u8>>) -> Result<Arc<Vec<u8>>> {
     let found = RECENT.lock().ok().and_then(|recent| {
@@ -275,6 +300,16 @@ fn open_track(session: &Session, uri: &str) -> Result<(impl AudioDecoder, u32)> 
         anyhow::bail!("Only Spotify tracks have a waveform");
     }
     let track_id = SpotifyId::try_from(&track_uri).context("Not a Spotify track")?;
+    let session_id = session.session_id();
+    if let Ok(mut refused) = REFUSED_KEYS.lock() {
+        refused.retain(|entry| entry.at.elapsed() < KEY_REFUSAL_TTL);
+        if refused
+            .iter()
+            .any(|entry| entry.session == session_id && entry.uri == uri)
+        {
+            return Err(librespot_core::Error::from(AudioKeyError::AesKey).into());
+        }
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -293,7 +328,20 @@ fn open_track(session: &Session, uri: &str) -> Result<(impl AudioDecoder, u32)> 
             AudioFile::open(session, file_id, rate),
             librespot_playback::player::paced_audio_key(session, track_id, file_id),
         );
-        anyhow::Ok((file?, Some(key?), item.duration_ms, format))
+        let key = key.inspect_err(|failure| {
+            if refused_audio_key(failure)
+                && let Ok(mut refused) = REFUSED_KEYS.lock()
+            {
+                refused.retain(|entry| entry.session != session_id || entry.uri != uri);
+                refused.push_front(RefusedKey {
+                    session: session_id.clone(),
+                    uri: uri.to_owned(),
+                    at: Instant::now(),
+                });
+                refused.truncate(64);
+            }
+        })?;
+        anyhow::Ok((file?, Some(key), item.duration_ms, format))
     })?;
     drop(runtime);
     let length = file.get_stream_loader_controller()?.len();
