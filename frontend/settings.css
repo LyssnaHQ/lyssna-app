@@ -1189,9 +1189,33 @@
 }
 
 /* Nightly: what it sets up, then each step's progress, over Settings. */
-.nightly-backdrop {
+.nightly-backdrop,
+.settings-reset-backdrop {
   inset: 0;
   z-index: 90;
+}
+.dialog.load-ttml.settings-reset-dialog {
+  width: min(500px, calc(100% - 32px));
+}
+.settings-reset-copy p,
+.settings-reset-error {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.settings-reset-error {
+  color: light-dark(#9b2029, #ff9c9f);
+}
+.settings-reset-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.settings-reset-actions button {
+  border-radius: var(--lyssna-button-radius);
+}
+.settings-reset-actions button:last-child {
+  color: light-dark(#9b2029, #ff9c9f);
 }
 .nightly-dialog {
   width: min(100%, 560px);

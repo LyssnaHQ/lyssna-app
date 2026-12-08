@@ -131,7 +131,7 @@
 /* Load TTML and the Nightly dialogs are frosted sheets with the ambience showing through. The
    backdrop only dims, without its own blur: a blurred backdrop would be
    all the sheet's blur could see. */
-.liquid-glass .modal-backdrop:is(.load-ttml-backdrop, .nightly-backdrop) {
+.liquid-glass .modal-backdrop:is(.load-ttml-backdrop, .nightly-backdrop, .settings-reset-backdrop) {
   background: light-dark(#ffffff4d, #0000004d);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

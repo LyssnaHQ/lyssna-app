@@ -23821,3 +23821,66 @@ test("the profile chip beside search opens the Lyssna account", async ({
     expect(overflow, `${tab} at 900×600`).toBeLessThan(1);
   }
 });
+
+test("Advanced resets settings to their defaults after asking, keeping sign-ins", async ({
+  page,
+}) => {
+  await startClient(page);
+  const saved = [{ id: "mine", name: "Mine", values: {} }];
+  await page.evaluate(
+    ({ settings, saved }) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: {
+          ...settings,
+          client_id: "developer-client",
+          offline_location: "E:\Music",
+          lyric_size: 48,
+          liquid_glass: true,
+          lyrics_background: "none",
+          lyrics_animator: { preset: "custom", saved },
+        },
+      }),
+    { settings: emptyState.settings, saved },
+  );
+  await openSettings(page, "Advanced");
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  const ask = page.getByRole("alertdialog", { name: "Reset Lyssna?" });
+  const saves = async () => (await commandArgs(page, "save_settings")).length;
+  const before = await saves();
+  await dialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(ask).toBeVisible();
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await ask.screenshot({ path: "target/diagnostics/settings-reset.png" });
+  // Escape and Cancel close only the question and change nothing.
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(await saves()).toBe(before);
+  await dialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await ask.getByRole("button", { name: "Reset all settings" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  // Fields left out are saved as their defaults; the developer setup,
+  // download folder and saved animator presets stay.
+  const { settings } = (await commandArgs(page, "save_settings")).at(-1);
+  expect(settings).toMatchObject({
+    client_id: "developer-client",
+    offline_location: "E:\Music",
+    lyrics_animator: { saved },
+  });
+  expect(settings.lyrics_animator).not.toHaveProperty("preset");
+  expect(settings).not.toHaveProperty("lyric_size");
+  expect(settings).not.toHaveProperty("liquid_glass");
+  expect(settings).not.toHaveProperty("lyrics_background");
+  for (const command of [
+    "lyssna_sign_out",
+    "disconnect_provider",
+    "sign_out",
+    "remove_account",
+  ])
+    expect(await commandArgs(page, command), command).toHaveLength(0);
+});

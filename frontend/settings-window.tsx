@@ -46,6 +46,7 @@ import {
   Pin,
   Power,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings2,
   SlidersHorizontal,
@@ -87,6 +88,7 @@ import { SettingsTransferControls } from "./settings-transfer-controls";
 import { popPin } from "./pin-pop";
 import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
+import { resetSettings } from "./settings-reset";
 
 /** Default source order; LRCLIB starts off. */
 export const DEFAULT_SOURCES = [
@@ -175,6 +177,7 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   Backups: Archive,
   Preferences: Settings2,
   "Settings and build information": Hammer,
+  Reset: RotateCcw,
   "Hidden settings": EyeOff,
 };
 /** About opens from the footer card rather than the tab bar. */
@@ -417,6 +420,26 @@ export function SettingsWindow({
     };
   }, [onCall]);
   const [clearingNightly, setClearingNightly] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState(false);
+  const cancelReset = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (resetOpen) cancelReset.current?.focus();
+  }, [resetOpen]);
+  const reset = async () => {
+    setResetting(true);
+    setResetError(false);
+    try {
+      await resetSettings(settings);
+      setResetOpen(false);
+      onNotice("Settings reset to defaults.");
+    } catch {
+      setResetError(true);
+    } finally {
+      setResetting(false);
+    }
+  };
   useEffect(() => {
     let active = true;
     void onCall<number>("audio_cache_size").then((bytes) => {
@@ -2368,6 +2391,30 @@ export function SettingsWindow({
       "Settings and build information",
       rowsFor("credits-view", "update-channel", "nightly-build", "nightly-cache"),
     ],
+    [
+      "Advanced",
+      "Reset",
+      [
+        <SettingRow
+          key="reset"
+          label="Reset Lyssna"
+          help="Restore default settings. Your accounts and downloads stay."
+          keywords="factory reset restore defaults clear"
+        >
+          <button
+            type="button"
+            className="pill outline"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setResetError(false);
+              setResetOpen(true);
+            }}
+          >
+            Reset
+          </button>
+        </SettingRow>,
+      ],
+    ],
   ];
   // Rows built from SettingRow can be hidden, named by their React key.
   const hidden = new Set(settings.hidden_settings ?? []);
@@ -2597,6 +2644,69 @@ export function SettingsWindow({
           onHide={() => setNightlyOpen(false)}
           onLog={() => void onCall("nightly_log")}
         />
+      )}
+      {resetOpen && (
+        <div
+          className="modal-backdrop settings-reset-backdrop"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (!resetting) setResetOpen(false);
+          }}
+        >
+          <section
+            className="dialog load-ttml settings-reset-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="settings-reset-title"
+            aria-describedby="settings-reset-description"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              if (!resetting) setResetOpen(false);
+            }}
+          >
+            <header className="load-ttml-head">
+              <h2 id="settings-reset-title">Reset Lyssna?</h2>
+            </header>
+            <div className="load-ttml-body">
+              <div
+                className="settings-reset-copy"
+                id="settings-reset-description"
+              >
+                <p>This cannot be undone.</p>
+                <p>
+                  <strong>Reset all settings</strong> restores defaults for
+                  preferences and song offsets. Your accounts, sign-ins,
+                  downloads, playlist folders and saved animator presets
+                  stay.
+                </p>
+              </div>
+              {resetError && (
+                <p className="settings-reset-error" role="alert">
+                  Could not reset settings. Try again.
+                </p>
+              )}
+              <div className="load-ttml-actions settings-reset-actions">
+                <button
+                  ref={cancelReset}
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setResetOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void reset()}
+                >
+                  Reset all settings
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
       )}
     </div>
     {buildMenu && (
