@@ -9,6 +9,7 @@ pub mod gravity;
 pub mod motion;
 pub mod song_parts;
 pub mod tempo;
+pub mod transfer;
 pub mod tuning;
 pub mod view;
 pub mod voice_colors;
@@ -1028,6 +1029,34 @@ pub fn gibberish_syllables(syllables: Vec<String>) -> Vec<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = parseTransfer)]
+pub fn parse_transfer_wasm(text: &str) -> String {
+    match transfer::parse_transfer(text) {
+        Ok(value) => serde_json::json!({ "ok": value }).to_string(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
+#[wasm_bindgen(js_name = pluginPreferences)]
+pub fn plugin_preferences_wasm(file_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(file_json).unwrap_or(serde_json::Value::Null);
+    match transfer::plugin_preferences(&parsed) {
+        Ok(value) => serde_json::json!({ "ok": value }).to_string(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
+#[wasm_bindgen(js_name = standalonePreferences)]
+pub fn standalone_preferences_wasm(file_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(file_json).unwrap_or(serde_json::Value::Null);
+    match transfer::standalone_preferences(&parsed) {
+        Ok(value) => serde_json::json!({ "ok": value }).to_string(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
 #[wasm_bindgen(js_name = filterSortCollection)]
 pub fn filter_sort_collection_wasm(
     rows_json: &str,

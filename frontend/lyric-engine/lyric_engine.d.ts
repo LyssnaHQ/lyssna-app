@@ -232,7 +232,11 @@ export function paletteTable(palette: string, custom_positions: Float64Array, cu
 
 export function parseAnimatorCode(code: string): string;
 
+export function parseTransfer(text: string): string;
+
 export function parseWordFormat(format: string, source: string): string;
+
+export function pluginPreferences(file_json: string): string;
 
 export function positionJumped(last: number, now: number): boolean;
 
@@ -270,6 +274,8 @@ export function splitMergedWords(lyrics: string): string;
  * Units as [text, part of word, ...] pairs.
  */
 export function splitUnits(text: string): string;
+
+export function standalonePreferences(file_json: string): string;
 
 /**
  * `sizes` holds each line's body count; bodies run line after line.
@@ -376,7 +382,9 @@ export interface InitOutput {
     readonly needsWordSync: (a: number, b: number, c: number) => number;
     readonly paletteTable: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly parseAnimatorCode: (a: number, b: number, c: number) => void;
+    readonly parseTransfer: (a: number, b: number, c: number) => void;
     readonly parseWordFormat: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly pluginPreferences: (a: number, b: number, c: number) => void;
     readonly positionJumped: (a: number, b: number) => number;
     readonly randomizeAnimatorValues: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly resolveAnimatorValues: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -422,6 +430,7 @@ export interface InitOutput {
     readonly spring_set_velocity: (a: number, b: number) => void;
     readonly spring_step: (a: number, b: number) => number;
     readonly spring_velocity: (a: number) => number;
+    readonly standalonePreferences: (a: number, b: number, c: number) => void;
     readonly staticLayout: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly stepBodies: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly stepScroll: (a: number, b: number, c: number, d: number, e: number) => void;
