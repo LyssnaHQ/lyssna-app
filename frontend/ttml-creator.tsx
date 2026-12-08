@@ -154,7 +154,7 @@ import {
 } from "./ttml-creator-model";
 import { romanizeLyrics } from "./romanization";
 import { MetadataDialog } from "./ttml-metadata";
-import { CreatorSpeed, TtmlBar, TtmlWave } from "./ttml-bar";
+import { CreatorSpeed, TtmlWave } from "./ttml-bar";
 import { PauseIcon, PlayIcon } from "./player-icons";
 import { TtmlSpectrogram } from "./ttml-spectrogram";
 import { saveBeat, savedBeat, tidyBeat } from "./ttml-beat-controls";
@@ -428,9 +428,7 @@ export function TtmlCreator({
   onParse,
   notify,
   renderPreview,
-  barSlot,
   playbar,
-  onSpectrogramBar,
   onClose,
   reviewer = false,
   marksInstrumental = false,
@@ -449,13 +447,9 @@ export function TtmlCreator({
   ) => Promise<Lyrics>;
   notify: (message: string, error?: boolean) => void;
   renderPreview?: (lyrics: Lyrics, live?: Partial<AppState>) => ReactNode;
-  /** Where the creator's own bar replaces the player bar. */
-  barSlot?: HTMLElement | null;
   /** Slots in the app's player bar for the waveform, speed and spectrogram
-   *  button, while the spectrogram is hidden. */
+   *  button. */
   playbar?: Record<"wave" | "speed" | "extras" | "play", HTMLElement | null>;
-  /** The spectrogram needs the creator's own full-width bar. */
-  onSpectrogramBar?: (on: boolean) => void;
   onClose?: () => void;
   /** The signed-in Lyssna account may review submissions. */
   reviewer?: boolean;
@@ -2748,7 +2742,7 @@ export function TtmlCreator({
     writeStorage(SPECTROGRAM_KEY, on ? "1" : null);
   };
   useEffect(() => {
-    if (!(barSlot || playbar?.wave) || !trackUri || peaks?.uri === trackUri)
+    if (!playbar?.wave || !trackUri || peaks?.uri === trackUri)
       return;
     let current = true;
     rpc<number[]>("track_waveform", { uri: trackUri, buckets: 2400 })
@@ -2762,12 +2756,8 @@ export function TtmlCreator({
     return () => {
       current = false;
     };
-  }, [barSlot, playbar?.wave, trackUri, peaks?.uri]);
+  }, [playbar?.wave, trackUri, peaks?.uri]);
   const spectral = spectrogram && !!track;
-  useEffect(() => {
-    onSpectrogramBar?.(spectral);
-  }, [spectral, onSpectrogramBar]);
-  useEffect(() => () => onSpectrogramBar?.(false), [onSpectrogramBar]);
   const barSpans = useMemo(
     () =>
       lines.flatMap((line, index) => {
@@ -4660,6 +4650,39 @@ export function TtmlCreator({
           )}
         </>
       )}
+      {spectral && (
+        <TtmlSpectrogram
+          uri={track.uri}
+          duration={track.duration_ms}
+          position={shownPosition}
+          playing={isPlaying || !!clipping}
+          lines={lines}
+          cursor={cursor}
+          picked={picked}
+          onSeek={seek}
+          onLines={setLines}
+          onCursor={setCursor}
+          onPlayUnit={playUnit}
+          beat={beat}
+          onBeat={setBeat}
+          divide={divide}
+          onDivide={setDivide}
+          assistance={assistance}
+          onSnap={
+            assistance.mode === "spectrum"
+              ? undefined
+              : (on) =>
+                  setAssistance({
+                    ...assistance,
+                    mode: on ? "beat" : "off",
+                  })
+          }
+          heard={heard}
+          read={read}
+          rate={rate}
+          volume={barVolume / 100}
+        />
+      )}
       {sectionMenu && lines[sectionMenu.line] && (
         <WordMenu
           x={sectionMenu.x}
@@ -4821,74 +4844,6 @@ export function TtmlCreator({
           onClose={() => setEditingMeta(false)}
         />
       )}
-      {barSlot &&
-        createPortal(
-          <TtmlBar
-            position={shownPosition}
-            duration={track.duration_ms}
-            playing={isPlaying}
-            peaks={peaks?.uri === track.uri ? peaks.values : null}
-            spectrum={
-              <TtmlSpectrogram
-                uri={track.uri}
-                duration={track.duration_ms}
-                position={shownPosition}
-                playing={isPlaying || !!clipping}
-                lines={lines}
-                cursor={cursor}
-                picked={picked}
-                onSeek={seek}
-                onLines={setLines}
-                onCursor={setCursor}
-                onPlayUnit={playUnit}
-                beat={beat}
-                onBeat={setBeat}
-                divide={divide}
-                onDivide={setDivide}
-                assistance={assistance}
-                onSnap={
-                  assistance.mode === "spectrum"
-                    ? undefined
-                    : (on) =>
-                        setAssistance({
-                          ...assistance,
-                          mode: on ? "beat" : "off",
-                        })
-                }
-                heard={heard}
-                read={read}
-                rate={rate}
-                volume={barVolume / 100}
-              />
-            }
-            spectrogram={spectrogram}
-            onSpectrogram={showSpectrogram}
-            spans={barSpans}
-            onToggle={onToggle}
-            onSeek={seek}
-            onShowPlayer={() => showSpectrogram(false)}
-            onClose={onClose}
-            speed={shownSpeed}
-            minSpeed={MIN_SPEED}
-            maxSpeed={MAX_SPEED}
-            speedEnabled={native || local}
-            onSpeed={(value) => slideSpeed(clampSpeed(value))}
-            volume={barVolume}
-            onVolume={changeVolume}
-            song={
-              <>
-                <Cover images={track.album.images} />
-                <span>
-                  <strong onMouseEnter={clippedTitle}>{track.name}</strong>
-                  <small>
-                    {formatTime(track.duration_ms).replace(/\.\d+$/, "")}
-                  </small>
-                </span>
-              </>
-            }
-          />,
-          barSlot,
-        )}
       {playbar?.wave &&
         createPortal(
           <TtmlWave
@@ -4926,11 +4881,11 @@ export function TtmlCreator({
       {playbar?.extras &&
         createPortal(
           <button
-            className="icon-button"
+            className={`icon-button${spectral ? " active" : ""}`}
             aria-label="Spectrogram"
-            aria-pressed={false}
-            title="Show the spectrogram"
-            onClick={() => showSpectrogram(true)}
+            aria-pressed={spectral}
+            title={spectral ? "Hide the spectrogram" : "Show the spectrogram"}
+            onClick={() => showSpectrogram(!spectral)}
           >
             <AudioWaveform size={19} />
           </button>,

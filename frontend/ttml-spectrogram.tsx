@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRightToLine,
+  Crosshair,
   Eye,
   EyeOff,
   Plus,
@@ -283,6 +284,11 @@ export function TtmlSpectrogram({
     true,
     isBoolean,
   );
+  const [center, setCenter] = useStored(
+    "lyssna.ttml-spectrum-center",
+    false,
+    isBoolean,
+  );
   const [everyLine, setEveryLine] = useStored(
     "lyssna.ttml-spectrum-every-line",
     true,
@@ -322,8 +328,8 @@ export function TtmlSpectrogram({
     if (!settings || !menu || !button) return;
     const place = () => {
       const at = button.getBoundingClientRect();
-      menu.style.right = `${innerWidth - at.left + 8}px`;
-      menu.style.bottom = `${Math.max(8, innerHeight - at.bottom)}px`;
+      menu.style.right = `${Math.max(8, innerWidth - at.right)}px`;
+      menu.style.bottom = `${innerHeight - at.top + 8}px`;
     };
     place();
     menu.showPopover?.();
@@ -447,9 +453,17 @@ export function TtmlSpectrogram({
     // Reopening the creator while paused starts the view at the playhead.
     const opening = !placed.current;
     placed.current = true;
-    if (outside && ((follow && playing && resting) || jumped || opening))
+    if (center && ((playing && resting) || jumped || opening)) {
+      // Centred, the song slides under a still playhead, so no glide.
+      const goal = clampScroll(x - width / 2, target.current.zoom);
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      target.current = { ...target.current, scroll: goal };
+      live.current = { ...live.current, scroll: goal };
+      setScroll(goal);
+    } else if (outside && ((follow && playing && resting) || jumped || opening))
       jump(x - width * 0.1);
-  }, [shown, width, follow, playing]);
+  }, [shown, width, follow, center, playing]);
 
   const tilePx = (TILE_MS / 1000) * zoom;
   const detail = DETAIL.find((columns) => columns >= tilePx) ?? DETAIL.at(-1)!;
@@ -813,11 +827,7 @@ export function TtmlSpectrogram({
   const gainFill = ((gain - 0.5) / 7.5) * 100;
 
   return (
-    <section
-      className="ttml-spectrum"
-      aria-label="Spectrogram"
-      style={{ height }}
-    >
+    <section className="ttml-spectrum" aria-label="Spectrogram">
       <div
         className="ttml-spectrum-resize"
         role="separator"
@@ -825,161 +835,168 @@ export function TtmlSpectrogram({
         aria-label="Resize the spectrogram"
         onPointerDown={resize}
       />
-      <div className="ttml-spectrum-side">
-        <div className="ttml-spectrum-scale" style={{ top: RULER }}>
-          {[20000, 15000, 10000, 5000].map((hz) => (
-            <span key={hz} style={{ bottom: `${(hz / TOP_HZ) * 100}%` }}>
-              {hz / 1000}k
-            </span>
-          ))}
+      <div className="ttml-spectrum-body" style={{ height }}>
+        <div className="ttml-spectrum-side">
+          <div className="ttml-spectrum-scale" style={{ top: RULER }}>
+            {[20000, 15000, 10000, 5000].map((hz) => (
+              <span key={hz} style={{ bottom: `${(hz / TOP_HZ) * 100}%` }}>
+                {hz / 1000}k
+              </span>
+            ))}
+          </div>
+          <label className="ttml-spectrum-gain" title={`Gain ${gain}×`}>
+            <input
+              type="range"
+              aria-label="Spectrogram gain"
+              min={0.5}
+              max={8}
+              step={0.5}
+              value={gain}
+              style={{ ["--fill" as string]: `${gainFill}%` }}
+              onChange={(event) => setGain(Number(event.target.value))}
+            />
+            <output>{gain}×</output>
+          </label>
         </div>
-        <label className="ttml-spectrum-gain" title={`Gain ${gain}×`}>
-          <input
-            type="range"
-            aria-label="Spectrogram gain"
-            min={0.5}
-            max={8}
-            step={0.5}
-            value={gain}
-            style={{ ["--fill" as string]: `${gainFill}%` }}
-            onChange={(event) => setGain(Number(event.target.value))}
+        <div
+          ref={area}
+          className="ttml-spectrum-main"
+          onPointerMove={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            setHover({
+              x: event.clientX - box.left,
+              y: event.clientY - box.top,
+            });
+          }}
+          onPointerLeave={() => setHover(null)}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <canvas
+            ref={ruler}
+            className="ttml-spectrum-ruler"
+            role="slider"
+            aria-label="Spectrogram position"
+            aria-valuemin={0}
+            aria-valuemax={duration}
+            aria-valuenow={Math.round(position)}
+            onPointerDown={scrub}
           />
-          <output>{gain}×</output>
-        </label>
-      </div>
-      <div
-        ref={area}
-        className="ttml-spectrum-main"
-        onPointerMove={(event) => {
-          const box = event.currentTarget.getBoundingClientRect();
-          setHover({ x: event.clientX - box.left, y: event.clientY - box.top });
-        }}
-        onPointerLeave={() => setHover(null)}
-        onContextMenu={(event) => event.preventDefault()}
-      >
-        <canvas
-          ref={ruler}
-          className="ttml-spectrum-ruler"
-          role="slider"
-          aria-label="Spectrogram position"
-          aria-valuemin={0}
-          aria-valuemax={duration}
-          aria-valuenow={Math.round(position)}
-          onPointerDown={scrub}
-        />
-        <div className="ttml-spectrum-plot" onPointerDown={scrub}>
-          <div
-            className="ttml-spectrum-content"
-            style={{
-              width: Math.ceil(span(zoom)),
-              transform: `translate3d(${-scroll}px, 0, 0)`,
-            }}
-          >
-            {visible.map((tile) => (
-              <Tile
-                key={tile.index}
-                data={tile.data}
-                columns={tile.columns}
-                left={tile.index * tilePx}
-                width={tilePx}
-                table={table}
-                gain={gain}
-              />
-            ))}
-            {beatLines.map((line) => (
-              <div
-                key={line.key}
-                className={`ttml-spectrum-beat ${line.kind}${beatPreview ? " preview" : ""}`}
-                style={{ left: line.x }}
-              />
-            ))}
-            {bands.map((band) => (
-              <div
-                key={band.key}
-                className={`ttml-spectrum-line${band.chosen ? " chosen" : ""}${band.background ? " background" : ""}`}
-                style={{
-                  left: ms(band.start),
-                  width: Math.max(1, ms(band.end) - ms(band.start)),
-                }}
-              />
-            ))}
-            {segments.map((segment) => (
-              <div
-                key={segment.key}
-                className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${segment.current ? " current" : ""}`}
-                style={
-                  {
-                    left: ms(segment.start),
-                    width: Math.max(1, ms(segment.end) - ms(segment.start)),
-                    "--lane": segment.lane,
-                  } as React.CSSProperties
-                }
-                title={`${segment.text} ${formatTime(segment.start)} – ${formatTime(segment.end)}`}
-                onPointerDown={(event) => {
-                  event.stopPropagation();
-                  onCursor(segment.at);
-                  if (!segment.whole) grab(event, segment.at, "word");
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onPlayUnit(segment.at);
-                }}
-              >
-                <div className="ttml-spectrum-head">
-                  {segment.roman && <small>{segment.roman}</small>}
-                  <span>{segment.text}</span>
-                </div>
-                {!segment.whole && (
-                  <>
-                    <i
-                      className="ttml-spectrum-edge start"
-                      aria-label={`Move the start of ${segment.text}`}
-                      onPointerDown={(event) =>
-                        grab(event, segment.at, "start")
-                      }
-                    />
-                    <i
-                      className="ttml-spectrum-edge end"
-                      aria-label={`Move the end of ${segment.text}`}
-                      onPointerDown={(event) => grab(event, segment.at, "end")}
-                    />
-                  </>
-                )}
-              </div>
-            ))}
+          <div className="ttml-spectrum-plot" onPointerDown={scrub}>
             <div
-              className={`ttml-spectrum-playhead${scrubMs !== null ? " dragging" : ""}`}
-              style={{ left: ms(scrubMs ?? position) }}
+              className="ttml-spectrum-content"
+              style={{
+                width: Math.ceil(span(zoom)),
+                transform: `translate3d(${-scroll}px, 0, 0)`,
+              }}
             >
-              <span
-                className="ttml-spectrum-playhead-grip"
-                aria-hidden="true"
-                onPointerDown={scrub}
-              />
-            </div>
-            {hover && !drag && (
+              {visible.map((tile) => (
+                <Tile
+                  key={tile.index}
+                  data={tile.data}
+                  columns={tile.columns}
+                  left={tile.index * tilePx}
+                  width={tilePx}
+                  table={table}
+                  gain={gain}
+                />
+              ))}
+              {beatLines.map((line) => (
+                <div
+                  key={line.key}
+                  className={`ttml-spectrum-beat ${line.kind}${beatPreview ? " preview" : ""}`}
+                  style={{ left: line.x }}
+                />
+              ))}
+              {bands.map((band) => (
+                <div
+                  key={band.key}
+                  className={`ttml-spectrum-line${band.chosen ? " chosen" : ""}${band.background ? " background" : ""}`}
+                  style={{
+                    left: ms(band.start),
+                    width: Math.max(1, ms(band.end) - ms(band.start)),
+                  }}
+                />
+              ))}
+              {segments.map((segment) => (
+                <div
+                  key={segment.key}
+                  className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${segment.current ? " current" : ""}`}
+                  style={
+                    {
+                      left: ms(segment.start),
+                      width: Math.max(1, ms(segment.end) - ms(segment.start)),
+                      "--lane": segment.lane,
+                    } as React.CSSProperties
+                  }
+                  title={`${segment.text} ${formatTime(segment.start)} – ${formatTime(segment.end)}`}
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                    onCursor(segment.at);
+                    if (!segment.whole) grab(event, segment.at, "word");
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onPlayUnit(segment.at);
+                  }}
+                >
+                  <div className="ttml-spectrum-head">
+                    {segment.roman && <small>{segment.roman}</small>}
+                    <span>{segment.text}</span>
+                  </div>
+                  {!segment.whole && (
+                    <>
+                      <i
+                        className="ttml-spectrum-edge start"
+                        aria-label={`Move the start of ${segment.text}`}
+                        onPointerDown={(event) =>
+                          grab(event, segment.at, "start")
+                        }
+                      />
+                      <i
+                        className="ttml-spectrum-edge end"
+                        aria-label={`Move the end of ${segment.text}`}
+                        onPointerDown={(event) =>
+                          grab(event, segment.at, "end")
+                        }
+                      />
+                    </>
+                  )}
+                </div>
+              ))}
               <div
-                className="ttml-spectrum-hover"
-                style={{ left: scroll + hover.x }}
-              />
+                className={`ttml-spectrum-playhead${scrubMs !== null ? " dragging" : ""}`}
+                style={{ left: ms(scrubMs ?? position) }}
+              >
+                <span
+                  className="ttml-spectrum-playhead-grip"
+                  aria-hidden="true"
+                  onPointerDown={scrub}
+                />
+              </div>
+              {hover && !drag && (
+                <div
+                  className="ttml-spectrum-hover"
+                  style={{ left: scroll + hover.x }}
+                />
+              )}
+            </div>
+            {!visible.length && (
+              <p className="ttml-spectrum-empty">
+                {failed === uri
+                  ? "No spectrogram for this song."
+                  : "Drawing the spectrogram…"}
+              </p>
             )}
           </div>
-          {!visible.length && (
-            <p className="ttml-spectrum-empty">
-              {failed === uri
-                ? "No spectrogram for this song."
-                : "Drawing the spectrogram…"}
-            </p>
+          {hover && !drag && (
+            <div className="ttml-spectrum-tip" style={{ left: hover.x }}>
+              {formatTime(Math.round(hoverMs))}
+              {hoverHz !== null &&
+                ` (${(hoverHz / 1000).toFixed(2)} kHz / ${noteName(hoverHz)})`}
+            </div>
           )}
         </div>
-        {hover && !drag && (
-          <div className="ttml-spectrum-tip" style={{ left: hover.x }}>
-            {formatTime(Math.round(hoverMs))}
-            {hoverHz !== null &&
-              ` (${(hoverHz / 1000).toFixed(2)} kHz / ${noteName(hoverHz)})`}
-          </div>
-        )}
       </div>
       <div className="ttml-spectrum-tools">
         <button
@@ -990,6 +1007,7 @@ export function TtmlSpectrogram({
           onClick={() => setEveryLine(!everyLine)}
         >
           {everyLine ? <Eye size={15} /> : <EyeOff size={15} />}
+          <span className="ttml-label">Show every line</span>
         </button>
         <button
           className={`ttml-spectrum-tool${follow ? " on" : ""}`}
@@ -999,6 +1017,17 @@ export function TtmlSpectrogram({
           onClick={() => setFollow(!follow)}
         >
           <ArrowRightToLine size={15} />
+          <span className="ttml-label">Follow playback</span>
+        </button>
+        <button
+          className={`ttml-spectrum-tool${center ? " on" : ""}`}
+          aria-pressed={center}
+          aria-label="Center playhead"
+          title="Keep the playhead in the middle while playing"
+          onClick={() => setCenter(!center)}
+        >
+          <Crosshair size={15} />
+          <span className="ttml-label">Center playhead</span>
         </button>
         <BeatControls
           uri={uri}
@@ -1024,6 +1053,7 @@ export function TtmlSpectrogram({
             onClick={() => setSettings(!settings)}
           >
             <Settings2 size={15} />
+            <span className="ttml-label">Colors</span>
           </button>
           {settings && (
             <div

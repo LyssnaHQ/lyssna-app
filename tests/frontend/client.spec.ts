@@ -19248,8 +19248,6 @@ test("TTML Creator previews an untouched draft until Show preview is off", async
   await expect(
     creator.getByRole("button", { name: "Show preview" }),
   ).toHaveAttribute("aria-pressed", "false");
-  const show = page.getByRole("button", { name: "Show the player bar" });
-  if (await show.isVisible()) await show.click();
   await bar.getByTitle("Lyrics", { exact: true }).click();
   await expect(creator).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Lyrics" })).toBeVisible();
@@ -19478,9 +19476,13 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   await expect(wave).toBeVisible();
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await expect(toggle.locator(".lucide-chevron-down")).toHaveCount(1);
   await expect(panel).toBeVisible();
-  await expect(wave).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "TTML Creator" }).getByRole("region", {
+      name: "Spectrogram",
+    }),
+  ).toBeVisible();
+  await expect(wave).toBeVisible();
   await expect
     .poll(async () => (await asked())[0])
     .toEqual({
@@ -19557,6 +19559,16 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   await expect(every).toHaveAttribute("aria-pressed", "true");
   await every.click();
   await expect(every).toHaveAttribute("aria-pressed", "false");
+  await expect(every).toContainText("Show every line");
+  const centre = panel.getByRole("button", { name: "Center playhead" });
+  await expect(centre).toHaveAttribute("aria-pressed", "false");
+  await centre.click();
+  await expect(centre).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("lyssna.ttml-spectrum-center"),
+    ),
+  ).toBe("true");
   await toggle.click();
   await expect(panel).toHaveCount(0);
   await expect(wave).toBeVisible();
@@ -22269,7 +22281,6 @@ test("TTML Creator reopens at the paused song position", async ({ page }) => {
   const panel = page.getByRole("region", { name: "Spectrogram" });
   await expect(panel).toBeVisible();
 
-  await page.getByRole("button", { name: "Show the player bar" }).click();
   await bar.getByTitle("Lyrics", { exact: true }).click();
   await pauseAt(60_500);
   await page
@@ -22280,7 +22291,6 @@ test("TTML Creator reopens at the paused song position", async ({ page }) => {
     "data-line",
     "2",
   );
-  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
   await expect(panel).toBeVisible();
   await expect
     .poll(() =>

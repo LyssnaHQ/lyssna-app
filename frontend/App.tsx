@@ -810,9 +810,6 @@ function App() {
   // to show the player bar instead.
   // The creator works in the player bar, like the Spicetify plugin; only
   // its spectrogram needs a bar of its own.
-  const [ttmlSpectral, setTtmlSpectral] = useState(false);
-  const [ttmlBarSlot, setTtmlBarSlot] = useState<HTMLElement | null>(null);
-  const ttmlBar = center === "ttml" && ttmlSpectral;
   const [creatorWave, setCreatorWave] = useState<HTMLElement | null>(null);
   const [creatorSpeed, setCreatorSpeed] = useState<HTMLElement | null>(null);
   const [creatorExtras, setCreatorExtras] = useState<HTMLElement | null>(null);
@@ -4669,9 +4666,8 @@ function App() {
               onPlayer={play}
               onToggle={toggle}
               onSpeed={setSpeed}
-              barSlot={ttmlBar ? ttmlBarSlot : null}
               playbar={
-                center === "ttml" && !ttmlBar
+                center === "ttml"
                   ? {
                       wave: creatorWave,
                       speed: creatorSpeed,
@@ -4680,7 +4676,6 @@ function App() {
                     }
                   : undefined
               }
-              onSpectrogramBar={setTtmlSpectral}
               onClose={() => setCenter("lyrics")}
               reviewer={reviewer}
               marksInstrumental={marksInstrumental}
@@ -6502,62 +6497,54 @@ function App() {
           }
         />
       )}
-      {ttmlBar ? (
-        <footer
-          className="player-bar ttml-player-bar"
-          ref={setTtmlBarSlot}
-          inert={!state.profile}
-        />
-      ) : (
-        <PlayerBar
-          state={state}
-          onPlayer={play}
-          onDJRequest={() => setDJRequest(true)}
-          creatorSlots={
-            center === "ttml"
-              ? {
-                  wave: setCreatorWave,
-                  speed: setCreatorSpeed,
-                  extras: setCreatorExtras,
-                  play: setCreatorPlay,
-                }
-              : undefined
-          }
-          onToggle={toggle}
-          onAlbum={openAlbum}
-          onArtist={openArtist}
-          onSave={save}
-          onLyrics={() => setCenter(center === "lyrics" ? "browse" : "lyrics")}
-          onTtml={
-            state.settings.ttml_creator
-              ? () => setCenter(center === "ttml" ? "lyrics" : "ttml")
-              : undefined
-          }
-          ttmlActive={center === "ttml"}
-          onQueue={toggleQueue}
-          onDevices={() => {
-            setDeviceMenu(!deviceMenu);
-            if (!deviceMenu) void call("refresh");
-          }}
-          onSidebar={() =>
-            changeSide(
-              () => {
-                if (sidebar && panel !== "now") setPanel("now");
-                else {
-                  setSidebar(!sidebar);
-                  setPanel("now");
-                }
-              },
-              sidebar && panel !== "now",
-            )
-          }
-          onFullscreen={() => void fullscreen()}
-          lyricsActive={center === "lyrics"}
-          queueActive={sidebar && panel === "queue"}
-          devicesActive={deviceMenu}
-          sidebarActive={sidebar && panel === "now"}
-        />
-      )}
+      <PlayerBar
+        state={state}
+        onPlayer={play}
+        onDJRequest={() => setDJRequest(true)}
+        creatorSlots={
+          center === "ttml"
+            ? {
+                wave: setCreatorWave,
+                speed: setCreatorSpeed,
+                extras: setCreatorExtras,
+                play: setCreatorPlay,
+              }
+            : undefined
+        }
+        onToggle={toggle}
+        onAlbum={openAlbum}
+        onArtist={openArtist}
+        onSave={save}
+        onLyrics={() => setCenter(center === "lyrics" ? "browse" : "lyrics")}
+        onTtml={
+          state.settings.ttml_creator
+            ? () => setCenter(center === "ttml" ? "lyrics" : "ttml")
+            : undefined
+        }
+        ttmlActive={center === "ttml"}
+        onQueue={toggleQueue}
+        onDevices={() => {
+          setDeviceMenu(!deviceMenu);
+          if (!deviceMenu) void call("refresh");
+        }}
+        onSidebar={() =>
+          changeSide(
+            () => {
+              if (sidebar && panel !== "now") setPanel("now");
+              else {
+                setSidebar(!sidebar);
+                setPanel("now");
+              }
+            },
+            sidebar && panel !== "now",
+          )
+        }
+        onFullscreen={() => void fullscreen()}
+        lyricsActive={center === "lyrics"}
+        queueActive={sidebar && panel === "queue"}
+        devicesActive={deviceMenu}
+        sidebarActive={sidebar && panel === "now"}
+      />
       {deviceMenu && (
         <DeviceMenu
           devices={state.devices}

@@ -157,8 +157,8 @@ export function BeatControls({
     if (!open || !menu || !button) return;
     const place = () => {
       const at = button.getBoundingClientRect();
-      menu.style.right = `${innerWidth - at.left + 8}px`;
-      menu.style.bottom = `${Math.max(8, innerHeight - at.bottom)}px`;
+      menu.style.right = `${Math.max(8, innerWidth - at.right)}px`;
+      menu.style.bottom = `${innerHeight - at.top + 8}px`;
     };
     place();
     menu.showPopover?.();
@@ -240,6 +240,7 @@ export function BeatControls({
         onClick={() => (open ? close() : setOpen(true))}
       >
         <Timer size={15} />
+        <span className="ttml-label">{beat ? `${beat.bpm} BPM` : "Tempo"}</span>
       </button>
       {open && (
         <div
