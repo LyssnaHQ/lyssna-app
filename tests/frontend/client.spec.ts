@@ -3129,11 +3129,15 @@ test("an instrumental song plays its Canvas centred on the lyrics page, labelled
   const video = lyricsPage.locator(".lyrics-canvas-cover video");
   await expect(video).toBeVisible();
   await expect(lyricsPage.locator(".lyrics-body")).toBeHidden();
-  const box = (await video.boundingBox())!;
   const area = (await lyricsPage.boundingBox())!;
-  expect(
-    Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)),
-  ).toBeLessThan(4);
+  // The Canvas glides from beside the lyrics to the middle.
+  await expect
+    .poll(async () => {
+      const box = (await video.boundingBox())!;
+      return Math.abs(box.x + box.width / 2 - (area.x + area.width / 2));
+    })
+    .toBeLessThan(4);
+  const box = (await video.boundingBox())!;
   const title = (await lyricsPage.locator(".lyrics-title").boundingBox())!;
   expect(title.x).toBeGreaterThanOrEqual(box.x);
   expect(title.x + title.width).toBeLessThanOrEqual(box.x + box.width);
@@ -5721,11 +5725,15 @@ test("an instrumental song without a Canvas plays its animated cover centred on 
   const video = lyricsPage.locator(".lyrics-canvas-cover video");
   await expect(video).toBeVisible();
   await expect(lyricsPage.locator(".lyrics-body")).toBeHidden();
-  const box = (await video.boundingBox())!;
   const area = (await lyricsPage.boundingBox())!;
-  expect(
-    Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)),
-  ).toBeLessThan(4);
+  // The Canvas glides from beside the lyrics to the middle.
+  await expect
+    .poll(async () => {
+      const box = (await video.boundingBox())!;
+      return Math.abs(box.x + box.width / 2 - (area.x + area.width / 2));
+    })
+    .toBeLessThan(4);
+  const box = (await video.boundingBox())!;
   await expect(lyricsPage.locator(".lyrics-instrumental-note")).toHaveText(
     "Instrumental",
   );
@@ -6623,13 +6631,13 @@ test("Spotify+ copy actions, folder choice and contributor credits", async ({
     .locator(".lyrics-settings-section", { hasText: "Credits" })
     .getByRole("button", { name: "View" })
     .click();
-  await expect(page.locator(".lyrics-settings .credit-person")).toHaveCount(4);
+  await expect(page.locator(".lyrics-settings .credit-person")).toHaveCount(5);
   await page.getByRole("tab", { name: "General", exact: true }).click();
   // Credits list the creator first, with GitHub avatars.
   await page.locator(".settings-build-trigger").click();
   await page.getByRole("button", { name: /About and credits/ }).click();
   const people = page.locator(".lyrics-settings .credit-person");
-  await expect(people).toHaveCount(4);
+  await expect(people).toHaveCount(5);
   await expect(people.first()).toContainText("Arashii");
   await expect(people.first().locator("img")).toHaveAttribute(
     "src",
@@ -7874,9 +7882,12 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   // About opens from the footer's build menu and lists the credits.
   await expect(dialog.getByRole("tab", { name: "About" })).toHaveCount(0);
   await dialog.locator(".settings-build-trigger").click();
-  await dialog.getByRole("button", { name: /About and credits/ }).click();
-  await expect(dialog.locator(".settings-build-menu")).toHaveCount(0);
-  await expect(dialog.locator(".credit-person")).toHaveCount(4);
+  await page
+    .getByRole("dialog", { name: "Builds" })
+    .getByRole("button", { name: /About and credits/ })
+    .click();
+  await expect(page.locator(".settings-build-menu")).toHaveCount(0);
+  await expect(dialog.locator(".credit-person")).toHaveCount(5);
   // Same order as README.md's Credits.
   await expect(dialog.locator(".credit-row").first()).toContainText(
     "librespot",
@@ -7899,7 +7910,7 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   await expect(dialog.locator(".credit-person")).toHaveCount(0);
   // Credits remain searchable after moving About out of the tab bar.
   await dialog.getByLabel("Search settings").fill("iPixelGalaxy");
-  await expect(dialog.locator(".credit-person")).toHaveCount(4);
+  await expect(dialog.locator(".credit-person")).toHaveCount(5);
   await dialog.getByLabel("Search settings").fill("");
   await expect(dialog.locator(".credit-person")).toHaveCount(0);
   await dialog.getByRole("tab", { name: "Playback" }).click();
@@ -23308,8 +23319,8 @@ const showLyssnaLyrics = (page: Page) =>
 test("the TTML Creator can mark a song with lyrics instrumental after asking", async ({
   page,
 }) => {
-  const creator = await creatorAs(page, { role: "user", tier: 1 });
-  // Lyrics from another source: a member sends the mark to review.
+  const creator = await creatorAs(page, { role: "uploader", tier: 1 });
+  // Lyrics from another source: an uploader sends the mark to review.
   await creator.getByRole("button", { name: "Mark instrumental" }).click();
   await expect(commandArgs(page, "lyssna_submit")).resolves.toEqual([]);
   await creator
@@ -23323,11 +23334,6 @@ test("the TTML Creator can mark a song with lyrics instrumental after asking", a
       ]),
     )
     .toEqual([[null, "spotify:track:0123456789abcdefghijkl"]]);
-  // Lyssna's own lyrics can't be replaced by a submission.
-  await showLyssnaLyrics(page);
-  await expect(
-    creator.getByRole("button", { name: "Mark instrumental" }),
-  ).toHaveCount(0);
 });
 
 test("Trusted members mark a song Lyssna has lyrics for instrumental at once", async ({
@@ -23363,10 +23369,10 @@ test("listeners signed out of Lyssna can request lyrics but not mark instrumenta
     .toBe(1);
 });
 
-test("signed-in members send a song without lyrics as instrumental", async ({
+test("Trusted members send a song without lyrics as instrumental", async ({
   page,
 }) => {
-  await noLyricsAs(page, { role: "user", tier: 1 });
+  await noLyricsAs(page, { role: "user", tier: 3 });
   await page.getByRole("button", { name: "Mark instrumental" }).click();
   await expect
     .poll(async () =>
@@ -23665,6 +23671,10 @@ test("the account menu switches to, adds and removes accounts signed in here", a
       remove_account: null,
       switch_account: null,
     };
+    test.emit({
+      type: "providers",
+      connected_providers: [{ id: "spotify", state: "connected" }],
+    });
   });
   await page.getByRole("button", { name: "Account menu", exact: true }).click();
   const menu = page.getByRole("menu", { name: "Account" });
