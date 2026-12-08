@@ -541,10 +541,26 @@
   display: inline-flex;
   align-items: center;
 }
+/* The word as it was sets the cell's width, so typing never widens it. */
+.ttml-inline-fit {
+  display: grid;
+  align-self: stretch;
+  margin-inline: 4px;
+}
+.ttml-inline-fit > * {
+  grid-area: 1 / 1;
+}
+.ttml-inline-sizer {
+  visibility: hidden;
+  height: 0;
+  padding: 0 9px;
+  font-size: 17px;
+  white-space: pre;
+}
 .ttml-inline-word {
   box-sizing: border-box;
-  field-sizing: content;
-  min-width: 88px;
+  width: 0;
+  min-width: 100%;
   padding: 0 9px;
   border: 0;
   border-radius: 4px;

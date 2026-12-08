@@ -4444,40 +4444,48 @@ export function TtmlCreator({
                                 className={`ttml-unit selected editing${unit.joined ? " joined" : ""}${timed(unit) ? " timed" : ""}`}
                               >
                                 <TimePill ms={unit.start} />
-                                <input
-                                  className="ttml-inline-word"
-                                  aria-label={
-                                    editsReading
-                                      ? `Edit the reading of ${unit.text}`
-                                      : `Edit ${unit.text}`
-                                  }
-                                  defaultValue={shownText}
-                                  spellCheck={false}
-                                  autoFocus
-                                  onFocus={(event) =>
-                                    event.currentTarget.select()
-                                  }
-                                  onBlur={(event) => {
-                                    const raw = event.currentTarget.value;
-                                    const value = editsReading ? raw.trim() : raw;
-                                    setInline(null);
-                                    if (value === shownText) return;
-                                    if (editsReading)
-                                      setLines(setUnitRoman(lines, at, value));
-                                    else commitWord(at, value);
-                                  }}
-                                  onKeyDown={(event) => {
-                                    event.stopPropagation();
-                                    if (event.key === "Escape") {
-                                      event.preventDefault();
-                                      event.currentTarget.value = shownText;
-                                      event.currentTarget.blur();
-                                    } else if (event.key === "Enter") {
-                                      event.preventDefault();
-                                      event.currentTarget.blur();
+                                <span className="ttml-inline-fit">
+                                  <span
+                                    className="ttml-inline-sizer"
+                                    aria-hidden="true"
+                                  >
+                                    {shownText}
+                                  </span>
+                                  <input
+                                    className="ttml-inline-word"
+                                    aria-label={
+                                      editsReading
+                                        ? `Edit the reading of ${unit.text}`
+                                        : `Edit ${unit.text}`
                                     }
-                                  }}
-                                />
+                                    defaultValue={shownText}
+                                    spellCheck={false}
+                                    autoFocus
+                                    onFocus={(event) =>
+                                      event.currentTarget.select()
+                                    }
+                                    onBlur={(event) => {
+                                      const raw = event.currentTarget.value;
+                                      const value = editsReading ? raw.trim() : raw;
+                                      setInline(null);
+                                      if (value === shownText) return;
+                                      if (editsReading)
+                                        setLines(setUnitRoman(lines, at, value));
+                                      else commitWord(at, value);
+                                    }}
+                                    onKeyDown={(event) => {
+                                      event.stopPropagation();
+                                      if (event.key === "Escape") {
+                                        event.preventDefault();
+                                        event.currentTarget.value = shownText;
+                                        event.currentTarget.blur();
+                                      } else if (event.key === "Enter") {
+                                        event.preventDefault();
+                                        event.currentTarget.blur();
+                                      }
+                                    }}
+                                  />
+                                </span>
                                 <TimePill ms={unit.end} end />
                               </div>
                             );

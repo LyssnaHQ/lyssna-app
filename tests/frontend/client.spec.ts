@@ -21131,6 +21131,7 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
   const field = creator.locator('input[aria-label="Selected word"]');
   const inline = creator.locator(".ttml-unit .ttml-inline-word");
   const before = await seeks();
+  const resting = (await creator.locator(".ttml-unit").nth(1).boundingBox())!;
   await creator.locator(".ttml-unit").nth(1).dblclick();
   await expect(inline).toBeFocused();
   await expect(inline).toHaveValue("there");
@@ -21148,7 +21149,13 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
     creator.locator(".ttml-unit").nth(0).boundingBox(),
   ]);
   expect(cell!.height).toBeLessThanOrEqual(neighbour!.height + 1);
-  expect(word!.width).toBeGreaterThanOrEqual(88);
+  // Same width as before editing, with the box inset from the cell's edges.
+  expect(Math.abs(cell!.width - resting.width)).toBeLessThanOrEqual(1);
+  expect(word!.width).toBeLessThan(cell!.width - 8);
+  await page.keyboard.type("a much longer word than before");
+  expect(Math.abs((await editing.boundingBox())!.width - resting.width)).toBeLessThanOrEqual(1);
+  await inline.fill("there");
+  await inline.selectText();
   await expect(field).not.toBeFocused();
   expect(await seeks()).toBe(before);
   await page.keyboard.type("world");
