@@ -18779,6 +18779,10 @@ test("TTML Creator draws only the lines near the view in a long draft", async ({
 test("TTML Creator times words on the playing song, slows it and saves TTML", async ({
   page,
 }) => {
+  // Taps here land exactly where they should, so no early starts.
+  await page.addInitScript(() =>
+    localStorage.setItem("lyssna.ttml-predict-after-pause", "0"),
+  );
   await startClient(page);
   await playLyricTrack(page, false);
   const bar = page.locator(".player-extras");
@@ -20406,6 +20410,16 @@ test("TTML Creator can bring back separate Lyrics, Sync and Preview tabs", async
     name: "Separate Lyrics, Sync and Preview tabs",
   });
   await expect(toggle).not.toBeChecked();
+  const predictive = help.getByRole("switch", {
+    name: "Predictive word after pause",
+  });
+  await expect(predictive).toBeChecked();
+  await predictive.uncheck();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("lyssna.ttml-predict-after-pause"),
+    ),
+  ).toBe("0");
   await toggle.check();
   await help.getByRole("button", { name: "Close settings" }).click();
   const tab = (name: string) => creator.getByRole("tab", { name });

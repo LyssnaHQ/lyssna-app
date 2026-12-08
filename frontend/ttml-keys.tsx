@@ -216,6 +216,8 @@ export function CreatorSettingsDialog({
   onTour,
   classic,
   onClassic,
+  predictAfterPause,
+  onPredictAfterPause,
   keys,
   onChange,
   onClose,
@@ -223,6 +225,8 @@ export function CreatorSettingsDialog({
   onTour: () => void;
   classic: boolean;
   onClassic: (on: boolean) => void;
+  predictAfterPause: boolean;
+  onPredictAfterPause: (on: boolean) => void;
   keys: KeyMap;
   onChange: (keys: KeyMap) => void;
   onClose: () => void;
@@ -280,6 +284,23 @@ export function CreatorSettingsDialog({
       </SettingRow>
     ));
   const sections: SettingsSection<Tab>[] = [
+    [
+      "Settings",
+      "Timing",
+      [
+        <SettingRow
+          key="predictive"
+          label="Predictive word after pause"
+          help="After a pause, Start word begins up to 50 ms before your tap, but never before the singer's previous word ends."
+        >
+          <Toggle
+            label="Predictive word after pause"
+            checked={predictAfterPause}
+            onChange={onPredictAfterPause}
+          />
+        </SettingRow>,
+      ],
+    ],
     [
       "Settings",
       "Layout",

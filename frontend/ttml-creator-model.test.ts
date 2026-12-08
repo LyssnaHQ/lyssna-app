@@ -1955,3 +1955,41 @@ describe("canSeed", () => {
     expect(canSeed(lyrics("spicy_lyrics", true))).toBe(false);
   });
 });
+
+describe("predictive word after pause", () => {
+  const timedFirst = () => {
+    const lines = parseText("one two\nthree");
+    lines[0].units[0] = { ...lines[0].units[0], start: 1000, end: 1400 };
+    return lines;
+  };
+
+  it("starts a word up to 50 ms before a tap that follows a pause", () => {
+    const lines = markStart(timedFirst(), { line: 0, unit: 1 }, 2000, true);
+    expect(lines[0].units[1].start).toBe(1950);
+  });
+
+  it("never starts before the voice's previous word ends", () => {
+    const lines = markStart(timedFirst(), { line: 0, unit: 1 }, 1420, true);
+    expect(lines[0].units[1].start).toBe(1400);
+  });
+
+  it("keeps the tap while the voice is still singing", () => {
+    const lines = timedFirst();
+    delete lines[0].units[0].end;
+    const started = markStart(lines, { line: 0, unit: 1 }, 2000, true);
+    expect(started[0].units[1].start).toBe(2000);
+  });
+
+  it("keeps the tap when turned off", () => {
+    const lines = markStart(timedFirst(), { line: 0, unit: 1 }, 2000);
+    expect(lines[0].units[1].start).toBe(2000);
+  });
+
+  it("ignores other voices", () => {
+    const lines = timedFirst();
+    lines[1].opposite = true;
+    lines[1].units[0] = { ...lines[1].units[0], start: 1900, end: 1990 };
+    const started = markStart(lines, { line: 0, unit: 1 }, 2000, true);
+    expect(started[0].units[1].start).toBe(1950);
+  });
+});

@@ -228,6 +228,7 @@ const WINDOW_FROM = 150;
 const LINE_GUESS_PX = 72;
 const OFFSET_KEY = "lyssna.ttml-offset";
 const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
+const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
 const WORD_ROMAN_KEY = "lyssna.ttml-word-roman";
 const VOICE_CLASS = ["", " sung-second", " sung-third"];
 const WORD_VOICE_CLASS = [" sung-first", " sung-second", " sung-third"];
@@ -1076,6 +1077,9 @@ export function TtmlCreator({
   );
   const [classic, setClassic] = useState(
     () => readStorage(CLASSIC_KEY) === "1",
+  );
+  const [predictAfterPause, setPredictAfterPause] = useState(
+    () => readStorage(PREDICT_AFTER_PAUSE_KEY) !== "0",
   );
   const [tab, setTab] = useState<Tab>("write");
   const showSync = !classic || tab === "sync";
@@ -2448,7 +2452,7 @@ export function TtmlCreator({
             timedTo.current.unit === cursor.unit;
           const at = flowing ? timingCursor(lines, cursor, time) : cursor;
           if (action === "start") {
-            setLines(markStart(lines, at, time));
+            setLines(markStart(lines, at, time, predictAfterPause));
             if (at !== cursor) setCursor(at);
             timedTo.current = at;
           } else {
@@ -2490,6 +2494,7 @@ export function TtmlCreator({
     redo,
     setLines,
     changeSpeed,
+    predictAfterPause,
     rate,
   ]);
 
@@ -4637,6 +4642,11 @@ export function TtmlCreator({
             setClassic(on);
             setTab("write");
             writeStorage(CLASSIC_KEY, on ? "1" : null);
+          }}
+          predictAfterPause={predictAfterPause}
+          onPredictAfterPause={(on) => {
+            setPredictAfterPause(on);
+            writeStorage(PREDICT_AFTER_PAUSE_KEY, on ? null : "0");
           }}
           keys={keys}
           onChange={changeKeys}
