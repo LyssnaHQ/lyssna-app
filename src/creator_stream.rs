@@ -27,7 +27,11 @@ pub(crate) fn supersede() -> u64 {
 }
 
 pub(crate) fn current(epoch: u64) -> bool {
-    EPOCH.load(Ordering::Acquire) == epoch
+    current_epoch() == epoch
+}
+
+pub(crate) fn current_epoch() -> u64 {
+    EPOCH.load(Ordering::Acquire)
 }
 
 /// Follows the volume slider through the same curve as Lyssna's own player.

@@ -2335,6 +2335,26 @@
 .creator-extras-slot {
   display: contents;
 }
+.player-extras .creator-audio-picker.icon-button {
+  width: auto;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.player-extras .creator-audio-picker:disabled {
+  opacity: 0.5;
+}
+@media (max-width: 1250px) {
+  .player-extras .creator-audio-picker.icon-button {
+    width: 30px;
+    padding: 0;
+  }
+  .creator-audio-picker span {
+    display: none;
+  }
+}
 .creator-play-slot {
   display: contents;
 }

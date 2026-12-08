@@ -40,12 +40,14 @@ export function anchorRead(anchor: Anchor, at: number) {
 export function useCreatorPlayer({
   active,
   uri,
+  audioId,
   durationMs,
   volume,
   onFailed,
 }: {
   active: boolean;
   uri?: string;
+  audioId?: number;
   durationMs: number;
   volume: number;
   onFailed: (error: unknown) => void;
@@ -63,8 +65,8 @@ export function useCreatorPlayer({
     setAnchorState(next);
   }, []);
   const asked = useRef(0);
-  const live = useRef({ uri, durationMs, volume, onFailed });
-  live.current = { uri, durationMs, volume, onFailed };
+  const live = useRef({ uri, audioId, durationMs, volume, onFailed });
+  live.current = { uri, audioId, durationMs, volume, onFailed };
 
   const read = useCallback(
     (at?: number) => anchorRead(anchorRef.current, at ?? performance.now()),
@@ -74,7 +76,7 @@ export function useCreatorPlayer({
   // silence while Lyssna is still getting ready.
   const [ready, setReady] = useState<string>();
   useEffect(() => {
-    if (!active || !uri || ready === uri) return;
+    if (!active || !uri || audioId !== undefined || ready === uri) return;
     let current = true;
     rpc("creator_prepare", { uri })
       .then(() => {
@@ -86,8 +88,8 @@ export function useCreatorPlayer({
     return () => {
       current = false;
     };
-  }, [active, uri, ready]);
-  const on = active && !!uri && ready === uri;
+  }, [active, uri, audioId, ready]);
+  const on = active && !!uri && (audioId !== undefined || ready === uri);
   const [now, setNow] = useState(() => performance.now());
   useEffect(() => {
     if (!anchor.playing) return;
@@ -102,7 +104,7 @@ export function useCreatorPlayer({
 
   const start = useCallback(
     (from: number, rate: number, to?: number) => {
-      const { uri, durationMs, volume } = live.current;
+      const { uri, audioId, durationMs, volume } = live.current;
       if (!uri) return;
       const position = Math.max(0, Math.min(from, durationMs));
       const end = Math.min(to ?? durationMs, durationMs);
@@ -110,6 +112,7 @@ export function useCreatorPlayer({
       setAnchor({ position, at: performance.now(), playing: false, rate, end });
       rpc("creator_play", {
         uri,
+        audioId,
         fromMs: position,
         toMs: to === undefined ? null : end,
         speed: Math.round(rate * 100),

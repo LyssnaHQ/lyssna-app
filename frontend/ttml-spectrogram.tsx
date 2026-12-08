@@ -218,6 +218,7 @@ interface Drag {
 
 export function TtmlSpectrogram({
   uri,
+  audioId,
   duration,
   position,
   playing,
@@ -240,6 +241,7 @@ export function TtmlSpectrogram({
   volume,
 }: {
   uri: string;
+  audioId?: number;
   duration: number;
   position: number;
   playing: boolean;
@@ -263,6 +265,7 @@ export function TtmlSpectrogram({
   rate: number;
   volume: number;
 }) {
+  const source = audioId === undefined ? uri : `file:${audioId}`;
   const [height, setHeight] = useStored(
     "lyssna.ttml-spectrum-height",
     240,
@@ -476,12 +479,12 @@ export function TtmlSpectrogram({
   const visible: { index: number; data: Uint16Array; columns: number }[] = [];
   const shownTiles = useRef(visible);
   for (let index = firstTile; width && index <= lastTile; index++) {
-    const key = `${uri}|${index}|${detail}`;
+    const key = `${source}|${index}|${detail}`;
     let data = tiles.get(key);
     let columns = detail;
     if (!data)
       for (const other of DETAIL) {
-        const fallback = tiles.get(`${uri}|${index}|${other}`);
+        const fallback = tiles.get(`${source}|${index}|${other}`);
         if (fallback) {
           data = fallback;
           columns = other;
@@ -492,13 +495,14 @@ export function TtmlSpectrogram({
   }
   shownTiles.current = visible;
   useEffect(() => {
-    if (!width || failed === uri) return;
+    if (!width || failed === source) return;
     for (let index = firstTile; index <= lastTile; index++) {
-      const key = `${uri}|${index}|${detail}`;
+      const key = `${source}|${index}|${detail}`;
       if (tiles.has(key) || asked.has(key)) continue;
       asked.add(key);
       rpc<ArrayBuffer | number[]>("track_spectrogram", {
         uri,
+        audioId,
         fromMs: index * TILE_MS,
         toMs: (index + 1) * TILE_MS,
         columns: detail,
@@ -513,10 +517,10 @@ export function TtmlSpectrogram({
             setLoaded((count) => count + 1);
           }
         })
-        .catch(() => setFailed(uri))
+        .catch(() => setFailed(source))
         .finally(() => asked.delete(key));
     }
-  }, [uri, firstTile, lastTile, detail, width, failed]);
+  }, [uri, audioId, source, firstTile, lastTile, detail, width, failed]);
 
   const table = useMemo(
     () => paletteTable(palette, customStops),
@@ -983,7 +987,7 @@ export function TtmlSpectrogram({
             </div>
             {!visible.length && (
               <p className="ttml-spectrum-empty">
-                {failed === uri
+                {failed === source
                   ? "No spectrogram for this song."
                   : "Drawing the spectrogram…"}
               </p>
@@ -1031,6 +1035,7 @@ export function TtmlSpectrogram({
         </button>
         <BeatControls
           uri={uri}
+          audioId={audioId}
           beat={beat}
           onBeat={onBeat}
           onPreview={setBeatPreview}

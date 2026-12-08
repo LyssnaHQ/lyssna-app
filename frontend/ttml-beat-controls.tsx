@@ -55,10 +55,10 @@ export function saveBeat(uri: string, beat?: Beat) {
   }
 }
 
-async function findTempos(uri: string, hint?: TapFit) {
+async function findTempos(uri: string, audioId?: number, hint?: TapFit) {
   const { onsets, audioMs } = await rpc<{ onsets: number[]; audioMs: number }>(
     "track_onsets",
-    { uri },
+    { uri, audioId },
   );
   return analyseOnsets(onsets, audioMs, hint);
 }
@@ -113,6 +113,7 @@ function NumberField({
 
 export function BeatControls({
   uri,
+  audioId,
   beat,
   onBeat,
   onPreview,
@@ -126,6 +127,7 @@ export function BeatControls({
   onTick,
 }: {
   uri: string;
+  audioId?: number;
   beat?: Beat;
   onBeat: (beat: Beat | undefined) => void;
   onPreview: (beat: Beat | undefined) => void;
@@ -200,7 +202,11 @@ export function BeatControls({
     setCandidates([]);
     preview();
     try {
-      const { candidates: found, audioMs } = await findTempos(uri, hint);
+      const { candidates: found, audioMs } = await findTempos(
+        uri,
+        audioId,
+        hint,
+      );
       if (asked !== request.current) return;
       setCandidates(found);
       if (hint && found.length) preview(found[0]);

@@ -105,6 +105,45 @@ pub(crate) fn track_spectrogram(
     ))
 }
 
+pub(crate) fn pcm_spectrogram(
+    stereo: &[i16],
+    from_ms: f64,
+    to_ms: f64,
+    columns: usize,
+    rows: usize,
+) -> Vec<u8> {
+    let mut mono = mono_of(&stereo[frames(stereo, from_ms, to_ms)]);
+    // Keep the last file tile on the same time scale as the full tiles.
+    let tile_ms = (to_ms - from_ms).clamp(0.0, 5000.0);
+    let tile_frames = (tile_ms * f64::from(librespot_playback::SAMPLE_RATE) / 1000.0).round();
+    mono.resize(mono.len().max(tile_frames as usize), 0.0);
+    spectrogram_tile(&mono, columns.clamp(1, 8192), rows.clamp(8, 1024))
+}
+
+pub(crate) fn decode_creator_file(bytes: Vec<u8>) -> Result<Vec<i16>> {
+    let decoder = SymphoniaDecoder::new(Cursor::new(bytes), Hint::new())?;
+    let pcm = stereo_of(decoder)?;
+    anyhow::ensure!(!pcm.is_empty(), "The file contains no audio");
+    Ok(pcm)
+}
+
+pub(crate) fn pcm_duration(stereo: &[i16]) -> f64 {
+    (stereo.len() / CHANNELS) as f64 * 1000.0 / f64::from(librespot_playback::SAMPLE_RATE)
+}
+
+pub(crate) fn pcm_peaks(stereo: &[i16], buckets: usize) -> Vec<u8> {
+    let buckets = buckets.clamp(1, 8000);
+    let mut peaks = vec![0.0f64; buckets];
+    let count = stereo.len() / CHANNELS;
+    for (frame, samples) in stereo.chunks_exact(CHANNELS).enumerate() {
+        let slot = frame * buckets / count;
+        for &sample in samples {
+            peaks[slot] = peaks[slot].max(f64::from(sample).abs());
+        }
+    }
+    display_peaks(peaks)
+}
+
 /// Meters the song at `at_ms` while a music video plays its sound instead.
 pub(crate) fn meter_track(session: &Session, uri: &str, at_ms: f64) -> Result<()> {
     let stereo = track_pcm(session, uri)?;
@@ -122,12 +161,16 @@ pub(crate) fn meter_track(session: &Session, uri: &str, at_ms: f64) -> Result<()
 /// Creator's tempo search.
 pub(crate) fn track_onsets(session: &Session, uri: &str) -> Result<(Vec<crate::beat::Onset>, u64)> {
     let stereo = track_pcm(session, uri)?;
-    let mono = mono_of(&stereo);
+    Ok(pcm_onsets(&stereo))
+}
+
+pub(crate) fn pcm_onsets(stereo: &[i16]) -> (Vec<crate::beat::Onset>, u64) {
+    let mono = mono_of(stereo);
     let rate = librespot_playback::SAMPLE_RATE;
-    Ok((
+    (
         crate::beat::onsets(&mono, rate),
         crate::beat::read_ms(&mono, rate),
-    ))
+    )
 }
 
 /// Interleaved stereo of exactly `from_ms..to_ms`, at
@@ -356,11 +399,15 @@ fn peaks_of(mut decoder: impl AudioDecoder, duration_ms: u32, buckets: usize) ->
             peaks[slot] = peaks[slot].max(loud);
         }
     }
+    Ok(display_peaks(peaks))
+}
+
+fn display_peaks(peaks: Vec<f64>) -> Vec<u8> {
     let top = peaks.iter().copied().fold(0f64, f64::max).max(1e-6);
-    Ok(peaks
+    peaks
         .into_iter()
         .map(|peak| ((peak / top).clamp(0.0, 1.0) * 255.0).round() as u8)
-        .collect())
+        .collect()
 }
 
 pub(crate) fn spectrogram_tile(slice: &[f32], columns: usize, rows: usize) -> Vec<u8> {

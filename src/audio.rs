@@ -103,8 +103,19 @@ impl AudioBuffer {
     /// Plays any source beside the song on the clip output, replacing any
     /// clip still sounding.
     pub(crate) fn play_source(&self, source: Box<dyn Source + Send>) -> SinkResult<()> {
+        self.play_source_if(source, || true)
+    }
+    /// Checks that the request still owns playback while holding the clip queue.
+    pub(crate) fn play_source_if(
+        &self,
+        source: Box<dyn Source + Send>,
+        current: impl FnOnce() -> bool,
+    ) -> SinkResult<()> {
         let unavailable = || SinkError::OnWrite("Clip output unavailable".into());
         let mut clip = self.clip.lock().map_err(|_| unavailable())?;
+        if !current() {
+            return Ok(());
+        }
         let (reply, result) = mpsc::channel();
         let mut command = ClipCommand::Play(source, reply);
         // A thread that ended (its output panicked) is started afresh.

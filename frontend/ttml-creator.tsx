@@ -13,6 +13,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -44,6 +45,7 @@ import {
   Undo2,
   Wand2,
   Globe,
+  Headphones,
   Layers,
   X,
 } from "lucide-react";
@@ -542,7 +544,39 @@ export function TtmlCreator({
   const native =
     state.playback.device.name === state.local_device_name ||
     state.playback.device.id === "ytm";
-  const here = !!track && playing?.uri === track.uri;
+  const trackUri = track?.uri;
+  const here = !!trackUri && playing?.uri === trackUri;
+  const audioTrack = here ? trackUri : undefined;
+  const [loadedAudio, setLoadedAudio] = useState<{
+    audioId: number;
+    durationMs: number;
+    name: string;
+    uri: string;
+  }>();
+  const audioFile = loadedAudio?.uri === audioTrack ? loadedAudio : undefined;
+  const audioId = audioFile?.audioId;
+  const loadedAudioId = loadedAudio?.audioId;
+  const audioDuration = audioFile?.durationMs ?? track?.duration_ms ?? 0;
+  const audioInput = useRef<HTMLInputElement>(null);
+  const audioRequest = useRef(0);
+  const [loadingAudio, setLoadingAudio] = useState(false);
+  useLayoutEffect(() => {
+    setLoadingAudio(false);
+    return () => {
+      audioRequest.current++;
+    };
+  }, [audioTrack]);
+  useEffect(() => {
+    if (!audioFile && loadedAudio) setLoadedAudio(undefined);
+  }, [audioFile, loadedAudio]);
+  useEffect(() => {
+    if (loadedAudioId === undefined) return;
+    return () => {
+      void rpc("creator_release_audio", { audioId: loadedAudioId }).catch(
+        () => undefined,
+      );
+    };
+  }, [loadedAudioId]);
   const lyssnaHasLyrics =
     hasLyrics(state, track) && state.lyrics?.source === "lyssna";
   // Soloist can briefly show no device, so once the creator holds the song
@@ -562,11 +596,16 @@ export function TtmlCreator({
   const ownFailedRef = useRef(false);
   holding.current = soloist && keeps && !ownFailed;
   const own = useCreatorPlayer({
-    active: holding.current,
-    uri: track?.uri,
-    durationMs: track?.duration_ms ?? 0,
+    active: holding.current || !!audioFile,
+    uri: trackUri,
+    audioId,
+    durationMs: audioDuration,
     volume: state.settings.volume_percent ?? 100,
     onFailed: (error) => {
+      if (audioFile) {
+        notify(`Couldn't play the audio file: ${error}`, true);
+        return;
+      }
       ownFailedRef.current = true;
       setOwnFailed(true);
       notify(
@@ -575,8 +614,7 @@ export function TtmlCreator({
       );
     },
   });
-  // Spotify Soloist cannot change speed and reports its position late, so
-  // the creator plays the song itself while it is open over Soloist.
+  // File playback and playback over Soloist use the creator's own clock.
   const local = own.active;
   const position = (local ? own.position : clock.position) + heard;
   const readClock = local ? own.read : clock.read;
@@ -787,25 +825,40 @@ export function TtmlCreator({
   };
   const onPlayerRef = useRef(onPlayer);
   onPlayerRef.current = onPlayer;
-  const handBack = useRef(0);
+  const handBack = useRef<{
+    timer: number;
+    uri?: string;
+    audioId?: number;
+    position: number;
+    playing: boolean;
+  } | null>(null);
   const tookPlaying = useRef(false);
   useEffect(() => {
     if (!local) return;
-    // A remount at once (React's development double run) keeps the song
-    // where it is instead of handing it back and taking it again.
-    if (handBack.current) {
-      clearTimeout(handBack.current);
-      handBack.current = 0;
-    } else {
-      const taken = soloistRef.current;
-      const from = taken.read();
-      tookPlaying.current = taken.playing;
-      if (taken.playing) {
-        direct(onPlayerRef.current, { command: "pause" });
-        ownRef.current.play(from);
-      } else ownRef.current.seek(from);
+    const previous = handBack.current;
+    if (previous) {
+      clearTimeout(previous.timer);
+      handBack.current = null;
     }
-    const uri = track?.uri;
+    if (
+      !previous ||
+      previous.uri !== trackUri ||
+      previous.audioId !== audioId
+    ) {
+      const taken = soloistRef.current;
+      const sameSong = previous?.uri === trackUri ? previous : null;
+      const from = sameSong?.position ?? taken.read();
+      const sounding = sameSong?.playing ?? taken.playing;
+      tookPlaying.current = sounding;
+      if (taken.playing) direct(onPlayerRef.current, { command: "pause" });
+      if (sounding) {
+        ownRef.current.play(from);
+      } else {
+        if (audioId !== undefined || sameSong) ownRef.current.pause();
+        ownRef.current.seek(from);
+      }
+    }
+    const uri = trackUri;
     creatorTransport.current = {
       handle: (request) => {
         if (creatorTransport.passing) return false;
@@ -850,14 +903,14 @@ export function TtmlCreator({
     };
     return () => {
       creatorTransport.current = null;
-      // Soloist carries on from where the creator left the song, playing
+      // The main player carries on from where the creator left the song, playing
       // if the creator was, or if the creator never managed to start.
       const mine = ownRef.current;
       const sounding =
         mine.playing || (ownFailedRef.current && tookPlaying.current);
       const at = mine.read();
-      handBack.current = window.setTimeout(() => {
-        handBack.current = 0;
+      const timer = window.setTimeout(() => {
+        handBack.current = null;
         if (soloistRef.current.uri !== uri) return;
         const finished = at >= (track?.duration_ms ?? 0) - 1000;
         direct(onPlayerRef.current, {
@@ -867,10 +920,16 @@ export function TtmlCreator({
         if (sounding && !finished)
           direct(onPlayerRef.current, { command: "play" });
       });
+      handBack.current = {
+        timer,
+        uri,
+        audioId,
+        position: at,
+        playing: sounding,
+      };
     };
-    // Taking over happens once per song and Soloist session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [local]);
+  }, [local, trackUri, audioId]);
   // The Preview tab's lyrics follow the creator's own playback.
   const anchors = useRef(0);
   const previewLive = useMemo((): Partial<AppState> | undefined => {
@@ -880,6 +939,10 @@ export function TtmlCreator({
     return {
       playback: {
         ...state.playback,
+        item:
+          audioFile && track
+            ? { ...track, duration_ms: audioDuration }
+            : state.playback.item,
         is_playing: anchor.playing,
         progress_ms: Math.round(anchor.position),
         device: { ...state.playback.device, name: state.local_device_name },
@@ -890,8 +953,8 @@ export function TtmlCreator({
     };
     // Rebuilt only when the creator's clock re-anchors.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [local, own.anchor]);
-  // Soloist resumed elsewhere would play over the creator's own playback.
+  }, [local, own.anchor, audioFile]);
+  // The main player can resume elsewhere while the creator has the song.
   const soloistPlayed = useRef(state.playback.is_playing);
   useEffect(() => {
     const resumed = state.playback.is_playing && !soloistPlayed.current;
@@ -922,6 +985,7 @@ export function TtmlCreator({
     const duration = track?.duration_ms ?? 0;
     const wrapped =
       here &&
+      !audioFile &&
       isPlaying &&
       duration > 5000 &&
       lastPosition.current > duration - 2500 &&
@@ -930,7 +994,7 @@ export function TtmlCreator({
     if (!wrapped) return;
     onPlayer({ command: "pause" });
     onPlayer({ command: "seek", positionMs: 0 });
-  }, [position, here, isPlaying, track, onPlayer]);
+  }, [position, here, audioFile, isPlaying, track, onPlayer]);
 
   const setLines = useCallback(
     (next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[])) =>
@@ -2319,6 +2383,30 @@ export function TtmlCreator({
     began: number;
   } | null>(null);
   const [clipNow, setClipNow] = useState(0);
+  const loadAudio = async (selected: File, uri: string) => {
+    const request = ++audioRequest.current;
+    setLoadingAudio(true);
+    try {
+      const file = await rpc<{ audioId: number; durationMs: number }>(
+        "creator_load_audio",
+        await selected.arrayBuffer(),
+      );
+      if (request !== audioRequest.current) {
+        void rpc("creator_release_audio", { audioId: file.audioId }).catch(
+          () => undefined,
+        );
+        return;
+      }
+      clipAsked.current++;
+      setClipping(null);
+      setLoadedAudio({ ...file, name: selected.name, uri });
+    } catch (error) {
+      if (request === audioRequest.current)
+        notify(`Couldn't load the audio file: ${error}`, true);
+    } finally {
+      if (request === audioRequest.current) setLoadingAudio(false);
+    }
+  };
   useEffect(() => {
     if (!clipping) return;
     let frame = 0;
@@ -2735,7 +2823,7 @@ export function TtmlCreator({
           const at = flowing ? timingCursor(lines, cursor, raw) : cursor;
           let snapped =
             assistance.mode === "beat" && beat && !event.shiftKey
-              ? snapTime(beat, divide, raw, heard, track?.duration_ms ?? Infinity)
+              ? snapTime(beat, divide, raw, heard, audioDuration)
               : undefined;
           const started = lines[at.line]?.units[at.unit]?.start;
           // Snapping an end back onto its own start would leave no word.
@@ -2803,7 +2891,7 @@ export function TtmlCreator({
     beat,
     divide,
     heard,
-    track?.duration_ms,
+    audioDuration,
   ]);
 
   const list = useRef<HTMLDivElement>(null);
@@ -2931,10 +3019,10 @@ export function TtmlCreator({
     [lines, position],
   );
   const [peaks, setPeaks] = useState<{
-    uri: string;
+    source: string;
     values: Uint8Array;
   } | null>(null);
-  const trackUri = track?.uri;
+  const waveformSource = audioId === undefined ? trackUri : `file:${audioId}`;
   const [spectrogram, setSpectrogram] = useState(
     () => readStorage(SPECTROGRAM_KEY) === "1",
   );
@@ -2943,21 +3031,26 @@ export function TtmlCreator({
     writeStorage(SPECTROGRAM_KEY, on ? "1" : null);
   };
   useEffect(() => {
-    if (!playbar?.wave || !trackUri || peaks?.uri === trackUri)
+    if (
+      !playbar?.wave ||
+      !trackUri ||
+      !waveformSource ||
+      peaks?.source === waveformSource
+    )
       return;
     let current = true;
-    rpc<number[]>("track_waveform", { uri: trackUri, buckets: 2400 })
+    rpc<number[]>("track_waveform", { uri: trackUri, audioId, buckets: 2400 })
       .then(
         (values) =>
           current &&
           Array.isArray(values) &&
-          setPeaks({ uri: trackUri, values: Uint8Array.from(values) }),
+          setPeaks({ source: waveformSource, values: Uint8Array.from(values) }),
       )
       .catch(() => {});
     return () => {
       current = false;
     };
-  }, [playbar?.wave, trackUri, peaks?.uri]);
+  }, [playbar?.wave, trackUri, audioId, waveformSource, peaks?.source]);
   const spectral = spectrogram && !!track;
   const barSpans = useMemo(
     () =>
@@ -4866,8 +4959,10 @@ export function TtmlCreator({
       )}
       {spectral && (
         <TtmlSpectrogram
+          key={audioId}
           uri={track.uri}
-          duration={track.duration_ms}
+          audioId={audioId}
+          duration={audioDuration}
           position={shownPosition}
           playing={isPlaying || !!clipping}
           lines={lines}
@@ -5097,12 +5192,25 @@ export function TtmlCreator({
           onClose={() => setEditingMeta(false)}
         />
       )}
+      <input
+        ref={audioInput}
+        type="file"
+        accept=".mp3,.wav,.flac,.ogg,.oga,.m4a,.aac"
+        hidden
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file && audioTrack) void loadAudio(file, audioTrack);
+        }}
+      />
       {playbar?.wave &&
         createPortal(
           <TtmlWave
             position={shownPosition}
-            duration={track.duration_ms}
-            peaks={peaks?.uri === track.uri ? peaks.values : null}
+            duration={audioDuration}
+            peaks={
+              peaks && peaks.source === waveformSource ? peaks.values : null
+            }
             spans={barSpans}
             onSeek={seek}
           />,
@@ -5133,15 +5241,43 @@ export function TtmlCreator({
         )}
       {playbar?.extras &&
         createPortal(
-          <button
-            className={`icon-button${spectral ? " active" : ""}`}
-            aria-label="Spectrogram"
-            aria-pressed={spectral}
-            title={spectral ? "Hide the spectrogram" : "Show the spectrogram"}
-            onClick={() => showSpectrogram(!spectral)}
-          >
-            <AudioWaveform size={19} />
-          </button>,
+          <>
+            <button
+              type="button"
+              className="icon-button creator-audio-picker"
+              aria-label="Load audio"
+              aria-busy={loadingAudio}
+              title={
+                loadingAudio ? "Loading audio…" : "Load audio for this track"
+              }
+              disabled={!audioTrack || loadingAudio}
+              onClick={() => audioInput.current?.click()}
+            >
+              <Headphones size={19} aria-hidden="true" />
+              <span>{loadingAudio ? "Loading…" : "Load audio"}</span>
+            </button>
+            {audioFile && (
+              <button
+                type="button"
+                className="icon-button active"
+                aria-label={`Unload ${audioFile.name}`}
+                title={`Unload ${audioFile.name}`}
+                disabled={loadingAudio}
+                onClick={() => setLoadedAudio(undefined)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              className={`icon-button${spectral ? " active" : ""}`}
+              aria-label="Spectrogram"
+              aria-pressed={spectral}
+              title={spectral ? "Hide the spectrogram" : "Show the spectrogram"}
+              onClick={() => showSpectrogram(!spectral)}
+            >
+              <AudioWaveform size={19} />
+            </button>
+          </>,
           playbar.extras,
         )}
     </section>
