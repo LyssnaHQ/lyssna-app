@@ -21108,6 +21108,12 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
   const word = await inline.boundingBox();
   expect(start!.y + start!.height).toBeLessThanOrEqual(word!.y + 1);
   expect(end!.y).toBeGreaterThanOrEqual(word!.y + word!.height - 1);
+  const [cell, neighbour] = await Promise.all([
+    editing.boundingBox(),
+    creator.locator(".ttml-unit").nth(0).boundingBox(),
+  ]);
+  expect(cell!.height).toBeLessThanOrEqual(neighbour!.height + 1);
+  expect(word!.width).toBeLessThan(80);
   await expect(field).not.toBeFocused();
   expect(await seeks()).toBe(before);
   await page.keyboard.type("world");
