@@ -2,8 +2,8 @@ import { artistNames, voicesOf } from "./song-parts";
 import type { Line, Word } from "./types";
 
 const SOLO_SEEDS = [
-  "255 138 92",
   "106 184 255",
+  "255 138 92",
   "110 231 183",
   "255 138 196",
   "253 211 94",

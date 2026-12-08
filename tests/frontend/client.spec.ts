@@ -4639,20 +4639,20 @@ test("sung words and section singer names glow in each singer's colour", async (
   const unsungFilter = await activeWords.nth(1).evaluate((el) =>
     getComputedStyle(el).filter,
   );
-  expect(unsungFilter).toContain("rgba(106, 184, 255, 0)");
-  expect(unsungFilter).not.toMatch(/rgba\(106, 184, 255, 0\.[1-9]/);
+  expect(unsungFilter).toContain("rgba(255, 138, 92, 0)");
+  expect(unsungFilter).not.toMatch(/rgba\(255, 138, 92, 0\.[1-9]/);
   expect(
     await activeWords.nth(1).evaluate((el) =>
       getComputedStyle(el).getPropertyValue("--voice-rgb").trim(),
     ),
-  ).toBe("106 184 255");
+  ).toBe("255 138 92");
 
   const pastFilter = await lines
     .nth(0)
     .locator(".lyric-syllable")
     .first()
     .evaluate((el) => getComputedStyle(el).filter);
-  expect(pastFilter).not.toMatch(/rgba\(255, 138, 92, 0\.[1-9]/);
+  expect(pastFilter).not.toMatch(/rgba\(106, 184, 255, 0\.[1-9]/);
 
   // When the active line finishes, its voice glow fades out instead of snapping.
   await page.evaluate(
@@ -4688,9 +4688,9 @@ test("sung words and section singer names glow in each singer's colour", async (
   const shadows = await headingVoices.evaluateAll((nodes) =>
     nodes.map((node) => getComputedStyle(node).textShadow),
   );
-  expect(shadows[0]).toContain("255, 138, 92");
+  expect(shadows[0]).toContain("106, 184, 255");
   expect(shadows[1]).toContain("199, 155, 255");
-  expect(shadows[2]).toContain("106, 184, 255");
+  expect(shadows[2]).toContain("255, 138, 92");
 
   // Turning off Sections and singers in settings hides headings and singer glows.
   await page.evaluate(

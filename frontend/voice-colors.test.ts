@@ -30,24 +30,24 @@ describe("resolveSongVoices", () => {
     ]);
 
     expect(resolved[0].headingVoices).toEqual([
-      { name: "Kai West", rgb: "255 138 92", before: "" },
+      { name: "Kai West", rgb: "106 184 255", before: "" },
     ]);
-    expect(resolved[0].lineRgb).toBe("255 138 92");
-    expect(resolved[1].lineRgb).toBe("255 138 92");
+    expect(resolved[0].lineRgb).toBe("106 184 255");
+    expect(resolved[1].lineRgb).toBe("106 184 255");
 
     expect(resolved[2].headingVoices).toEqual([
-      { name: "Kai West", rgb: "255 138 92", before: "" },
+      { name: "Kai West", rgb: "106 184 255", before: "" },
       { name: "Kai West & Dante", rgb: "199 155 255", before: ", " },
-      { name: "Dante", rgb: "106 184 255", before: ", " },
+      { name: "Dante", rgb: "255 138 92", before: ", " },
     ]);
-    expect(resolved[2].lineRgb).toBe("255 138 92");
+    expect(resolved[2].lineRgb).toBe("106 184 255");
     expect(resolved[3].lineRgb).toBe("199 155 255");
-    expect(resolved[4].lineRgb).toBe("106 184 255");
+    expect(resolved[4].lineRgb).toBe("255 138 92");
 
     expect(resolved[5].headingVoices).toEqual([
-      { name: "Dante", rgb: "106 184 255", before: "" },
+      { name: "Dante", rgb: "255 138 92", before: "" },
     ]);
-    expect(resolved[5].lineRgb).toBe("106 184 255");
+    expect(resolved[5].lineRgb).toBe("255 138 92");
 
     expect(resolved[6].headingVoices).toBeUndefined();
     expect(resolved[6].lineRgb).toBeUndefined();
@@ -81,13 +81,13 @@ describe("resolveSongVoices", () => {
     ]);
 
     expect(resolved[0].headingVoices).toEqual([
-      { name: "Kai West", rgb: "255 138 92", before: "" },
-      { name: "Dante", rgb: "106 184 255", before: " & " },
+      { name: "Kai West", rgb: "106 184 255", before: "" },
+      { name: "Dante", rgb: "255 138 92", before: " & " },
     ]);
-    expect(resolved[1].lineRgb).toBe("106 184 255");
+    expect(resolved[1].lineRgb).toBe("255 138 92");
     expect(resolved[2].headingVoices).toEqual([
-      { name: "Kai West", rgb: "255 138 92", before: "" },
-      { name: "Dante", rgb: "106 184 255", before: " and " },
+      { name: "Kai West", rgb: "106 184 255", before: "" },
+      { name: "Dante", rgb: "255 138 92", before: " and " },
     ]);
   });
 
@@ -100,13 +100,13 @@ describe("resolveSongVoices", () => {
     ]);
 
     expect(wordVoiceRgb({ sung_by: "first" }, resolved[0].voiceRgbs)).toBe(
-      "255 138 92",
+      "106 184 255",
     );
     expect(wordVoiceRgb({ sung_by: "second" }, resolved[0].voiceRgbs)).toBe(
       "199 155 255",
     );
     expect(wordVoiceRgb({ sung_by: "third" }, resolved[0].voiceRgbs)).toBe(
-      "106 184 255",
+      "255 138 92",
     );
     expect(wordVoiceRgb({}, resolved[0].voiceRgbs)).toBeUndefined();
   });
