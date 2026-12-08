@@ -65,7 +65,7 @@ import {
   markEnd,
   markNext,
   markStart,
-  moveLine,
+  moveLines,
   moveSpace,
   moveWord,
   moveWords,
@@ -1497,9 +1497,12 @@ describe("TTML Creator card editing", () => {
 
   it("moves lines, whole words and spaces", () => {
     const lines = parseText("a\nb\nc");
-    expect(words(moveLine(lines, 0, 3))).toEqual(["b", "c", "a"]);
-    expect(words(moveLine(lines, 2, 0))).toEqual(["c", "a", "b"]);
-    expect(moveLine(lines, 1, 2)).toBe(lines);
+    const move = (from: number[], before: number) =>
+      moveLines(lines, new Set(from), before)?.lines;
+    expect(words(move([0], 3)!)).toEqual(["b", "c", "a"]);
+    expect(words(move([2], 0)!)).toEqual(["c", "a", "b"]);
+    expect(move([1], 2)).toBeUndefined();
+    expect(words(move([0, 2], 2)!)).toEqual(["b", "a", "c"]);
     const song = parseText("one t|wo three\nfour");
     expect(
       words(moveWord(song, { line: 0, unit: 2 }, { line: 0, unit: 4 })),
@@ -2029,5 +2032,34 @@ describe("typed word spacing", () => {
   it("leaves an unchanged word alone", () => {
     const lines = parseText("hello there");
     expect(editUnit(lines, { line: 0, unit: 0 }, "hello")).toBe(lines);
+  });
+});
+
+describe("dragging lines into sections", () => {
+  const song = () => parseText("[Verse]\none\nfour\n[Chorus]\ntwo");
+  const summary = (lines: CreatorLine[]) =>
+    lines.map((line) => [line.units[0]?.text, line.part]);
+
+  it("joins a section, taking over its heading", () => {
+    const moved = moveLines(song(), new Set([1]), 2, true)!;
+    expect(summary(moved.lines)).toEqual([
+      ["one", "Verse"],
+      ["four", "Chorus"],
+      ["two", undefined],
+    ]);
+  });
+
+  it("drops above a heading without joining", () => {
+    const lines = parseText("[Verse]\none\n[Chorus]\ntwo\nfour");
+    const moved = moveLines(lines, new Set([2]), 1)!;
+    expect(summary(moved.lines)).toEqual([
+      ["one", "Verse"],
+      ["four", undefined],
+      ["two", "Chorus"],
+    ]);
+  });
+
+  it("won't join when the moving lines carry a heading", () => {
+    expect(moveLines(song(), new Set([0]), 2, true)).toBeUndefined();
   });
 });

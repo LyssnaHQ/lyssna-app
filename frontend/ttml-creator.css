@@ -343,6 +343,7 @@
   place-items: center;
   border-right: 1px solid #ffffff12;
   color: var(--muted);
+  cursor: grab;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -863,10 +864,12 @@
 .ttml-creator .dragging {
   opacity: 0.4;
 }
-.ttml-card.drop-before {
+.ttml-card.drop-before,
+.ttml-part.drop-before {
   box-shadow: 0 -2px 0 #fff;
 }
-.ttml-card.drop-after {
+.ttml-card.drop-after,
+.ttml-part.drop-after {
   box-shadow: 0 2px 0 #fff;
 }
 .ttml-card.drop-end .ttml-chips::after {
