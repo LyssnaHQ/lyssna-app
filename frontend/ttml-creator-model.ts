@@ -1555,10 +1555,20 @@ export function canSeed(lyrics: Lyrics) {
   return !["spicy_lyrics", "apple_music", "aml"].includes(lyrics.source);
 }
 
+/** A TTML file's lines in the file's order rather than by time. */
+export function inSourceOrder<T extends { ttml_index?: number }>(lines: T[]) {
+  if (lines.every((line, index) => (line.ttml_index ?? index) === index))
+    return lines;
+  return [...lines].sort(
+    (a, b) => (a.ttml_index ?? Infinity) - (b.ttml_index ?? Infinity),
+  );
+}
+
 export function fromLyrics(lyrics: Lyrics): CreatorLine[] {
   let voices: string[] = [];
-  const firstLine = lyrics.lines.findIndex((line) => line.text.trim());
-  return lyrics.lines
+  const source = inSourceOrder(lyrics.lines);
+  const firstLine = source.findIndex((line) => line.text.trim());
+  return source
     .flatMap((line, lineIndex): CreatorLine[] => {
       if (line.section) voices = voicesOf(line.section_singer ?? "");
       const voiceFor = (style?: string) => {

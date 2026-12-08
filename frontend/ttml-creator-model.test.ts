@@ -2129,3 +2129,29 @@ describe("line-synced drafts", () => {
     );
   });
 });
+
+describe("TTML line order", () => {
+  it("starts a draft in the file's order, not time order", () => {
+    const line = (text: string, start_ms: number, ttml_index: number) => ({
+      start_ms,
+      end_ms: start_ms + 500,
+      text,
+      translation: "",
+      romanization: "",
+      background: false,
+      opposite: false,
+      words: [{ start_ms, end_ms: start_ms + 500, text }],
+      ttml_index,
+    });
+    const lines = fromLyrics({
+      source: "Local TTML",
+      instrumental: false,
+      synced: true,
+      lines: [line("second", 1000, 1), line("first", 2000, 0)],
+    });
+    expect(lines.map((each) => each.units[0].text)).toEqual([
+      "first",
+      "second",
+    ]);
+  });
+});

@@ -155,6 +155,10 @@ pub struct Line {
     /// Who sings the section this line starts (`lyssna:singer`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section_singer: Option<String>,
+    /// Where the line sits in its TTML file, which can differ from time
+    /// order. The TTML Creator keeps the file's order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttml_index: Option<usize>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -1064,6 +1068,9 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
         !lines.is_empty(),
         "No timed lyric paragraphs found in this TTML file"
     );
+    for (index, (_, line)) in lines.iter_mut().enumerate() {
+        line.ttml_index = Some(index);
+    }
     let lines = order_with_background(lines);
     Ok(Lyrics {
         lines,
@@ -1725,6 +1732,8 @@ mod tests {
         let order: Vec<_> = lyrics.lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(order, ["First", "Middle", "Later"]);
         assert_eq!(lyrics.lines[2].start_ms, 17_925);
+        let file_order: Vec<_> = lyrics.lines.iter().map(|line| line.ttml_index).collect();
+        assert_eq!(file_order, [Some(0), Some(2), Some(1)]);
     }
 
     #[test]

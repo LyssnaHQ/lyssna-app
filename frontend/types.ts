@@ -337,6 +337,8 @@ export interface Line {
   section?: string;
   /** Who sings that section. */
   section_singer?: string;
+  /** Where the line sits in its TTML file, which can differ from time order. */
+  ttml_index?: number;
 }
 export interface Lyrics {
   songwriters?: string[];
