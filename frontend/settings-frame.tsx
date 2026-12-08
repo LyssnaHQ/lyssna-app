@@ -12,6 +12,7 @@ export type SettingsSection<T extends string = string> = [
   tab: T,
   title: string,
   rows: ReactNode[],
+  columns?: boolean,
 ];
 
 export function SettingsTabs<T extends string>({
@@ -124,7 +125,7 @@ export function SettingsSections({
 }) {
   return (
     <div role="tabpanel" className={className || undefined}>
-      {sections.map(([key, title, rows]) => {
+      {sections.map(([key, title, rows, columns]) => {
         const Icon = icons[title];
         return (
           <section key={`${key}-${title}`} className="lyrics-settings-section">
@@ -133,7 +134,7 @@ export function SettingsSections({
               {searching && key !== title ? `${key} › ${title}` : title}
             </h3>
             <div
-              className={`lyrics-settings-group${toggleGrid(rows) ? " settings-toggle-grid" : ""}`}
+              className={`lyrics-settings-group${columns || toggleGrid(rows) ? " settings-toggle-grid" : ""}`}
             >
               {rows}
             </div>

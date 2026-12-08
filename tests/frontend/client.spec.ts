@@ -23744,3 +23744,80 @@ test("Discord status for the TTML Creator needs a Discord-linked Lyssna account 
     )
     .toBeNull();
 });
+
+test("the profile chip beside search opens the Lyssna account", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "Appearance");
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  // Signed out, it starts the Lyssna sign-in from General's Account section.
+  const signIn = dialog.getByRole("button", { name: "Sign in to Lyssna" });
+  await expect(signIn).toHaveText("Sign in");
+  await signIn.click();
+  await expect(
+    dialog.getByRole("tab", { name: "General", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => commandArgs(page, "lyssna_sign_in")).toHaveLength(1);
+  const avatar = "https://artwork.example.test/lyssna-avatar.svg";
+  await page.evaluate(
+    (avatar_url) =>
+      ((window as any).__lyssnaAccount = {
+        id: "me",
+        username: "Arashii",
+        role: "user",
+        reputation: 1,
+        tier_name: "New",
+        email_verified: true,
+        avatar_url,
+      }),
+    avatar,
+  );
+  await openSettings(page, "Appearance");
+  const chip = dialog.getByRole("button", { name: "Lyssna account, Arashii" });
+  await expect(chip).toHaveText("Arashii");
+  await expect(chip.locator("img")).toHaveAttribute("src", avatar);
+  // Chip, search and close share one height and line, in that order.
+  const boxes = await Promise.all(
+    [
+      chip,
+      dialog.locator(".lyrics-settings-search"),
+      dialog.getByRole("button", { name: "Close settings" }),
+    ].map(async (element) => (await element.boundingBox())!),
+  );
+  for (const box of boxes) {
+    expect(box.height).toBe(boxes[0].height);
+    expect(box.y).toBe(boxes[0].y);
+  }
+  expect(boxes[0].x + boxes[0].width).toBeLessThan(boxes[1].x);
+  expect(boxes[1].x + boxes[1].width).toBeLessThan(boxes[2].x);
+  await dialog.screenshot({ path: "target/diagnostics/settings-dialog.png" });
+  await chip.click();
+  await expect(
+    dialog.getByRole("tab", { name: "General", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByText("New · 1 reputation")).toBeVisible();
+  expect(await commandArgs(page, "lyssna_sign_in")).toHaveLength(1);
+  // Glass and light theme keep the same header.
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, liquid_glass: true, theme: "light" },
+      }),
+    emptyState.settings,
+  );
+  await openSettings(page, "Appearance");
+  await page.waitForTimeout(500);
+  await dialog.screenshot({
+    path: "target/diagnostics/settings-dialog-glass-light.png",
+  });
+  await page.setViewportSize({ width: 900, height: 600 });
+  for (const tab of ["General", "Appearance", "Lyrics", "Advanced"]) {
+    await openSettings(page, tab);
+    const overflow = await dialog
+      .locator(".lyrics-settings-scroll")
+      .evaluate((node) => node.scrollWidth - node.clientWidth);
+    expect(overflow, `${tab} at 900×600`).toBeLessThan(1);
+  }
+});

@@ -180,6 +180,23 @@
   background: light-dark(#000, #fff);
   box-shadow: 0 2px 4px #0006;
 }
+.settings-range-reset {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: light-dark(#4c4c4c, #b3b3b3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.settings-range-reset:hover:not(:disabled) {
+  color: light-dark(#000, #fff);
+  text-decoration: underline;
+}
+.settings-range-reset:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .settings-range output {
   min-width: 24px;
   white-space: nowrap;
@@ -264,6 +281,14 @@
   background: light-dark(#fff9, #00000099);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+.lyrics-settings,
+.settings-build-menu,
+.settings-reset-dialog {
+  --lyssna-button-radius: 7px;
+  --lyssna-button-fill: light-dark(#0000000f, #ffffff0f);
+  --lyssna-button-hover: light-dark(#00000024, #ffffff24);
+  --lyssna-button-outline: inset 0 0 0 1px light-dark(#0000001f, #ffffff1f);
 }
 .lyrics-settings {
   position: relative;
@@ -359,27 +384,82 @@
   font-weight: 700;
   letter-spacing: -0.01em;
 }
+.lyrics-settings-head h2 {
+  min-width: 0;
+}
 .lyrics-settings-head h2 svg {
+  flex: none;
   color: light-dark(#000, #fff);
 }
-.lyrics-settings-search {
+.lyrics-settings-head-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  width: 200px;
+}
+.lyrics-settings-search,
+.lyrics-settings-account,
+.lyrics-settings-head .icon-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   height: 32px;
   padding: 0 10px;
-  border-radius: 999px;
-  background: light-dark(#0000000f, #ffffff0f);
+  border: 0;
+  border-radius: var(--lyssna-button-radius);
+  background: var(--lyssna-button-fill);
+  box-shadow: var(--lyssna-button-outline);
   color: light-dark(#00000080, #ffffff80);
   transition:
     background 0.15s,
-    box-shadow 0.15s;
+    box-shadow 0.15s,
+    color 0.15s;
+}
+.lyrics-settings-search {
+  width: 200px;
+}
+.lyrics-settings-account {
+  flex: none;
+  max-width: 152px;
+  font-size: 13px;
+  font-weight: 600;
+  color: light-dark(#000, #fff);
+  cursor: pointer;
+}
+.lyrics-settings-account > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lyrics-settings-account > :is(img, svg) {
+  flex: none;
+}
+.lyrics-settings-account > img {
+  width: 22px;
+  height: 22px;
+  margin-inline-start: -4px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.lyrics-settings-head .icon-button {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  color: light-dark(#0009, #fff9);
+}
+.lyrics-settings-search:focus-within,
+.lyrics-settings-account:is(:focus-visible, :hover),
+.lyrics-settings-head .icon-button:is(:focus-visible, :hover) {
+  background: var(--lyssna-button-hover);
+  box-shadow: inset 0 0 0 1px light-dark(#00000040, #ffffff40);
+  color: light-dark(#000, #fff);
 }
 .lyrics-settings-search:focus-within {
-  background: light-dark(#00000017, #ffffff17);
-  box-shadow: 0 0 0 1px #ffffff40;
+  color: light-dark(#00000080, #ffffff80);
+}
+.lyrics-settings-search input::placeholder {
+  color: light-dark(#0007, #fff7);
 }
 .lyrics-settings-search input {
   flex: 1;
@@ -552,7 +632,7 @@
 }
 .lyrics-settings .setting-help {
   max-width: 62ch;
-  margin-top: 3px;
+  margin-top: 2px;
   font-size: 12px;
   color: light-dark(#000000a6, #ffffffa6);
 }
@@ -564,20 +644,25 @@
   height: 32px;
   font-size: 13px;
 }
-.lyrics-settings .pill {
+.lyrics-settings .pill,
+.settings-build-menu .pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 0 14px;
+  border-radius: var(--lyssna-button-radius);
   font-weight: 600;
 }
-.lyrics-settings .pill.outline {
-  border: 1px solid light-dark(#00000038, #ffffff38);
-  background: light-dark(#00000008, #ffffff08);
+.lyrics-settings .pill.outline,
+.settings-build-menu .pill.outline {
+  border: 1px solid transparent;
+  background: var(--lyssna-button-fill);
+  box-shadow: var(--lyssna-button-outline);
 }
-.lyrics-settings .pill.outline:hover:not(:disabled) {
-  border-color: light-dark(#000000a6, #ffffffa6);
-  background: light-dark(#00000014, #ffffff14);
+.lyrics-settings .pill.outline:hover:not(:disabled),
+.settings-build-menu .pill.outline:hover:not(:disabled) {
+  background: var(--lyssna-button-hover);
 }
 .lyrics-settings .settings-select,
 .lyrics-settings .number-field {
@@ -655,8 +740,9 @@
   min-height: 42px;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
+  border-radius: var(--lyssna-button-radius);
+  background: var(--lyssna-button-fill);
+  box-shadow: var(--lyssna-button-outline);
   color: light-dark(#424242, #c8c8c8);
   font: inherit;
   font-size: 13px;
@@ -666,7 +752,7 @@
   cursor: pointer;
 }
 .settings-footer-action:is(:hover, :focus-visible) {
-  background: light-dark(#0000000f, #ffffff14);
+  background: var(--lyssna-button-hover);
   color: light-dark(#080808, #ffffff);
 }
 .settings-footer-links .settings-footer-action {
@@ -678,7 +764,6 @@
   justify-content: center;
   white-space: normal;
   text-align: center;
-  box-shadow: inset 0 0 0 1px light-dark(#00000026, #ffffff29);
 }
 .settings-footer-links .settings-footer-github {
   gap: 6px;
@@ -690,9 +775,6 @@
 .settings-footer-github:is(:hover, :focus-visible) > svg {
   color: #ffd45c;
   fill: currentColor;
-}
-.settings-footer-links .settings-footer-action:is(:hover, :focus-visible) {
-  background: light-dark(#00000017, #ffffff24);
 }
 .settings-footer-action svg {
   flex: none;
@@ -727,6 +809,8 @@
   opacity: 1;
 }
 .settings-build-trigger {
+  min-height: 44px;
+  padding-inline: 15px;
   min-width: 0;
   max-width: 18rem;
   margin-inline-start: auto;

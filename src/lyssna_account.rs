@@ -110,6 +110,8 @@ pub struct Account {
     /// The account signs in with Discord.
     #[serde(default)]
     pub discord: bool,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +130,8 @@ struct MeUser {
     email_verified: bool,
     #[serde(default)]
     identities: Vec<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
 }
 #[derive(Deserialize)]
 struct MeTier {
@@ -431,6 +435,7 @@ pub fn account(client: &Client) -> Result<Option<Account>> {
             .identities
             .iter()
             .any(|identity| identity == "discord"),
+        avatar_url: me.user.avatar_url.filter(|url| url.starts_with("https://")),
     }))
 }
 
@@ -1452,6 +1457,7 @@ mod tests {
         .unwrap();
         assert_eq!(me.user.username, "Arashii");
         assert_eq!(me.user.identities, ["discord"]);
+        assert_eq!(me.user.avatar_url, None);
         assert_eq!(me.tier.name, "New");
     }
 

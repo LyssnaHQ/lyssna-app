@@ -1,4 +1,9 @@
-import { createContext, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { EyeOff } from "lucide-react";
 
 /** Current settings search text; rows that do not match it are hidden. */
@@ -94,5 +99,51 @@ export function Toggle({
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
     />
+  );
+}
+
+export function SettingsRange({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  fallback,
+  children,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  fallback: number;
+  children?: ReactNode;
+  onChange: (value: number) => void;
+}) {
+  const fill = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
+  return (
+    <span className="settings-range">
+      <button
+        type="button"
+        className="settings-range-reset"
+        aria-label={`Reset ${label}`}
+        disabled={value === fallback}
+        onClick={() => onChange(fallback)}
+      >
+        Reset
+      </button>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        style={{ "--fill": `${fill}%` } as CSSProperties}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+      {children !== undefined && <output>{children}</output>}
+    </span>
   );
 }

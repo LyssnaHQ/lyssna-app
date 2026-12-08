@@ -12,7 +12,7 @@ interface IsrcBackfill {
   failed: string[];
 }
 
-interface Account {
+export interface Account {
   id: string;
   username: string;
   role: string;
@@ -21,6 +21,8 @@ interface Account {
   /** The reputation tier's number; 3 is Trusted. */
   tier?: number;
   email_verified: boolean;
+  discord?: boolean;
+  avatar_url?: string | null;
 }
 
 /** Lyssna account for submitting and reviewing lyrics. Sign-in happens on
@@ -28,12 +30,18 @@ interface Account {
 export function LyssnaAccount({
   onCall,
   onNotice,
+  onAccount,
+  signInRequested,
+  onSignInRequestHandled,
 }: {
   onCall: <T = void>(
     command: string,
     args?: Record<string, unknown>,
   ) => Promise<T | undefined>;
   onNotice: (message: string, error?: boolean) => void;
+  onAccount?: (account: Account | null) => void;
+  signInRequested?: boolean;
+  onSignInRequestHandled?: () => void;
 }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,6 +71,18 @@ export function LyssnaAccount({
       setSigningIn(false);
     }
   };
+  const reportAccount = useRef(onAccount);
+  reportAccount.current = onAccount;
+  useEffect(() => {
+    if (!loading) reportAccount.current?.(account);
+  }, [account, loading]);
+  useEffect(() => {
+    if (!signInRequested || loading) return;
+    onSignInRequestHandled?.();
+    if (!account && !signingIn) void signIn();
+    // Only when a request arrives or the account finishes loading.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signInRequested, loading]);
   const [backfilling, setBackfilling] = useState(false);
   const backfill = async () => {
     setBackfilling(true);

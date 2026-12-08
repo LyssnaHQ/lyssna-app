@@ -71,6 +71,7 @@ import {
   HiddenSettings,
   SettingRow,
   SettingsQuery,
+  SettingsRange,
   Toggle,
 } from "./setting-row";
 import { cloneElement, isValidElement, type ReactElement } from "react";
@@ -79,7 +80,7 @@ import { CREDITS, Credits, PEOPLE } from "./credits";
 import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
-import { LyssnaAccount } from "./lyssna-account";
+import { LyssnaAccount, type Account } from "./lyssna-account";
 import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
@@ -307,17 +308,21 @@ export function SettingsWindow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [query, setQuery] = useState("");
-  // Discord status is for accounts that sign in to Lyssna with Discord.
-  const [discordLinked, setDiscordLinked] = useState(false);
+  const [lyssna, setLyssna] = useState<Account | null>();
+  const [lyssnaSignIn, setLyssnaSignIn] = useState(false);
+  const [failedAvatar, setFailedAvatar] = useState<string>();
   useEffect(() => {
     let active = true;
-    void onCall<{ discord?: boolean } | null>("lyssna_account")
-      .then((account) => active && setDiscordLinked(!!account?.discord))
+    void onCall<Account | null>("lyssna_account")
+      .then((account) => active && setLyssna(account ?? null))
       .catch(() => {});
     return () => {
       active = false;
     };
   }, [onCall, tab]);
+  // Discord status is for accounts that sign in to Lyssna with Discord.
+  const discordLinked = !!lyssna?.discord;
+  const avatar = lyssna?.avatar_url ?? undefined;
   const scroll = useRef<HTMLDivElement>(null);
   const searching = !!query.trim();
   // Closing records the place too: a scroll right before closing may not
@@ -570,28 +575,18 @@ export function SettingsWindow({
     const value = settings[key] ?? fallback;
     return (
       <SettingRow key={key} label={label} help={help} keywords={keywords}>
-        <span className="settings-range">
-          <input
-            type="range"
-            aria-label={label}
-            min={min}
-            max={max}
-            step={step}
-            value={value}
-            style={
-              {
-                "--fill": `${Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100))}%`,
-              } as CSSProperties
-            }
-            onChange={(event) =>
-              onSettings({ [key]: Number(event.target.value) })
-            }
-          />
-          <output>
-            {value}
-            {unit}
-          </output>
-        </span>
+        <SettingsRange
+          label={label}
+          value={value}
+          min={min}
+          max={max}
+          step={step}
+          fallback={fallback}
+          onChange={(next) => onSettings({ [key]: next })}
+        >
+          {value}
+          {unit}
+        </SettingsRange>
       </SettingRow>
     );
   };
@@ -695,24 +690,16 @@ export function SettingsWindow({
       help="Make room for every word."
       keywords="lyrics size font scale"
     >
-      <span className="settings-range">
-        <input
-          type="range"
-          aria-label="Lyric text size"
-          min="18"
-          max="60"
-          value={lyricSize}
-          style={
-            {
-              "--fill": `${((lyricSize - 18) / 42) * 100}%`,
-            } as CSSProperties
-          }
-          onChange={(event) =>
-            onSettings({ lyric_size: Number(event.target.value) })
-          }
-        />
-        <output>{Math.round(lyricSize)}</output>
-      </span>
+      <SettingsRange
+        label="Lyric text size"
+        value={lyricSize}
+        min={18}
+        max={60}
+        fallback={36}
+        onChange={(lyric_size) => onSettings({ lyric_size })}
+      >
+        {Math.round(lyricSize)}
+      </SettingsRange>
     </SettingRow>,
     <SettingRow
       key="background"
@@ -1520,7 +1507,7 @@ export function SettingsWindow({
     ),
   );
   const rowsFor = (...keys: string[]) => keys.map((key) => rows.get(key));
-  const sections: [Tab, string, React.ReactNode[]][] = [
+  const sections: [Tab, string, React.ReactNode[], boolean?][] = [
     [
       "General",
       "Account",
@@ -1654,7 +1641,14 @@ export function SettingsWindow({
             onChange={(value) => onSettings({ ytm_discord_presence: value })}
           />
         </SettingRow>,
-        <LyssnaAccount key="lyssna" onCall={onCall} onNotice={onNotice} />,
+        <LyssnaAccount
+          key="lyssna"
+          onCall={onCall}
+          onNotice={onNotice}
+          onAccount={setLyssna}
+          signInRequested={lyssnaSignIn}
+          onSignInRequestHandled={() => setLyssnaSignIn(false)}
+        />,
         !state.can_follow ? (
           <SettingRow
             key="follow"
@@ -1861,23 +1855,16 @@ export function SettingsWindow({
             help="How long the end of one song overlaps the start of the next."
             keywords="crossfade seconds length duration"
           >
-            <span className="settings-range">
-              <input
-                type="range"
-                aria-label="Crossfade seconds"
-                min="1"
-                max="12"
-                value={settings.crossfade_seconds || 5}
-                style={
-                  {
-                    "--fill": `${(((settings.crossfade_seconds || 5) - 1) / 11) * 100}%`,
-                  } as CSSProperties
-                }
-                onChange={(event) =>
-                  onSettings({ crossfade_seconds: Number(event.target.value) })
-                }
-              />
-            </span>
+            <SettingsRange
+              label="Crossfade seconds"
+              value={settings.crossfade_seconds || 5}
+              min={1}
+              max={12}
+              fallback={5}
+              onChange={(crossfade_seconds) =>
+                onSettings({ crossfade_seconds })
+              }
+            />
           </SettingRow>
         ) : null,
         settings.crossfade && !free
@@ -2205,7 +2192,12 @@ export function SettingsWindow({
         "lyrics_background_blur",
       ),
     ],
-    ["Appearance", "Artwork", rowsFor("animated_covers", "cover_animation")],
+    [
+      "Appearance",
+      "Artwork",
+      rowsFor("animated_covers", "cover_animation"),
+      true,
+    ],
     ["Appearance", "Spotify Canvas", rowsFor("canvas_lyrics")],
     [
       "Appearance",
@@ -2230,6 +2222,7 @@ export function SettingsWindow({
         "romanization_below",
         "romaji_as_written",
       ),
+      true,
     ],
     [
       "Lyrics",
@@ -2262,11 +2255,13 @@ export function SettingsWindow({
         "lyrics_line_hover",
         "lyrics_sections",
       ),
+      true,
     ],
     [
       "Lyrics",
       "Loading and missing lyrics",
       rowsFor("lyrics_skeleton", "lyrics_no_lyrics_notice"),
+      true,
     ],
     [
       "Effects",
@@ -2277,6 +2272,7 @@ export function SettingsWindow({
       "Effects",
       "Lyric modes",
       rowsFor("lyrics_simple", "lyrics_minimal", "lyrics_keep_overlaps"),
+      true,
     ],
     [
       "Effects",
@@ -2315,6 +2311,7 @@ export function SettingsWindow({
         "lyrics_artwork_right",
         "lyrics_up_next",
       ),
+      true,
     ],
     ["Views", "Controls and details", rowsFor("toolbar-position", "year")],
     [
@@ -2333,6 +2330,7 @@ export function SettingsWindow({
       "Views",
       "Now Playing sidebar",
       rowsFor("lyrics_hide_npv", "lyrics_hide_npv_empty", "npv_ambience"),
+      true,
     ],
     [
       "Sources",
@@ -2363,6 +2361,7 @@ export function SettingsWindow({
         "settings_allow_hiding",
         "hide-buttons",
       ),
+      true,
     ],
     [
       "Advanced",
@@ -2449,18 +2448,48 @@ export function SettingsWindow({
             <Settings2 size={20} />
             Lyssna settings
           </h2>
-          <label className="lyrics-settings-search">
-            <Search size={15} />
-            <input
-              aria-label="Search settings"
-              placeholder="Search"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                scroll.current?.scrollTo({ top: 0 });
+          <div className="lyrics-settings-head-actions">
+            <button
+              type="button"
+              className="lyrics-settings-account"
+              aria-label={
+                lyssna
+                  ? `Lyssna account, ${lyssna.username || "signed in"}`
+                  : lyssna === null
+                    ? "Sign in to Lyssna"
+                    : "Lyssna account"
+              }
+              onClick={() => {
+                select("General");
+                if (lyssna === null) setLyssnaSignIn(true);
               }}
-            />
-          </label>
+            >
+              {avatar && avatar !== failedAvatar ? (
+                <img src={avatar} alt="" onError={() => setFailedAvatar(avatar)} />
+              ) : (
+                <UserRound size={16} aria-hidden="true" />
+              )}
+              <span>
+                {lyssna
+                  ? lyssna.username || "Account"
+                  : lyssna === null
+                    ? "Sign in"
+                    : "Account"}
+              </span>
+            </button>
+            <label className="lyrics-settings-search">
+              <Search size={15} />
+              <input
+                aria-label="Search settings"
+                placeholder="Search settings…"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  scroll.current?.scrollTo({ top: 0 });
+                }}
+              />
+            </label>
+          </div>
           <button
             className="icon-button"
             aria-label="Close settings"
