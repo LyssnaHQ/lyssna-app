@@ -33,6 +33,7 @@ pub const AREA_PER_WORD: f64 = 33_334.0;
 pub const SPAWN_ATTEMPTS: usize = 48;
 pub const SPAWN_CLEARANCE: f64 = 4.0;
 pub const MAX_STEP: f64 = 0.05;
+pub const VISUALISER_BAR_FILL: f64 = 0.62;
 
 /// JavaScript's ToUint32: the number modulo 2^32.
 fn uint32(value: f64) -> u32 {
@@ -951,6 +952,140 @@ pub fn gravity_pieces(group: &[WordInput]) -> Vec<Piece> {
     pieces
 }
 
+/// Collide a floating word's rotated box with the painted part of nearby visualiser bars.
+/// Returns `Some([y, vx, vy, spin])` when the body bounces off at least one bar.
+#[allow(clippy::too_many_arguments)]
+pub fn collide_with_visualiser(
+    x: f64,
+    y: f64,
+    vx: f64,
+    vy: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+    angle: f64,
+    spin: f64,
+    heights: &[f32],
+    rise: &[f32],
+    canvas_width: f64,
+    area: Rect,
+) -> Option<[f64; 4]> {
+    let area_width = area.right - area.left;
+    let area_height = area.bottom - area.top;
+    if area_width <= 0.0
+        || area_height <= 0.0
+        || canvas_width <= 0.0
+        || heights.is_empty()
+        || rise.len() < heights.len()
+    {
+        return None;
+    }
+    let rad = angle * PI / 180.0;
+    let (sine, cosine) = rad.sin_cos();
+    let half_width = width * scale / 2.0;
+    let half_height = height * scale / 2.0;
+    let extent_y = sine.abs() * half_width + cosine.abs() * half_height;
+    let bottom = y + extent_y;
+    if bottom <= area.top || y - extent_y >= area.bottom {
+        return None;
+    }
+
+    let extent_x = cosine.abs() * half_width + sine.abs() * half_height;
+    let count = heights.len();
+    let slot = area_width / count as f64;
+    let first = (((x - extent_x - area.left) / slot).floor() as isize).max(0) as usize;
+    let last = (((x + extent_x - area.left) / slot).floor() as isize).min(count as isize - 1);
+    if (first as isize) > last {
+        return None;
+    }
+    let last = last as usize;
+
+    let canvas_slot = canvas_width / count as f64;
+    let canvas_bar = (canvas_slot * VISUALISER_BAR_FILL).max(1.0);
+    let pixel_scale = area_width / canvas_width;
+    let corners = [
+        (-half_width, -half_height),
+        (half_width, -half_height),
+        (half_width, half_height),
+        (-half_width, half_height),
+    ]
+    .map(|(cx, cy)| (x + cx * cosine - cy * sine, y + cx * sine + cy * cosine));
+
+    let mut overlap = 0.0_f64;
+    let mut contact_x = 0.0_f64;
+    let mut contacts = 0_u32;
+    let mut contact_speed = 0.0_f64;
+
+    for index in first..=last {
+        let bar_height = heights[index] as f64;
+        if bar_height <= 0.0 {
+            continue;
+        }
+        let top = area.bottom - bar_height * area_height;
+        if top >= bottom {
+            continue;
+        }
+        let left = area.left
+            + (index as f64 * canvas_slot + (canvas_slot - canvas_bar) / 2.0).round() * pixel_scale;
+        let right = left + canvas_bar.round() * pixel_scale;
+        let mut foot = f64::NEG_INFINITY;
+        let mut foot_x = x.clamp(left, right);
+        for corner in 0..corners.len() {
+            let a = corners[corner];
+            let b = corners[(corner + 1) % corners.len()];
+            if a.0 >= left && a.0 <= right && a.1 > foot {
+                foot = a.1;
+                if sine != 0.0 {
+                    foot_x = a.0;
+                }
+            }
+            let min_x = a.0.min(b.0);
+            let max_x = a.0.max(b.0);
+            for edge in [left, right] {
+                if edge <= min_x || edge >= max_x {
+                    continue;
+                }
+                let hit_y = a.1 + (b.1 - a.1) * (edge - a.0) / (b.0 - a.0);
+                if hit_y > foot {
+                    foot = hit_y;
+                    if sine != 0.0 {
+                        foot_x = edge;
+                    }
+                }
+            }
+        }
+        let penetration = foot - top;
+        if penetration <= 0.0 {
+            continue;
+        }
+        let bar_speed = rise[index] as f64 * area_height;
+        if penetration > overlap + 0.5 || contacts == 0 {
+            overlap = penetration;
+            contact_x = foot_x;
+            contacts = 1;
+            contact_speed = bar_speed;
+        } else if penetration >= overlap - 0.5 {
+            overlap = overlap.max(penetration);
+            contact_x += foot_x;
+            contacts += 1;
+            contact_speed = contact_speed.max(bar_speed);
+        }
+    }
+
+    if overlap <= 0.0 {
+        return None;
+    }
+    let offset = ((x - contact_x / contacts as f64) / extent_x.max(slot)).clamp(-1.0, 1.0);
+    let approach = (vy + contact_speed).max(0.0);
+    let launch = (62.0 + approach * 0.52 + overlap * 0.5).min(360.0);
+    Some([
+        y - (overlap + 0.5),
+        vx + offset * launch * 0.38,
+        vy.min(-launch),
+        (spin + offset * launch * 0.45).clamp(-138.0, 138.0),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1023,5 +1158,27 @@ mod tests {
         assert_eq!(word_window(1.0, 100.0, 5.0), Some((0.0, 4.0)));
         assert_eq!(word_window(99.0, 100.0, 5.0), Some((95.0, 99.0)));
         assert_eq!(word_window(f64::NAN, 100.0, 5.0), None);
+    }
+
+    #[test]
+    fn visualiser_bars_bounce_overlapping_words() {
+        let area = Rect {
+            left: 0.0,
+            top: 400.0,
+            right: 400.0,
+            bottom: 500.0,
+        };
+        let heights = [0.0_f32, 0.8, 0.8, 0.0];
+        let rise = [0.0_f32, 1.5, 1.5, 0.0];
+        let hit = collide_with_visualiser(
+            200.0, 425.0, 0.0, 20.0, 80.0, 30.0, 1.0, 12.0, 0.0, &heights, &rise, 400.0, area,
+        )
+        .expect("word overlaps raised bars");
+        assert!(hit[0] < 425.0);
+        assert!(hit[2] < -60.0);
+        let miss = collide_with_visualiser(
+            200.0, 100.0, 0.0, 0.0, 80.0, 30.0, 1.0, 0.0, 0.0, &heights, &rise, 400.0, area,
+        );
+        assert!(miss.is_none());
     }
 }

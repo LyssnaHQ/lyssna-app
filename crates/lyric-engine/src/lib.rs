@@ -943,6 +943,50 @@ impl GravityPieces {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = collideVisualiser)]
+pub fn collide_visualiser(
+    x: f64,
+    y: f64,
+    vx: f64,
+    vy: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+    angle: f64,
+    spin: f64,
+    heights: &[f32],
+    rise: &[f32],
+    canvas_width: f64,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+) -> Vec<f64> {
+    gravity::collide_with_visualiser(
+        x,
+        y,
+        vx,
+        vy,
+        width,
+        height,
+        scale,
+        angle,
+        spin,
+        heights,
+        rise,
+        canvas_width,
+        gravity::Rect {
+            left,
+            top,
+            right,
+            bottom,
+        },
+    )
+    .map(|hit| hit.to_vec())
+    .unwrap_or_default()
+}
+
 // Lyrics cross as JSON so every field the module doesn't touch survives. An
 // empty answer means unchanged, so callers keep their own object.
 fn with_lyrics(json: &str, change: impl FnOnce(&serde_json::Value) -> serde_json::Value) -> String {

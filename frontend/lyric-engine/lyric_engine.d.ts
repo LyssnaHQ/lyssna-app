@@ -123,6 +123,8 @@ export class Syllable {
 
 export function bodyIntersects(body: Float64Array, rect: Float64Array): boolean;
 
+export function collideVisualiser(x: number, y: number, vx: number, vy: number, width: number, height: number, scale: number, angle: number, spin: number, heights: Float32Array, rise: Float32Array, canvas_width: number, left: number, top: number, right: number, bottom: number): Float64Array;
+
 export function constrainBody(body: Float64Array, field: Float64Array): Float64Array;
 
 export function convertToWordSync(lyrics: string, duration_ms: number): string;
@@ -277,6 +279,7 @@ export interface InitOutput {
     readonly __wbg_spring_free: (a: number, b: number) => void;
     readonly __wbg_syllable_free: (a: number, b: number) => void;
     readonly bodyIntersects: (a: number, b: number, c: number, d: number) => number;
+    readonly collideVisualiser: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => void;
     readonly constrainBody: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly convertToWordSync: (a: number, b: number, c: number, d: number) => void;
     readonly countdownDots: (a: number, b: number, c: number, d: number, e: number) => void;
