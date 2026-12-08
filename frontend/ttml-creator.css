@@ -418,6 +418,14 @@
   font: inherit;
   font-size: 15px;
 }
+.ttml-creator :is(.ttml-chip-edit, .ttml-inline-word) {
+  box-sizing: border-box;
+  field-sizing: content;
+  min-width: 88px;
+  min-height: 30px;
+  padding: 4px 9px;
+  cursor: text;
+}
 .ttml-creator .ttml-space {
   min-height: 30px;
   line-height: 20px;
@@ -517,8 +525,6 @@
   align-items: center;
 }
 .ttml-inline-word {
-  min-width: 2ch;
-  padding: 0 2px;
   border: 0;
   border-radius: 4px;
   outline: 1px solid #ffffff80;

@@ -45,9 +45,10 @@ function steps(keys: KeyMap): Step[] {
       target: ".ttml-lines",
       body: (
         <>
-          Each word gets a start and an end time. Click a word to select it,
-          double-click to edit it, or to replay from it while the song plays,
-          and drag to move it.
+          Each word gets a start and an end time. Click a word to select it or
+          drag to move it. Double-click while paused to edit. During playback,
+          double-click replays from the word by default. Change this in
+          Settings.
         </>
       ),
     },

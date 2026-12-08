@@ -21037,6 +21037,20 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
   await creator.locator(".ttml-unit").nth(1).dblclick();
   await expect.poll(seeks).toBe(before + 1);
   await expect(inline).toHaveCount(0);
+
+  // With replay turned off, a double-click edits even while playing.
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "TTML Creator settings" });
+  await settings
+    .getByRole("switch", { name: "Double-click to play section" })
+    .uncheck();
+  await settings.getByRole("tab", { name: "Controls" }).click();
+  await expect(settings).toContainText("Edit a word while playing");
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await creator.locator(".ttml-unit").nth(1).dblclick();
+  await expect(inline).toBeFocused();
+  expect(await seeks()).toBe(before + 1);
+  await page.keyboard.press("Escape");
 });
 
 test("clicking away from Type word here leaves the box", async ({ page }) => {

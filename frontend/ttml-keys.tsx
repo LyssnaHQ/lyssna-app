@@ -158,9 +158,14 @@ const FIXED_KEYS: [string, ReactNode][] = [
 
 // Typing only goes into the edit bar's fields, so letter keys stay free for
 // timing everywhere else.
-const EDIT_TIPS: [string, ReactNode][] = [
+const editTips = (replayOnDoubleClick: boolean): [string, ReactNode][] => [
   ["Select a word", <em>Click</em>],
-  ["Replay from a word", <em>Double-click</em>],
+  [
+    replayOnDoubleClick
+      ? "Replay from a word while playing"
+      : "Edit a word while playing",
+    <em>Double-click</em>,
+  ],
   ["Split, replace, join or move a word", <em>Right-click</em>],
   ["Play only that word", <em>Right-click spectrogram</em>],
   [
@@ -218,6 +223,8 @@ export function CreatorSettingsDialog({
   onClassic,
   predictAfterPause,
   onPredictAfterPause,
+  replayOnDoubleClick,
+  onReplayOnDoubleClick,
   keys,
   onChange,
   onClose,
@@ -227,6 +234,8 @@ export function CreatorSettingsDialog({
   onClassic: (on: boolean) => void;
   predictAfterPause: boolean;
   onPredictAfterPause: (on: boolean) => void;
+  replayOnDoubleClick: boolean;
+  onReplayOnDoubleClick: (on: boolean) => void;
   keys: KeyMap;
   onChange: (keys: KeyMap) => void;
   onClose: () => void;
@@ -299,6 +308,17 @@ export function CreatorSettingsDialog({
             onChange={onPredictAfterPause}
           />
         </SettingRow>,
+        <SettingRow
+          key="replay-on-double-click"
+          label="Double-click to play section"
+          help="While audio is playing, double-click a timed word to replay from one second before it. Turn this off to edit the word while audio keeps playing."
+        >
+          <Toggle
+            label="Double-click to play section"
+            checked={replayOnDoubleClick}
+            onChange={onReplayOnDoubleClick}
+          />
+        </SettingRow>,
       ],
     ],
     [
@@ -333,7 +353,7 @@ export function CreatorSettingsDialog({
     ["Controls", "Always", comboRows(FIXED_KEYS)],
     ["Controls", "Moving", keyRows("Moving")],
     ["Controls", "Speed", keyRows("Speed")],
-    ["Controls", "Editing", comboRows(EDIT_TIPS)],
+    ["Controls", "Editing", comboRows(editTips(replayOnDoubleClick))],
   ];
   const root = document.querySelector(".application") ?? document.body;
   return createPortal(
