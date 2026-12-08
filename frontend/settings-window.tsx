@@ -79,7 +79,6 @@ import { CREDITS, Credits, PEOPLE } from "./credits";
 import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
-import { LyricsProvider } from "./lyrics-provider";
 import { LyssnaAccount } from "./lyssna-account";
 import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
@@ -88,18 +87,16 @@ import { popPin } from "./pin-pop";
 import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
 
-/** Default source order; LRCLIB and Netease start off. */
+/** Default source order; LRCLIB starts off. */
 export const DEFAULT_SOURCES = [
   "lyssna",
-  "spicy",
   "apple",
   "lrcred",
   "spotify",
   "ytmusic",
   "lrclib",
-  "netease",
 ];
-const DEFAULT_SOURCES_OFF = ["lrclib", "netease"];
+const DEFAULT_SOURCES_OFF = ["lrclib"];
 /** Lyric sources Lyssna can use, as listed in Sources. */
 export const SOURCES: Record<string, { name: string; help: string }> = {
   lyssna: {
@@ -109,10 +106,6 @@ export const SOURCES: Record<string, { name: string; help: string }> = {
   lrcred: {
     name: "lrc.red",
     help: "Free synced lyrics with word timing, looked up by the song's ISRC. Receives the ISRC.",
-  },
-  spicy: {
-    name: "Spicy Lyrics",
-    help: "Community-contributed lyrics from Spicy Lyrics. Receives the track ID and your IP address.",
   },
   apple: {
     name: "Apple Music",
@@ -129,10 +122,6 @@ export const SOURCES: Record<string, { name: string; help: string }> = {
   lrclib: {
     name: "LRCLIB",
     help: "Free open lyrics database. Receives the title, artist, album and length.",
-  },
-  netease: {
-    name: "Netease",
-    help: "Netease community lyrics through a third-party proxy. Receives the title and artist.",
   },
 };
 
@@ -1232,7 +1221,7 @@ export function SettingsWindow({
       stacked
       label="Lyric sources"
       help="Tried top to bottom until one has lyrics for the song."
-      keywords="sources priority order lrclib spicy provider"
+      keywords="sources priority order lrclib lrc.red ai syncs"
     >
       <ol className="lyric-sources">
         {order.map((id, index) => {
@@ -1248,6 +1237,18 @@ export function SettingsWindow({
                 <strong>{source.name}</strong>
                 <small>{source.help}</small>
               </span>
+              {id === "lrcred" && (
+                <label className="lyric-source-option">
+                  <span>Allow AI Syncs</span>
+                  <Toggle
+                    label="Allow AI Syncs"
+                    checked={settings.lrcred_allow_ai_syncs === true}
+                    onChange={(lrcred_allow_ai_syncs) =>
+                      onSettings({ lrcred_allow_ai_syncs })
+                    }
+                  />
+                </label>
+              )}
               <button
                 className="icon-button"
                 title={`Move ${source.name} up`}
@@ -1283,7 +1284,8 @@ export function SettingsWindow({
           <strong>Source priority</strong>
           <small>
             Lyssna uses the first available source. Disabled sources are
-            skipped.
+            skipped. Word-synced lrc.red can take precedence over line-synced
+            Apple Music.
           </small>
         </span>
         <button
@@ -1292,6 +1294,7 @@ export function SettingsWindow({
             onSettings({
               lyrics_source_order: DEFAULT_SOURCES,
               lyrics_sources_disabled: DEFAULT_SOURCES_OFF,
+              lrcred_allow_ai_syncs: false,
             })
           }
         >
@@ -1299,12 +1302,6 @@ export function SettingsWindow({
         </button>
       </footer>
     </SettingRow>,
-    <LyricsProvider
-      key="provider"
-      state={state}
-      onCall={onCall}
-      onNotice={onNotice}
-    />,
     <SettingRow
       key="ttml"
       label="Load TTML"
@@ -2340,7 +2337,7 @@ export function SettingsWindow({
     [
       "Sources",
       "Providers and imports",
-      rowsFor("sources", "provider", "ttml", "database"),
+      rowsFor("sources", "ttml", "database"),
     ],
     [
       "Sources",

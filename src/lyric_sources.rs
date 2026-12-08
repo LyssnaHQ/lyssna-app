@@ -1,17 +1,13 @@
 //! Lyric sources and the order they are tried in, as chosen in Lyrics
 //! settings → Sources. Reimplements the source manager of the Spicy Lyrics
 //! fork (iPixelGalaxy/spicy-lyrics, `src/utils/Lyrics/Sources`, AGPL-3.0):
-//! the same six sources, default order and quality-first selection, plus
-//! lrc.red.
+//! its default order and quality-first selection, plus lrc.red.
 //!
 //! What each source receives:
 //! - Lyssna: the Spotify track ID and its ISRC (api.lyssna.org).
 //! - Apple Music: the song's ISRC, looked up through Lyssna (api.lyssna.org).
-//! - Spicy Lyrics: the configured Spicy Lyrics provider; its Apple Music
-//!   answers are left to the Apple Music source.
 //! - Spotify: the track ID, through the signed-in native Spotify session.
 //! - LRCLIB: title, artist, album and length (lrclib.net).
-//! - Netease: title and artist, through the third-party proxy the fork uses.
 //! - lrc.red: the song's ISRC (lrc.red), with a User-Agent naming Lyssna and
 //!   a contact address, as its terms require.
 //!
@@ -28,16 +24,15 @@ use crate::lyrics::{Line, Lyrics};
 use crate::model::Track;
 
 /// Every known source, in default order.
-pub const DEFAULT_ORDER: [&str; 8] = [
-    "lyssna", "apple", "spicy", "lrcred", "spotify", "ytmusic", "lrclib", "netease",
-];
+pub const DEFAULT_ORDER: [&str; 6] = ["lyssna", "apple", "lrcred", "spotify", "ytmusic", "lrclib"];
 /// Raised when the default layout changes; saved sources older than this
 /// are reset to it once.
 pub const LAYOUT: u32 = 2;
 /// Sources the fork leaves off until chosen.
-pub const DEFAULT_DISABLED: [&str; 2] = ["lrclib", "netease"];
+pub const DEFAULT_DISABLED: [&str; 1] = ["lrclib"];
 
 static ACTIVE: Mutex<Option<Vec<String>>> = Mutex::new(None);
+static LRC_RED_AI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 type YtmLyricsFetcher = Box<dyn Fn(&Track) -> Result<Lyrics> + Send + Sync>;
 static YTM_LYRICS: std::sync::OnceLock<YtmLyricsFetcher> = std::sync::OnceLock::new();
 
@@ -60,7 +55,7 @@ pub fn ytmusic(track: &Track) -> Result<Lyrics> {
 
 /// Sources added later that join saved orders right after another source
 /// rather than at the end.
-const JOIN_AFTER: [(&str, &str); 2] = [("lrcred", "spicy"), ("ytmusic", "spotify")];
+const JOIN_AFTER: [(&str, &str); 2] = [("lrcred", "apple"), ("ytmusic", "spotify")];
 /// Sources added later that go to the top of saved orders.
 const JOIN_FIRST: [&str; 1] = ["lyssna"];
 
@@ -104,8 +99,10 @@ pub fn migrate(order: &[String], disabled: &mut Vec<String>) -> Vec<String> {
     normalize_order(order)
 }
 
-/// Applies the saved order and the sources that are turned off.
-pub fn configure(order: &[String], disabled: &[String]) {
+/// Applies the saved order, the sources that are turned off and whether
+/// lrc.red's machine-timed syncs count.
+pub fn configure(order: &[String], disabled: &[String], lrc_red_ai: bool) {
+    LRC_RED_AI.store(lrc_red_ai, std::sync::atomic::Ordering::Relaxed);
     let enabled = normalize_order(order)
         .into_iter()
         .filter(|id| !disabled.contains(id))
@@ -224,10 +221,9 @@ pub type SourceFetch = Arc<dyn Fn(&str) -> Result<Lyrics> + Send + Sync>;
 
 /// Queries every enabled source at once, then picks in the chosen order: the
 /// first timed result wins, by line or by word; otherwise the first plain
-/// one. Once a preferred source (Lyssna, Spicy, Apple) has lyrics,
-/// LRCLIB and Netease are not consulted. Spicy's community syncs count only
-/// when word-synced, and Apple Music and Spicy settle between themselves by
-/// word timing (see `settle`).
+/// one. Once a preferred source (Lyssna, Apple) has lyrics, LRCLIB is not
+/// consulted, and Apple Music timed by line gives way to word-synced
+/// lrc.red (see `settle`).
 pub fn fetch_best(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
     // Answers arrive as each source replies. A pick is made once every
     // source ahead of it has answered, so a slow source further down never
@@ -295,9 +291,9 @@ fn pick_best_timing(sources: &[String], results: Vec<Option<Result<Lyrics>>>) ->
     }
 }
 
-/// Whether the source is one whose lyrics stop LRCLIB and Netease counting.
+/// Whether the source is one whose lyrics stop LRCLIB counting.
 fn preferred_source(source: &str) -> bool {
-    matches!(source, "lyssna" | "spicy" | "apple")
+    matches!(source, "lyssna" | "apple")
 }
 
 /// Timed lyrics, by line or by word, rank alike, so the source order
@@ -306,10 +302,8 @@ fn rank(lyrics: &Lyrics) -> u8 {
     quality(lyrics).min(2)
 }
 
-/// Spicy's community syncs are only worth showing word-synced; by line,
-/// the sources after it do as well or better.
-fn usable(source: &str, lyrics: &Lyrics) -> bool {
-    rank(lyrics) > 0 && (source != "spicy" || quality(lyrics) == 3)
+fn usable(_source: &str, lyrics: &Lyrics) -> bool {
+    rank(lyrics) > 0
 }
 
 /// The usable lyrics a source answered with: `None` while it hasn't
@@ -324,10 +318,8 @@ fn answer<'a>(
     Some(result.as_ref().ok().filter(|lyrics| usable(source, lyrics)))
 }
 
-/// Apple Music and Spicy's community syncs settle between themselves by
-/// word timing, whichever is listed first: word-synced Apple beats Spicy,
-/// and word-synced Spicy beats Apple timed only by line. `None` while the
-/// other's answer is still to come.
+/// Apple Music timed only by line gives way to word-synced lrc.red,
+/// wherever lrc.red is listed. `None` while its answer is still to come.
 fn settle<'a>(
     sources: &[String],
     results: &'a [Option<Result<Lyrics>>],
@@ -335,8 +327,7 @@ fn settle<'a>(
     pick: &'a Lyrics,
 ) -> Option<&'a Lyrics> {
     let other = match source {
-        "apple" if quality(pick) < 3 => "spicy",
-        "spicy" => "apple",
+        "apple" if quality(pick) < 3 => "lrcred",
         _ => return Some(pick),
     };
     if !sources.iter().any(|known| known == other) {
@@ -353,7 +344,7 @@ fn early_pick(sources: &[String], results: &[Option<Result<Lyrics>>]) -> Option<
     let mut best: Option<(&str, &Lyrics)> = None;
     let mut preferred = false;
     for (source, result) in sources.iter().zip(results) {
-        if preferred && matches!(source.as_str(), "lrclib" | "netease") {
+        if preferred && source == "lrclib" {
             continue;
         }
         // An earlier source has not answered yet.
@@ -384,7 +375,7 @@ fn pick_best(sources: &[String], results: &[Option<Result<Lyrics>>]) -> Result<L
     let mut failure: Option<String> = None;
     let mut preferred = false;
     for (source, result) in sources.iter().zip(results) {
-        if preferred && matches!(source.as_str(), "lrclib" | "netease") {
+        if preferred && source == "lrclib" {
             continue;
         }
         let lyrics = match result {
@@ -415,13 +406,6 @@ fn pick_best(sources: &[String], results: &[Option<Result<Lyrics>>]) -> Result<L
             Some(message) => Unreachable(message).into(),
             None => anyhow!(NO_LYRICS),
         })
-}
-
-/// Keeps Apple Music's lyrics out of the Spicy Lyrics provider's answers:
-/// Apple Music is its own source, through Lyssna.
-pub fn split_provider(lyrics: &Lyrics, source: &str) -> Option<Lyrics> {
-    let apple = matches!(lyrics.source.as_str(), "apple_music" | "aml");
-    (apple == (source == "apple")).then(|| lyrics.clone())
 }
 
 fn first_artist(track: &Track) -> &str {
@@ -469,23 +453,6 @@ fn plain_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Line> {
 fn is_note_only(text: &str) -> bool {
     text.chars()
         .all(|char| char.is_whitespace() || "♪♫♬♩".contains(char))
-}
-
-/// Song titles compared without features, brackets or punctuation.
-fn title_key(text: &str) -> String {
-    let lower = text.to_lowercase();
-    let main = lower.split(" - ").next().unwrap_or_default();
-    let mut result = String::new();
-    let mut depth = 0u32;
-    for char in main.chars() {
-        match char {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            _ if depth == 0 && char.is_alphanumeric() => result.push(char),
-            _ => {}
-        }
-    }
-    result
 }
 
 // ---------------------------------------------------------------- LRCLIB
@@ -620,23 +587,6 @@ pub fn forget_musixmatch_token() {
     }
 }
 
-// ------------------------------------------------------------- Netease
-
-/// Lines Netease adds for credits (lyricist, composer, mixing and so on).
-fn netease_credit(text: &str) -> bool {
-    let Some((label, _)) = text.split_once([':', '：']) else {
-        return false;
-    };
-    let label = label.trim().to_lowercase();
-    [
-        "作词", "作曲", "编曲", "监制", "制作", "混音", "缩混", "录音", "和声", "吉他", "贝斯",
-        "鼓", "弦乐", "钢琴", "出品", "发行", "原唱", "lrc", "publish", "vocal", "guitar",
-        "program", "produce", "write", "mix",
-    ]
-    .iter()
-    .any(|keyword| label.contains(keyword))
-}
-
 // -------------------------------------------------------------- lrc.red
 
 /// lrc.red's terms: name the app, with a link and a contact address.
@@ -645,6 +595,21 @@ const LRC_RED_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (+https://github.com/LyssLabs/lyssna-app; 145221345+Stormanzanii@users.noreply.github.com)"
 );
+
+/// lrc.red marks syncs a model timed on the document's root.
+fn timed_by_model(ttml: &str) -> bool {
+    roxmltree::Document::parse(ttml).is_ok_and(|document| {
+        document
+            .root_element()
+            .attribute(("http://lrc.red/lyric-ttml-internal", "byModel"))
+            == Some("true")
+    })
+}
+
+/// Whether lrc.red's machine-timed syncs may be shown.
+pub fn lrc_red_ai_allowed() -> bool {
+    LRC_RED_AI.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Looks the song up on lrc.red by its ISRC; its TTML carries word timing,
 /// singers and background vocals where the song has them.
@@ -674,90 +639,13 @@ pub fn lrc_red(
             "lrc.red answered {}",
             response.status()
         );
-        let mut lyrics = crate::lyrics::parse_ttml(
-            &response.text().context("lrc.red returned invalid data")?,
-            track.duration_ms,
-        )?;
+        let text = response.text().context("lrc.red returned invalid data")?;
+        let mut lyrics = crate::lyrics::parse_ttml(&text, track.duration_ms)?;
         lyrics.source = "lrc.red".into();
+        lyrics.timing_by_model = timed_by_model(&text);
         return Ok(lyrics);
     }
     anyhow::bail!("lrc.red has no lyrics for this song")
-}
-
-/// Looks the song up through the Netease proxy the fork uses.
-pub fn netease(client: &Client, track: &Track) -> Result<Lyrics> {
-    const BASE: &str = "https://music.xianqiao.wang/neteaseapiv2/";
-    const AGENT: &str =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:93.0) Gecko/20100101 Firefox/93.0";
-    let query = format!("{} {}", track.name, first_artist(track));
-    let search: Value = client
-        .get(format!("{BASE}search"))
-        .query(&[("limit", "10"), ("type", "1"), ("keywords", query.trim())])
-        .header("user-agent", AGENT)
-        .send()
-        .context("Netease is unreachable")?
-        .json()
-        .context("Netease returned invalid data")?;
-    let songs = search["result"]["songs"]
-        .as_array()
-        .filter(|songs| !songs.is_empty())
-        .context("Netease has no match for this song")?;
-    let album = title_key(&track.album.name);
-    let title = title_key(&track.name);
-    let song = songs
-        .iter()
-        .find(|song| {
-            !album.is_empty() && title_key(song["album"]["name"].as_str().unwrap_or("")) == album
-        })
-        .or_else(|| {
-            songs.iter().find(|song| {
-                song["duration"]
-                    .as_u64()
-                    .is_some_and(|duration| duration.abs_diff(track.duration_ms) < 3_000)
-            })
-        })
-        .or_else(|| {
-            songs
-                .iter()
-                .find(|song| title_key(song["name"].as_str().unwrap_or("")) == title)
-        })
-        .unwrap_or(&songs[0]);
-    let id = song["id"]
-        .as_u64()
-        .context("Netease has no match for this song")?;
-    let body: Value = client
-        .get(format!("{BASE}lyric"))
-        .query(&[("id", id.to_string())])
-        .header("user-agent", AGENT)
-        .send()
-        .context("Netease is unreachable")?
-        .json()
-        .context("Netease returned invalid data")?;
-    from_netease(&body, track.duration_ms)
-}
-
-/// Converts a Netease lyric answer, dropping credit lines.
-pub fn from_netease(value: &Value, duration_ms: u64) -> Result<Lyrics> {
-    let text = value["lrc"]["lyric"]
-        .as_str()
-        .filter(|text| !text.trim().is_empty())
-        .context("Netease has no lyrics for this song")?;
-    let mut lyrics =
-        crate::lyrics::parse_lrc(text, duration_ms).or_else(|_| -> Result<Lyrics> {
-            Ok(Lyrics {
-                lines: plain_lines(text.lines()),
-                ..Lyrics::default()
-            })
-        })?;
-    lyrics
-        .lines
-        .retain(|line| !netease_credit(&line.text) && line.text.trim() != "纯音乐, 请欣赏");
-    ensure!(
-        !lyrics.lines.is_empty(),
-        "Netease has no lyrics for this song"
-    );
-    lyrics.source = "Netease".into();
-    Ok(lyrics)
 }
 
 #[cfg(test)]
@@ -814,28 +702,32 @@ mod tests {
     fn order_keeps_known_sources_once_and_appends_missing() {
         assert_eq!(
             normalize_order(&["lrclib".into(), "bogus".into(), "lrclib".into()]),
-            vec![
-                "lyssna", "lrclib", "apple", "spicy", "lrcred", "spotify", "ytmusic", "netease"
-            ]
+            vec!["lyssna", "lrclib", "apple", "lrcred", "spotify", "ytmusic"]
         );
-        configure(&["lrclib".into(), "spicy".into()], &["spicy".into()]);
+        configure(
+            &["lrclib".into(), "spicy".into(), "apple".into()],
+            &["apple".into()],
+            false,
+        );
         assert_eq!(enabled()[..2], ["lyssna", "lrclib"]);
         assert!(!enabled().contains(&"spicy".to_owned()));
+        assert!(!enabled().contains(&"apple".to_owned()));
     }
 
     #[test]
     fn new_sources_start_in_the_forks_default_state() {
-        let mut disabled = vec!["lrclib".to_owned()];
-        let order = migrate(&["spicy".into(), "lrclib".into()], &mut disabled);
+        let mut disabled = vec!["netease".to_owned(), "spicy".to_owned()];
+        let order = migrate(
+            &["spicy".into(), "apple".into(), "netease".into()],
+            &mut disabled,
+        );
         assert_eq!(
             order,
-            [
-                "lyssna", "spicy", "lrcred", "lrclib", "apple", "spotify", "ytmusic", "netease"
-            ]
+            ["lyssna", "apple", "lrcred", "spotify", "ytmusic", "lrclib"]
         );
         assert!(!disabled.contains(&"lrcred".to_owned()));
         assert!(!disabled.contains(&"ytmusic".to_owned()));
-        assert!(disabled.contains(&"netease".to_owned()));
+        assert_eq!(disabled, ["lrclib"]);
         // A source the user turned on is not turned back off.
         let mut chosen = Vec::new();
         migrate(&DEFAULT_ORDER.map(String::from), &mut chosen);
@@ -885,12 +777,12 @@ mod tests {
 
     #[test]
     fn a_slow_later_source_never_holds_back_word_synced_lyrics() {
-        let order: Vec<String> = ["spicy", "netease"].map(String::from).to_vec();
+        let order: Vec<String> = ["lrcred", "lrclib"].map(String::from).to_vec();
         let started = std::time::Instant::now();
         let pick = fetch_best(
             &order,
             Arc::new(|source: &str| {
-                if source == "netease" {
+                if source == "lrclib" {
                     std::thread::sleep(std::time::Duration::from_secs(3));
                 }
                 Ok(timed(true, true))
@@ -924,7 +816,7 @@ mod tests {
 
     #[test]
     fn missing_lyrics_differ_from_unreachable_sources() {
-        let order: Vec<String> = ["spicy", "apple"].map(String::from).to_vec();
+        let order: Vec<String> = ["lrcred", "apple"].map(String::from).to_vec();
         let missing = fetch_best(&order, Arc::new(|_: &str| Err(anyhow!("No match"))))
             .err()
             .unwrap();
@@ -933,14 +825,14 @@ mod tests {
         let offline = fetch_best(
             &order,
             Arc::new(|source: &str| match source {
-                "spicy" => Err(Unreachable("Spicy Lyrics is unreachable".into()).into()),
+                "lrcred" => Err(Unreachable("lrc.red is unreachable".into()).into()),
                 _ => Err(anyhow!("No match")),
             }),
         )
         .err()
         .unwrap();
         assert!(unreachable(&offline));
-        assert_eq!(offline.to_string(), "Spicy Lyrics is unreachable");
+        assert_eq!(offline.to_string(), "lrc.red is unreachable");
     }
 
     fn by_line(source: &str) -> Lyrics {
@@ -949,13 +841,13 @@ mod tests {
         lyrics
     }
 
-    fn pick_between(order: &[&str], apple: Lyrics, spicy: Lyrics) -> String {
+    fn pick_between(order: &[&str], apple: Lyrics, lrc_red: Lyrics) -> String {
         let order: Vec<String> = order.iter().map(|id| (*id).to_owned()).collect();
         fetch_best(
             &order,
             Arc::new(move |source: &str| match source {
                 "apple" => Ok(apple.clone()),
-                "spicy" => Ok(spicy.clone()),
+                "lrcred" => Ok(lrc_red.clone()),
                 _ => Ok(by_line(source)),
             }),
         )
@@ -964,39 +856,32 @@ mod tests {
     }
 
     #[test]
-    fn apple_and_spicy_settle_by_word_timing() {
-        let order = ["apple", "spicy", "lrcred"];
-        // Word-synced Apple wins outright.
+    fn line_synced_apple_gives_way_to_word_synced_lrc_red() {
+        let order = ["apple", "spotify", "lrcred"];
         assert_eq!(
-            pick_between(&order, gapped("apple", 0), gapped("spicy", 0)),
-            "apple"
-        );
-        // Apple timed by line gives way to word-synced Spicy.
-        assert_eq!(
-            pick_between(&order, by_line("apple"), gapped("spicy", 0)),
-            "spicy"
-        );
-        // Spicy by line doesn't count, so Apple by line stays.
-        assert_eq!(
-            pick_between(&order, by_line("apple"), by_line("spicy")),
-            "apple"
-        );
-        // Listed first, word-synced Spicy still gives way to word-synced Apple.
-        let spicy_first = ["spicy", "apple", "lrcred"];
-        assert_eq!(
-            pick_between(&spicy_first, gapped("apple", 0), gapped("spicy", 0)),
+            pick_between(&order, gapped("apple", 0), gapped("lrcred", 0)),
             "apple"
         );
         assert_eq!(
-            pick_between(&spicy_first, by_line("apple"), gapped("spicy", 0)),
-            "spicy"
-        );
-        // Spicy by line is passed over for the next source.
-        let no_apple = ["spicy", "lrcred"];
-        assert_eq!(
-            pick_between(&no_apple, Lyrics::default(), by_line("spicy")),
+            pick_between(&order, by_line("apple"), gapped("lrcred", 0)),
             "lrcred"
         );
+        assert_eq!(
+            pick_between(&order, by_line("apple"), by_line("lrcred")),
+            "apple"
+        );
+    }
+
+    #[test]
+    fn lrc_red_marks_model_timed_syncs() {
+        let ttml = |by_model: &str| {
+            format!(
+                r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:lrc="http://lrc.red/lyric-ttml-internal" lrc:byModel="{by_model}"><body><div><p begin="0s" end="1s">Hi</p></div></body></tt>"#
+            )
+        };
+        assert!(timed_by_model(&ttml("true")));
+        assert!(!timed_by_model(&ttml("false")));
+        assert!(!timed_by_model("<tt/>"));
     }
 
     #[test]
@@ -1015,21 +900,6 @@ mod tests {
         .unwrap();
         assert_eq!(pick.source, "lyssna");
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
-    }
-
-    #[test]
-    fn provider_answers_split_between_spicy_and_apple() {
-        let apple = Lyrics {
-            source: "apple_music".into(),
-            ..Lyrics::default()
-        };
-        assert!(split_provider(&apple, "apple").is_some());
-        assert!(split_provider(&apple, "spicy").is_none());
-        let community = Lyrics {
-            source: "spicy_lyrics".into(),
-            ..Lyrics::default()
-        };
-        assert!(split_provider(&community, "spicy").is_some());
     }
 
     #[test]
@@ -1067,32 +937,6 @@ mod tests {
         assert_eq!(lyrics.lines[1].end_ms, 10_000);
     }
 
-    #[test]
-    fn netease_drops_credit_lines() {
-        let lyrics = from_netease(
-            &json!({"lrc":{"lyric":"[00:00.00]作词 : Someone\n[00:01.00]Hello\n[00:02.00]World"}}),
-            5_000,
-        )
-        .unwrap();
-        assert_eq!(
-            lyrics
-                .lines
-                .iter()
-                .map(|line| line.text.as_str())
-                .collect::<Vec<_>>(),
-            vec!["Hello", "World"]
-        );
-    }
-
-    #[test]
-    fn titles_match_without_features_or_brackets() {
-        assert_eq!(
-            title_key("Lose Yourself (feat. X) - Remastered"),
-            "loseyourself"
-        );
-        assert_ne!(title_key("NOKIA"), title_key("Lose Yourself"));
-    }
-
     /// Live check against the real services: `cargo test live_sources -- --ignored`.
     #[test]
     #[ignore]
@@ -1113,18 +957,13 @@ mod tests {
             duration_ms: 200_040,
             ..Default::default()
         };
-        for (name, result) in [
-            ("lrclib", lrclib(&client, &track)),
-            ("netease", netease(&client, &track)),
-        ] {
-            match result {
-                Ok(lyrics) => println!(
-                    "{name}: quality {} lines {}",
-                    quality(&lyrics),
-                    lyrics.lines.len()
-                ),
-                Err(error) => println!("{name}: {error}"),
-            }
+        match lrclib(&client, &track) {
+            Ok(lyrics) => println!(
+                "lrclib: quality {} lines {}",
+                quality(&lyrics),
+                lyrics.lines.len()
+            ),
+            Err(error) => println!("lrclib: {error}"),
         }
     }
 }

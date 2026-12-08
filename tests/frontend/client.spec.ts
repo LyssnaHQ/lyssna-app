@@ -11242,16 +11242,19 @@ test("Lyssna settings combines app and lyrics options with ordered sources", asy
   const sources = page.locator(".lyric-sources li");
   await expect(sources).toHaveText([
     /Lyssna/,
-    /Spicy Lyrics/,
     /Apple Music/,
     /lrc\.red/,
     /Spotify/,
+    /YouTube Music/,
     /LRCLIB/,
-    /Netease/,
   ]);
   await expect(page.locator(".lyric-source-rank")).toHaveText([
-    "1", "2", "3", "4", "5", "6", "7",
+    "1", "2", "3", "4", "5", "6",
   ]);
+  const aiSyncs = page.getByRole("switch", { name: "Allow AI Syncs" });
+  await expect(aiSyncs).not.toBeChecked();
+  await aiSyncs.check();
+  await expect.poll(() => saved("lrcred_allow_ai_syncs")).toBe(true);
   await page.locator(".lyric-sources").screenshot({
     path: "target/diagnostics/lyssna-lyric-sources.png",
     animations: "disabled",
@@ -11260,23 +11263,14 @@ test("Lyssna settings combines app and lyrics options with ordered sources", asy
     page.getByRole("switch", { name: "Spotify", exact: true }),
   ).toBeChecked();
   await page.getByRole("switch", { name: "LRCLIB", exact: true }).check();
-  await expect
-    .poll(() => saved("lyrics_sources_disabled"))
-    .toEqual(["netease"]);
+  await expect.poll(() => saved("lyrics_sources_disabled")).toEqual([]);
   await page.getByTitle("Move Spotify up", { exact: true }).click();
   await expect
     .poll(() => saved("lyrics_source_order"))
-    .toEqual([
-      "lyssna",
-      "spicy",
-      "apple",
-      "spotify",
-      "lrcred",
-      "lrclib",
-      "netease",
-    ]);
+    .toEqual(["lyssna", "apple", "spotify", "lrcred", "ytmusic", "lrclib"]);
   await page.getByRole("tab", { name: "Lyrics", exact: true }).click();
   await page.getByRole("switch", { name: "Right align lyrics" }).check();
+  await page.getByRole("tab", { name: "Effects", exact: true }).click();
   await page.getByRole("switch", { name: "Simple lyrics mode" }).check();
   await expect.poll(() => saved("lyrics_simple")).toBe(true);
   await page.keyboard.press("Escape");
@@ -11302,8 +11296,9 @@ test("Lyssna settings combines app and lyrics options with ordered sources", asy
     "Library",
     "Lyrics",
     "Effects",
-    "Layout",
+    "Views",
     "Sources",
+    "Advanced",
   ]) {
     await dialog.getByRole("tab", { name: tab, exact: true }).click();
     expect(

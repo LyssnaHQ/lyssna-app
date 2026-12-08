@@ -1945,6 +1945,7 @@ impl Desktop {
         crate::lyric_sources::configure(
             &settings.lyrics_source_order,
             &settings.lyrics_sources_disabled,
+            settings.lrcred_allow_ai_syncs,
         );
         crate::lyric_sources::forget_musixmatch_token();
         apply_quality(&settings);
@@ -7998,6 +7999,7 @@ fn apply_settings(
         crate::lyric_sources::configure(
             &settings.lyrics_source_order,
             &settings.lyrics_sources_disabled,
+            settings.lrcred_allow_ai_syncs,
         );
         apply_quality(&settings);
         // Reload the playing song's lyrics so a source change shows at once;

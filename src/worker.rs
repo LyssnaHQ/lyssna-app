@@ -550,10 +550,10 @@ impl Worker {
                     }
                     // Its own thread: an upcoming song never delays the
                     // current one's lyrics.
-                    LyricCommand::Prefetch(track, token) => {
+                    LyricCommand::Prefetch(track, _) => {
                         let (client, native) = (client.clone(), lyric_native.clone());
                         thread::spawn(move || {
-                            let _ = lyrics::fetch(&client, &track, &token, &native);
+                            let _ = lyrics::fetch(&client, &track, &native);
                         });
                         continue;
                     }
@@ -573,7 +573,7 @@ impl Worker {
                             uri.clone_from(&track.uri);
                             apple_retries = 0;
                         }
-                        let result = lyrics::fetch(&client, &track, &token, &lyric_native);
+                        let result = lyrics::fetch(&client, &track, &lyric_native);
                         if !result
                             .as_ref()
                             .is_ok_and(|found| found.source == "apple_music")
@@ -606,11 +606,10 @@ impl Worker {
                         }
                         (track, result)
                     }
-                    LyricCommand::Source(track, token, reply) => {
+                    LyricCommand::Source(track, _, reply) => {
                         let (client, native) = (client.clone(), lyric_native.clone());
                         thread::spawn(move || {
-                            let _ =
-                                reply.send(lyrics::from_sources(&client, &track, &token, &native));
+                            let _ = reply.send(lyrics::from_sources(&client, &track, &native));
                         });
                         continue;
                     }
@@ -618,7 +617,7 @@ impl Worker {
                         if !current.lock().is_ok_and(|uri| *uri == track.uri) {
                             continue;
                         }
-                        let result = lyrics::fetch(&client, &track, &token, &lyric_native);
+                        let result = lyrics::fetch(&client, &track, &lyric_native);
                         if !result
                             .as_ref()
                             .is_ok_and(|found| found.source == "apple_music")

@@ -271,6 +271,7 @@ export interface Settings {
   fullscreen_animate_close?: boolean;
   lyrics_escape_exits?: boolean;
   lyrics_source_order?: string[];
+  lrcred_allow_ai_syncs?: boolean;
   lyrics_sources_disabled?: string[];
   settings_remember_place?: boolean;
   developer_mode?: boolean;

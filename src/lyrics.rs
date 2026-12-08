@@ -37,6 +37,9 @@ pub struct Lyrics {
     /// while the season runs, if the song fits it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winter: Option<Season>,
+    /// lrc.red says a model timed this sync rather than a person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timing_by_model: bool,
 }
 
 /// A seasonal effect's window, in the listener's local time
@@ -1469,10 +1472,9 @@ pub fn clear_cache() -> Result<()> {
 pub fn fetch(
     client: &Client,
     track: &Track,
-    access_token: &str,
     native: &crate::native::NativeControls,
 ) -> Result<Lyrics> {
-    fetch_from(client, track, access_token, native, true)
+    fetch_from(client, track, native, true)
 }
 
 /// The best lyrics already on disk, in the chosen source order, without any
@@ -1482,13 +1484,12 @@ pub fn cached(
     track: &Track,
     native: &crate::native::NativeControls,
 ) -> Option<Lyrics> {
-    fetch_from(client, track, "", native, false).ok()
+    fetch_from(client, track, native, false).ok()
 }
 
 fn fetch_from(
     client: &Client,
     track: &Track,
-    access_token: &str,
     native: &crate::native::NativeControls,
     network: bool,
 ) -> Result<Lyrics> {
@@ -1518,7 +1519,6 @@ fn fetch_from(
     fetch_sources(
         client,
         track,
-        access_token,
         native,
         root,
         key,
@@ -1531,14 +1531,12 @@ fn fetch_from(
 pub fn from_sources(
     client: &Client,
     track: &Track,
-    access_token: &str,
     native: &crate::native::NativeControls,
 ) -> Result<Lyrics> {
     let root = data_dir()?.join("lyrics");
     fetch_sources(
         client,
         track,
-        access_token,
         native,
         root,
         track_key(track),
@@ -1557,7 +1555,6 @@ enum SourcePick {
 fn fetch_sources(
     client: &Client,
     track: &Track,
-    access_token: &str,
     native: &crate::native::NativeControls,
     root: std::path::PathBuf,
     key: String,
@@ -1571,16 +1568,8 @@ fn fetch_sources(
     // order wins as soon as it is known, while slower sources finish in the
     // background and keep their own three-day cache.
     let cache = std::sync::Arc::new(SourceCache { root, key, network });
-    // Errors keep whether the provider was unreachable, as text and a flag.
-    let provider: std::sync::Arc<std::sync::OnceLock<std::result::Result<Lyrics, (String, bool)>>> =
-        Default::default();
     let song_source = crate::lyric_sources::song_source(&track.uri);
-    let (client, track, access_token, native) = (
-        client.clone(),
-        track.clone(),
-        access_token.to_owned(),
-        native.clone(),
-    );
+    let (client, track, native) = (client.clone(), track.clone(), native.clone());
     let sources = crate::lyric_sources::enabled();
     let fetch = move |source: &str| -> Result<Lyrics> {
         let is_ytm = track.uri.starts_with("ytm:track:");
@@ -1599,29 +1588,6 @@ fn fetch_sources(
                     &track,
                 )
             }),
-            "spicy" => {
-                anyhow::ensure!(is_spotify, "Spicy Lyrics needs a Spotify track");
-                let answer = provider.get_or_init(|| {
-                    crate::provider::cache_namespace()
-                        .and_then(|namespace| {
-                            cache.get_api(&namespace, &|| {
-                                crate::provider::fetch(&client, &track, &access_token)
-                            })
-                        })
-                        .map_err(|error| {
-                            (error.to_string(), crate::lyric_sources::unreachable(&error))
-                        })
-                });
-                let lyrics = answer.as_ref().map_err(|(message, unreachable)| {
-                    if *unreachable {
-                        crate::lyric_sources::Unreachable(message.clone()).into()
-                    } else {
-                        anyhow::anyhow!(message.clone())
-                    }
-                })?;
-                crate::lyric_sources::split_provider(lyrics, source)
-                    .with_context(|| format!("No {source} lyrics from the provider"))
-            }
             "spotify" => {
                 anyhow::ensure!(is_spotify, "Spotify lyrics need a Spotify track");
                 cache.get("spotify", &|| {
@@ -1649,13 +1615,18 @@ fn fetch_sources(
                     &track,
                 )
             }),
-            // Renamed when parsing changed: saved answers had dropped lines.
-            "lrcred" => cache.get("lrcred-2", &|| {
-                crate::lyric_sources::lrc_red(&client, &native, &track)
-            }),
-            "netease" => cache.get("netease", &|| {
-                crate::lyric_sources::netease(&client, &track)
-            }),
+            // Renamed when parsing changed, and again when model-timed
+            // syncs were marked.
+            "lrcred" => {
+                let lyrics = cache.get("lrcred-3", &|| {
+                    crate::lyric_sources::lrc_red(&client, &native, &track)
+                })?;
+                anyhow::ensure!(
+                    !lyrics.timing_by_model || crate::lyric_sources::lrc_red_ai_allowed(),
+                    "lrc.red only has an AI sync for this song"
+                );
+                Ok(lyrics)
+            }
             _ => Err(anyhow::anyhow!("Unknown lyrics source")),
         }
     };
@@ -1694,30 +1665,12 @@ const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
 
 impl SourceCache {
     fn get(&self, namespace: &str, fetch: &dyn Fn() -> Result<Lyrics>) -> Result<Lyrics> {
-        self.load(namespace, fetch, false)
-    }
-
-    /// The Spicy Lyrics API's terms: its answers are kept at most 30 days,
-    /// and a refresh that fails or is refused drops the saved one.
-    fn get_api(&self, namespace: &str, fetch: &dyn Fn() -> Result<Lyrics>) -> Result<Lyrics> {
-        self.load(namespace, fetch, true)
-    }
-
-    fn load(
-        &self,
-        namespace: &str,
-        fetch: &dyn Fn() -> Result<Lyrics>,
-        api: bool,
-    ) -> Result<Lyrics> {
         let cache = self.root.join("cache").join(namespace);
         let file = cache.join(format!("{}.json", self.key));
         let age = fs::metadata(&file)
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| modified.elapsed().ok());
-        if api && age.is_some_and(|age| age >= 30 * DAY) {
-            let _ = fs::remove_file(&file);
-        }
         let fresh = age.is_some_and(|age| age < 3 * DAY);
         let saved = || {
             fs::read(&file)
@@ -1737,10 +1690,6 @@ impl SourceCache {
         // fall to a lower source until it answers again.
         let lyrics = match fetch() {
             Ok(lyrics) => lyrics,
-            Err(error) if api => {
-                let _ = fs::remove_file(&file);
-                return Err(error);
-            }
             Err(error) => return saved().ok_or(error),
         };
         if fs::create_dir_all(&cache).is_ok() {
@@ -2268,48 +2217,6 @@ mod tests {
             cache.get("provider", &failing).unwrap().source,
             "apple_music"
         );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn api_answers_expire_and_a_failed_refresh_drops_them() {
-        let root = std::env::temp_dir().join(format!("lyssna-api-cache-{}", std::process::id()));
-        let file = root.join("cache").join("provider").join("song.json");
-        let age = |days: u32| {
-            fs::File::options()
-                .write(true)
-                .open(&file)
-                .unwrap()
-                .set_modified(std::time::SystemTime::now() - days * DAY)
-                .unwrap();
-        };
-        let answer = || {
-            Ok(Lyrics {
-                source: "spicy_lyrics".into(),
-                ..Lyrics::default()
-            })
-        };
-        let failing = || Err(anyhow::anyhow!("denied"));
-        let online = SourceCache {
-            root: root.clone(),
-            key: "song".into(),
-            network: true,
-        };
-        let offline = SourceCache {
-            root: root.clone(),
-            key: "song".into(),
-            network: false,
-        };
-        online.get_api("provider", &answer).unwrap();
-        age(29);
-        assert!(offline.get_api("provider", &failing).is_ok());
-        age(31);
-        assert!(offline.get_api("provider", &failing).is_err());
-        assert!(!file.exists());
-        online.get_api("provider", &answer).unwrap();
-        age(4);
-        assert!(online.get_api("provider", &failing).is_err());
-        assert!(!file.exists());
         let _ = fs::remove_dir_all(root);
     }
 

@@ -250,6 +250,8 @@ pub struct Settings {
     pub animation_fps_cap: u16,
     /// Animations drop to 30 fps while the window is unfocused.
     pub background_fps_cap: bool,
+    /// lrc.red syncs a model timed count as lyrics.
+    pub lrcred_allow_ai_syncs: bool,
     /// The lyrics page artwork crossfades when the song changes.
     pub cover_animation: bool,
     pub liquid_glass: bool,
@@ -468,6 +470,7 @@ impl Default for Settings {
             animation_fps_cap_enabled: false,
             animation_fps_cap: 60,
             background_fps_cap: false,
+            lrcred_allow_ai_syncs: false,
             cover_animation: true,
             liquid_glass: false,
             theme: "dark".into(),
@@ -899,8 +902,8 @@ mod tests {
             old.lyrics_source_order,
             Settings::default().lyrics_source_order
         );
-        assert_eq!(old.lyrics_source_order[..3], ["lyssna", "apple", "spicy"]);
-        assert_eq!(old.lyrics_sources_disabled, ["lrclib", "netease"]);
+        assert_eq!(old.lyrics_source_order[..3], ["lyssna", "apple", "lrcred"]);
+        assert_eq!(old.lyrics_sources_disabled, ["lrclib"]);
         old.lyrics_source_order.reverse();
         let mut saved: Settings =
             serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();

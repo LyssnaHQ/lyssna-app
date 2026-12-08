@@ -1052,8 +1052,18 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.lyric-sources li.off :is(.lyric-source-name, .lyric-source-rank) {
+.lyric-sources li.off
+  :is(.lyric-source-name, .lyric-source-rank, .lyric-source-option) {
   opacity: 0.55;
+}
+.lyric-source-option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: 6px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 .lyric-sources li > .icon-button {
   flex: none;
