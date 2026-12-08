@@ -1,3 +1,5 @@
+import * as engine from "./lyric-engine";
+
 export type ColorStop = { position: number; color: string };
 export type Palette =
   | "icy"
@@ -87,72 +89,13 @@ const styles = {
   heat: DEFAULT_STOPS,
 };
 
-function hsl(hue: number, saturation: number, light: number) {
-  const chroma = (1 - Math.abs(2 * light - 1)) * saturation;
-  const sector = (((hue % 360) + 360) % 360) / 60;
-  const second = chroma * (1 - Math.abs((sector % 2) - 1));
-  const [r, g, b] = [
-    [chroma, second, 0],
-    [second, chroma, 0],
-    [0, chroma, second],
-    [0, second, chroma],
-    [second, 0, chroma],
-    [chroma, 0, second],
-  ][Math.min(5, Math.floor(sector))];
-  const base = light - chroma / 2;
-  return [r, g, b].map((part) => Math.round((part + base) * 255));
-}
-
-// Aegisub's colour schemes, which AMLL's TTML tool also offers.
-function legacyColor(palette: Palette, level: number) {
-  if (palette === "gray") return [level * 255, level * 255, level * 255];
-  if (palette === "green") return hsl(120, 1, Math.min(1, (200 * level) / 255));
-  const hue = ((((-128 * level + 191) % 256) + 256) % 256) * (360 / 255);
-  return hsl(hue, Math.min(255, 128 * level + 127) / 255, level);
-}
-
 export function paletteTable(palette: Palette, custom = DEFAULT_STOPS) {
-  const table = new Uint8ClampedArray(256 * 4);
-  const stops =
+  const positions =
     palette === "custom"
-      ? custom
-      : palette in styles
-        ? styles[palette as keyof typeof styles]
-        : undefined;
-  const sorted =
-    stops &&
-    [...stops]
-      .sort((left, right) => left.position - right.position)
-      .map(({ position, color }) => {
-        const value = parseInt(color.slice(1), 16);
-        return {
-          position,
-          channels: [value >> 16, (value >> 8) & 255, value & 255],
-        };
-      });
-  let right = 0;
-  for (let index = 0; index < 256; index++) {
-    const level = index / 255;
-    if (!sorted) {
-      table.set([...legacyColor(palette, level), 255], index * 4);
-      continue;
-    }
-    while (right < sorted.length - 1 && sorted[right].position <= level)
-      right++;
-    const high = sorted[right];
-    const low = sorted[Math.max(0, right - 1)];
-    const spread = high.position - low.position;
-    const mix =
-      spread > 0
-        ? Math.max(0, Math.min(1, (level - low.position) / spread))
-        : 1;
-    const rgb = low.channels.map(
-      (channel, channelIndex) =>
-        channel + mix * (high.channels[channelIndex] - channel),
-    );
-    table.set([...rgb, 255], index * 4);
-  }
-  return table;
+      ? Float64Array.from(custom, (stop) => stop.position)
+      : new Float64Array(0);
+  const colors = palette === "custom" ? custom.map((stop) => stop.color) : [];
+  return new Uint8ClampedArray(engine.paletteTable(palette, positions, colors));
 }
 
 export function paletteStops(

@@ -1,6 +1,7 @@
 //! Lyssna's lyric timing and motion. The web view loads this as WebAssembly
 //! and keeps only DOM work in TypeScript.
 
+pub mod colors;
 pub mod formats;
 pub mod gibberish;
 pub mod gravity;
@@ -1022,6 +1023,20 @@ pub fn gibberish_line(text: &str) -> String {
 #[wasm_bindgen(js_name = gibberishSyllables)]
 pub fn gibberish_syllables(syllables: Vec<String>) -> Vec<String> {
     gibberish::gibberish_syllables(&syllables)
+}
+
+#[wasm_bindgen(js_name = headerColor)]
+pub fn header_color_wasm(pixels: &[u8]) -> Vec<u8> {
+    colors::header_color(pixels).to_vec()
+}
+
+#[wasm_bindgen(js_name = paletteTable)]
+pub fn palette_table_wasm(
+    palette: &str,
+    custom_positions: &[f64],
+    custom_colors: Vec<String>,
+) -> Vec<u8> {
+    colors::palette_table(palette, custom_positions, &custom_colors)
 }
 
 #[wasm_bindgen(js_name = songParts)]

@@ -181,6 +181,8 @@ export function gravityHash(text: string): number;
 
 export function gravityRandom(seed: number): number;
 
+export function headerColor(pixels: Uint8Array): Uint8Array;
+
 export function headingParts(singer: string): string;
 
 export function heldTarget(target: number, line_top: number, card: boolean, focus: number, end: number): number;
@@ -217,6 +219,8 @@ export function motionCurve(curve: number, x: number): number;
 export function motionSettings(): Float64Array;
 
 export function needsWordSync(lyrics: string, duration_ms: number): boolean;
+
+export function paletteTable(palette: string, custom_positions: Float64Array, custom_colors: string[]): Uint8Array;
 
 export function parseWordFormat(format: string, source: string): string;
 
@@ -328,6 +332,7 @@ export interface InitOutput {
     readonly gravitypieces_new: (a: number, b: number, c: number, d: number) => number;
     readonly gravitypieces_texts: (a: number, b: number) => void;
     readonly gravitypieces_values: (a: number, b: number) => void;
+    readonly headerColor: (a: number, b: number, c: number) => void;
     readonly headingParts: (a: number, b: number, c: number) => void;
     readonly heldTarget: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly isEmphasis: (a: number, b: number, c: number, d: number, e: number) => number;
@@ -349,6 +354,7 @@ export interface InitOutput {
     readonly motionCurve: (a: number, b: number) => number;
     readonly motionSettings: (a: number) => void;
     readonly needsWordSync: (a: number, b: number, c: number) => number;
+    readonly paletteTable: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly parseWordFormat: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly positionJumped: (a: number, b: number) => number;
     readonly resolveSongVoices: (a: number, b: number, c: number) => void;
