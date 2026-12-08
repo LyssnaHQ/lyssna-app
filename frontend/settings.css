@@ -428,6 +428,8 @@
   cursor: pointer;
 }
 .lyrics-settings-account > span {
+  /* The app font's ascent outweighs its descent, lifting the glyphs. */
+  translate: 0 1.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
