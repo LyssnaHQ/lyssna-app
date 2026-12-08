@@ -137,3 +137,11 @@ librespot-playback = { path = "vendor/librespot-playback" }
 lto = "thin"
 incremental = false
 strip = true
+
+# The lyric engine ships inlined in the app and in Lyssna Lyrics, so it is
+# built for size.
+[profile.wasm]
+inherits = "release"
+lto = true
+codegen-units = 1
+opt-level = "s"

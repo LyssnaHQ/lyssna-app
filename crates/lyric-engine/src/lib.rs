@@ -4,6 +4,7 @@
 pub mod gravity;
 pub mod motion;
 pub mod view;
+pub mod word_sync;
 
 use std::cell::RefCell;
 
@@ -938,6 +939,79 @@ impl GravityPieces {
             })
             .collect()
     }
+}
+
+// Lyrics cross as JSON so every field the module doesn't touch survives. An
+// empty answer means unchanged, so callers keep their own object.
+fn with_lyrics(json: &str, change: impl FnOnce(&serde_json::Value) -> serde_json::Value) -> String {
+    let Ok(lyrics) = serde_json::from_str(json) else {
+        return String::new();
+    };
+    let changed = change(&lyrics);
+    if changed == lyrics {
+        String::new()
+    } else {
+        changed.to_string()
+    }
+}
+
+#[wasm_bindgen(js_name = wordSyncDisplay)]
+pub fn word_sync_display(lyrics: &str, duration_ms: f64) -> String {
+    with_lyrics(lyrics, |lyrics| word_sync::display(lyrics, duration_ms))
+}
+
+#[wasm_bindgen(js_name = convertToWordSync)]
+pub fn convert_to_word_sync(lyrics: &str, duration_ms: f64) -> String {
+    with_lyrics(lyrics, |lyrics| {
+        word_sync::convert_to_word_sync(lyrics, duration_ms)
+    })
+}
+
+#[wasm_bindgen(js_name = splitMergedWords)]
+pub fn split_merged_words(lyrics: &str) -> String {
+    with_lyrics(lyrics, word_sync::split_merged_words)
+}
+
+#[wasm_bindgen(js_name = extractBracketBacking)]
+pub fn extract_bracket_backing(lyrics: &str) -> String {
+    with_lyrics(lyrics, word_sync::extract_bracket_backing)
+}
+
+#[wasm_bindgen(js_name = needsWordSync)]
+pub fn needs_word_sync(lyrics: &str, duration_ms: f64) -> bool {
+    serde_json::from_str(lyrics)
+        .is_ok_and(|lyrics| word_sync::needs_word_sync(&lyrics, duration_ms))
+}
+
+/// Units as [text, part of word, ...] pairs.
+#[wasm_bindgen(js_name = splitUnits)]
+pub fn split_units(text: &str) -> String {
+    serde_json::Value::Array(
+        word_sync::split_units(text)
+            .into_iter()
+            .map(|unit| serde_json::json!({ "text": unit.text, "partOfWord": unit.part_of_word }))
+            .collect(),
+    )
+    .to_string()
+}
+
+/// Ranges as flat start, end pairs.
+#[wasm_bindgen]
+pub fn distribute(start: f64, end: f64, weights: Vec<f64>) -> Vec<f64> {
+    word_sync::distribute(start, end, &weights)
+        .into_iter()
+        .flat_map(|range| [range.start, range.end])
+        .collect()
+}
+
+#[wasm_bindgen(js_name = effectiveLineEnd)]
+pub fn effective_line_end(lines: &str, index: usize) -> f64 {
+    let lines: Vec<serde_json::Value> = serde_json::from_str(lines).unwrap_or_default();
+    let lines: Vec<&serde_json::Value> = lines.iter().collect();
+    if index >= lines.len() {
+        return f64::NAN;
+    }
+    word_sync::effective_line_end(&lines, index)
 }
 
 #[cfg(test)]

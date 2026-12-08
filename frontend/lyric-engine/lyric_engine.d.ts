@@ -125,6 +125,8 @@ export function bodyIntersects(body: Float64Array, rect: Float64Array): boolean;
 
 export function constrainBody(body: Float64Array, field: Float64Array): Float64Array;
 
+export function convertToWordSync(lyrics: string, duration_ms: number): string;
+
 /**
  * Three dots as `opacity, scale, glow, lift` fours.
  */
@@ -137,6 +139,15 @@ export function countdownVisible(gap_start: number, gap_end: number, time: numbe
 export function createBody(seed: number, speed: number, line_start: number, order: number): Float64Array;
 
 export function cueHolds(playing: boolean, position: number, clicked_at: number, line_start: number): boolean;
+
+/**
+ * Ranges as flat start, end pairs.
+ */
+export function distribute(start: number, end: number, weights: Float64Array): Float64Array;
+
+export function effectiveLineEnd(lines: string, index: number): number;
+
+export function extractBracketBacking(lyrics: string): string;
 
 export function glideScroll(from: number, to: number, elapsed: number): number;
 
@@ -177,6 +188,8 @@ export function motionCurve(curve: number, x: number): number;
  */
 export function motionSettings(): Float64Array;
 
+export function needsWordSync(lyrics: string, duration_ms: number): boolean;
+
 export function positionJumped(last: number, now: number): boolean;
 
 export function resumeFollowing(now: number, browsed_at: number, line_top: number, line_bottom: number, view_top: number, view_bottom: number): boolean;
@@ -192,6 +205,13 @@ export function spawnBody(body: Float64Array, occupied: Float64Array, field: Flo
 export function spawnOverlap(body: Float64Array, other: Float64Array): number;
 
 export function speedMultiplier(word_starts: Float64Array): number;
+
+export function splitMergedWords(lyrics: string): string;
+
+/**
+ * Units as [text, part of word, ...] pairs.
+ */
+export function splitUnits(text: string): string;
 
 /**
  * `sizes` holds each line's body count; bodies run line after line.
@@ -225,6 +245,8 @@ export function wordGoal(start: number, end: number, time: number): Float64Array
 
 export function wordGroupSizes(texts: string[]): Uint32Array;
 
+export function wordSyncDisplay(lyrics: string, duration_ms: number): string;
+
 export function wordWindow(anchor: number, total: number, count: number): Float64Array;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -240,6 +262,7 @@ export interface InitOutput {
     readonly __wbg_syllable_free: (a: number, b: number) => void;
     readonly bodyIntersects: (a: number, b: number, c: number, d: number) => number;
     readonly constrainBody: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly convertToWordSync: (a: number, b: number, c: number, d: number) => void;
     readonly countdownDots: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly countdownTime: (a: number, b: number, c: number) => number;
     readonly countdownVisible: (a: number, b: number, c: number) => number;
@@ -247,6 +270,9 @@ export interface InitOutput {
     readonly countdown_new: () => number;
     readonly createBody: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly cueHolds: (a: number, b: number, c: number, d: number) => number;
+    readonly distribute: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly effectiveLineEnd: (a: number, b: number, c: number) => number;
+    readonly extractBracketBacking: (a: number, b: number, c: number) => void;
     readonly glideScroll: (a: number, b: number, c: number) => number;
     readonly gravityHash: (a: number, b: number) => number;
     readonly gravityRandom: (a: number) => number;
@@ -272,6 +298,7 @@ export interface InitOutput {
     readonly measureBody: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly motionCurve: (a: number, b: number) => number;
     readonly motionSettings: (a: number) => void;
+    readonly needsWordSync: (a: number, b: number, c: number) => number;
     readonly positionJumped: (a: number, b: number) => number;
     readonly resumeFollowing: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly scrollFocus: (a: number, b: number) => number;
@@ -297,6 +324,8 @@ export interface InitOutput {
     readonly speedMultiplier: (a: number, b: number) => number;
     readonly spline_at: (a: number, b: number) => number;
     readonly spline_new: (a: number, b: number) => number;
+    readonly splitMergedWords: (a: number, b: number, c: number) => void;
+    readonly splitUnits: (a: number, b: number, c: number) => void;
     readonly spring_asleep: (a: number) => number;
     readonly spring_damping: (a: number) => number;
     readonly spring_goal: (a: number) => number;
@@ -321,11 +350,13 @@ export interface InitOutput {
     readonly vocalEnd: (a: number, b: number, c: number) => number;
     readonly wordGoal: (a: number, b: number, c: number, d: number) => void;
     readonly wordGroupSizes: (a: number, b: number, c: number) => void;
+    readonly wordSyncDisplay: (a: number, b: number, c: number, d: number) => void;
     readonly wordWindow: (a: number, b: number, c: number, d: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_export3: (a: number) => void;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
-    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export4: (a: number, b: number, c: number) => void;
 }
 
 export type SyncInitInput = BufferSource | WebAssembly.Module;

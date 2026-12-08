@@ -15,7 +15,8 @@ const run = (command, args) =>
 run("cargo", [
   "build",
   "--locked",
-  "--release",
+  "--profile",
+  "wasm",
   "-p",
   "lyric-engine",
   "--target",
@@ -28,7 +29,7 @@ try {
       root,
       "target",
       "wasm32-unknown-unknown",
-      "release",
+      "wasm",
       "lyric_engine.wasm",
     ),
     "--target",
