@@ -8,6 +8,7 @@ pub mod gravity;
 pub mod motion;
 pub mod song_parts;
 pub mod tempo;
+pub mod tuning;
 pub mod view;
 pub mod voice_colors;
 pub mod word_sync;
@@ -1023,6 +1024,55 @@ pub fn gibberish_line(text: &str) -> String {
 #[wasm_bindgen(js_name = gibberishSyllables)]
 pub fn gibberish_syllables(syllables: Vec<String>) -> Vec<String> {
     gibberish::gibberish_syllables(&syllables)
+}
+
+#[wasm_bindgen(js_name = animatorParameters)]
+pub fn animator_parameters_wasm() -> String {
+    tuning::parameters_json()
+}
+
+#[wasm_bindgen(js_name = animatorValue)]
+pub fn animator_value_wasm(id: &str, value: f64) -> f64 {
+    tuning::clamp_value(id, value)
+}
+
+#[wasm_bindgen(js_name = cleanAnimatorValues)]
+pub fn clean_animator_values_wasm(input_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(input_json).unwrap_or(serde_json::Value::Null);
+    serde_json::Value::Object(tuning::clean_values_map(&parsed)).to_string()
+}
+
+#[wasm_bindgen(js_name = resolveAnimatorValues)]
+pub fn resolve_animator_values_wasm(preset: &str, custom_json: &str) -> String {
+    let custom: Option<serde_json::Value> = serde_json::from_str(custom_json).ok();
+    serde_json::Value::Object(tuning::resolved_values_map(preset, custom.as_ref())).to_string()
+}
+
+#[wasm_bindgen(js_name = shareAnimatorCode)]
+pub fn share_animator_code_wasm(name: &str, source_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(source_json).unwrap_or(serde_json::Value::Null);
+    tuning::share_code(name, &parsed)
+}
+
+#[wasm_bindgen(js_name = parseAnimatorCode)]
+pub fn parse_animator_code_wasm(code: &str) -> String {
+    match tuning::parse_share_code(code) {
+        Ok((name, values)) => serde_json::json!({ "name": name, "values": values }).to_string(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
+#[wasm_bindgen(js_name = randomizeAnimatorValues)]
+pub fn randomize_animator_values_wasm(
+    custom_json: &str,
+    ids: Vec<String>,
+    rolls: &[f64],
+) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(custom_json).unwrap_or(serde_json::Value::Null);
+    serde_json::Value::Object(tuning::randomize_values(&parsed, &ids, rolls)).to_string()
 }
 
 #[wasm_bindgen(js_name = headerColor)]

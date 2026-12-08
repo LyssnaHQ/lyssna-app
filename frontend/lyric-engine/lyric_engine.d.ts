@@ -121,9 +121,15 @@ export class Syllable {
     values(): Float64Array;
 }
 
+export function animatorParameters(): string;
+
+export function animatorValue(id: string, value: number): number;
+
 export function artistNames(singer: string): string[];
 
 export function bodyIntersects(body: Float64Array, rect: Float64Array): boolean;
+
+export function cleanAnimatorValues(input_json: string): string;
 
 export function collideVisualiser(x: number, y: number, vx: number, vy: number, width: number, height: number, scale: number, angle: number, spin: number, heights: Float32Array, rise: Float32Array, canvas_width: number, left: number, top: number, right: number, bottom: number): Float64Array;
 
@@ -222,9 +228,15 @@ export function needsWordSync(lyrics: string, duration_ms: number): boolean;
 
 export function paletteTable(palette: string, custom_positions: Float64Array, custom_colors: string[]): Uint8Array;
 
+export function parseAnimatorCode(code: string): string;
+
 export function parseWordFormat(format: string, source: string): string;
 
 export function positionJumped(last: number, now: number): boolean;
+
+export function randomizeAnimatorValues(custom_json: string, ids: string[], rolls: Float64Array): string;
+
+export function resolveAnimatorValues(preset: string, custom_json: string): string;
 
 export function resolveSongVoices(lines_json: string): string;
 
@@ -233,6 +245,8 @@ export function resumeFollowing(now: number, browsed_at: number, line_top: numbe
 export function scrollFocus(card: boolean, client_height: number): number;
 
 export function scrollTarget(line_top: number, line_height: number, centred: boolean, focus: number, client_height: number, scroll_height: number): number;
+
+export function shareAnimatorCode(name: string, source_json: string): string;
 
 export function simpleGoal(start: number, end: number, time: number): Float64Array;
 
@@ -304,8 +318,11 @@ export interface InitOutput {
     readonly __wbg_spline_free: (a: number, b: number) => void;
     readonly __wbg_spring_free: (a: number, b: number) => void;
     readonly __wbg_syllable_free: (a: number, b: number) => void;
+    readonly animatorParameters: (a: number) => void;
+    readonly animatorValue: (a: number, b: number, c: number) => number;
     readonly artistNames: (a: number, b: number, c: number) => void;
     readonly bodyIntersects: (a: number, b: number, c: number, d: number) => number;
+    readonly cleanAnimatorValues: (a: number, b: number, c: number) => void;
     readonly collideVisualiser: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => void;
     readonly constrainBody: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly convertToWordSync: (a: number, b: number, c: number, d: number) => void;
@@ -355,8 +372,11 @@ export interface InitOutput {
     readonly motionSettings: (a: number) => void;
     readonly needsWordSync: (a: number, b: number, c: number) => number;
     readonly paletteTable: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly parseAnimatorCode: (a: number, b: number, c: number) => void;
     readonly parseWordFormat: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly positionJumped: (a: number, b: number) => number;
+    readonly randomizeAnimatorValues: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly resolveAnimatorValues: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly resolveSongVoices: (a: number, b: number, c: number) => void;
     readonly resumeFollowing: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly scrollFocus: (a: number, b: number) => number;
@@ -376,6 +396,7 @@ export interface InitOutput {
     readonly scroller_target: (a: number) => number;
     readonly scroller_tick: (a: number, b: number) => number;
     readonly scroller_velocity: (a: number) => number;
+    readonly shareAnimatorCode: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly simpleGoal: (a: number, b: number, c: number, d: number) => void;
     readonly songPart: (a: number, b: number, c: number) => void;
     readonly songParts: (a: number) => void;
