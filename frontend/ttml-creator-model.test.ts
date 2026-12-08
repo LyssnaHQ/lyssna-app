@@ -1993,3 +1993,41 @@ describe("predictive word after pause", () => {
     expect(started[0].units[1].start).toBe(1950);
   });
 });
+
+describe("typed word spacing", () => {
+  it("splits a hyphenated word from the syllable after it", () => {
+    const lines = joinHyphenated(parseText("eigh- teen"));
+    expect(lines[0].units[1].joined).toBe(true);
+    const edited = editUnit(lines, { line: 0, unit: 0 }, "eigh- ");
+    expect(edited[0].units[1]).toMatchObject({
+      joined: false,
+      explicitSpace: true,
+    });
+    expect(joinHyphenated(edited)[0].units[1].joined).toBe(false);
+  });
+
+  it("splits joined syllables at a typed space", () => {
+    const lines = parseText("hel|lo");
+    const edited = editUnit(lines, { line: 0, unit: 0 }, "hel ");
+    expect(edited[0].units.map((unit) => unit.joined)).toEqual([false, false]);
+  });
+
+  it("keeps a space typed after the last word", () => {
+    const edited = editUnit(parseText("hello"), { line: 0, unit: 0 }, "hello ");
+    expect(edited[0].spaceAfter).toBe(true);
+  });
+
+  it("keeps a space typed before words added after a hyphen", () => {
+    const lines = appendWords(parseText("eigh-"), 0, " ");
+    const added = appendWords(lines, 0, "teen");
+    expect(added[0].units[1]).toMatchObject({
+      joined: false,
+      explicitSpace: true,
+    });
+  });
+
+  it("leaves an unchanged word alone", () => {
+    const lines = parseText("hello there");
+    expect(editUnit(lines, { line: 0, unit: 0 }, "hello")).toBe(lines);
+  });
+});

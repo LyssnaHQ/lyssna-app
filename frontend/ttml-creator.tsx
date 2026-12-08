@@ -4086,8 +4086,7 @@ export function TtmlCreator({
                                         event.currentTarget.select()
                                       }
                                       onBlur={(event) => {
-                                        const value =
-                                          event.currentTarget.value.trim();
+                                        const value = event.currentTarget.value;
                                         setInline(null);
                                         if (value !== unit.text)
                                           commitWord(at, value);
@@ -4322,8 +4321,8 @@ export function TtmlCreator({
                                     event.currentTarget.select()
                                   }
                                   onBlur={(event) => {
-                                    const value =
-                                      event.currentTarget.value.trim();
+                                    const raw = event.currentTarget.value;
+                                    const value = editsReading ? raw.trim() : raw;
                                     setInline(null);
                                     if (value === shownText) return;
                                     if (editsReading)
