@@ -23830,6 +23830,23 @@ test("the profile chip beside search opens the Lyssna account", async ({
   expect(
     await chip.locator("span").evaluate((name) => getComputedStyle(name).textBoxTrim),
   ).toBe("trim-both");
+  // Windows display scaling keeps the capitals centred too.
+  const cdp = await page.context().newCDPSession(page);
+  const viewport = page.viewportSize()!;
+  for (const scale of [1.25, 1.5, 2]) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      ...viewport,
+      deviceScaleFactor: scale,
+      mobile: false,
+    });
+    const shift = await chip.evaluate((button) => {
+      const name = button.querySelector("span")!.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      return name.top + name.height / 2 - (box.top + box.height / 2);
+    });
+    expect(Math.abs(shift), `name offset at ${scale}x`).toBeLessThanOrEqual(1);
+  }
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
   expect(Math.abs(offset)).toBeLessThanOrEqual(1);
   await dialog.screenshot({ path: "target/diagnostics/settings-dialog.png" });
   await chip.click();
