@@ -8891,36 +8891,6 @@ button.contributor-avatar {
 }
 
 
-/* Japanese and other fonts have no italic, and the app turns off faked
-   styles, so a second voice in them would not lean at all. */
-.ttml-line.sung-second,
-.ttml-word.sung-second,
-.ttml-voice.sung-second {
-  font-synthesis: style;
-}
-
-.ttml-line.sung-second .ttml-word,
-.ttml-word.sung-second {
-  font-style: italic;
-}
-.ttml-line.sung-third .ttml-word,
-.ttml-word.sung-third {
-  font-weight: 900;
-}
-/* Both singers at once: the second voice's lean and the third's weight. */
-.ttml-line.sung-together .ttml-word,
-.ttml-word.sung-together {
-  font-style: italic;
-  font-weight: 900;
-  font-synthesis: style;
-}
-.ttml-line.sung-second .ttml-word.sung-first,
-.ttml-line.sung-third .ttml-word.sung-first,
-.ttml-line.sung-together .ttml-word.sung-first {
-  font-style: normal;
-  font-weight: inherit;
-}
-
 /* An instrumental song has no lyrics to show, so the artwork stands alone in the middle. */
 .lyrics-page.instrumental:not(.narrow, .canvas-lyrics) {
   grid-template-columns: minmax(0, 1fr);

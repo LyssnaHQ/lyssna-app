@@ -342,12 +342,8 @@
 .ttml-voice {
   font-weight: 500;
 }
-.ttml-voice.sung-second {
-  font-style: italic;
-}
-.ttml-voice.sung-third {
-  color: #ffffffd9;
-  font-weight: 800;
+.ttml-voice[style] {
+  color: rgb(var(--voice-rgb));
 }
 .ttml-card {
   display: grid;
@@ -611,6 +607,13 @@
 .ttml-unit.started .ttml-word,
 .ttml-unit.timed .ttml-word {
   color: #fff;
+}
+/* Each singer's colour, as in the lyrics view; the playing word stays green. */
+.ttml-unit:not(.live) .ttml-word.voiced {
+  color: rgb(var(--voice-rgb) / 0.6);
+}
+.ttml-unit:is(.started, .timed):not(.live) .ttml-word.voiced {
+  color: rgb(var(--voice-rgb));
 }
 .ttml-pieces {
   display: inline-flex;

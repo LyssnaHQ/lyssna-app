@@ -1,7 +1,12 @@
 import { clippedTitle } from "./clipped-title";
 import { voicesOf } from "./song-parts";
-import { headingParts } from "./voice-colors";
 import {
+  headingParts,
+  resolveSongVoices,
+  voiceStyleFor,
+} from "./voice-colors";
+import {
+  type CSSProperties,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -52,7 +57,13 @@ import {
 } from "./review-quotes";
 import { Cover, usePlaybackClock } from "./components";
 import type { AppState } from "./state";
-import type { AppleOriginal, Lyrics, PlayerRequest, Track } from "./types";
+import type {
+  AppleOriginal,
+  Line,
+  Lyrics,
+  PlayerRequest,
+  Track,
+} from "./types";
 import {
   dismissDraft,
   forgetWorking,
@@ -1652,6 +1663,34 @@ export function TtmlCreator({
   };
   const dropClass = (key: string) =>
     drop.startsWith(`${key}:`) ? ` drop-${drop.slice(key.length + 1)}` : "";
+  // Each singer's colour, as the lyrics view gives it.
+  const voiceColours = resolveSongVoices(
+    lines.map((line, index) => {
+      const voice = lineVoice(lines, index);
+      return {
+        section: line.part,
+        section_singer: line.singer,
+        sung_by:
+          voice === TOGETHER
+            ? "together"
+            : voice > 0
+              ? voiceStyleFor(voice)
+              : undefined,
+      } as Line;
+    }),
+  );
+  const voiceStyle = (rgb?: string) =>
+    rgb ? ({ "--voice-rgb": rgb } as CSSProperties) : undefined;
+  const wordRgb = (at: Cursor) => {
+    const { lineRgb, voiceRgbs } = voiceColours[at.line] ?? {};
+    if (!voiceRgbs) return;
+    const own = unitVoice(lines, at);
+    return own === TOGETHER
+      ? voiceRgbs.at(-1)
+      : own >= 0
+        ? voiceRgbs[own]
+        : lineRgb;
+  };
   const voiceGroup = (index: number): MenuAction[][] => {
     const voices = sectionVoices(lines, index);
     if (!voices.length) return [];
@@ -4117,12 +4156,16 @@ export function TtmlCreator({
                       ) : (
                         line.singer &&
                         (voicesOf(line.singer).length > 1
-                          ? // Styled as Genius sets the voices apart.
-                            headingParts(line.singer).map((voice, index) => (
+                          ? headingParts(line.singer).map((voice, index) => (
                               <Fragment key={index}>
                                 {voice.before}
                                 <span
-                                  className={`ttml-voice${WORD_VOICE_CLASS[index] ?? ""}`}
+                                  className="ttml-voice"
+                                  style={voiceStyle(
+                                    voiceColours[lineIndex]?.headingVoices?.[
+                                      index
+                                    ]?.rgb,
+                                  )}
                                 >
                                   {voice.name}
                                 </span>
@@ -4604,7 +4647,8 @@ export function TtmlCreator({
                             >
                               <TimePill ms={unit.start} />
                               <span
-                                className={`ttml-word${voiceClass(WORD_VOICE_CLASS, unitVoice(lines, at))}`}
+                                className={`ttml-word${voiceClass(WORD_VOICE_CLASS, unitVoice(lines, at))}${wordRgb(at) ? " voiced" : ""}`}
+                                style={voiceStyle(wordRgb(at))}
                                 title={
                                   syncRoman && unit.roman
                                     ? unit.text
