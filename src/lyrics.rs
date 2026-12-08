@@ -1515,7 +1515,15 @@ fn fetch_from(
     {
         return Ok(lyrics);
     }
-    fetch_sources(client, track, access_token, native, root, key, network)
+    fetch_sources(
+        client,
+        track,
+        access_token,
+        native,
+        root,
+        key,
+        SourcePick::Shown { network },
+    )
 }
 
 /// The best lyrics from the sources, passing over lyrics loaded or saved
@@ -1534,8 +1542,16 @@ pub fn from_sources(
         native,
         root,
         track_key(track),
-        true,
+        SourcePick::BestTiming,
     )
+}
+
+#[derive(Clone, Copy)]
+enum SourcePick {
+    /// The lyrics page's choice; offline, only what is saved.
+    Shown { network: bool },
+    /// The TTML Creator's: the best timing any source has.
+    BestTiming,
 }
 
 fn fetch_sources(
@@ -1545,8 +1561,12 @@ fn fetch_sources(
     native: &crate::native::NativeControls,
     root: std::path::PathBuf,
     key: String,
-    network: bool,
+    pick: SourcePick,
 ) -> Result<Lyrics> {
+    let network = match pick {
+        SourcePick::Shown { network } => network,
+        SourcePick::BestTiming => true,
+    };
     // Every enabled source is asked at once; the best answer in the chosen
     // order wins as soon as it is known, while slower sources finish in the
     // background and keep their own three-day cache.
@@ -1640,6 +1660,19 @@ fn fetch_sources(
         }
     };
     let fetch: crate::lyric_sources::SourceFetch = std::sync::Arc::new(fetch);
+    if matches!(pick, SourcePick::BestTiming) {
+        let order: Vec<String> =
+            song_source
+                .into_iter()
+                .chain(sources)
+                .fold(Vec::new(), |mut order, source| {
+                    if !order.contains(&source) {
+                        order.push(source);
+                    }
+                    order
+                });
+        return crate::lyric_sources::fetch_best_timing(&order, fetch);
+    }
     // A source chosen for this song wins whenever it has lyrics; without
     // them the usual order answers.
     if let Some(chosen) = song_source

@@ -252,6 +252,49 @@ pub fn fetch_best(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
     pick_best(sources, &results)
 }
 
+/// For the TTML Creator: waits for every source, then takes the first in
+/// order with word timing, else the first timed by line, else plain text.
+pub fn fetch_best_timing(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
+    let (sender, answers) = std::sync::mpsc::channel();
+    for (index, source) in sources.iter().enumerate() {
+        let (sender, fetch, source) = (sender.clone(), fetch.clone(), source.clone());
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(&source)))
+                .unwrap_or_else(|_| Err(anyhow!("Lyrics source failed")));
+            let _ = sender.send((index, result));
+        });
+    }
+    drop(sender);
+    let mut results: Vec<Option<Result<Lyrics>>> = sources.iter().map(|_| None).collect();
+    while let Ok((index, result)) = answers.recv() {
+        results[index] = Some(result);
+    }
+    pick_best_timing(sources, results)
+}
+
+fn pick_best_timing(sources: &[String], results: Vec<Option<Result<Lyrics>>>) -> Result<Lyrics> {
+    let mut failure: Option<String> = None;
+    let mut found: Vec<Lyrics> = Vec::new();
+    for (source, result) in sources.iter().zip(results) {
+        match result {
+            Some(Ok(lyrics)) if lyrics.instrumental && source == "lyssna" => return Ok(lyrics),
+            Some(Ok(lyrics)) if !lyrics.instrumental && usable(source, &lyrics) => {
+                found.push(lyrics)
+            }
+            Some(Err(error)) if unreachable(&error) => failure = Some(error.to_string()),
+            _ => {}
+        }
+    }
+    let best = found.iter().map(quality).max();
+    match best.and_then(|best| found.into_iter().find(|lyrics| quality(lyrics) == best)) {
+        Some(lyrics) => Ok(lyrics),
+        None => Err(match failure {
+            Some(failure) => Unreachable(failure).into(),
+            None => anyhow!(NO_LYRICS),
+        }),
+    }
+}
+
 /// Whether the source is one whose lyrics stop LRCLIB and Netease counting.
 fn preferred_source(source: &str) -> bool {
     matches!(source, "lyssna" | "spicy" | "apple")
@@ -748,6 +791,23 @@ mod tests {
             synced,
             ..Lyrics::default()
         }
+    }
+
+    #[test]
+    fn best_timing_prefers_words_then_lines_in_order() {
+        let sources: Vec<String> = ["lyssna", "lrclib", "apple"].map(String::from).into();
+        let pick = |answers: [Option<Lyrics>; 3]| {
+            let results = answers
+                .into_iter()
+                .map(|lyrics| Some(lyrics.ok_or_else(|| anyhow!("none"))))
+                .collect();
+            pick_best_timing(&sources, results).map(|lyrics| quality(&lyrics))
+        };
+        let line = || Some(timed(false, true));
+        let word = || Some(timed(true, true));
+        assert_eq!(pick([line(), None, word()]).unwrap(), 3);
+        assert_eq!(pick([Some(timed(false, false)), line(), None]).unwrap(), 2);
+        assert!(pick([None, None, None]).is_err());
     }
 
     #[test]
