@@ -1,3 +1,4 @@
+import * as engine from "./lyric-engine";
 import type { Track, TrackFacts } from "./types";
 export interface SongFilters {
   query: string;
@@ -9,16 +10,6 @@ export interface SongFilters {
   /** Orders the Random sort; a new one reshuffles. */
   seed?: number;
 }
-/** A row's place in the Random sort: the same for one seed, so the list
- * holds still while more of the playlist loads. */
-function shuffleKey(seed: number, uri: string, index: number) {
-  let hash = 2166136261 ^ seed;
-  for (const char of `${uri}:${index}`) {
-    hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  }
-  return hash >>> 0;
-}
-/** Keep displayed order and duplicate occurrences when starting a queue. */
 /** Spotify can play it, or it is a local song found on this computer. */
 export function playable(track: Track) {
   return (!track.is_local || !!track.on_disk) && !track.unavailable;
@@ -77,17 +68,6 @@ export const LENGTHS: Record<string, [number, number]> = {
   "5to10": [5 * MINUTE, 10 * MINUTE],
   over10: [10 * MINUTE, Infinity],
 };
-/** Text sorts compare like Spotify: case-insensitive, numbers in order. */
-const TEXT_SORTS: Record<string, [(track: Track) => string, 1 | -1]> = {
-  title_asc: [(track) => track.name, 1],
-  title_desc: [(track) => track.name, -1],
-  album_asc: [(track) => track.album.name, 1],
-  album_desc: [(track) => track.album.name, -1],
-};
-const collator = new Intl.Collator(undefined, {
-  sensitivity: "base",
-  numeric: true,
-});
 
 /** Clicking a column header cycles like Spotify: ascending, descending,
  * then back to the playlist's own order. Date added ascends oldest first,
@@ -117,85 +97,34 @@ export function collectionTracks(
   filters: SongFilters,
   now = Date.now(),
 ) {
-  const query = filters.query.trim().toLocaleLowerCase();
-  const release = (track: Track) =>
-    Date.parse(
-      // The song's own album date is there from the start, so release
-      // order holds while facts are still loading.
+  if (!tracks.length) return [];
+  const rows = tracks.map((track) => {
+    const release = Date.parse(
       track.album.release_date || facts[track.uri]?.release_date || "",
     );
-  return tracks
-    .map((track, index) => ({ track, index }))
-    .filter(({ track }) => {
-      if (
-        query &&
-        !`${track.name} ${track.album.name} ${track.artists.map((artist) => artist.name).join(" ")}`
-          .toLocaleLowerCase()
-          .includes(query)
-      )
-        return false;
-      const genres = genresFor(track, facts);
-      if (
-        filters.genre &&
-        (filters.genre === "unknown"
-          ? genres.length > 0
-          : !genres.includes(filters.genre))
-      )
-        return false;
-      if (filters.age) {
-        const years = (now - release(track)) / (365.25 * 86400000);
-        if (!Number.isFinite(years)) return false;
-        if (filters.age === "year" && years > 1) return false;
-        if (filters.age === "five" && (years <= 1 || years > 5)) return false;
-        if (filters.age === "ten" && (years <= 5 || years > 10)) return false;
-        if (filters.age === "older" && years <= 10) return false;
-      }
-      const band = filters.length ? LENGTHS[filters.length] : undefined;
-      if (
-        band &&
-        !(track.duration_ms >= band[0] && track.duration_ms < band[1])
-      )
-        return false;
-      return true;
-    })
-    .sort((a, b) => {
-      const text = TEXT_SORTS[filters.sort];
-      if (text) {
-        const [field, direction] = text;
-        return (
-          direction * collator.compare(field(a.track), field(b.track)) ||
-          a.index - b.index
-        );
-      }
-      const value = (track: Track) =>
-        filters.sort === "longest" || filters.sort === "shortest"
-          ? track.duration_ms
-          : filters.sort === "popular"
-            ? facts[track.uri]?.plays
-            : filters.sort === "recent" || filters.sort === "added_oldest"
-              ? Date.parse(track.added_at || "")
-              : release(track);
-      if (filters.sort === "order") return a.index - b.index;
-      if (filters.sort === "random") {
-        const seed = filters.seed ?? 0;
-        return (
-          shuffleKey(seed, a.track.uri, a.index) -
-            shuffleKey(seed, b.track.uri, b.index) || a.index - b.index
-        );
-      }
-      const left = value(a.track),
-        right = value(b.track),
-        hasLeft = left != null && Number.isFinite(left),
-        hasRight = right != null && Number.isFinite(right);
-      if (!hasLeft || !hasRight)
-        return Number(hasRight) - Number(hasLeft) || a.index - b.index;
-      return (
-        (filters.sort === "oldest" ||
-        filters.sort === "added_oldest" ||
-        filters.sort === "shortest"
-          ? left! - right!
-          : right! - left!) || a.index - b.index
-      );
-    })
-    .map(({ track }) => track);
+    const added = Date.parse(track.added_at || "");
+    const plays = facts[track.uri]?.plays;
+    return {
+      uri: track.uri,
+      name: track.name,
+      album: track.album.name,
+      artists: track.artists.map((artist) => artist.name).join(" "),
+      genres: genresFor(track, facts),
+      duration_ms: track.duration_ms,
+      ...(Number.isFinite(release) && { release_ms: release }),
+      ...(Number.isFinite(added) && { added_ms: added }),
+      ...(plays != null && Number.isFinite(plays) && { plays }),
+    };
+  });
+  const indices = engine.filterSortCollection(
+    JSON.stringify(rows),
+    filters.query,
+    filters.genre,
+    filters.age,
+    filters.length ?? "",
+    filters.sort,
+    (filters.seed ?? 0) | 0,
+    now,
+  );
+  return Array.from(indices, (index) => tracks[index]);
 }

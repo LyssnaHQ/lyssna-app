@@ -1,6 +1,7 @@
 //! Lyssna's lyric timing and motion. The web view loads this as WebAssembly
 //! and keeps only DOM work in TypeScript.
 
+pub mod collection;
 pub mod colors;
 pub mod formats;
 pub mod gibberish;
@@ -1024,6 +1025,56 @@ pub fn gibberish_line(text: &str) -> String {
 #[wasm_bindgen(js_name = gibberishSyllables)]
 pub fn gibberish_syllables(syllables: Vec<String>) -> Vec<String> {
     gibberish::gibberish_syllables(&syllables)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = filterSortCollection)]
+pub fn filter_sort_collection_wasm(
+    rows_json: &str,
+    query: &str,
+    genre: &str,
+    age: &str,
+    length: &str,
+    sort: &str,
+    seed: i32,
+    now_ms: f64,
+) -> Vec<u32> {
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(rows_json).unwrap_or_default();
+    let rows: Vec<collection::TrackRow> = parsed
+        .iter()
+        .map(|entry| {
+            let s = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let f = |key: &str| entry.get(key).and_then(serde_json::Value::as_f64);
+            let genres = entry
+                .get("genres")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            collection::TrackRow {
+                uri: s("uri"),
+                name: s("name"),
+                album: s("album"),
+                artists: s("artists"),
+                genres,
+                duration_ms: f("duration_ms").unwrap_or(0.0),
+                release_ms: f("release_ms"),
+                added_ms: f("added_ms"),
+                plays: f("plays"),
+            }
+        })
+        .collect();
+    collection::filter_sort_indices(&rows, query, genre, age, length, sort, seed, now_ms)
 }
 
 #[wasm_bindgen(js_name = animatorParameters)]

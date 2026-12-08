@@ -161,6 +161,8 @@ export function exportLyrics(format: string, lines: string): string;
 
 export function extractBracketBacking(lyrics: string): string;
 
+export function filterSortCollection(rows_json: string, query: string, genre: string, age: string, length: string, sort: string, seed: number, now_ms: number): Uint32Array;
+
 /**
  * Onsets as [at, strength] pairs and a tap fit from `fitTaps`, or empty;
  * tempos as [bpm, offset, fitness] triples.
@@ -337,6 +339,7 @@ export interface InitOutput {
     readonly effectiveLineEnd: (a: number, b: number, c: number) => number;
     readonly exportLyrics: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly extractBracketBacking: (a: number, b: number, c: number) => void;
+    readonly filterSortCollection: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => void;
     readonly findTempos: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly fitTaps: (a: number, b: number, c: number) => void;
     readonly gibberishDictionaryCount: () => number;
