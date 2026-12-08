@@ -22483,10 +22483,7 @@ test("TTML Creator keyboard shortcuts select, duplicate and save", async ({
   const card = cards.first();
   await card.getByRole("button", { name: "am", exact: true }).click();
   await page.keyboard.press("Control+a");
-  await expect(card.locator(".ttml-unit.chosen")).toHaveCount(
-    await card.locator(".ttml-unit").count(),
-  );
-  await page.keyboard.press("Control+a");
+  await expect(card.locator(".ttml-unit.chosen")).toHaveCount(0);
   await expect(
     creator.getByRole("toolbar", { name: "Selected lines" }),
   ).toContainText(`${total} lines selected`);

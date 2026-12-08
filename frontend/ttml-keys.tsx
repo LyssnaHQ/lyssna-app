@@ -193,7 +193,7 @@ const editTips = (replayOnDoubleClick: boolean): [string, ReactNode][] => [
   ["Pick several words", modClick("words")],
   ["Pick several lines", modClick("a line")],
   [
-    "Select the line's words, then every line",
+    "Select every line",
     [...caps(MODIFIER), plus, ...caps("A")],
   ],
   ["Copy selected lines", [...caps(MODIFIER), plus, ...caps("C")]],

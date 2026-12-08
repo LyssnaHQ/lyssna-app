@@ -2399,24 +2399,9 @@ export function TtmlCreator({
         if (writingRef.current) setInline(cursor);
         else wordField.current?.focus();
       } else if (ctrl && key === "a") {
-        // First the current line's words, then every line.
-        const all =
-          lines[cursor.line]?.units.map((_, unit) => ({
-            line: cursor.line,
-            unit,
-          })) ?? [];
-        const whole =
-          all.length > 0 &&
-          words.length === all.length &&
-          words.every((each) => each.line === cursor.line);
         setSpaces([]);
-        if (whole || !all.length) {
-          setGroup([]);
-          setPicked(new Set(lines.map((_, index) => index)));
-        } else {
-          setPicked(new Set());
-          setGroup(all);
-        }
+        setGroup([]);
+        setPicked(new Set(lines.map((_, index) => index)));
       } else if (ctrl && key === "d") {
         const indexes = selectedLineIndexes(
           lines,
