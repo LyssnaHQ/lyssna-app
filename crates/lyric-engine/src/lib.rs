@@ -1093,6 +1093,7 @@ pub fn standalone_preferences_wasm(file_json: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = filterSortCollection)]
 pub fn filter_sort_collection_wasm(
     rows_json: &str,

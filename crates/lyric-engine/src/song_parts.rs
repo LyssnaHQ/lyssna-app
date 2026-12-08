@@ -144,19 +144,18 @@ pub(crate) fn separator_spans(text: &str, include_comma: bool) -> Vec<(usize, us
             i += text[i..].chars().next().map_or(1, char::len_utf8);
         }
         let token_start = i;
-        let matched_len = if i < bytes.len() && bytes[i] == b'&' {
-            Some(1)
-        } else if include_comma && i < bytes.len() && bytes[i] == b',' {
-            Some(1)
-        } else if i + 3 <= bytes.len()
-            && bytes[i..i + 3].eq_ignore_ascii_case(b"and")
-            && (token_start == 0 || !is_word_byte(bytes[token_start - 1]))
-            && (i + 3 == bytes.len() || !is_word_byte(bytes[i + 3]))
-        {
-            Some(3)
-        } else {
-            None
-        };
+        let matched_len =
+            if i < bytes.len() && (bytes[i] == b'&' || (include_comma && bytes[i] == b',')) {
+                Some(1)
+            } else if i + 3 <= bytes.len()
+                && bytes[i..i + 3].eq_ignore_ascii_case(b"and")
+                && (token_start == 0 || !is_word_byte(bytes[token_start - 1]))
+                && (i + 3 == bytes.len() || !is_word_byte(bytes[i + 3]))
+            {
+                Some(3)
+            } else {
+                None
+            };
         if let Some(len) = matched_len {
             let mut end = token_start + len;
             while end < bytes.len() && text[end..].chars().next().is_some_and(char::is_whitespace) {

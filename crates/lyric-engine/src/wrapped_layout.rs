@@ -739,7 +739,9 @@ fn story_picks(story: &WrappedStory) -> Option<(WrappedLine, Vec<WrappedPick>)> 
     Some((heading.clone(), picks))
 }
 
-fn story_facts(lines: &[WrappedLine]) -> Option<(Vec<(String, String)>, Vec<WrappedLine>)> {
+type StoryFacts = (Vec<(String, String)>, Vec<WrappedLine>);
+
+fn story_facts(lines: &[WrappedLine]) -> Option<StoryFacts> {
     let heading = lines.iter().position(|line| !is_small_kind(line.size))?;
     let tail = &lines[heading + 1..];
     if tail.len() < 4
@@ -751,8 +753,8 @@ fn story_facts(lines: &[WrappedLine]) -> Option<(Vec<(String, String)>, Vec<Wrap
         return None;
     }
     let mut facts = Vec::with_capacity(tail.len() / 2);
-    for pair in tail.chunks_exact(2) {
-        facts.push((pair[0].text.clone(), pair[1].text.clone()));
+    for [label, value] in tail.as_chunks::<2>().0 {
+        facts.push((label.text.clone(), value.text.clone()));
     }
     Some((facts, lines[..=heading].to_vec()))
 }

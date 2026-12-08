@@ -65,7 +65,7 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [u8; 3] {
 /// darkened enough for white text to stay readable.
 pub fn header_color(pixels: &[u8]) -> [u8; 3] {
     let mut buckets: HashMap<i32, (f64, [f64; 3])> = HashMap::new();
-    for chunk in pixels.chunks_exact(4) {
+    for chunk in pixels.as_chunks::<4>().0 {
         if chunk[3] < 128 {
             continue;
         }

@@ -368,7 +368,7 @@ pub fn gibberish_syllables(syllables: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(syllables.len());
     for indexes in groups {
         let joined: String = indexes.iter().map(|&i| syllables[i].as_str()).collect();
-        let text = gibberish_words(&[joined.clone()])
+        let text = gibberish_words(std::slice::from_ref(&joined))
             .into_iter()
             .next()
             .unwrap_or_default();

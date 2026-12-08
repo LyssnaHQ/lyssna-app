@@ -69,7 +69,13 @@ impl ChoiceVal {
     }
 }
 
-const CHOICES: [(&str, &str, &[(&str, ChoiceVal)]); 11] = [
+type ChoiceSpec = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, ChoiceVal)],
+);
+
+const CHOICES: [ChoiceSpec; 11] = [
     (
         "romanizationDisplay",
         "romanization_below",
