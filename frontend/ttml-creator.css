@@ -2242,8 +2242,28 @@
 .creator-wave-slot .ttml-bar-wave {
   height: 44px;
 }
+.creator-wave-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.creator-wave-row .creator-wave-slot {
+  flex: 1;
+}
 .creator-speed-slot {
   flex-shrink: 0;
+}
+.creator-speed-reset {
+  display: grid;
+  padding: 2px;
+  place-items: center;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+}
+.creator-speed-reset:hover:not(:disabled) {
+  color: #fff;
 }
 .creator-speed {
   display: flex;

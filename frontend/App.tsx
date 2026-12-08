@@ -8120,9 +8120,6 @@ function PlayerBar({
                 <CirclePlus size={20} />
               )}
             </button>
-            {creatorSlots && (
-              <div className="creator-speed-slot" ref={creatorSlots.speed} />
-            )}
           </>
         ) : (
           <div className="player-placeholder">
@@ -8220,7 +8217,10 @@ function PlayerBar({
           </button>
         </div>
         {creatorSlots ? (
-          <div className="creator-wave-slot" ref={creatorSlots.wave} />
+          <div className="creator-wave-row">
+            <div className="creator-wave-slot" ref={creatorSlots.wave} />
+            <div className="creator-speed-slot" ref={creatorSlots.speed} />
+          </div>
         ) : (
           <SeekRow state={state} onPlayer={onPlayer} />
         )}

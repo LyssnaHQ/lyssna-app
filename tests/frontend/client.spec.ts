@@ -18965,7 +18965,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
       command,
     );
   const speed = page
-    .locator(".player-song")
+    .locator(".creator-speed-slot")
     .getByRole("slider", { name: "Playback speed" });
   await speed.fill("0.5");
   await expect.poll(() => last("playback_speed")).toEqual({ percent: 50 });
@@ -20342,6 +20342,11 @@ test("TTML Creator plays the song itself, slowed, while Spotify Soloist plays", 
   expect(
     (await calls("playback_speed")).filter((args: any) => args.percent !== 100),
   ).toEqual([]);
+  const wave = (await bar.locator(".creator-wave-slot").boundingBox())!;
+  const dial = (await speed.boundingBox())!;
+  expect(dial.x).toBeGreaterThan(wave.x + wave.width);
+  await bar.getByRole("button", { name: "Reset playback speed" }).dblclick();
+  await expect(speed).toHaveValue("1");
 
   // Pausing and seeking stay with Lyssna; Soloist hears none of it.
   const quiet = (await requests()).length;
@@ -20424,7 +20429,7 @@ test("TTML Creator puts a waveform and speed in the player bar", async ({
   );
   expect(Math.abs(sought - 90_000)).toBeLessThan(1000);
   await page
-    .locator(".player-song")
+    .locator(".creator-speed-slot")
     .getByRole("slider", { name: "Playback speed" })
     .fill("0.75");
   await expect

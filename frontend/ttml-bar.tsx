@@ -193,7 +193,16 @@ export function CreatorSpeed({
         enabled ? "Playback speed" : "Speed works when Lyssna plays the song"
       }
     >
-      <Gauge size={16} />
+      <button
+        type="button"
+        className="creator-speed-reset"
+        aria-label="Reset playback speed"
+        title="Double-click to reset to 1.00×"
+        disabled={!enabled}
+        onDoubleClick={() => onSpeed(1)}
+      >
+        <Gauge size={16} />
+      </button>
       <input
         type="range"
         aria-label="Playback speed"
