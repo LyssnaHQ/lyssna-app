@@ -1,6 +1,6 @@
 // @ts-check
 
-const artifact = /^releases\/\d+\.\d+\.\d+\/(windows-x86_64\/(lyssna\.exe|spotiflex\.exe|source\.zip)|macos-universal\/Lyssna\.app\.zip|linux-x86_64\/(Lyssna\.AppImage|lyssna\.deb))$/;
+const artifact = /^releases\/\d+\.\d+\.\d+\/(windows-x86_64\/(lyssna\.exe|spotiflex\.exe|source\.zip)|macos-universal\/Lyssna\.app\.zip|linux-x86_64\/(Lyssna\.AppImage|lyssna\.deb|lyssna\.tar\.gz))$/;
 // Copies from before the rename read the old channel and only accept spotiflex.exe.
 const channels = new Map([
   ["channels/stable/lyssna-windows-x86_64.json", { target: "windows-x86_64", file: "lyssna.exe" }],
@@ -8,12 +8,14 @@ const channels = new Map([
   ["channels/stable/lyssna-macos-universal.json", { target: "macos-universal", file: "Lyssna.app.zip" }],
   ["channels/stable/lyssna-linux-x86_64.json", { target: "linux-x86_64", file: "Lyssna.AppImage" }],
   ["channels/stable/lyssna-linux-x86_64-deb.json", { target: "linux-x86_64", file: "lyssna.deb" }],
+  ["channels/stable/lyssna-linux-x86_64-tar.json", { target: "linux-x86_64", file: "lyssna.tar.gz" }],
 ]);
 
 const windows = { channel: "channels/stable/lyssna-windows-x86_64.json", filename: "lyssna_setup.exe", type: "application/octet-stream" };
 const macos = { channel: "channels/stable/lyssna-macos-universal.json", filename: "Lyssna-macOS.zip", type: "application/zip" };
 const linuxAppImage = { channel: "channels/stable/lyssna-linux-x86_64.json", filename: "Lyssna.AppImage", type: "application/octet-stream" };
 const linuxDeb = { channel: "channels/stable/lyssna-linux-x86_64-deb.json", filename: "lyssna.deb", type: "application/vnd.debian.binary-package" };
+const linuxTar = { channel: "channels/stable/lyssna-linux-x86_64-tar.json", filename: "lyssna.tar.gz", type: "application/gzip" };
 // Fixed links that always download the current stable release. The
 // lyssna.exe paths stay for links already shared.
 const latest = new Map([
@@ -27,6 +29,8 @@ const latest = new Map([
   ["Lyssna.AppImage", linuxAppImage],
   ["latest/lyssna.deb", linuxDeb],
   ["lyssna.deb", linuxDeb],
+  ["latest/lyssna.tar.gz", linuxTar],
+  ["lyssna.tar.gz", linuxTar],
 ]);
 
 // Installed Windows copies fetch the versioned exe to update themselves; every
@@ -119,7 +123,9 @@ async function publish(request, env, key) {
       ? "application/zip"
       : key.endsWith(".deb")
         ? "application/vnd.debian.binary-package"
-        : "application/octet-stream";
+        : key.endsWith(".tar.gz")
+          ? "application/gzip"
+          : "application/octet-stream";
     const stored = await env.RELEASES.put(key, request.body, { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" } });
     if (!stored) return new Response("Version already exists", { status: 409 });
   }

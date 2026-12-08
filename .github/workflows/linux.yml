@@ -61,10 +61,15 @@ jobs:
       - name: Stage artifacts
         run: |
           set -eu
-          mkdir -p staged
+          mkdir -p staged tarball/lyssna/bin
           cp target/release/bundle/deb/*.deb staged/lyssna.deb
           cp target/release/bundle/appimage/*.AppImage staged/Lyssna.AppImage
           chmod +x staged/Lyssna.AppImage
+          cp target/release/lyssna tarball/lyssna/bin/lyssna
+          cp assets/lyssna.png tarball/lyssna/lyssna.png
+          cp LICENSE tarball/lyssna/LICENSE
+          chmod +x tarball/lyssna/bin/lyssna
+          tar -czf staged/lyssna.tar.gz -C tarball lyssna
           ls -lh staged
       - uses: actions/upload-artifact@v4
         with:
@@ -73,3 +78,4 @@ jobs:
           path: |
             staged/Lyssna.AppImage
             staged/lyssna.deb
+            staged/lyssna.tar.gz

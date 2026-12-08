@@ -209,6 +209,7 @@ const MACOS_CHANNEL: &str = "channels/stable/lyssna-macos-universal.json";
 const LINUX_TARGET: &str = "linux-x86_64";
 const LINUX_APPIMAGE_CHANNEL: &str = "channels/stable/lyssna-linux-x86_64.json";
 const LINUX_DEB_CHANNEL: &str = "channels/stable/lyssna-linux-x86_64-deb.json";
+const LINUX_TAR_CHANNEL: &str = "channels/stable/lyssna-linux-x86_64-tar.json";
 
 /// The universal Mac app zip, on a channel of its own so Windows installs
 /// never see it.
@@ -270,8 +271,8 @@ fn publish_macos(arguments: &[String], upload_files: bool) -> Result<()> {
 
 fn publish_linux(arguments: &[String], upload_files: bool) -> Result<()> {
     ensure!(
-        arguments.len() == 4,
-        "Usage: lyssna-release prepare-linux|publish-linux VERSION APPIMAGE DEB NOTES_FILE"
+        arguments.len() == 5,
+        "Usage: lyssna-release prepare-linux|publish-linux VERSION APPIMAGE DEB TAR_GZ NOTES_FILE"
     );
     let version = semver::Version::parse(&arguments[0])?;
     ensure!(
@@ -284,6 +285,7 @@ fn publish_linux(arguments: &[String], upload_files: bool) -> Result<()> {
     );
     let appimage = Path::new(&arguments[1]);
     let deb = Path::new(&arguments[2]);
+    let tarball = Path::new(&arguments[3]);
     ensure!(
         fs::read(appimage)?.starts_with(b"\x7fELF"),
         "The AppImage must be an ELF executable"
@@ -292,7 +294,11 @@ fn publish_linux(arguments: &[String], upload_files: bool) -> Result<()> {
         fs::read(deb)?.starts_with(b"!<arch>\n"),
         "The .deb package must be a Debian archive"
     );
-    let notes = fs::read_to_string(&arguments[3])?;
+    ensure!(
+        fs::read(tarball)?.starts_with(b"\x1f\x8b"),
+        "The tarball must be a gzip archive"
+    );
+    let notes = fs::read_to_string(&arguments[4])?;
     ensure!(notes.len() <= 16_384, "Release notes exceed limit");
     let key = signing_key()?;
     ensure!(
@@ -315,12 +321,22 @@ fn publish_linux(arguments: &[String], upload_files: bool) -> Result<()> {
         artifact: format!("releases/{version}/{LINUX_TARGET}/lyssna.deb"),
         sha256: file_hash(deb)?,
         size: fs::metadata(deb)?.len(),
+        notes: notes.clone(),
+    };
+    let tar_manifest = Manifest {
+        version: version.to_string(),
+        target: LINUX_TARGET.into(),
+        artifact: format!("releases/{version}/{LINUX_TARGET}/lyssna.tar.gz"),
+        sha256: file_hash(tarball)?,
+        size: fs::metadata(tarball)?.len(),
         notes,
     };
     let appimage_channel = directory.join("lyssna-linux-x86_64.json");
     let deb_channel = directory.join("lyssna-linux-x86_64-deb.json");
+    let tar_channel = directory.join("lyssna-linux-x86_64-tar.json");
     signed_channel(&key, &appimage_manifest, &appimage_channel)?;
     signed_channel(&key, &deb_manifest, &deb_channel)?;
+    signed_channel(&key, &tar_manifest, &tar_channel)?;
     if upload_files {
         let token = secret("publish-token")?;
         let client = reqwest::blocking::Client::builder()
@@ -329,8 +345,10 @@ fn publish_linux(arguments: &[String], upload_files: bool) -> Result<()> {
             .build()?;
         upload(&client, &appimage_manifest.artifact, appimage, &token)?;
         upload(&client, &deb_manifest.artifact, deb, &token)?;
+        upload(&client, &tar_manifest.artifact, tarball, &token)?;
         upload(&client, LINUX_APPIMAGE_CHANNEL, &appimage_channel, &token)?;
         upload(&client, LINUX_DEB_CHANNEL, &deb_channel, &token)?;
+        upload(&client, LINUX_TAR_CHANNEL, &tar_channel, &token)?;
         println!("Published signed Linux version {version} to R2.");
     } else {
         println!(
