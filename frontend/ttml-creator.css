@@ -544,8 +544,8 @@
 .ttml-inline-word {
   box-sizing: border-box;
   field-sizing: content;
-  min-width: 2ch;
-  padding: 0 2px;
+  min-width: 88px;
+  padding: 0 9px;
   border: 0;
   border-radius: 4px;
   outline: 1px solid #ffffff80;

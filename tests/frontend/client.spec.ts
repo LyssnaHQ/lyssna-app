@@ -21140,7 +21140,7 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
     creator.locator(".ttml-unit").nth(0).boundingBox(),
   ]);
   expect(cell!.height).toBeLessThanOrEqual(neighbour!.height + 1);
-  expect(word!.width).toBeLessThan(80);
+  expect(word!.width).toBeGreaterThanOrEqual(88);
   await expect(field).not.toBeFocused();
   expect(await seeks()).toBe(before);
   await page.keyboard.type("world");
