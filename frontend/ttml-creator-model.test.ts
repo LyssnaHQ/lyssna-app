@@ -1929,6 +1929,23 @@ describe("voices in a section that names several singers", () => {
     expect(ttml).not.toContain('ttm:agent="v2"');
     expect(ttml).not.toContain("ttm:name");
   });
+
+  it("adds the artists sung together as a voice of the section", async () => {
+    const { lineVoice, setLineVoice, togetherVoice, withTogetherVoice } =
+      await import("./ttml-creator-model");
+    expect(togetherVoice(lines, 1)).toEqual({
+      voice: "The Kid LAROI & Juice WRLD",
+      added: true,
+    });
+    const together = withTogetherVoice(lines, 1)!;
+    const next = setLineVoice(together.lines, [1], together.voice);
+    expect(next[0].singer).toBe(
+      "The Kid LAROI, Juice WRLD, The Kid LAROI & Juice WRLD",
+    );
+    expect(lineVoice(next, 1)).toBe(2);
+    expect(lineVoice(next, 0)).toBe(0);
+    expect(togetherVoice(next, 1)?.added).toBe(false);
+  });
 });
 
 describe("canSeed", () => {

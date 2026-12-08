@@ -138,7 +138,7 @@ function voiceKey(voice: string): string {
   return names.length ? names.join(" & ") : voice.trim().toLowerCase();
 }
 
-function headingParts(singer: string): { name: string; before: string }[] {
+export function headingParts(singer: string): { name: string; before: string }[] {
   const trimmed = singer.trim();
   if (!trimmed) return [];
   if (trimmed.includes(",")) {

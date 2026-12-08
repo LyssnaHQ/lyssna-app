@@ -1,5 +1,6 @@
 import { clippedTitle } from "./clipped-title";
 import { voicesOf } from "./song-parts";
+import { headingParts } from "./voice-colors";
 import {
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -151,6 +152,8 @@ import {
   setSection,
   setSectionSinger,
   setUnitVoice,
+  togetherVoice,
+  withTogetherVoice,
 } from "./ttml-creator-model";
 import { romanizeLyrics } from "./romanization";
 import { MetadataDialog } from "./ttml-metadata";
@@ -240,6 +243,8 @@ const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
 const REPLAY_ON_DOUBLE_CLICK_KEY = "lyssna.ttml-replay-on-double-click";
 const WORD_ROMAN_KEY = "lyssna.ttml-word-roman";
 const DIVIDE_KEY = "lyssna.ttml-beat-divide";
+const togetherLabel = (voice: string) =>
+  voice.split(" & ").length > 2 ? "everyone" : "both";
 const VOICE_CLASS = ["", " sung-second", " sung-third"];
 const WORD_VOICE_CLASS = [" sung-first", " sung-second", " sung-third"];
 type Tab = "write" | "sync" | "preview";
@@ -1650,12 +1655,26 @@ export function TtmlCreator({
     if (!voices.length) return [];
     const current = lineVoice(lines, index);
     const targets = picked.has(index) ? picked : [index];
+    const together = togetherVoice(lines, index);
     return [
-      voices.map((voice, at) => ({
-        label: `Sung by ${voice}`,
-        checked: at === current,
-        run: () => setLines(setLineVoice(lines, targets, voice)),
-      })),
+      [
+        ...voices.map((voice, at) => ({
+          label: `Sung by ${voice}`,
+          checked: at === current,
+          run: () => setLines(setLineVoice(lines, targets, voice)),
+        })),
+        ...(together?.added
+          ? [
+              {
+                label: `Sung by ${togetherLabel(together.voice)}`,
+                run: () => {
+                  const next = withTogetherVoice(lines, index)!;
+                  setLines(setLineVoice(next.lines, targets, next.voice));
+                },
+              },
+            ]
+          : []),
+      ],
     ];
   };
   const wordVoiceGroup = (at: Cursor, targets: Cursor[]): MenuAction[][] => {
@@ -1663,12 +1682,27 @@ export function TtmlCreator({
     if (!voices.length) return [];
     const own = unitVoice(lines, at);
     const current = own >= 0 ? own : lineVoice(lines, at.line);
+    const words = targets.length > 1 ? "Words" : "Word";
+    const together = togetherVoice(lines, at.line);
     return [
-      voices.map((voice, index) => ({
-        label: `${targets.length > 1 ? "Words" : "Word"} sung by ${voice}`,
-        checked: index === current,
-        run: () => setLines(setUnitVoice(lines, targets, voice)),
-      })),
+      [
+        ...voices.map((voice, index) => ({
+          label: `${words} sung by ${voice}`,
+          checked: index === current,
+          run: () => setLines(setUnitVoice(lines, targets, voice)),
+        })),
+        ...(together?.added
+          ? [
+              {
+                label: `${words} sung by ${togetherLabel(together.voice)}`,
+                run: () => {
+                  const next = withTogetherVoice(lines, at.line)!;
+                  setLines(setUnitVoice(next.lines, targets, next.voice));
+                },
+              },
+            ]
+          : []),
+      ],
     ];
   };
   const sectionMenuGroups = (index: number): MenuAction[][] => {
@@ -4086,13 +4120,13 @@ export function TtmlCreator({
                         line.singer &&
                         (voicesOf(line.singer).length > 1
                           ? // Styled as Genius sets the voices apart.
-                            voicesOf(line.singer).map((voice, index) => (
+                            headingParts(line.singer).map((voice, index) => (
                               <Fragment key={index}>
-                                {index > 0 && ", "}
+                                {voice.before}
                                 <span
                                   className={`ttml-voice${WORD_VOICE_CLASS[index] ?? ""}`}
                                 >
-                                  {voice}
+                                  {voice.name}
                                 </span>
                               </Fragment>
                             ))

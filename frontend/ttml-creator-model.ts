@@ -3796,6 +3796,39 @@ export function unitVoice(lines: CreatorLine[], at: Cursor) {
   return sungBy ? voices.indexOf(sungBy) : -1;
 }
 
+/** The section's voices sung together ("A & B"), when it names more than
+ *  one artist and no voice already joins them all. */
+export function togetherVoice(lines: CreatorLine[], index: number) {
+  const voices = sectionVoices(lines, index);
+  const solo = voices.filter((voice) => artistNames(voice).length === 1);
+  if (solo.length < 2) return;
+  const all = new Set(solo.map((voice) => voice.toLowerCase()));
+  const joined = voices.find((voice) => {
+    const names = artistNames(voice).map((name) => name.toLowerCase());
+    return names.length === all.size && names.every((name) => all.has(name));
+  });
+  return { voice: joined ?? solo.join(" & "), added: !joined };
+}
+
+/** The section's together voice, adding it to the section's voices
+ *  ("A, B, A & B") when it isn't one yet. */
+export function withTogetherVoice(lines: CreatorLine[], index: number) {
+  const together = togetherVoice(lines, index);
+  if (!together) return;
+  if (!together.added) return { lines, voice: together.voice };
+  let header = index;
+  while (header > 0 && !lines[header].part) header--;
+  const voices = sectionVoices(lines, index);
+  return {
+    voice: together.voice,
+    lines: lines.map((line, at) =>
+      at === header
+        ? { ...line, singer: [...voices, together.voice].join(", ") }
+        : line,
+    ),
+  };
+}
+
 /** Sets who sings each of these lines; the first voice clears it. */
 export function setLineVoice(
   lines: CreatorLine[],

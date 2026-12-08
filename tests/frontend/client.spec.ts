@@ -19479,6 +19479,22 @@ test("TTML Creator names sections from Genius without touching timings", async (
   ]);
   await creator.locator(".ttml-part").nth(2).click({ button: "right" });
   await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
+  await creator.getByLabel("Section singers").fill("Aiko & Ren");
+  await creator.getByLabel("Section singers").press("Enter");
+  await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
+    "Bridge - Aiko & Ren",
+  );
+  await creator.locator(".ttml-line").nth(2).click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Line actions" })
+    .getByRole("menuitem", { name: "Sung by both" })
+    .click();
+  await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
+    "Bridge - Aiko, Ren, Aiko & Ren",
+  );
+  await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(/sung-third/);
+  await creator.locator(".ttml-part").nth(2).click({ button: "right" });
+  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
   await creator.getByLabel("Section singers").fill("Aiko");
   await creator.getByLabel("Section singers").press("Enter");
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText("Bridge - Aiko");
