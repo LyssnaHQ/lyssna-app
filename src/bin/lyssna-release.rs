@@ -206,6 +206,9 @@ fn publish(arguments: &[String], upload_files: bool) -> Result<()> {
 
 const MACOS_TARGET: &str = "macos-universal";
 const MACOS_CHANNEL: &str = "channels/stable/lyssna-macos-universal.json";
+const LINUX_TARGET: &str = "linux-x86_64";
+const LINUX_APPIMAGE_CHANNEL: &str = "channels/stable/lyssna-linux-x86_64.json";
+const LINUX_DEB_CHANNEL: &str = "channels/stable/lyssna-linux-x86_64-deb.json";
 
 /// The universal Mac app zip, on a channel of its own so Windows installs
 /// never see it.
@@ -265,6 +268,79 @@ fn publish_macos(arguments: &[String], upload_files: bool) -> Result<()> {
     Ok(())
 }
 
+fn publish_linux(arguments: &[String], upload_files: bool) -> Result<()> {
+    ensure!(
+        arguments.len() == 4,
+        "Usage: lyssna-release prepare-linux|publish-linux VERSION APPIMAGE DEB NOTES_FILE"
+    );
+    let version = semver::Version::parse(&arguments[0])?;
+    ensure!(
+        version.pre.is_empty() && version.build.is_empty(),
+        "Stable versions must use MAJOR.MINOR.PATCH"
+    );
+    ensure!(
+        arguments[0] == env!("CARGO_PKG_VERSION"),
+        "Release version must match Cargo.toml"
+    );
+    let appimage = Path::new(&arguments[1]);
+    let deb = Path::new(&arguments[2]);
+    ensure!(
+        fs::read(appimage)?.starts_with(b"\x7fELF"),
+        "The AppImage must be an ELF executable"
+    );
+    ensure!(
+        fs::read(deb)?.starts_with(b"!<arch>\n"),
+        "The .deb package must be a Debian archive"
+    );
+    let notes = fs::read_to_string(&arguments[3])?;
+    ensure!(notes.len() <= 16_384, "Release notes exceed limit");
+    let key = signing_key()?;
+    ensure!(
+        STANDARD.encode(key.verifying_key().to_bytes()) == lyssna::updater::PUBLIC_KEY.trim(),
+        "Release signing key does not match the compiled public key; rebuild first"
+    );
+    let directory = Path::new("dist").join(format!("{version}"));
+    fs::create_dir_all(&directory)?;
+    let appimage_manifest = Manifest {
+        version: version.to_string(),
+        target: LINUX_TARGET.into(),
+        artifact: format!("releases/{version}/{LINUX_TARGET}/Lyssna.AppImage"),
+        sha256: file_hash(appimage)?,
+        size: fs::metadata(appimage)?.len(),
+        notes: notes.clone(),
+    };
+    let deb_manifest = Manifest {
+        version: version.to_string(),
+        target: LINUX_TARGET.into(),
+        artifact: format!("releases/{version}/{LINUX_TARGET}/lyssna.deb"),
+        sha256: file_hash(deb)?,
+        size: fs::metadata(deb)?.len(),
+        notes,
+    };
+    let appimage_channel = directory.join("lyssna-linux-x86_64.json");
+    let deb_channel = directory.join("lyssna-linux-x86_64-deb.json");
+    signed_channel(&key, &appimage_manifest, &appimage_channel)?;
+    signed_channel(&key, &deb_manifest, &deb_channel)?;
+    if upload_files {
+        let token = secret("publish-token")?;
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(600))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        upload(&client, &appimage_manifest.artifact, appimage, &token)?;
+        upload(&client, &deb_manifest.artifact, deb, &token)?;
+        upload(&client, LINUX_APPIMAGE_CHANNEL, &appimage_channel, &token)?;
+        upload(&client, LINUX_DEB_CHANNEL, &deb_channel, &token)?;
+        println!("Published signed Linux version {version} to R2.");
+    } else {
+        println!(
+            "Prepared signed Linux version {version} in {}.",
+            directory.display()
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
@@ -279,8 +355,10 @@ fn main() -> Result<()> {
         Some("publish") => publish(&arguments[1..], true),
         Some("prepare-macos") => publish_macos(&arguments[1..], false),
         Some("publish-macos") => publish_macos(&arguments[1..], true),
+        Some("prepare-linux") => publish_linux(&arguments[1..], false),
+        Some("publish-linux") => publish_linux(&arguments[1..], true),
         _ => bail!(
-            "Commands: setup-keys, sync-github, prepare, publish, prepare-macos, publish-macos"
+            "Commands: setup-keys, sync-github, prepare, publish, prepare-macos, publish-macos, prepare-linux, publish-linux"
         ),
     }
 }

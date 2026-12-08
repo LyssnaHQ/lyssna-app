@@ -1,15 +1,19 @@
 // @ts-check
 
-const artifact = /^releases\/\d+\.\d+\.\d+\/(windows-x86_64\/(lyssna\.exe|spotiflex\.exe|source\.zip)|macos-universal\/Lyssna\.app\.zip)$/;
+const artifact = /^releases\/\d+\.\d+\.\d+\/(windows-x86_64\/(lyssna\.exe|spotiflex\.exe|source\.zip)|macos-universal\/Lyssna\.app\.zip|linux-x86_64\/(Lyssna\.AppImage|lyssna\.deb))$/;
 // Copies from before the rename read the old channel and only accept spotiflex.exe.
 const channels = new Map([
   ["channels/stable/lyssna-windows-x86_64.json", { target: "windows-x86_64", file: "lyssna.exe" }],
   ["channels/stable/windows-x86_64.json", { target: "windows-x86_64", file: "spotiflex.exe" }],
   ["channels/stable/lyssna-macos-universal.json", { target: "macos-universal", file: "Lyssna.app.zip" }],
+  ["channels/stable/lyssna-linux-x86_64.json", { target: "linux-x86_64", file: "Lyssna.AppImage" }],
+  ["channels/stable/lyssna-linux-x86_64-deb.json", { target: "linux-x86_64", file: "lyssna.deb" }],
 ]);
 
 const windows = { channel: "channels/stable/lyssna-windows-x86_64.json", filename: "lyssna_setup.exe", type: "application/octet-stream" };
 const macos = { channel: "channels/stable/lyssna-macos-universal.json", filename: "Lyssna-macOS.zip", type: "application/zip" };
+const linuxAppImage = { channel: "channels/stable/lyssna-linux-x86_64.json", filename: "Lyssna.AppImage", type: "application/octet-stream" };
+const linuxDeb = { channel: "channels/stable/lyssna-linux-x86_64-deb.json", filename: "lyssna.deb", type: "application/vnd.debian.binary-package" };
 // Fixed links that always download the current stable release. The
 // lyssna.exe paths stay for links already shared.
 const latest = new Map([
@@ -19,6 +23,10 @@ const latest = new Map([
   ["lyssna.exe", windows],
   ["latest/Lyssna-macOS.zip", macos],
   ["Lyssna-macOS.zip", macos],
+  ["latest/Lyssna.AppImage", linuxAppImage],
+  ["Lyssna.AppImage", linuxAppImage],
+  ["latest/lyssna.deb", linuxDeb],
+  ["lyssna.deb", linuxDeb],
 ]);
 
 // Installed Windows copies fetch the versioned exe to update themselves; every
@@ -27,7 +35,7 @@ const latest = new Map([
 function downloadKind(key) {
   const [, version, target, file] = key.split("/");
   if (file === "source.zip") return null;
-  const platform = target === "macos-universal" ? "macos" : "windows";
+  const platform = target === "macos-universal" ? "macos" : target === "linux-x86_64" ? "linux" : "windows";
   return { version, platform, kind: platform === "windows" ? "update" : "download" };
 }
 
@@ -107,7 +115,12 @@ async function publish(request, env, key) {
     }
   } else {
     if (await env.RELEASES.head(key)) return new Response("Version already exists", { status: 409 });
-    const stored = await env.RELEASES.put(key, request.body, { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: key.endsWith(".zip") ? "application/zip" : "application/octet-stream", cacheControl: "public, max-age=31536000, immutable" } });
+    const contentType = key.endsWith(".zip")
+      ? "application/zip"
+      : key.endsWith(".deb")
+        ? "application/vnd.debian.binary-package"
+        : "application/octet-stream";
+    const stored = await env.RELEASES.put(key, request.body, { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" } });
     if (!stored) return new Response("Version already exists", { status: 409 });
   }
   return new Response(null, { status: 201 });

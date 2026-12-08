@@ -132,6 +132,41 @@ test("macOS releases use their own channel and fixed link", async () => {
   assert.equal((await request("latest/lyssna_setup.exe")).status, 404);
 });
 
+test("Linux releases use their own AppImage and deb channels and fixed links", async () => {
+  const { put, request, envelope } = setup();
+  const appImageChannel = "channels/stable/lyssna-linux-x86_64.json";
+  const debChannel = "channels/stable/lyssna-linux-x86_64-deb.json";
+  const appImage = "releases/0.10.0/linux-x86_64/Lyssna.AppImage";
+  const deb = "releases/0.10.0/linux-x86_64/lyssna.deb";
+  const release = (artifact, size, target = "linux-x86_64") =>
+    envelope({ version: "0.10.0", target, artifact, size, sha256: "a".repeat(64), notes: "" });
+  assert.equal((await request("latest/Lyssna.AppImage")).status, 404);
+  assert.equal((await request("latest/lyssna.deb")).status, 404);
+  assert.equal((await put(appImage, "appimg")).status, 201);
+  assert.equal((await put(deb, "debpkg")).status, 201);
+  assert.equal((await put("releases/0.10.0/linux-x86_64/other.bin", "x")).status, 404);
+  assert.equal((await put(appImageChannel, release(deb, 6))).status, 400);
+  assert.equal((await put(debChannel, release(appImage, 6))).status, 400);
+  assert.equal((await put(appImageChannel, release(appImage, 6))).status, 201);
+  assert.equal((await put(debChannel, release(deb, 6))).status, 201);
+  for (const path of ["latest/Lyssna.AppImage", "Lyssna.AppImage"]) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "appimg");
+    assert.equal(response.headers.get("Content-Type"), "application/octet-stream");
+    assert.equal(response.headers.get("Content-Disposition"), 'attachment; filename="Lyssna.AppImage"');
+    assert.equal(response.headers.get("X-Lyssna-Version"), "0.10.0");
+  }
+  for (const path of ["latest/lyssna.deb", "lyssna.deb"]) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "debpkg");
+    assert.equal(response.headers.get("Content-Type"), "application/vnd.debian.binary-package");
+    assert.equal(response.headers.get("Content-Disposition"), 'attachment; filename="lyssna.deb"');
+    assert.equal(response.headers.get("X-Lyssna-Version"), "0.10.0");
+  }
+});
+
 test("a fixed link serves nothing when the channel's signature fails", async () => {
   const { objects, put, request, envelope } = setup();
   await put("releases/0.4.0/windows-x86_64/lyssna.exe", "first");
