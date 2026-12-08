@@ -170,4 +170,22 @@ describe("resolveSongVoices", () => {
       resolved[0].headingVoices?.[3].rgb,
     );
   });
+
+  it("gives artists sung together the group's colour without a listed group", () => {
+    const resolved = resolveSongVoices([
+      line({ section: "Verse", section_singer: "Ian Asher & D A N N Y" }),
+      line({ sung_by: "together" }),
+    ]);
+    const grouped = resolveSongVoices([
+      line({
+        section: "Verse",
+        section_singer: "Ian Asher, D A N N Y, Ian Asher & D A N N Y",
+      }),
+    ]);
+    expect(resolved[0].headingVoices).toHaveLength(2);
+    expect(resolved[1].lineRgb).toBe(grouped[0].headingVoices?.[2].rgb);
+    expect(wordVoiceRgb({ sung_by: "together" }, resolved[1].voiceRgbs)).toBe(
+      resolved[1].lineRgb,
+    );
+  });
 });

@@ -1930,22 +1930,39 @@ describe("voices in a section that names several singers", () => {
     expect(ttml).not.toContain("ttm:name");
   });
 
-  it("adds the artists sung together as a voice of the section", async () => {
-    const { lineVoice, setLineVoice, togetherVoice, withTogetherVoice } =
-      await import("./ttml-creator-model");
-    expect(togetherVoice(lines, 1)).toEqual({
-      voice: "The Kid LAROI & Juice WRLD",
-      added: true,
-    });
-    const together = withTogetherVoice(lines, 1)!;
-    const next = setLineVoice(together.lines, [1], together.voice);
-    expect(next[0].singer).toBe(
-      "The Kid LAROI, Juice WRLD, The Kid LAROI & Juice WRLD",
+  it("sings lines and words together without listing the group", async () => {
+    const {
+      TOGETHER,
+      lineVoice,
+      setLineVoice,
+      setUnitVoice,
+      toLyrics,
+      toTtml,
+      togetherVoice,
+      unitVoice,
+    } = await import("./ttml-creator-model");
+    const together = togetherVoice(lines, 1)!;
+    expect(together).toBe("The Kid LAROI & Juice WRLD");
+    let next = setLineVoice(lines, [1], together);
+    next = setUnitVoice(next, [{ line: 0, unit: 1 }], together);
+    expect(next[0].singer).toBe("The Kid LAROI & Juice WRLD");
+    expect(lineVoice(next, 1)).toBe(TOGETHER);
+    expect(unitVoice(next, { line: 0, unit: 1 })).toBe(TOGETHER);
+    const shown = toLyrics(next);
+    expect(shown.lines[1].sung_by).toBe("together");
+    expect(shown.lines[0].words[1].sung_by).toBe("together");
+    const ttml = toTtml(next, { name: "GO", artists: [], album: "" } as never);
+    expect(ttml).toContain(
+      'lyssna:voice="The Kid LAROI &amp; Juice WRLD">go</span>',
     );
-    expect(lineVoice(next, 1)).toBe(2);
-    expect(lineVoice(next, 0)).toBe(0);
-    expect(togetherVoice(next, 1)?.added).toBe(false);
+    expect(
+      togetherVoice(
+        [{ ...lines[0], singer: "The Kid LAROI, Juice WRLD, The Kid LAROI & Juice WRLD" }],
+        0,
+      ),
+    ).toBeUndefined();
   });
+
 });
 
 describe("canSeed", () => {

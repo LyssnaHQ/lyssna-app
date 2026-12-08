@@ -1572,6 +1572,7 @@ export function fromLyrics(lyrics: Lyrics): CreatorLine[] {
     .flatMap((line, lineIndex): CreatorLine[] => {
       if (line.section) voices = voicesOf(line.section_singer ?? "");
       const voiceFor = (style?: string) => {
+        if (style === "together") return togetherOf(voices);
         const index = voiceStyleIndex(style);
         return index !== undefined && voices.length > 1
           ? voices[index]
@@ -3147,6 +3148,7 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
   // A section whose first line isn't timed yet starts at its next timed one.
   let section: { part: string; singer?: string } | null = null;
   const styleOf = (voice?: string) => {
+    if (voice && voice === togetherOf(voices)) return "together";
     const at = voice && voices.length > 1 ? voices.indexOf(voice) : -1;
     return at > 0 ? (voiceStyleFor(at) as Line["sung_by"]) : undefined;
   };
@@ -3162,11 +3164,15 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
     line.units.forEach((unit, index) => {
       if (lineTiming || unit.start === undefined) return;
       const own = unit.sungBy && unit.sungBy !== line.sungBy ? voices.indexOf(unit.sungBy) : -1;
+      const together =
+        unit.sungBy !== line.sungBy && unit.sungBy === togetherOf(voices);
       words.push({
         start_ms: unit.start,
         end_ms: Math.max(unit.start, unit.end ?? unit.start),
         text: index > 0 && !unit.joined ? ` ${unit.text}` : unit.text,
-        ...(voices.length > 1 && own >= 0 && { sung_by: voiceStyleFor(own) }),
+        ...(together
+          ? { sung_by: "together" as const }
+          : voices.length > 1 && own >= 0 && { sung_by: voiceStyleFor(own) }),
       });
     });
     const span = lineSpan(line);
@@ -3377,18 +3383,18 @@ export function toTtml(
     // lead and second-singer sides the draft marks.
     const agent = first.opposite ? "v2" : "v1";
     used.add(agent);
+    const together = togetherOf(voices);
+    const known = (sungBy?: string) =>
+      !!sungBy && (voices.includes(sungBy) || sungBy === together);
     const lineVoice =
       voices.length > 1
-        ? first.sungBy && voices.includes(first.sungBy)
+        ? known(first.sungBy)
           ? first.sungBy
           : voices[0]
         : undefined;
     // A word or backing vocal another voice sings names its own voice.
     const own = (sungBy?: string) =>
-      voices.length > 1 &&
-      sungBy &&
-      voices.includes(sungBy) &&
-      sungBy !== lineVoice
+      voices.length > 1 && known(sungBy) && sungBy !== lineVoice
         ? sungBy
         : undefined;
     const standaloneBackground = !paragraph.lead;
@@ -3785,7 +3791,9 @@ export function sectionVoices(lines: CreatorLine[], index: number): string[] {
 /** Which voice sings a line, by its place in the section's list (0 is the first). */
 export function lineVoice(lines: CreatorLine[], index: number) {
   const voices = sectionVoices(lines, index);
-  const at = voices.indexOf(lines[index]?.sungBy ?? "");
+  const sungBy = lines[index]?.sungBy;
+  if (sungBy && sungBy === togetherOf(voices)) return TOGETHER;
+  const at = voices.indexOf(sungBy ?? "");
   return voices.length ? Math.max(0, at) : -1;
 }
 
@@ -3793,41 +3801,29 @@ export function lineVoice(lines: CreatorLine[], index: number) {
 export function unitVoice(lines: CreatorLine[], at: Cursor) {
   const voices = sectionVoices(lines, at.line);
   const sungBy = lines[at.line]?.units[at.unit]?.sungBy;
+  if (sungBy && sungBy === togetherOf(voices)) return TOGETHER;
   return sungBy ? voices.indexOf(sungBy) : -1;
 }
 
-/** The section's voices sung together ("A & B"), when it names more than
- *  one artist and no voice already joins them all. */
-export function togetherVoice(lines: CreatorLine[], index: number) {
-  const voices = sectionVoices(lines, index);
+/** Every artist a section lists on their own, singing at once ("A & B"),
+ *  when the section names no voice that joins them all. Lines and words can
+ *  take it without the heading listing it. */
+export function togetherOf(voices: string[]) {
   const solo = voices.filter((voice) => artistNames(voice).length === 1);
   if (solo.length < 2) return;
   const all = new Set(solo.map((voice) => voice.toLowerCase()));
-  const joined = voices.find((voice) => {
+  const listed = voices.some((voice) => {
     const names = artistNames(voice).map((name) => name.toLowerCase());
     return names.length === all.size && names.every((name) => all.has(name));
   });
-  return { voice: joined ?? solo.join(" & "), added: !joined };
+  return listed ? undefined : solo.join(" & ");
 }
 
-/** The section's together voice, adding it to the section's voices
- *  ("A, B, A & B") when it isn't one yet. */
-export function withTogetherVoice(lines: CreatorLine[], index: number) {
-  const together = togetherVoice(lines, index);
-  if (!together) return;
-  if (!together.added) return { lines, voice: together.voice };
-  let header = index;
-  while (header > 0 && !lines[header].part) header--;
-  const voices = sectionVoices(lines, index);
-  return {
-    voice: together.voice,
-    lines: lines.map((line, at) =>
-      at === header
-        ? { ...line, singer: [...voices, together.voice].join(", ") }
-        : line,
-    ),
-  };
-}
+export const togetherVoice = (lines: CreatorLine[], index: number) =>
+  togetherOf(sectionVoices(lines, index));
+
+/** `lineVoice` and `unitVoice` for the section's artists sung together. */
+export const TOGETHER = -2;
 
 /** Sets who sings each of these lines; the first voice clears it. */
 export function setLineVoice(

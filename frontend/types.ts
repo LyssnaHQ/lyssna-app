@@ -318,7 +318,7 @@ export interface Word {
   /** Timing estimated by experimental word sync, not authored. */
   estimated?: boolean;
   /** Set when another voice than the line's sings this word. */
-  sung_by?: "first" | "second" | "third" | `voice-${number}`;
+  sung_by?: "first" | "second" | "third" | "together" | `voice-${number}`;
 }
 export interface Line {
   start_ms: number;
@@ -334,7 +334,7 @@ export interface Line {
   background: boolean;
   opposite: boolean;
   /** Genius style in a section several voices sing: the second is italic, the third bold. */
-  sung_by?: "second" | "third" | `voice-${number}`;
+  sung_by?: "second" | "third" | "together" | `voice-${number}`;
   /** The song section this line starts, like "Chorus". */
   section?: string;
   /** Who sings that section. */

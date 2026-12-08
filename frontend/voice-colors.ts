@@ -159,13 +159,23 @@ export function headingParts(singer: string): { name: string; before: string }[]
   }));
 }
 
+/** `together`: every artist the heading lists apart, singing at once. Its
+ *  colour follows the heading's voices in `voiceRgbs`. */
+const TOGETHER = "together";
+
 export function wordVoiceRgb(
   word: Pick<Word, "sung_by">,
   voiceRgbs?: readonly string[],
 ): string | undefined {
+  if (!voiceRgbs?.length) return undefined;
+  if (word.sung_by === TOGETHER) return voiceRgbs.at(-1);
   const index = voiceStyleIndex(word.sung_by);
-  if (index === undefined || !voiceRgbs?.length) return undefined;
-  return voiceRgbs[index];
+  return index === undefined ? undefined : voiceRgbs[index];
+}
+
+function togetherName(voices: string[]) {
+  const solo = voices.filter((voice) => artistNames(voice).length === 1);
+  return solo.length >= 2 ? solo.join(" & ") : undefined;
 }
 
 /** Assigns a consistent RGB colour per distinct singer/group across the song. */
@@ -187,7 +197,10 @@ export function resolveSongVoices(lines: readonly Line[]): LineVoice[] {
 
   for (const line of lines) {
     if (!line.section || !line.section_singer?.trim()) continue;
-    for (const voice of voicesOf(line.section_singer)) colorOf(voice);
+    const voices = voicesOf(line.section_singer);
+    for (const voice of voices) colorOf(voice);
+    const together = togetherName(voices);
+    if (together) colorOf(together);
   }
 
   let currentRgbs: readonly string[] | undefined;
@@ -203,12 +216,19 @@ export function resolveSongVoices(lines: readonly Line[]): LineVoice[] {
           rgb: colorOf(part.name),
           before: part.before,
         }));
-        currentRgbs = headingVoices.map((voice) => voice.rgb);
+        const together = togetherName(parts.map((part) => part.name));
+        currentRgbs = [
+          ...headingVoices.map((voice) => voice.rgb),
+          ...(together ? [colorOf(together)] : []),
+        ];
       } else {
         currentRgbs = undefined;
       }
     }
-    const voiceIndex = voiceStyleIndex(line.sung_by) ?? 0;
+    const voiceIndex =
+      line.sung_by === TOGETHER && currentRgbs
+        ? currentRgbs.length - 1
+        : (voiceStyleIndex(line.sung_by) ?? 0);
     const lineRgb = currentRgbs
       ? (currentRgbs[voiceIndex] ?? currentRgbs[0])
       : undefined;

@@ -19490,9 +19490,11 @@ test("TTML Creator names sections from Genius without touching timings", async (
     .getByRole("menuitem", { name: "Sung by both" })
     .click();
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
-    "Bridge - Aiko, Ren, Aiko & Ren",
+    "Bridge - Aiko & Ren",
   );
-  await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(/sung-third/);
+  await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(
+    /sung-together/,
+  );
   await creator.locator(".ttml-part").nth(2).click({ button: "right" });
   await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
   await creator.getByLabel("Section singers").fill("Aiko");

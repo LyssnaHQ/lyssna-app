@@ -153,7 +153,7 @@ import {
   setSectionSinger,
   setUnitVoice,
   togetherVoice,
-  withTogetherVoice,
+  TOGETHER,
 } from "./ttml-creator-model";
 import { romanizeLyrics } from "./romanization";
 import { MetadataDialog } from "./ttml-metadata";
@@ -247,6 +247,8 @@ const togetherLabel = (voice: string) =>
   voice.split(" & ").length > 2 ? "everyone" : "both";
 const VOICE_CLASS = ["", " sung-second", " sung-third"];
 const WORD_VOICE_CLASS = [" sung-first", " sung-second", " sung-third"];
+const voiceClass = (classes: string[], index: number) =>
+  index === TOGETHER ? " sung-together" : (classes[index] ?? "");
 type Tab = "write" | "sync" | "preview";
 const HISTORY_LIMIT = 200;
 
@@ -1663,14 +1665,12 @@ export function TtmlCreator({
           checked: at === current,
           run: () => setLines(setLineVoice(lines, targets, voice)),
         })),
-        ...(together?.added
+        ...(together
           ? [
               {
-                label: `Sung by ${togetherLabel(together.voice)}`,
-                run: () => {
-                  const next = withTogetherVoice(lines, index)!;
-                  setLines(setLineVoice(next.lines, targets, next.voice));
-                },
+                label: `Sung by ${togetherLabel(together)}`,
+                checked: current === TOGETHER,
+                run: () => setLines(setLineVoice(lines, targets, together)),
               },
             ]
           : []),
@@ -1691,14 +1691,12 @@ export function TtmlCreator({
           checked: index === current,
           run: () => setLines(setUnitVoice(lines, targets, voice)),
         })),
-        ...(together?.added
+        ...(together
           ? [
               {
-                label: `${words} sung by ${togetherLabel(together.voice)}`,
-                run: () => {
-                  const next = withTogetherVoice(lines, at.line)!;
-                  setLines(setUnitVoice(next.lines, targets, next.voice));
-                },
+                label: `${words} sung by ${togetherLabel(together)}`,
+                checked: current === TOGETHER,
+                run: () => setLines(setUnitVoice(lines, targets, together)),
               },
             ]
           : []),
@@ -4139,7 +4137,7 @@ export function TtmlCreator({
                     data-line={lineIndex}
                     {...pickProps(lineIndex)}
                     onContextMenu={(event) => openLineMenu(event, lineIndex)}
-                    className={`ttml-card ttml-line${VOICE_CLASS[lineVoice(lines, lineIndex)] ?? ""}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${cursor.line === lineIndex ? " current" : ""}${line.units.length ? "" : " empty"}${playingLine === lineIndex || liveWords.singing.has(lineIndex) ? " playing" : ""}${picked.has(lineIndex) ? " picked" : ""}${drag?.kind === "line" && drag.selected.has(lineIndex) ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
+                    className={`ttml-card ttml-line${voiceClass(VOICE_CLASS, lineVoice(lines, lineIndex))}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${cursor.line === lineIndex ? " current" : ""}${line.units.length ? "" : " empty"}${playingLine === lineIndex || liveWords.singing.has(lineIndex) ? " playing" : ""}${picked.has(lineIndex) ? " picked" : ""}${drag?.kind === "line" && drag.selected.has(lineIndex) ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
                     onClick={(event) => {
                       const target = event.target as Element;
                       if (
@@ -4606,7 +4604,7 @@ export function TtmlCreator({
                             >
                               <TimePill ms={unit.start} />
                               <span
-                                className={`ttml-word${WORD_VOICE_CLASS[unitVoice(lines, at)] ?? ""}`}
+                                className={`ttml-word${voiceClass(WORD_VOICE_CLASS, unitVoice(lines, at))}`}
                                 title={
                                   syncRoman && unit.roman
                                     ? unit.text

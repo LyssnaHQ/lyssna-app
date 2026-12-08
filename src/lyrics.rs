@@ -462,16 +462,34 @@ fn node_voice(
         Some(name) => {
             let voices = voices(section_singer(paragraph)?);
             let names = artist_names(name);
-            (voices.len() > 1)
-                .then(|| voices.iter().position(|voice| *voice == names))
-                .flatten()
+            if voices.len() < 2 {
+                return None;
+            }
+            voices
+                .iter()
+                .position(|voice| *voice == names)
+                .or_else(|| sung_together(&voices, &names).then_some(TOGETHER))
         }
         None => voice_index(paragraph, attribute(node, "agent"), artists),
     }
 }
 
+/// Every artist a section lists on their own, singing at once, without the
+/// heading naming them as a group.
+const TOGETHER: usize = usize::MAX;
+
+fn sung_together(voices: &[Vec<String>], names: &[String]) -> bool {
+    let solo: Vec<&String> = voices
+        .iter()
+        .filter(|voice| voice.len() == 1)
+        .map(|voice| &voice[0])
+        .collect();
+    solo.len() >= 2 && names.len() == solo.len() && solo.iter().all(|name| names.contains(name))
+}
+
 fn voice_style(index: usize) -> String {
     match index {
+        TOGETHER => "together".to_owned(),
         0 => "first".to_owned(),
         1 => "second".to_owned(),
         2 => "third".to_owned(),
@@ -2084,6 +2102,19 @@ mod tests {
         );
         assert_eq!(lyrics.lines[0].words[0].sung_by, None);
         assert_eq!(lyrics.lines[0].words[1].sung_by.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn ttml_reads_artists_singing_together_the_heading_lists_apart() {
+        let text = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:lyssna="https://lyssna.org/ns/ttml"><head><metadata><ttm:agent type="person" xml:id="v1"></ttm:agent></metadata></head><body><div itunes:songPart="Verse" lyssna:singer="Aiko &amp; Mira"><p begin="00:01.000" end="00:02.000" ttm:agent="v1" lyssna:voice="Mira &amp; Aiko"><span begin="00:01.000" end="00:01.500">one</span> <span begin="00:01.500" end="00:02.000" lyssna:voice="Aiko">two</span></p><p begin="00:03.000" end="00:04.000" ttm:agent="v1"><span begin="00:03.000" end="00:03.500">three</span> <span begin="00:03.500" end="00:04.000" lyssna:voice="Aiko &amp; Mira">four</span></p></div></body></tt>"#;
+        let lyrics = parse_ttml(text, 5_000).unwrap();
+        assert_eq!(lyrics.lines[0].sung_by.as_deref(), Some("together"));
+        assert_eq!(lyrics.lines[0].words[1].sung_by.as_deref(), Some("first"));
+        assert_eq!(lyrics.lines[1].sung_by, None);
+        assert_eq!(
+            lyrics.lines[1].words[1].sung_by.as_deref(),
+            Some("together")
+        );
     }
 
     #[test]
