@@ -217,42 +217,44 @@ export function resolveSongVoices(lines: readonly Line[]): LineVoice[] {
           !!together &&
           parts.some((part) => voiceKey(part.name) === voiceKey(together));
 
-        let usesTogether = false;
-        let usesSolo = false;
+        const usedOrder: (number | typeof TOGETHER)[] = [];
+        const recordVoice = (sungBy?: string) => {
+          const item =
+            sungBy === TOGETHER
+              ? TOGETHER
+              : Math.min(voiceStyleIndex(sungBy) ?? 0, parts.length - 1);
+          if (!usedOrder.includes(item)) usedOrder.push(item);
+        };
         if (together && !hasExplicitTogether) {
           for (let at = lineIndex; at < lines.length; at++) {
             if (at > lineIndex && lines[at].section) break;
             const entry = lines[at];
             const words = entry.words ?? [];
-            const lineIsTogether = entry.sung_by === TOGETHER;
             if (words.length) {
               for (const word of words) {
-                const effective = word.sung_by ?? (lineIsTogether ? TOGETHER : undefined);
-                if (effective === TOGETHER) usesTogether = true;
-                else usesSolo = true;
+                recordVoice(word.sung_by ?? entry.sung_by);
               }
             } else if (entry.text?.trim()) {
-              if (lineIsTogether) usesTogether = true;
-              else usesSolo = true;
+              recordVoice(entry.sung_by);
             }
           }
         }
 
-        if (usesTogether && !usesSolo && togetherRgb) {
-          headingVoices = [{ name: singer, rgb: togetherRgb, before: "" }];
+        if (usedOrder.includes(TOGETHER) && together && togetherRgb) {
+          headingVoices = usedOrder.map((item, index) => {
+            const before = index === 0 ? "" : ", ";
+            if (item === TOGETHER) {
+              return { name: together, rgb: togetherRgb, before };
+            }
+            const name = parts[item].name;
+            return { name, rgb: colorOf(name), before };
+          });
         } else {
           headingVoices = parts.map((part) => ({
             name: part.name,
             rgb: colorOf(part.name),
             before: part.before,
           }));
-          if (usesTogether && togetherRgb) {
-            headingVoices.push({
-              name: parts.length === 2 ? "Both" : "Everyone",
-              rgb: togetherRgb,
-              before: " · ",
-            });
-          }
         }
 
         currentRgbs = [

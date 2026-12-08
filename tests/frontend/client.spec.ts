@@ -19494,13 +19494,13 @@ test("TTML Creator names sections from Genius without touching timings", async (
     .getByRole("menuitem", { name: "Sung by both" })
     .click();
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
-    "Bridge - Aiko & Ren · Both",
+    "Bridge - Aiko & Ren, Aiko",
   );
-  await expect(voices).toHaveCount(3);
-  await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
-  await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
-  await expect(voices.nth(2)).toHaveText("Both");
-  await expect(voices.nth(2)).toHaveCSS("color", "rgb(199, 155, 255)");
+  await expect(voices).toHaveCount(2);
+  await expect(voices.nth(0)).toHaveText("Aiko & Ren");
+  await expect(voices.nth(0)).toHaveCSS("color", "rgb(199, 155, 255)");
+  await expect(voices.nth(1)).toHaveText("Aiko");
+  await expect(voices.nth(1)).toHaveCSS("color", "rgb(255, 138, 92)");
   await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(
     /sung-together/,
   );
@@ -19531,6 +19531,36 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await creator.getByLabel("Section singers").fill("Aiko");
   await creator.getByLabel("Section singers").press("Enter");
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText("Bridge - Aiko");
+  await creator.locator(".ttml-line").nth(2).click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Line actions" })
+    .getByRole("menuitem", { name: "Add artist…" })
+    .click();
+  const addDialog = page.getByRole("dialog", { name: "Add artist to line" });
+  await addDialog.getByLabel("Artist name:").fill("ZVC");
+  await addDialog.getByLabel("Sing together with Aiko").check();
+  await addDialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
+    "Bridge - Aiko & ZVC, Aiko",
+  );
+  await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(
+    /sung-together/,
+  );
+  await creator.locator(".ttml-line").first().click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Line actions" })
+    .getByRole("menuitem", { name: "Sung by Aiko" })
+    .click();
+  await expect(creator.locator(".ttml-part").first()).toHaveText(
+    "Intro - Someone & Aiko",
+  );
+  await expect(
+    creator.locator(".ttml-line").first().locator(".ttml-word.voiced").first(),
+  ).toHaveAttribute("style", /--voice-rgb: 255 138 92/);
+  await creator.locator(".ttml-part").first().click({ button: "right" });
+  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
+  await creator.getByLabel("Section singers").fill("Someone");
+  await creator.getByLabel("Section singers").press("Enter");
   await creator.locator(".ttml-part").nth(2).click({ button: "right" });
   await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
   const artists = creator.getByRole("group", { name: "Artists" });

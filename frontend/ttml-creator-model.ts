@@ -3861,6 +3861,221 @@ export function setUnitVoice(
   });
 }
 
+/** Unique solo artist names known for this song (track artists + any named in sections). */
+export function songArtists(
+  lines: CreatorLine[],
+  trackArtists: readonly string[] = [],
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const add = (raw: string) => {
+    const name = raw.trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(name);
+  };
+  for (const artist of trackArtists) add(artist);
+  for (const line of lines) {
+    if (!line.part || !line.singer) continue;
+    for (const voice of voicesOf(line.singer)) {
+      for (const name of artistNames(voice)) add(name);
+    }
+  }
+  return result;
+}
+
+const sameVoiceSet = (a: string, b: string) => {
+  const left = artistNames(a)
+    .map((name) => name.toLowerCase())
+    .sort();
+  const right = artistNames(b)
+    .map((name) => name.toLowerCase())
+    .sort();
+  return (
+    left.length === right.length &&
+    left.every((name, index) => name === right[index])
+  );
+};
+
+function formatSectionVoices(voices: string[]): string {
+  if (voices.length <= 1) return voices[0] ?? "";
+  if (voices.length === 2 && voices.every((v) => artistNames(v).length === 1)) {
+    return `${voices[0]} & ${voices[1]}`;
+  }
+  return voices.join(", ");
+}
+
+function sectionUsesVoice(
+  lines: CreatorLine[],
+  secIdx: number,
+  voice: string,
+): boolean {
+  for (let at = secIdx; at < lines.length; at++) {
+    if (at > secIdx && lines[at].part) break;
+    const entry = lines[at];
+    if (entry.sungBy === voice) return true;
+    if (entry.units.some((unit) => unit.sungBy === voice)) return true;
+  }
+  return false;
+}
+
+function ensureSectionVoice(
+  lines: CreatorLine[],
+  index: number,
+  voice: string,
+): { lines: CreatorLine[]; voice: string } {
+  const secIdx = sectionStart(lines, index);
+  const clean = voice.trim();
+  if (secIdx < 0 || !clean) return { lines, voice: clean };
+  const secLine = lines[secIdx];
+  const existing = secLine.singer ? voicesOf(secLine.singer) : [];
+  const exact = existing.find((each) => sameVoiceSet(each, clean));
+  if (exact) return { lines, voice: exact };
+  const existingTogether = togetherOf(existing);
+  if (existingTogether && sameVoiceSet(existingTogether, clean)) {
+    return { lines, voice: existingTogether };
+  }
+
+  const members = artistNames(clean);
+  if (!members.length) return { lines, voice: clean };
+
+  let nextVoices: string[];
+  let resolved = clean;
+  if (members.length === 1) {
+    nextVoices = [...existing, members[0]];
+    resolved = members[0];
+  } else {
+    const missing = members.filter(
+      (name) =>
+        !existing.some((each) => each.toLowerCase() === name.toLowerCase()),
+    );
+    const expanded = [...existing, ...missing];
+    const expandedTogether = togetherOf(expanded);
+    if (expandedTogether && sameVoiceSet(expandedTogether, clean)) {
+      nextVoices = expanded;
+      resolved = expandedTogether;
+    } else {
+      const groupName = members.join(" & ");
+      nextVoices = [...existing, groupName];
+      resolved = groupName;
+    }
+  }
+
+  // Keep an implicit together voice explicit if adding a singer changes togetherOf.
+  if (
+    existingTogether &&
+    sectionUsesVoice(lines, secIdx, existingTogether) &&
+    togetherOf(nextVoices) !== existingTogether &&
+    !nextVoices.some((each) => sameVoiceSet(each, existingTogether))
+  ) {
+    nextVoices = [...nextVoices, existingTogether];
+  }
+
+  return {
+    lines: setSectionSinger(lines, secIdx, formatSectionVoices(nextVoices)),
+    voice: resolved,
+  };
+}
+
+function combineVoice(current: string | undefined, added: string): string {
+  const base = current ? artistNames(current) : [];
+  const extras = artistNames(added).filter(
+    (name) => !base.some((each) => each.toLowerCase() === name.toLowerCase()),
+  );
+  return [...base, ...extras].join(" & ");
+}
+
+function validSectionVoice(
+  voices: string[],
+  sungBy?: string,
+): string | undefined {
+  if (!sungBy || voices.length <= 1) return undefined;
+  if (voices.includes(sungBy) || sungBy === togetherOf(voices)) return sungBy;
+  return undefined;
+}
+
+/** The active singer name for a line, ignoring stale overrides from earlier edits. */
+export function lineSinger(
+  lines: CreatorLine[],
+  index: number,
+): string | undefined {
+  const secIdx = sectionStart(lines, index);
+  if (secIdx < 0) return undefined;
+  const secVoices = lines[secIdx].singer ? voicesOf(lines[secIdx].singer!) : [];
+  return validSectionVoice(secVoices, lines[index]?.sungBy) ?? secVoices[0];
+}
+
+/** The active singer name for a word, falling back to its line. */
+export function unitSinger(
+  lines: CreatorLine[],
+  at: Cursor,
+): string | undefined {
+  const secIdx = sectionStart(lines, at.line);
+  if (secIdx < 0) return undefined;
+  const secVoices = lines[secIdx].singer ? voicesOf(lines[secIdx].singer!) : [];
+  return (
+    validSectionVoice(secVoices, lines[at.line]?.units[at.unit]?.sungBy) ??
+    lineSinger(lines, at.line)
+  );
+}
+
+/** Assigns an artist to one or more lines, adding them to each line's section if needed. */
+export function assignLineArtist(
+  lines: CreatorLine[],
+  indexes: Iterable<number>,
+  artist: string,
+  together = false,
+): CreatorLine[] {
+  const clean = artist.trim();
+  if (!clean) return lines;
+  const targets = [...new Set(indexes)].sort((a, b) => a - b);
+  let next = lines;
+  for (const index of targets) {
+    const secIdx = sectionStart(next, index);
+    if (secIdx < 0) continue;
+    const currentSinger = lineSinger(next, index);
+    const targetVoice = together ? combineVoice(currentSinger, clean) : clean;
+    const ensured = ensureSectionVoice(next, index, targetVoice);
+    next = ensured.lines;
+    if (sectionVoices(next, index).length > 1) {
+      next = setLineVoice(next, [index], ensured.voice);
+    } else if (next[index].sungBy) {
+      const { sungBy: _, ...rest } = next[index];
+      next = next.map((line, at) => (at === index ? rest : line));
+    }
+  }
+  return next;
+}
+
+/** Assigns an artist to one or more words, adding them to the section if needed. */
+export function assignUnitArtist(
+  lines: CreatorLine[],
+  cursors: Cursor[],
+  artist: string,
+  together = false,
+): CreatorLine[] {
+  const clean = artist.trim();
+  if (!clean) return lines;
+  let next = lines;
+  for (const at of cursors) {
+    const secIdx = sectionStart(next, at.line);
+    if (secIdx < 0) continue;
+    const line = next[at.line];
+    const unit = line?.units[at.unit];
+    if (!unit) continue;
+    const currentSinger = unitSinger(next, at);
+    const targetVoice = together ? combineVoice(currentSinger, clean) : clean;
+    const ensured = ensureSectionVoice(next, at.line, targetVoice);
+    next = ensured.lines;
+    if (sectionVoices(next, at.line).length > 1) {
+      next = setUnitVoice(next, [at], ensured.voice);
+    }
+  }
+  return next;
+}
+
 /** A draft from Genius's styled lyrics, with its sections and the duets
  *  its singer credits imply, for a creator that had nothing yet. */
 export function linesFromGenius(

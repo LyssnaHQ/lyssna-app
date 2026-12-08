@@ -319,6 +319,9 @@
   margin-left: 8px;
   vertical-align: middle;
 }
+.ttml-dialog .ttml-singer-choices {
+  margin-left: 0;
+}
 .ttml-singer-choices button {
   padding: 3px 10px;
   border: 0;

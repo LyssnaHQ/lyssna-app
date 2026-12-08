@@ -1,5 +1,5 @@
 import { clippedTitle } from "./clipped-title";
-import { voicesOf } from "./song-parts";
+import { artistNames, voicesOf } from "./song-parts";
 import {
   resolveSongVoices,
   voiceStyleFor,
@@ -155,13 +155,19 @@ import {
   clearLines,
   removeLines,
   canSeed,
+  sectionStart,
   sectionVoices,
+  songArtists,
   lineVoice,
+  lineSinger,
   unitVoice,
+  unitSinger,
   setLineVoice,
   setSection,
   setSectionSinger,
   setUnitVoice,
+  assignLineArtist,
+  assignUnitArtist,
   togetherVoice,
   TOGETHER,
 } from "./ttml-creator-model";
@@ -226,6 +232,7 @@ import {
 } from "./ttml-saves";
 import { type LearnedSplits, cutAt, suggestSplit } from "./ttml-syllables";
 import {
+  AddArtistDialog,
   type MenuAction,
   type SplitChoice,
   SplitDialog,
@@ -1352,6 +1359,21 @@ export function TtmlCreator({
     null,
   );
   const [replacing, setReplacing] = useState<Cursor | null>(null);
+  const [addingArtist, setAddingArtist] = useState<
+    | {
+        kind: "line";
+        targets: number[];
+        currentSinger?: string;
+        choices: string[];
+      }
+    | {
+        kind: "word";
+        targets: Cursor[];
+        currentSinger?: string;
+        choices: string[];
+      }
+    | null
+  >(null);
   const openMenu = (event: ReactMouseEvent, at: Cursor) => {
     event.preventDefault();
     if (at.line !== cursor.line) clickedLine.current = true;
@@ -1700,17 +1722,34 @@ export function TtmlCreator({
         ? voiceRgbs[own]
         : lineRgb;
   };
+  const knownArtists = () =>
+    songArtists(lines, track?.artists.map((artist) => artist.name) ?? []);
   const voiceGroup = (index: number): MenuAction[][] => {
-    const voices = sectionVoices(lines, index);
-    if (!voices.length) return [];
+    const secIdx = sectionStart(lines, index);
+    if (secIdx < 0) return [];
+    const secLine = lines[secIdx];
+    const secVoices = secLine?.singer ? voicesOf(secLine.singer) : [];
+    const known = knownArtists();
+    const otherArtists = known.filter(
+      (name) =>
+        !secVoices.some((voice) => voice.toLowerCase() === name.toLowerCase()),
+    );
     const current = lineVoice(lines, index);
     const targets = picked.has(index) ? picked : [index];
     const together = togetherVoice(lines, index);
+    const currentSinger = lineSinger(lines, index);
+    const dialogChoices = known.filter(
+      (name) =>
+        !currentSinger ||
+        !artistNames(currentSinger).some(
+          (each) => each.toLowerCase() === name.toLowerCase(),
+        ),
+    );
     return [
       [
-        ...voices.map((voice, at) => ({
+        ...secVoices.map((voice, at) => ({
           label: `Sung by ${voice}`,
-          checked: at === current,
+          checked: secVoices.length === 1 ? true : at === current,
           run: () => setLines(setLineVoice(lines, targets, voice)),
         })),
         ...(together
@@ -1722,19 +1761,61 @@ export function TtmlCreator({
               },
             ]
           : []),
+        ...otherArtists.slice(0, 5).map((artist) => ({
+          label: `Sung by ${artist}`,
+          run: () => setLines(assignLineArtist(lines, targets, artist, false)),
+        })),
+        ...(secVoices.length === 1 && otherArtists.length === 1
+          ? [
+              {
+                label: `Sung by ${secVoices[0]} & ${otherArtists[0]}`,
+                run: () =>
+                  setLines(
+                    assignLineArtist(lines, targets, otherArtists[0], true),
+                  ),
+              },
+            ]
+          : []),
+        {
+          label: "Add artist…",
+          run: () =>
+            setAddingArtist({
+              kind: "line",
+              targets: [...targets],
+              currentSinger,
+              choices: dialogChoices,
+            }),
+        },
       ],
     ];
   };
   const wordVoiceGroup = (at: Cursor, targets: Cursor[]): MenuAction[][] => {
-    const voices = sectionVoices(lines, at.line);
-    if (!voices.length) return [];
+    const secIdx = sectionStart(lines, at.line);
+    if (secIdx < 0) return [];
+    const secLine = lines[secIdx];
+    const secVoices = secLine?.singer ? voicesOf(secLine.singer) : [];
+    const known = knownArtists();
+    const otherArtists = known.filter(
+      (name) =>
+        !secVoices.some((voice) => voice.toLowerCase() === name.toLowerCase()),
+    );
+    if (!secVoices.length && !otherArtists.length) return [];
     const own = unitVoice(lines, at);
-    const current = own >= 0 ? own : lineVoice(lines, at.line);
+    const current =
+      secVoices.length === 1 ? 0 : own >= 0 ? own : lineVoice(lines, at.line);
     const words = targets.length > 1 ? "Words" : "Word";
     const together = togetherVoice(lines, at.line);
+    const currentSinger = unitSinger(lines, at);
+    const dialogChoices = known.filter(
+      (name) =>
+        !currentSinger ||
+        !artistNames(currentSinger).some(
+          (each) => each.toLowerCase() === name.toLowerCase(),
+        ),
+    );
     return [
       [
-        ...voices.map((voice, index) => ({
+        ...secVoices.map((voice, index) => ({
           label: `${words} sung by ${voice}`,
           checked: index === current,
           run: () => setLines(setUnitVoice(lines, targets, voice)),
@@ -1748,6 +1829,34 @@ export function TtmlCreator({
               },
             ]
           : []),
+        ...otherArtists.slice(0, 5).map((artist) => ({
+          label: `${words} sung by ${artist}`,
+          run: () => setLines(assignUnitArtist(lines, targets, artist, false)),
+        })),
+        ...(secVoices.length === 1 && otherArtists.length === 1
+          ? [
+              {
+                label: `${words} sung by ${secVoices[0]} & ${otherArtists[0]}`,
+                run: () =>
+                  setLines(
+                    assignUnitArtist(lines, targets, otherArtists[0], true),
+                  ),
+              },
+            ]
+          : []),
+        {
+          label:
+            targets.length > 1
+              ? "Add artist to words…"
+              : "Add artist to word…",
+          run: () =>
+            setAddingArtist({
+              kind: "word",
+              targets,
+              currentSinger,
+              choices: dialogChoices,
+            }),
+        },
       ],
     ];
   };
@@ -1864,7 +1973,8 @@ export function TtmlCreator({
           checked: line.background,
           run: () => flagLine(index, "background"),
         },
-        ...(sectionVoices(lines, index).length
+        ...(sectionStart(lines, index) >= 0 &&
+        lines[sectionStart(lines, index)]?.singer
           ? []
           : [
               {
@@ -1976,7 +2086,8 @@ export function TtmlCreator({
           checked: line.background,
           run: () => setLines(toggleLine(lines, at.line, "background")),
         },
-        ...(sectionVoices(lines, at.line).length
+        ...(sectionStart(lines, at.line) >= 0 &&
+        lines[sectionStart(lines, at.line)]?.singer
           ? []
           : [
               {
@@ -2895,6 +3006,7 @@ export function TtmlCreator({
     menu !== null ||
     splitting !== null ||
     replacing !== null ||
+    addingArtist !== null ||
     picked.size > 0 ||
     group.length > 0 ||
     spaces.length > 0 ||
@@ -4151,9 +4263,7 @@ export function TtmlCreator({
                         <SectionField
                           label="Section singers"
                           value={line.singer ?? ""}
-                          choices={singerChoices(
-                            track?.artists.map((artist) => artist.name) ?? [],
-                          )}
+                          choices={singerChoices(knownArtists())}
                           onDone={(value) => {
                             setEditingSection(null);
                             if (value !== null)
@@ -4910,6 +5020,40 @@ export function TtmlCreator({
           word={lines[replacing.line].units[replacing.unit].text}
           onClose={() => setReplacing(null)}
           onConfirm={(choice) => confirmReplace(replacing, choice)}
+        />
+      )}
+      {addingArtist && (
+        <AddArtistDialog
+          title={
+            addingArtist.kind === "word"
+              ? addingArtist.targets.length > 1
+                ? "Add artist to words"
+                : "Add artist to word"
+              : addingArtist.targets.length > 1
+                ? "Add artist to lines"
+                : "Add artist to line"
+          }
+          currentSinger={addingArtist.currentSinger}
+          choices={addingArtist.choices}
+          onClose={() => setAddingArtist(null)}
+          onConfirm={(choice) => {
+            setLines(
+              addingArtist.kind === "word"
+                ? assignUnitArtist(
+                    lines,
+                    addingArtist.targets,
+                    choice.artist,
+                    choice.together,
+                  )
+                : assignLineArtist(
+                    lines,
+                    addingArtist.targets,
+                    choice.artist,
+                    choice.together,
+                  ),
+            );
+            setAddingArtist(null);
+          }}
         />
       )}
       {savesDialog}

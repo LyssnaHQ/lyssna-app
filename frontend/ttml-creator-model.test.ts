@@ -42,6 +42,12 @@ import {
   setSection,
   setSectionSinger,
   sectionStart,
+  songArtists,
+  assignLineArtist,
+  assignUnitArtist,
+  lineVoice,
+  unitVoice,
+  TOGETHER,
   addMissing,
   clearLines,
   clearAll,
@@ -2186,6 +2192,64 @@ describe("TTML line order", () => {
     expect(lines.map((each) => each.units[0].text)).toEqual([
       "first",
       "second",
+    ]);
+  });
+});
+
+describe("assigning artists from lines and words", () => {
+  it("adds an artist to a single-singer section and updates the line voice", () => {
+    let lines = parseText("Chasing highs\nI'm out my mind\nAt a rave");
+    lines = setSection(lines, 0, "Verse");
+    lines = setSectionSinger(lines, 0, "Ian Asher");
+
+    const solo = assignLineArtist(lines, [0], "D A N N Y", false);
+    expect(solo[0].singer).toBe("Ian Asher & D A N N Y");
+    expect(solo[0].sungBy).toBe("D A N N Y");
+    expect(solo[1].sungBy).toBeUndefined();
+    expect(lineVoice(solo, 0)).toBe(1);
+    expect(lineVoice(solo, 1)).toBe(0);
+
+    const together = assignLineArtist(lines, [0], "D A N N Y", true);
+    expect(together[0].singer).toBe("Ian Asher & D A N N Y");
+    expect(together[0].sungBy).toBe("Ian Asher & D A N N Y");
+    expect(lineVoice(together, 0)).toBe(TOGETHER);
+    expect(lineVoice(together, 1)).toBe(0);
+  });
+
+  it("preserves existing together lines when adding a third artist", () => {
+    let lines = parseText("You took my breath\nFell in love\nI lost my sight");
+    lines = setSection(lines, 0, "Refrain");
+    lines = setSectionSinger(lines, 0, "Ian Asher & D A N N Y");
+    lines = assignLineArtist(lines, [0, 1], "Ian Asher & D A N N Y", false);
+    expect(lineVoice(lines, 0)).toBe(TOGETHER);
+
+    const withThird = assignLineArtist(lines, [2], "ZVC", false);
+    expect(withThird[0].singer).toBe(
+      "Ian Asher, D A N N Y, ZVC, Ian Asher & D A N N Y",
+    );
+    expect(withThird[0].sungBy).toBe("Ian Asher & D A N N Y");
+    expect(lineVoice(withThird, 0)).toBe(3);
+    expect(withThird[2].sungBy).toBe("ZVC");
+    expect(lineVoice(withThird, 2)).toBe(2);
+  });
+
+  it("assigns a new artist to a single word and collects song artists", () => {
+    let lines = parseText("Chasing highs\nYou took it");
+    lines = setSection(lines, 0, "Verse");
+    lines = setSectionSinger(lines, 0, "Ian Asher");
+    const updated = assignUnitArtist(
+      lines,
+      [{ line: 0, unit: 1 }],
+      "D A N N Y",
+      false,
+    );
+    expect(updated[0].singer).toBe("Ian Asher & D A N N Y");
+    expect(unitVoice(updated, { line: 0, unit: 0 })).toBe(-1);
+    expect(unitVoice(updated, { line: 0, unit: 1 })).toBe(1);
+    expect(songArtists(updated, ["Ian Asher", "ZVC"])).toEqual([
+      "Ian Asher",
+      "ZVC",
+      "D A N N Y",
     ]);
   });
 });

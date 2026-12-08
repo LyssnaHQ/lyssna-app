@@ -129,6 +129,102 @@ export interface ReplaceChoice {
   matchCase: boolean;
 }
 
+export interface AddArtistChoice {
+  artist: string;
+  together: boolean;
+}
+
+export function AddArtistDialog({
+  title,
+  currentSinger,
+  choices = [],
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  currentSinger?: string;
+  choices?: string[];
+  onConfirm: (choice: AddArtistChoice) => void;
+  onClose: () => void;
+}) {
+  const [artist, setArtist] = useState("");
+  const [together, setTogether] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  const submit = (name = artist) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    onConfirm({ artist: trimmed, together });
+  };
+
+  return (
+    <div className="ttml-dialog-backdrop" onClick={onClose}>
+      <form
+        className="ttml-dialog"
+        role="dialog"
+        aria-label={title}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <h3>{title}</h3>
+        <label className="ttml-field">
+          Artist name:
+          <input
+            ref={input}
+            value={artist}
+            spellCheck={false}
+            onChange={(event) => setArtist(event.target.value)}
+          />
+        </label>
+        {choices.length > 0 && (
+          <div className="ttml-singer-choices" role="group" aria-label="Artists">
+            {choices.map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                onClick={() => submit(choice)}
+              >
+                {choice}
+              </button>
+            ))}
+          </div>
+        )}
+        {currentSinger && (
+          <label className="ttml-check">
+            <input
+              type="checkbox"
+              checked={together}
+              onChange={(event) => setTogether(event.target.checked)}
+            />
+            Sing together with {currentSinger}
+          </label>
+        )}
+        <div className="ttml-dialog-row end">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={!artist.trim()}>
+            Add
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export function ReplaceDialog({
   word,
   onConfirm,

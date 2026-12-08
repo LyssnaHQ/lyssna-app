@@ -171,9 +171,23 @@ describe("resolveSongVoices", () => {
     );
   });
 
-  it("shows the group colour in the heading when a section uses sung-together", () => {
+  it("lists only the voices heard in a section when sung-together is used", () => {
     const mixed = resolveSongVoices([
       line({ section: "Verse", section_singer: "Ian Asher & D A N N Y" }),
+      line({ sung_by: "together" }),
+    ]);
+    const refrain = resolveSongVoices([
+      line({
+        section: "Refrain",
+        section_singer: "Ian Asher & D A N N Y",
+        sung_by: "together",
+      }),
+      line({ sung_by: "together" }),
+      line({ sung_by: "second" }),
+    ]);
+    const allThree = resolveSongVoices([
+      line({ section: "Chorus", section_singer: "Ian Asher & D A N N Y" }),
+      line({ sung_by: "second" }),
       line({ sung_by: "together" }),
     ]);
     const allTogether = resolveSongVoices([
@@ -192,33 +206,39 @@ describe("resolveSongVoices", () => {
     ]);
     const purple = grouped[0].headingVoices?.[2].rgb;
 
-    // Mixed section: each artist keeps their colour plus a purple "Both" key.
     expect(mixed[0].headingVoices).toEqual([
       { name: "Ian Asher", rgb: "106 184 255", before: "" },
-      { name: "D A N N Y", rgb: "255 138 92", before: " & " },
-      { name: "Both", rgb: purple, before: " · " },
+      { name: "Ian Asher & D A N N Y", rgb: purple, before: ", " },
     ]);
     expect(mixed[1].lineRgb).toBe(purple);
     expect(wordVoiceRgb({ sung_by: "together" }, mixed[1].voiceRgbs)).toBe(
       purple,
     );
 
-    // Every line sung together: the whole heading takes the shared group colour.
+    expect(refrain[0].headingVoices).toEqual([
+      { name: "Ian Asher & D A N N Y", rgb: purple, before: "" },
+      { name: "D A N N Y", rgb: "255 138 92", before: ", " },
+    ]);
+
+    expect(allThree[0].headingVoices).toEqual([
+      { name: "Ian Asher", rgb: "106 184 255", before: "" },
+      { name: "D A N N Y", rgb: "255 138 92", before: ", " },
+      { name: "Ian Asher & D A N N Y", rgb: purple, before: ", " },
+    ]);
+
     expect(allTogether[0].headingVoices).toEqual([
       { name: "Ian Asher & D A N N Y", rgb: purple, before: "" },
     ]);
     expect(allTogether[0].lineRgb).toBe(purple);
     expect(allTogether[1].lineRgb).toBe(purple);
 
-    // Three-artist mixed section labels the shared colour "Everyone".
     const trioMixed = resolveSongVoices([
       line({ section: "Chorus", section_singer: "A, B, C" }),
       line({ sung_by: "together" }),
     ]);
-    expect(trioMixed[0].headingVoices?.at(-1)).toEqual({
-      name: "Everyone",
-      rgb: purple,
-      before: " · ",
-    });
+    expect(trioMixed[0].headingVoices).toEqual([
+      { name: "A", rgb: "106 184 255", before: "" },
+      { name: "A & B & C", rgb: purple, before: ", " },
+    ]);
   });
 });
