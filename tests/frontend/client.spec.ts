@@ -23821,24 +23821,15 @@ test("the profile chip beside search opens the Lyssna account", async ({
   }
   expect(boxes[0].x + boxes[0].width).toBeLessThan(boxes[1].x);
   expect(boxes[1].x + boxes[1].width).toBeLessThan(boxes[2].x);
-  // The name's glyphs sit in the chip's middle, not just its line box.
+  // The name's capitals, not its font's padded line box, sit in the middle.
   const offset = await chip.evaluate((button) => {
-    const name = button.querySelector("span")!;
-    const range = document.createRange();
-    range.selectNodeContents(name);
-    const ink = range.getBoundingClientRect();
-    const chipBox = button.getBoundingClientRect();
-    const style = getComputedStyle(name);
-    const canvas = document.createElement("canvas").getContext("2d")!;
-    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    const metrics = canvas.measureText(name.textContent!);
-    const baseline =
-      ink.top +
-      (ink.height + metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2;
-    const glyphs =
-      baseline - (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
-    return glyphs - (chipBox.top + chipBox.height / 2);
+    const name = button.querySelector("span")!.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return name.top + name.height / 2 - (box.top + box.height / 2);
   });
+  expect(
+    await chip.locator("span").evaluate((name) => getComputedStyle(name).textBoxTrim),
+  ).toBe("trim-both");
   expect(Math.abs(offset)).toBeLessThanOrEqual(1);
   await dialog.screenshot({ path: "target/diagnostics/settings-dialog.png" });
   await chip.click();

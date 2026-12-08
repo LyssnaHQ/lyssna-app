@@ -428,9 +428,10 @@
   cursor: pointer;
 }
 .lyrics-settings-account > span {
-  /* The app font's ascent outweighs its descent, lifting the glyphs. */
-  translate: 0 1.5px;
-  overflow: hidden;
+  /* Fonts pad ascent and descent unevenly; trim to the capitals to centre them. */
+  text-box: trim-both cap alphabetic;
+  overflow: clip;
+  overflow-clip-margin: 4px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
