@@ -151,6 +151,18 @@ export function exportLyrics(format: string, lines: string): string;
 
 export function extractBracketBacking(lyrics: string): string;
 
+/**
+ * Onsets as [at, strength] pairs and a tap fit from `fitTaps`, or empty;
+ * tempos as [bpm, offset, fitness] triples.
+ */
+export function findTempos(onsets: Float64Array, hint: Float64Array): Float64Array;
+
+/**
+ * Taps as [at, wall, playing] triples; the fit as [bpm, anchor or NaN,
+ * error], or nothing.
+ */
+export function fitTaps(taps: Float64Array): Float64Array;
+
 export function glideScroll(from: number, to: number, elapsed: number): number;
 
 export function gravityHash(text: string): number;
@@ -278,6 +290,8 @@ export interface InitOutput {
     readonly effectiveLineEnd: (a: number, b: number, c: number) => number;
     readonly exportLyrics: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly extractBracketBacking: (a: number, b: number, c: number) => void;
+    readonly findTempos: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly fitTaps: (a: number, b: number, c: number) => void;
     readonly glideScroll: (a: number, b: number, c: number) => number;
     readonly gravityHash: (a: number, b: number) => number;
     readonly gravityRandom: (a: number) => number;

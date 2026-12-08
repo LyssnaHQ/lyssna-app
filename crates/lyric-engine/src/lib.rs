@@ -4,6 +4,7 @@
 pub mod formats;
 pub mod gravity;
 pub mod motion;
+pub mod tempo;
 pub mod view;
 pub mod word_sync;
 
@@ -1196,4 +1197,50 @@ pub fn export_lyrics(format: &str, lines: &str) -> String {
     formats::Format::named(format)
         .map(|format| formats::export(format, &lines))
         .unwrap_or_default()
+}
+
+fn tap_fit(flat: &[f64]) -> Option<tempo::TapFit> {
+    match *flat {
+        [bpm, anchor, error_bpm] => Some(tempo::TapFit {
+            bpm,
+            anchor_ms: anchor.is_finite().then_some(anchor),
+            error_bpm,
+        }),
+        _ => None,
+    }
+}
+
+/// Taps as [at, wall, playing] triples; the fit as [bpm, anchor or NaN,
+/// error], or nothing.
+#[wasm_bindgen(js_name = fitTaps)]
+pub fn fit_taps(taps: &[f64]) -> Vec<f64> {
+    let taps: Vec<tempo::Tap> = taps
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[at, wall, playing]| tempo::Tap {
+            at,
+            wall,
+            playing: playing != 0.0,
+        })
+        .collect();
+    tempo::fit_taps(&taps).map_or_else(Vec::new, |fit| {
+        vec![fit.bpm, fit.anchor_ms.unwrap_or(f64::NAN), fit.error_bpm]
+    })
+}
+
+/// Onsets as [at, strength] pairs and a tap fit from `fitTaps`, or empty;
+/// tempos as [bpm, offset, fitness] triples.
+#[wasm_bindgen(js_name = findTempos)]
+pub fn find_tempos(onsets: &[f64], hint: &[f64]) -> Vec<f64> {
+    let onsets: Vec<tempo::Onset> = onsets
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[at, strength]| tempo::Onset { at, strength })
+        .collect();
+    tempo::find_tempos(&onsets, tap_fit(hint))
+        .into_iter()
+        .flat_map(|found| [found.bpm, found.offset_ms, found.fitness])
+        .collect()
 }

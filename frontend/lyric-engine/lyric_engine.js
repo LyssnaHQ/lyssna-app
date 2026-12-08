@@ -758,6 +758,53 @@ export function extractBracketBacking(lyrics) {
 }
 
 /**
+ * Onsets as [at, strength] pairs and a tap fit from `fitTaps`, or empty;
+ * tempos as [bpm, offset, fitness] triples.
+ * @param {Float64Array} onsets
+ * @param {Float64Array} hint
+ * @returns {Float64Array}
+ */
+export function findTempos(onsets, hint) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(onsets, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(hint, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.findTempos(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v3 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Taps as [at, wall, playing] triples; the fit as [bpm, anchor or NaN,
+ * error], or nothing.
+ * @param {Float64Array} taps
+ * @returns {Float64Array}
+ */
+export function fitTaps(taps) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(taps, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.fitTaps(retptr, ptr0, len0);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v2 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @param {number} from
  * @param {number} to
  * @param {number} elapsed
