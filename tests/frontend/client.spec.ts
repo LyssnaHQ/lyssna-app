@@ -15462,7 +15462,7 @@ test("lyrics can sit over the cover, the artist's header or nothing", async ({
   await expect(section.locator(".ambience")).toHaveCount(0);
 });
 
-test("fullscreen lyrics keep the selected background beside an embedded video", async ({
+test("fullscreen lyrics play an embedded video across the whole page", async ({
   page,
 }) => {
   const url = "https://www.youtube-nocookie.com/embed/lyssna-test";
@@ -15497,7 +15497,7 @@ test("fullscreen lyrics keep the selected background beside an embedded video", 
     .poll(() =>
       cover.evaluate((element) => element.getBoundingClientRect().width),
     )
-    .toBeLessThan((await section.boundingBox())!.width * 0.6);
+    .toBeGreaterThan((await section.boundingBox())!.width * 0.95);
 
   await page.keyboard.press("ControlOrMeta+,");
   await expect(page.getByRole("dialog", { name: "Lyssna settings" })).toBeVisible();

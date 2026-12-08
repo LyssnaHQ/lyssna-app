@@ -9116,10 +9116,9 @@ button.contributor-avatar {
 .lyrics-page.ytm-fullscreen-video .lyrics-canvas-cover video {
   object-fit: contain;
 }
-.immersive
-  .lyrics-page.has-video.instrumental
-  .lyrics-album
-  > .cover.lyrics-canvas-cover {
+/* Fullscreen gives a music video the whole page, shaded where the lyrics
+   sit. */
+.immersive .lyrics-page.has-video .lyrics-album > .cover.lyrics-canvas-cover {
   position: absolute;
   inset: 0;
   left: 0;
@@ -9130,6 +9129,33 @@ button.contributor-avatar {
   aspect-ratio: auto;
   -webkit-mask-image: none;
   mask-image: none;
+}
+.immersive
+  .lyrics-page.has-video:not(.ytm-fullscreen-video, .instrumental)
+  .lyrics-album
+  > .cover.lyrics-canvas-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.12) 0%,
+    rgb(0 0 0 / 0.4) 55%,
+    rgb(0 0 0 / 0.52) 100%
+  );
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+.immersive
+  .lyrics-page.has-video.artwork-right:not(.ytm-fullscreen-video, .instrumental)
+  .lyrics-album
+  > .cover.lyrics-canvas-cover::after {
+  background: linear-gradient(
+    to left,
+    rgb(0 0 0 / 0.12) 0%,
+    rgb(0 0 0 / 0.4) 55%,
+    rgb(0 0 0 / 0.52) 100%
+  );
 }
 /* With the lyrics stepped aside the video has the page to itself. */
 .immersive .lyrics-page.has-video.lyrics-outro .lyrics-album > .cover.lyrics-canvas-cover::after {
