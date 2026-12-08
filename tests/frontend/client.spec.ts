@@ -15540,13 +15540,13 @@ test("fullscreen lyrics keep an embedded video beside them unless it's the backg
       cover.evaluate((element) => element.getBoundingClientRect().width),
     )
     .toBeGreaterThan((await section.boundingBox())!.width * 0.95);
-  // The lyrics side of the video is frosted and darkened.
+  // The video is darkened behind the lyrics but never blurred.
   const shade = await cover.evaluate((element) => {
     const style = getComputedStyle(element, "::after");
-    return { blur: style.backdropFilter, mask: style.maskImage };
+    return { blur: style.backdropFilter, background: style.backgroundImage };
   });
-  expect(shade.blur).toContain("blur(28px)");
-  expect(shade.mask).toContain("linear-gradient");
+  expect(shade.blur).toBe("none");
+  expect(shade.background).toContain("rgba(0, 0, 0, 0.72)");
 });
 
 test("animation frame rate can be capped", async ({ page }) => {
