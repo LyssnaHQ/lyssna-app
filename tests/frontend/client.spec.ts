@@ -19472,6 +19472,16 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await creator.getByLabel("Section singers").press("Enter");
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText("Bridge - Aiko");
   await creator.locator(".ttml-part").nth(2).click({ button: "right" });
+  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
+  const artists = creator.getByRole("group", { name: "Artists" });
+  const names = await artists.getByRole("button").allTextContents();
+  expect(names.length).toBeGreaterThan(0);
+  await artists.getByRole("button").first().click();
+  await expect(creator.getByLabel("Section singers")).toHaveCount(0);
+  await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
+    `Bridge - ${names[0]}`,
+  );
+  await creator.locator(".ttml-part").nth(2).click({ button: "right" });
   await sections.getByRole("menuitem", { name: "Remove section" }).click();
   await expect(creator.locator(".ttml-part")).toHaveText([
     "Intro - Someone",

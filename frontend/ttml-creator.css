@@ -312,6 +312,33 @@
   letter-spacing: inherit;
   text-transform: none;
 }
+.ttml-singer-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.ttml-singer-choices button {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff14;
+  color: #ffffffd9;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+.ttml-singer-choices button:hover {
+  background: #ffffff26;
+  color: #fff;
+}
+.ttml-singer-choices button.active {
+  background: #fff;
+  color: #000;
+}
 .ttml-voice {
   font-weight: 500;
 }

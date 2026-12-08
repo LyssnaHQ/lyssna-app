@@ -383,10 +383,12 @@ const SECTION_NAMES = [
 function SectionField({
   label,
   value,
+  choices = [],
   onDone,
 }: {
   label: string;
   value: string;
+  choices?: string[];
   onDone: (value: string | null) => void;
 }) {
   const done = useRef(false);
@@ -395,7 +397,7 @@ function SectionField({
     done.current = true;
     onDone(next);
   };
-  return (
+  const field = (
     <input
       className="ttml-part-field"
       aria-label={label}
@@ -412,7 +414,30 @@ function SectionField({
       onBlur={(event) => finish(event.currentTarget.value)}
     />
   );
+  if (!choices.length) return field;
+  return (
+    <>
+      {field}
+      <span className="ttml-singer-choices" role="group" aria-label="Artists">
+        {choices.map((choice) => (
+          <button
+            key={choice}
+            type="button"
+            className={choice === value ? "active" : undefined}
+            // Keeps the field from committing its own text on blur first.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => finish(choice)}
+          >
+            {choice}
+          </button>
+        ))}
+      </span>
+    </>
+  );
 }
+
+const singerChoices = (artists: string[]) =>
+  artists.length > 1 ? [...artists, artists.join(" & ")] : artists;
 
 /** "Differs from Genius" items waved off, where Genius has it wrong. */
 const IGNORED_GENIUS = "lyssna.ttml.genius-ignored";
@@ -4046,6 +4071,9 @@ export function TtmlCreator({
                         <SectionField
                           label="Section singers"
                           value={line.singer ?? ""}
+                          choices={singerChoices(
+                            track?.artists.map((artist) => artist.name) ?? [],
+                          )}
                           onDone={(value) => {
                             setEditingSection(null);
                             if (value !== null)
