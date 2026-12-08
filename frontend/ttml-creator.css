@@ -338,6 +338,7 @@
   border-left-style: dashed;
 }
 .ttml-card-number {
+  position: relative;
   align-self: stretch;
   display: grid;
   place-items: center;
@@ -346,6 +347,12 @@
   cursor: grab;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.ttml-card-number svg {
+  position: absolute;
+  inset-inline-start: 4px;
+  color: #62e891;
+  pointer-events: none;
 }
 .ttml-card-body {
   display: grid;
@@ -491,18 +498,20 @@
   position: relative;
   z-index: 1;
   background: #1ed76038;
-  box-shadow: inset 0 0 0 1px #1ed7608c;
+  box-shadow: inset 0 -3px #62e891;
 }
 .ttml-creator .ttml-unit.live .ttml-word {
-  color: #fff;
+  color: #a3f6bf;
 }
 .ttml-creator .ttml-unit.live.selected {
   background: #1ed7604d;
-  box-shadow: inset 0 0 0 1px #fff;
+  box-shadow:
+    inset 0 0 0 1px #ffffffb3,
+    inset 0 -4px #62e891;
 }
 .ttml-creator .ttml-unit.live .ttml-pill {
   background: #0000004d;
-  color: #fff;
+  color: #c9f7da;
 }
 .ttml-creator.legacy-word-animations .ttml-unit {
   transition:

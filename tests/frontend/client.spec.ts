@@ -18943,6 +18943,8 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
 
   const liveUnit = creator.locator(".ttml-unit.live");
   await expect(liveUnit).toHaveCSS("animation-name", "none");
+  await expect(live).toHaveCSS("color", "rgb(163, 246, 191)");
+  await expect(creator.getByLabel("Playback line")).toHaveCount(1);
   await openSettings(page, "Tools");
   const legacyAnimations = page.getByRole("switch", {
     name: "Legacy word animations",

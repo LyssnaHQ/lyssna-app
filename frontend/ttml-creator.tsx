@@ -4168,10 +4168,17 @@ export function TtmlCreator({
                   >
                     <span
                       className="ttml-card-number"
-                      title="Drag to move lines. Select a line and press Delete to remove it."
+                      title={`${playingLine === lineIndex ? "Playback line. " : ""}Drag to move lines. Select a line and press Delete to remove it.`}
                       draggable
                       onDragStart={(event) => dragLines(event, lineIndex)}
                     >
+                      {playingLine === lineIndex && (
+                        <Play
+                          size={10}
+                          fill="currentColor"
+                          aria-label="Playback line"
+                        />
+                      )}
                       {lineIndex + 1}
                     </span>
                     {writing ? (
