@@ -21053,6 +21053,70 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
   await page.keyboard.press("Escape");
 });
 
+test("in Repeat One the TTML Creator's Previous and Next go to the song's edges", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, true);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  const bar = page.locator(".player-bar");
+  const players = () =>
+    page.evaluate(() =>
+      (window as any).__clientTest.commands
+        .filter((entry: any) => entry.command === "player")
+        .map((entry: any) => entry.args.request),
+    );
+  await bar.getByTitle("TTML Creator", { exact: true }).click();
+  await expect(bar.getByTitle("Next song")).toBeVisible();
+  await page.evaluate(() => {
+    const host = (window as any).__clientTest;
+    host.emit({
+      type: "playback",
+      changed: false,
+      observed_at: Date.now(),
+      playback: {
+        is_playing: true,
+        progress_ms: 3000,
+        shuffle_state: false,
+        repeat_state: "track",
+        device: { name: "Lyssna (test)", id: "local-device", is_active: true },
+        item: {
+          id: "0123456789abcdefghijkl",
+          uri: "spotify:track:0123456789abcdefghijkl",
+          name: "Come & Go (with Marshmello)",
+          explicit: true,
+          artists: [
+            { id: "a", name: "Juice WRLD" },
+            { id: "b", name: "Marshmello" },
+          ],
+          album: {
+            id: "0123456789abcdefghijkl",
+            name: "Album",
+            images: [{ url: "https://artwork.example.test/cover.svg" }],
+          },
+          duration_ms: 180000,
+          is_local: false,
+        },
+      },
+    });
+  });
+  const before = (await players()).length;
+  await bar.getByTitle("Song end").click();
+  await bar.getByTitle("Song start").click();
+  await expect
+    .poll(async () => (await players()).slice(before))
+    .toEqual([
+      { command: "pause" },
+      { command: "seek", positionMs: 179999 },
+      { command: "seek", positionMs: 0 },
+    ]);
+});
+
 test("clicking away from Type word here leaves the box", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page, false);

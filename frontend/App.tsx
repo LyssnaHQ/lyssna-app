@@ -8046,6 +8046,10 @@ function PlayerBar({
     state.settings.volume_percent,
     volumeControl,
   ]);
+  // While timing in Repeat One, Previous and Next go to the song's edges
+  // instead of leaving it.
+  const songEdges =
+    !!creatorSlots && state.playback.repeat_state === "track" && !!track;
   return (
     <footer
       className={`player-bar ${elsewhere ? "has-elsewhere" : ""}${creatorSlots ? " creator-mode" : ""}`}
@@ -8156,9 +8160,15 @@ function PlayerBar({
           </button>
           <button
             className="icon-button"
-            title="Previous song"
+            title={songEdges ? "Song start" : "Previous song"}
             disabled={!!state.playback.ad}
-            onClick={() => onPlayer({ command: "previous" })}
+            onClick={() =>
+              onPlayer(
+                songEdges
+                  ? { command: "seek", positionMs: 0 }
+                  : { command: "previous" },
+              )
+            }
           >
             <PreviousIcon size={16.5} />
           </button>
@@ -8184,9 +8194,17 @@ function PlayerBar({
           )}
           <button
             className="icon-button"
-            title="Next song"
+            title={songEdges ? "Song end" : "Next song"}
             disabled={!!state.playback.ad}
-            onClick={() => onPlayer({ command: "next" })}
+            onClick={() => {
+              if (!songEdges || !track?.duration_ms)
+                return onPlayer({ command: "next" });
+              onPlayer({ command: "pause" });
+              onPlayer({
+                command: "seek",
+                positionMs: Math.max(0, track.duration_ms - 1),
+              });
+            }}
           >
             <NextIcon size={16.5} />
           </button>
