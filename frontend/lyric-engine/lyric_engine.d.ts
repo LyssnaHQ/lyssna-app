@@ -121,6 +121,8 @@ export class Syllable {
     values(): Float64Array;
 }
 
+export function artistNames(singer: string): string[];
+
 export function bodyIntersects(body: Float64Array, rect: Float64Array): boolean;
 
 export function collideVisualiser(x: number, y: number, vx: number, vy: number, width: number, height: number, scale: number, angle: number, spin: number, heights: Float32Array, rise: Float32Array, canvas_width: number, left: number, top: number, right: number, bottom: number): Float64Array;
@@ -179,6 +181,8 @@ export function gravityHash(text: string): number;
 
 export function gravityRandom(seed: number): number;
 
+export function headingParts(singer: string): string;
+
 export function heldTarget(target: number, line_top: number, card: boolean, focus: number, end: number): number;
 
 export function isEmphasis(start: number, end: number, text: string, estimated: boolean): boolean;
@@ -218,6 +222,8 @@ export function parseWordFormat(format: string, source: string): string;
 
 export function positionJumped(last: number, now: number): boolean;
 
+export function resolveSongVoices(lines_json: string): string;
+
 export function resumeFollowing(now: number, browsed_at: number, line_top: number, line_bottom: number, view_top: number, view_bottom: number): boolean;
 
 export function scrollFocus(card: boolean, client_height: number): number;
@@ -225,6 +231,12 @@ export function scrollFocus(card: boolean, client_height: number): number;
 export function scrollTarget(line_top: number, line_height: number, centred: boolean, focus: number, client_height: number, scroll_height: number): number;
 
 export function simpleGoal(start: number, end: number, time: number): Float64Array;
+
+export function songPart(header: string): string | undefined;
+
+export function songParts(): string[];
+
+export function songSection(header: string): string;
 
 export function spawnBody(body: Float64Array, occupied: Float64Array, field: Float64Array, reduced: boolean, across: number, down: number, phase: number): Float64Array;
 
@@ -267,6 +279,8 @@ export function visibleWordCount(field: Float64Array): number;
 
 export function vocalEnd(end: number, word_ends: Float64Array): number;
 
+export function voicesOf(singer: string): string[];
+
 export function wordGoal(start: number, end: number, time: number): Float64Array;
 
 export function wordGroupSizes(texts: string[]): Uint32Array;
@@ -286,6 +300,7 @@ export interface InitOutput {
     readonly __wbg_spline_free: (a: number, b: number) => void;
     readonly __wbg_spring_free: (a: number, b: number) => void;
     readonly __wbg_syllable_free: (a: number, b: number) => void;
+    readonly artistNames: (a: number, b: number, c: number) => void;
     readonly bodyIntersects: (a: number, b: number, c: number, d: number) => number;
     readonly collideVisualiser: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => void;
     readonly constrainBody: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -313,6 +328,7 @@ export interface InitOutput {
     readonly gravitypieces_new: (a: number, b: number, c: number, d: number) => number;
     readonly gravitypieces_texts: (a: number, b: number) => void;
     readonly gravitypieces_values: (a: number, b: number) => void;
+    readonly headingParts: (a: number, b: number, c: number) => void;
     readonly heldTarget: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly isEmphasis: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly leadTop: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
@@ -335,6 +351,7 @@ export interface InitOutput {
     readonly needsWordSync: (a: number, b: number, c: number) => number;
     readonly parseWordFormat: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly positionJumped: (a: number, b: number) => number;
+    readonly resolveSongVoices: (a: number, b: number, c: number) => void;
     readonly resumeFollowing: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly scrollFocus: (a: number, b: number) => number;
     readonly scrollTarget: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
@@ -354,6 +371,9 @@ export interface InitOutput {
     readonly scroller_tick: (a: number, b: number) => number;
     readonly scroller_velocity: (a: number) => number;
     readonly simpleGoal: (a: number, b: number, c: number, d: number) => void;
+    readonly songPart: (a: number, b: number, c: number) => void;
+    readonly songParts: (a: number) => void;
+    readonly songSection: (a: number, b: number, c: number) => void;
     readonly spawnBody: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly spawnOverlap: (a: number, b: number, c: number, d: number) => number;
     readonly speedMultiplier: (a: number, b: number) => number;
@@ -383,6 +403,7 @@ export interface InitOutput {
     readonly tuneMotion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly visibleWordCount: (a: number, b: number) => number;
     readonly vocalEnd: (a: number, b: number, c: number) => number;
+    readonly voicesOf: (a: number, b: number, c: number) => void;
     readonly wordGoal: (a: number, b: number, c: number, d: number) => void;
     readonly wordGroupSizes: (a: number, b: number, c: number) => void;
     readonly wordSyncDisplay: (a: number, b: number, c: number, d: number) => void;

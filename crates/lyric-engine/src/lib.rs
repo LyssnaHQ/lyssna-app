@@ -5,8 +5,10 @@ pub mod formats;
 pub mod gibberish;
 pub mod gravity;
 pub mod motion;
+pub mod song_parts;
 pub mod tempo;
 pub mod view;
+pub mod voice_colors;
 pub mod word_sync;
 
 use std::cell::RefCell;
@@ -1020,6 +1022,130 @@ pub fn gibberish_line(text: &str) -> String {
 #[wasm_bindgen(js_name = gibberishSyllables)]
 pub fn gibberish_syllables(syllables: Vec<String>) -> Vec<String> {
     gibberish::gibberish_syllables(&syllables)
+}
+
+#[wasm_bindgen(js_name = songParts)]
+pub fn song_parts_wasm() -> Vec<String> {
+    song_parts::song_parts_list()
+        .iter()
+        .map(|&name| name.to_owned())
+        .collect()
+}
+
+#[wasm_bindgen(js_name = songPart)]
+pub fn song_part_wasm(header: &str) -> Option<String> {
+    song_parts::song_part(header).map(str::to_owned)
+}
+
+#[wasm_bindgen(js_name = songSection)]
+pub fn song_section_wasm(header: &str) -> String {
+    let Some(section) = song_parts::song_section(header) else {
+        return String::new();
+    };
+    let mut obj = serde_json::Map::new();
+    obj.insert("part".into(), serde_json::Value::String(section.part));
+    if let Some(singer) = section.singer {
+        obj.insert("singer".into(), serde_json::Value::String(singer));
+    }
+    serde_json::Value::Object(obj).to_string()
+}
+
+#[wasm_bindgen(js_name = artistNames)]
+pub fn artist_names_wasm(singer: &str) -> Vec<String> {
+    song_parts::artist_names(singer)
+}
+
+#[wasm_bindgen(js_name = voicesOf)]
+pub fn voices_of_wasm(singer: &str) -> Vec<String> {
+    song_parts::voices_of(singer)
+}
+
+#[wasm_bindgen(js_name = headingParts)]
+pub fn heading_parts_wasm(singer: &str) -> String {
+    serde_json::Value::Array(
+        voice_colors::heading_parts(singer)
+            .into_iter()
+            .map(|part| serde_json::json!({ "name": part.name, "before": part.before }))
+            .collect(),
+    )
+    .to_string()
+}
+
+#[wasm_bindgen(js_name = resolveSongVoices)]
+pub fn resolve_song_voices_wasm(lines_json: &str) -> String {
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(lines_json).unwrap_or_default();
+    let inputs: Vec<voice_colors::LineVoiceInput> = parsed
+        .iter()
+        .map(|entry| {
+            let str_field = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
+            let words = entry
+                .get("words")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .map(|word| voice_colors::WordVoiceInput {
+                            sung_by: word
+                                .get("sung_by")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            voice_colors::LineVoiceInput {
+                section: str_field("section"),
+                section_singer: str_field("section_singer"),
+                sung_by: str_field("sung_by"),
+                text: str_field("text"),
+                words,
+            }
+        })
+        .collect();
+
+    let resolved = voice_colors::resolve_song_voices(&inputs);
+    serde_json::Value::Array(
+        resolved
+            .into_iter()
+            .map(|line| {
+                let mut obj = serde_json::Map::new();
+                if let Some(rgb) = line.line_rgb {
+                    obj.insert("lineRgb".into(), serde_json::Value::String(rgb));
+                }
+                if let Some(rgbs) = line.voice_rgbs {
+                    obj.insert(
+                        "voiceRgbs".into(),
+                        serde_json::Value::Array(
+                            rgbs.into_iter().map(serde_json::Value::String).collect(),
+                        ),
+                    );
+                }
+                if let Some(heading) = line.heading_voices {
+                    obj.insert(
+                        "headingVoices".into(),
+                        serde_json::Value::Array(
+                            heading
+                                .into_iter()
+                                .map(|v| {
+                                    serde_json::json!({
+                                        "name": v.name,
+                                        "rgb": v.rgb,
+                                        "before": v.before,
+                                    })
+                                })
+                                .collect(),
+                        ),
+                    );
+                }
+                serde_json::Value::Object(obj)
+            })
+            .collect(),
+    )
+    .to_string()
 }
 
 #[wasm_bindgen(js_name = wordSyncDisplay)]
