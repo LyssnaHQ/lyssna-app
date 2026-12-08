@@ -5810,6 +5810,37 @@ input[type="range"]:hover {
   padding: 25px;
   z-index: 60;
 }
+.modal-backdrop.pulled-syncs-backdrop {
+  inset: 0;
+  z-index: 80;
+}
+.dialog.pulled-syncs-dialog {
+  display: grid;
+  gap: 12px;
+  width: min(100% - 48px, 460px);
+  padding: 26px 28px 22px;
+  border-radius: 16px;
+}
+.dialog.pulled-syncs-dialog h2 {
+  margin: 0 0 2px;
+  font-size: 20px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.dialog.pulled-syncs-dialog p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: light-dark(#000000b3, #ffffffb3);
+}
+.dialog.pulled-syncs-dialog :is(strong, a) {
+  color: light-dark(#000, #fff);
+}
+.dialog.pulled-syncs-dialog .inline-actions {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
 .startup-screen {
   position: absolute;
   inset: 63px 0 0;

@@ -23978,6 +23978,10 @@ test("authors whose syncs were pulled are told how to ask for copies, once", asy
     name: "Request copies of your Spicy Lyrics syncs",
   });
   await expect(notice).toBeVisible();
+  // The shade covers the top bar too.
+  const shade = await page.locator(".pulled-syncs-backdrop").boundingBox();
+  expect(shade!.y).toBe(0);
+  await page.screenshot({ path: "target/diagnostics/pulled-syncs.png" });
   await notice.getByRole("button", { name: "Open request form" }).click();
   await expect(notice).toHaveCount(0);
   const opened = await page.evaluate(() =>

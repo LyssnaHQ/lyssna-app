@@ -45,7 +45,7 @@ export function PulledSyncsNotice() {
   const profile = `https://lyssna.org/u/${encodeURIComponent(account)}`;
   const open = (url: string) => void rpc("open_link", { url }).catch(() => {});
   return (
-    <div className="modal-backdrop" onClick={dismiss}>
+    <div className="modal-backdrop pulled-syncs-backdrop" onClick={dismiss}>
       <section
         className="dialog pulled-syncs-dialog"
         role="alertdialog"
