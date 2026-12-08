@@ -41,7 +41,7 @@ export function useDesktopState() {
     state.settings.animation_fps_cap,
   ]);
   useEffect(() => {
-    setBackgroundFrameCap(state.settings.background_fps_cap !== false);
+    setBackgroundFrameCap(state.settings.background_fps_cap === true);
   }, [state.settings.background_fps_cap]);
   return [state, dispatch] as const;
 }

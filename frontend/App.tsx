@@ -1404,7 +1404,7 @@ function App() {
     state.settings.animation_fps_cap,
   ]);
   useEffect(() => {
-    setBackgroundFrameCap(state.settings.background_fps_cap !== false);
+    setBackgroundFrameCap(state.settings.background_fps_cap === true);
   }, [state.settings.background_fps_cap]);
   useBackgroundBrightness(state.settings.lyrics_background_brightness);
   const animatorPreset = presetOf(state.settings.lyrics_animator);

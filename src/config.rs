@@ -467,7 +467,7 @@ impl Default for Settings {
             reduce_motion: false,
             animation_fps_cap_enabled: false,
             animation_fps_cap: 60,
-            background_fps_cap: true,
+            background_fps_cap: false,
             cover_animation: true,
             liquid_glass: false,
             theme: "dark".into(),

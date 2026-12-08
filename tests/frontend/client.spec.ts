@@ -15548,7 +15548,7 @@ test("animation frame rate can be capped", async ({ page }) => {
   const background = page.getByRole("switch", {
     name: "Slower animations in the background",
   });
-  await expect(background).toBeChecked();
+  await expect(background).not.toBeChecked();
   await background.click();
   await expect
     .poll(() =>
@@ -15559,7 +15559,7 @@ test("animation frame rate can be capped", async ({ page }) => {
             .at(-1)?.args.settings?.background_fps_cap,
       ),
     )
-    .toBe(false);
+    .toBe(true);
 });
 
 test("settings can be hidden and shown again", async ({ page }) => {
