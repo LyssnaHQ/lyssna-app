@@ -30,6 +30,11 @@ import {
   moveEdge,
   panUnit,
 } from "./ttml-creator-model";
+import { BeatControls } from "./ttml-beat-controls";
+import { gridStep, snapTime, type Beat } from "./beat-tempo";
+import { useBeatMetronome } from "./beat-metronome";
+import { assistSpectrumTiming } from "./spectrum-timing";
+import type { TimingAssistance } from "./timing-assistance";
 
 const TILE_MS = 5000;
 const FOLLOW_AFTER_MS = 5000;
@@ -222,6 +227,16 @@ export function TtmlSpectrogram({
   onLines,
   onCursor,
   onPlayUnit,
+  beat,
+  onBeat,
+  divide,
+  onDivide,
+  assistance,
+  onSnap,
+  heard,
+  read,
+  rate,
+  volume,
 }: {
   uri: string;
   duration: number;
@@ -234,6 +249,18 @@ export function TtmlSpectrogram({
   onLines: (lines: CreatorLine[]) => void;
   onCursor: (at: Cursor) => void;
   onPlayUnit: (at: Cursor) => void;
+  beat?: Beat;
+  onBeat: (beat: Beat | undefined) => void;
+  divide: number;
+  onDivide: (divide: number) => void;
+  assistance: TimingAssistance;
+  /** Missing while the spectrogram assistant is chosen instead. */
+  onSnap?: (on: boolean) => void;
+  /** The listener's lyric offset; the beat grid sits in song time. */
+  heard: number;
+  read: () => number;
+  rate: number;
+  volume: number;
 }) {
   const [height, setHeight] = useStored(
     "lyssna.ttml-spectrum-height",
@@ -268,6 +295,23 @@ export function TtmlSpectrogram({
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const [settings, setSettings] = useState(false);
+  const [beatPreview, setBeatPreview] = useState<Beat>();
+  const [ticking, setTicking] = useStored(
+    "lyssna.ttml-metronome",
+    false,
+    isBoolean,
+  );
+  const snap = assistance.mode === "beat";
+  const readGrid = () => read() - heard;
+  useBeatMetronome({
+    enabled: ticking,
+    beat,
+    read,
+    playing,
+    rate,
+    offset: heard,
+    volume,
+  });
   const scrubbing = useRef(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const settingsMenu = useRef<HTMLDivElement>(null);
@@ -416,6 +460,7 @@ export function TtmlSpectrogram({
     Math.ceil((scroll + width) / tilePx) + 1,
   );
   const visible: { index: number; data: Uint16Array; columns: number }[] = [];
+  const shownTiles = useRef(visible);
   for (let index = firstTile; width && index <= lastTile; index++) {
     const key = `${uri}|${index}|${detail}`;
     let data = tiles.get(key);
@@ -431,6 +476,7 @@ export function TtmlSpectrogram({
       }
     if (data) visible.push({ index, data, columns });
   }
+  shownTiles.current = visible;
   useEffect(() => {
     if (!width || failed === uri) return;
     for (let index = firstTile; index <= lastTile; index++) {
@@ -571,23 +617,66 @@ export function TtmlSpectrogram({
   };
   // Playback moves the playhead every frame; reading it through refs keeps
   // the drag listeners, and the edit in progress, alive while it plays.
-  const dragging = useRef({ lines, zoom, position, onLines });
-  dragging.current = { lines, zoom, position, onLines };
+  const dragging = useRef({
+    lines,
+    zoom,
+    position,
+    onLines,
+    beat,
+    divide,
+    snap,
+    assistance,
+    heard,
+    duration,
+  });
+  dragging.current = {
+    lines,
+    zoom,
+    position,
+    onLines,
+    beat,
+    divide,
+    snap,
+    assistance,
+    heard,
+    duration,
+  };
   useEffect(() => {
     if (!drag) return;
     let latest: CreatorLine[] | null = null;
     let moved = false;
     const move = (event: PointerEvent) => {
-      const { lines, zoom, position } = dragging.current;
+      const {
+        lines,
+        zoom,
+        position,
+        beat,
+        divide,
+        snap,
+        assistance,
+        heard,
+        duration,
+      } = dragging.current;
       const shift = event.clientX - drag.x;
       if (!moved && Math.abs(shift) < 3) return;
       moved = true;
       let time = drag.from + (shift / zoom) * 1000;
-      if (
-        !event.shiftKey &&
-        Math.abs(((time - position) / 1000) * zoom) < SNAP_PX
-      )
+      if (event.shiftKey) {
+        // Shift places the edge freely.
+      } else if (snap && beat)
+        time = snapTime(beat, divide, time, heard, duration) ?? time;
+      else if (Math.abs(((time - position) / 1000) * zoom) < SNAP_PX)
         time = position;
+      else if (assistance.mode === "spectrum" && drag.edge !== "word") {
+        const found = assistSpectrumTiming(
+          shownTiles.current.map((tile) => ({ ...tile, rows: ROWS })),
+          TILE_MS,
+          time - heard,
+          drag.edge === "end",
+          assistance,
+        );
+        if (found !== undefined) time = found + heard;
+      }
       // Alt drags the word or edge free of the syllable touching it.
       latest =
         drag.edge === "word"
@@ -672,6 +761,29 @@ export function TtmlSpectrogram({
           ],
     );
   });
+
+  const gridBeat = beatPreview ?? beat;
+  const beatLines: { key: number; x: number; kind: string }[] = [];
+  if (gridBeat && width) {
+    const step = gridStep(gridBeat, divide);
+    let stride = 1;
+    while (ms(step * stride) < 6 && stride < 1 << 16) stride *= 2;
+    const anchor = gridBeat.offsetMs + heard;
+    const first =
+      Math.ceil((Math.max(fromMs, 0) - anchor) / (step * stride)) * stride;
+    const end = Math.min(toMs, duration);
+    for (let index = first; anchor + index * step <= end; index += stride)
+      beatLines.push({
+        key: index,
+        x: ms(anchor + index * step),
+        kind:
+          index % (divide * 4) === 0
+            ? "bar"
+            : index % divide === 0
+              ? "beat"
+              : "sub",
+      });
+  }
 
   const resize = (event: React.PointerEvent) => {
     event.preventDefault();
@@ -772,6 +884,13 @@ export function TtmlSpectrogram({
                 width={tilePx}
                 table={table}
                 gain={gain}
+              />
+            ))}
+            {beatLines.map((line) => (
+              <div
+                key={line.key}
+                className={`ttml-spectrum-beat ${line.kind}${beatPreview ? " preview" : ""}`}
+                style={{ left: line.x }}
               />
             ))}
             {bands.map((band) => (
@@ -881,6 +1000,20 @@ export function TtmlSpectrogram({
         >
           <ArrowRightToLine size={15} />
         </button>
+        <BeatControls
+          uri={uri}
+          beat={beat}
+          onBeat={onBeat}
+          onPreview={setBeatPreview}
+          read={readGrid}
+          playing={playing}
+          snap={snap}
+          onSnap={onSnap}
+          divide={divide}
+          onDivide={onDivide}
+          ticking={ticking}
+          onTick={setTicking}
+        />
         <div className="ttml-spectrum-settings">
           <button
             ref={settingsButton}

@@ -105,6 +105,18 @@ pub(crate) fn track_spectrogram(
     ))
 }
 
+/// Note onsets through the song and how much of it was read, for the TTML
+/// Creator's tempo search.
+pub(crate) fn track_onsets(session: &Session, uri: &str) -> Result<(Vec<crate::beat::Onset>, u64)> {
+    let stereo = track_pcm(session, uri)?;
+    let mono = mono_of(&stereo);
+    let rate = librespot_playback::SAMPLE_RATE;
+    Ok((
+        crate::beat::onsets(&mono, rate),
+        crate::beat::read_ms(&mono, rate),
+    ))
+}
+
 /// Interleaved stereo of exactly `from_ms..to_ms`, at
 /// `librespot_playback::SAMPLE_RATE`, so a word plays without the player's
 /// seek and pause latency.

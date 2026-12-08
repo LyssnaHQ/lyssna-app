@@ -2417,3 +2417,81 @@
   background: #e9142940;
   box-shadow: inset 0 0 0 1px #e91429;
 }
+.ttml-spectrum-beat {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #ffe4a725;
+  pointer-events: none;
+}
+.ttml-spectrum-beat.beat {
+  background: #ffe4a74a;
+}
+.ttml-spectrum-beat.bar {
+  background: #ffe4a780;
+}
+.ttml-spectrum-beat.preview {
+  background: #7fd3ff66;
+}
+.ttml-beat-menu {
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 10px;
+  font-size: 13px;
+}
+.ttml-beat-header,
+.ttml-beat-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ttml-beat-header {
+  justify-content: space-between;
+}
+.ttml-beat-menu .ttml-beat-actions button {
+  background: #ffffff12;
+}
+.ttml-beat-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ttml-beat-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.ttml-beat-fields label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: #ffffffad;
+}
+.ttml-beat-fields :is(input, select) {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #ffffff24;
+  border-radius: 7px;
+  background: #ffffff12;
+  color: #fff;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.ttml-beat-fields option {
+  background: #222;
+}
+.ttml-beat-candidates {
+  display: grid;
+  gap: 4px;
+}
+.ttml-beat-candidates button {
+  justify-content: space-between;
+}
+.ttml-beat-menu button.on {
+  background: #ffffff29;
+  box-shadow: inset 0 0 0 1px #ffffff3d;
+}
+.ttml-beat-menu small {
+  color: #ffffffad;
+}

@@ -12,6 +12,7 @@ mod audio_output;
 pub mod auth;
 #[cfg(feature = "desktop")]
 pub mod autostart;
+mod beat;
 pub mod browse;
 pub mod canvas;
 pub mod catalogue;

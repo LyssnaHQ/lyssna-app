@@ -6400,6 +6400,39 @@ async fn track_spectrogram(
     .map(tauri::ipc::Response::new)
     .map_err(error)
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrackOnsets {
+    /// Each onset's time in milliseconds and strength, one after the other.
+    onsets: Vec<f64>,
+    audio_ms: u64,
+}
+
+/// Note onsets for the TTML Creator's Find BPM.
+#[tauri::command]
+async fn track_onsets(
+    uri: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<TrackOnsets, String> {
+    if crate::providers::strip_ytm_track_uri(&uri).is_some() {
+        return Err("Find BPM isn't available for YouTube Music songs yet".into());
+    }
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = controls.session()?;
+        let (onsets, audio_ms) = crate::waveform::track_onsets(&session, &uri)?;
+        Ok::<_, anyhow::Error>(TrackOnsets {
+            onsets: onsets
+                .iter()
+                .flat_map(|onset| [onset.at, onset.strength])
+                .collect(),
+            audio_ms,
+        })
+    })
+    .await
+    .map_err(|_| "Tempo worker unavailable".to_owned())?
+    .map_err(error)
+}
 /// Plays exactly `from_ms..to_ms` of a song through Lyssna's own output,
 /// at the player's volume, without moving the player.
 #[tauri::command]
@@ -11914,6 +11947,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             discord_username,
             ttml_presence,
             track_spectrogram,
+            track_onsets,
             play_clip,
             stop_clip,
             creator_play,

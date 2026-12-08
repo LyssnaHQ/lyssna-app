@@ -1073,6 +1073,14 @@ async function startClient(
               { length: args.columns * args.rows },
               (_, index) => (index * 11) % 256,
             );
+          if (command === "track_onsets")
+            return {
+              onsets: Array.from({ length: 60 }, (_, index) => [
+                250 + index * 500,
+                1,
+              ]).flat(),
+              audioMs: 30_000,
+            };
           if (command === "track_waveform")
             return Array.from(
               { length: args.buckets },
@@ -19555,6 +19563,54 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   ).toBe(null);
 });
 
+test("TTML Creator finds the tempo and draws a beat grid", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  await expect(panel.locator(".ttml-spectrum-beat")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Tempo and beat grid" }).click();
+  const tempo = page.getByRole("dialog", { name: "Tempo and beat grid" });
+  await tempo.getByRole("button", { name: "Find BPM" }).click();
+  const candidates = tempo.getByLabel("BPM candidates").getByRole("button");
+  await expect(candidates.first()).toContainText("120 BPM");
+  await candidates.first().click();
+  await expect(panel.locator(".ttml-spectrum-beat.preview").first()).toBeVisible();
+  await tempo.getByRole("button", { name: "Apply preview" }).click();
+  await expect(tempo.getByLabel("BPM", { exact: true })).toHaveValue("120");
+  const saved = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("lyssna.ttml-beats") ?? "{}"),
+  );
+  expect(saved["spotify:track:0123456789abcdefghijkl"].bpm).toBe(120);
+  await expect(panel.locator(".ttml-spectrum-beat.bar").first()).toBeVisible();
+
+  const snap = tempo.getByRole("button", { name: "Snap to grid" });
+  await expect(snap).toHaveAttribute("aria-pressed", "false");
+  await snap.click();
+  await expect(snap).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem("lyssna.ttml-timing-assistance")!)
+          .mode,
+    ),
+  ).toBe("beat");
+  await tempo.getByRole("button", { name: "Clear grid" }).click();
+  await expect(panel.locator(".ttml-spectrum-beat")).toHaveCount(0);
+});
+
 test("TTML Creator spectrogram gives each vocal its own header row", async ({
   page,
 }) => {
@@ -20420,6 +20476,17 @@ test("TTML Creator can bring back separate Lyrics, Sync and Preview tabs", async
       localStorage.getItem("lyssna.ttml-predict-after-pause"),
     ),
   ).toBe("0");
+  await expect(help.getByRole("slider", { name: "Softness" })).toHaveCount(0);
+  await help
+    .getByRole("combobox", { name: "Timing assistance" })
+    .selectOption("spectrum");
+  await expect(help.getByRole("slider", { name: "Softness" })).toBeVisible();
+  await expect(help.getByRole("slider", { name: "Accuracy" })).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("lyssna.ttml-timing-assistance")!),
+    ),
+  ).toEqual({ mode: "spectrum", softness: 35, accuracy: 60 });
   await toggle.check();
   await help.getByRole("button", { name: "Close settings" }).click();
   const tab = (name: string) => creator.getByRole("tab", { name });

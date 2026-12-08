@@ -1,10 +1,17 @@
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   Gauge,
   GraduationCap,
   Keyboard,
   LayoutTemplate,
+  FlaskConical,
   Move,
   RotateCcw,
   Search,
@@ -19,6 +26,10 @@ import {
   SettingsTabs,
   type SettingsSection,
 } from "./settings-frame";
+import {
+  type TimingAssistance,
+  timingAssistanceModes,
+} from "./timing-assistance";
 
 export const KEY_ACTIONS = [
   ["start", "Start word"],
@@ -209,6 +220,7 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 const ICONS = {
   Timing: Timer,
+  Experimental: FlaskConical,
   Layout: LayoutTemplate,
   Help: GraduationCap,
   Always: Keyboard,
@@ -225,6 +237,8 @@ export function CreatorSettingsDialog({
   onPredictAfterPause,
   replayOnDoubleClick,
   onReplayOnDoubleClick,
+  assistance,
+  onAssistance,
   keys,
   onChange,
   onClose,
@@ -236,6 +250,8 @@ export function CreatorSettingsDialog({
   onPredictAfterPause: (on: boolean) => void;
   replayOnDoubleClick: boolean;
   onReplayOnDoubleClick: (on: boolean) => void;
+  assistance: TimingAssistance;
+  onAssistance: (next: TimingAssistance) => void;
   keys: KeyMap;
   onChange: (keys: KeyMap) => void;
   onClose: () => void;
@@ -319,6 +335,72 @@ export function CreatorSettingsDialog({
             onChange={onReplayOnDoubleClick}
           />
         </SettingRow>,
+      ],
+    ],
+    [
+      "Settings",
+      "Experimental",
+      [
+        <SettingRow
+          key="timing-assistance"
+          label="Timing assistance"
+          help="Nudges timing toward the audio. The spectrogram assistant moves dragged word edges to where the voice comes in or stops; beatline snapping moves taps and drags onto the beat grid. Hold Shift to skip it."
+          keywords="snap beat grid bpm spectrogram assistant"
+        >
+          <select
+            className="settings-select"
+            aria-label="Timing assistance"
+            value={assistance.mode}
+            onChange={(event) =>
+              onAssistance({
+                ...assistance,
+                mode: event.target.value as TimingAssistance["mode"],
+              })
+            }
+          >
+            {Object.entries(timingAssistanceModes).map(([mode, label]) => (
+              <option key={mode} value={mode}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </SettingRow>,
+        ...(assistance.mode === "spectrum"
+          ? (
+              [
+                [
+                  "softness",
+                  "Softness",
+                  "How much of the way a time moves toward the change it finds. 100% leaves it where you put it.",
+                ],
+                [
+                  "accuracy",
+                  "Accuracy",
+                  "Higher only moves times to clear changes in the voice.",
+                ],
+              ] as const
+            ).map(([key, label, help]) => (
+              <SettingRow key={key} label={label} help={help}>
+                <span className="settings-range">
+                  <input
+                    type="range"
+                    aria-label={label}
+                    min={0}
+                    max={100}
+                    value={assistance[key]}
+                    style={{ "--fill": `${assistance[key]}%` } as CSSProperties}
+                    onChange={(event) =>
+                      onAssistance({
+                        ...assistance,
+                        [key]: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <output>{assistance[key]}%</output>
+                </span>
+              </SettingRow>
+            ))
+          : []),
       ],
     ],
     [

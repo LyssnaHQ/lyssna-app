@@ -157,6 +157,13 @@ import { MetadataDialog } from "./ttml-metadata";
 import { CreatorSpeed, TtmlBar, TtmlWave } from "./ttml-bar";
 import { PauseIcon, PlayIcon } from "./player-icons";
 import { TtmlSpectrogram } from "./ttml-spectrogram";
+import { saveBeat, savedBeat, tidyBeat } from "./ttml-beat-controls";
+import { snapTime, type Beat } from "./beat-tempo";
+import {
+  readTimingAssistance,
+  type TimingAssistance,
+  timingAssistanceKey,
+} from "./timing-assistance";
 import { createPortal } from "react-dom";
 import { rpc } from "./bridge";
 import {
@@ -232,6 +239,7 @@ const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
 const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
 const REPLAY_ON_DOUBLE_CLICK_KEY = "lyssna.ttml-replay-on-double-click";
 const WORD_ROMAN_KEY = "lyssna.ttml-word-roman";
+const DIVIDE_KEY = "lyssna.ttml-beat-divide";
 const VOICE_CLASS = ["", " sung-second", " sung-third"];
 const WORD_VOICE_CLASS = [" sung-first", " sung-second", " sung-third"];
 type Tab = "write" | "sync" | "preview";
@@ -1092,6 +1100,36 @@ export function TtmlCreator({
   const [replayOnDoubleClick, setReplayOnDoubleClick] = useState(
     () => readStorage(REPLAY_ON_DOUBLE_CLICK_KEY) !== "0",
   );
+  const [assistance, setAssistanceState] = useState(() =>
+    readTimingAssistance(readStorage(timingAssistanceKey)),
+  );
+  const setAssistance = useCallback((next: TimingAssistance) => {
+    setAssistanceState(next);
+    writeStorage(timingAssistanceKey, JSON.stringify(next));
+  }, []);
+  const beatUri = track?.uri;
+  const [beat, setBeatState] = useState(() =>
+    beatUri ? savedBeat(beatUri) : undefined,
+  );
+  useEffect(() => {
+    setBeatState(beatUri ? savedBeat(beatUri) : undefined);
+  }, [beatUri]);
+  const setBeat = useCallback(
+    (next?: Beat) => {
+      const tidy = tidyBeat(next);
+      setBeatState(tidy);
+      if (beatUri) saveBeat(beatUri, tidy);
+    },
+    [beatUri],
+  );
+  const [divide, setDivideState] = useState(() => {
+    const saved = Number(readStorage(DIVIDE_KEY));
+    return [1, 2, 3, 4].includes(saved) ? saved : 2;
+  });
+  const setDivide = useCallback((next: number) => {
+    setDivideState(next);
+    writeStorage(DIVIDE_KEY, String(next));
+  }, []);
   const [tab, setTab] = useState<Tab>("write");
   const showSync = !classic || tab === "sync";
   const showEdit = !classic || tab === "write";
@@ -2495,13 +2533,34 @@ export function TtmlCreator({
           if (start !== undefined) seek(start);
         } else if (event.repeat && timing) handled = true;
         else if (timing) {
-          const time = tap(event.timeStamp);
+          const raw = tap(event.timeStamp);
           const flowing =
             timedTo.current?.line === cursor.line &&
             timedTo.current.unit === cursor.unit;
-          const at = flowing ? timingCursor(lines, cursor, time) : cursor;
+          const at = flowing ? timingCursor(lines, cursor, raw) : cursor;
+          let snapped =
+            assistance.mode === "beat" && beat && !event.shiftKey
+              ? snapTime(beat, divide, raw, heard, track?.duration_ms ?? Infinity)
+              : undefined;
+          const started = lines[at.line]?.units[at.unit]?.start;
+          // Snapping an end back onto its own start would leave no word.
+          if (
+            action !== "start" &&
+            snapped !== undefined &&
+            started !== undefined &&
+            snapped <= started
+          )
+            snapped = undefined;
+          const time = snapped ?? raw;
           if (action === "start") {
-            setLines(markStart(lines, at, time, predictAfterPause));
+            setLines(
+              markStart(
+                lines,
+                at,
+                time,
+                predictAfterPause && snapped === undefined,
+              ),
+            );
             if (at !== cursor) setCursor(at);
             timedTo.current = at;
           } else {
@@ -2545,6 +2604,11 @@ export function TtmlCreator({
     changeSpeed,
     predictAfterPause,
     rate,
+    assistance.mode,
+    beat,
+    divide,
+    heard,
+    track?.duration_ms,
   ]);
 
   const list = useRef<HTMLDivElement>(null);
@@ -4735,6 +4799,8 @@ export function TtmlCreator({
             setReplayOnDoubleClick(on);
             writeStorage(REPLAY_ON_DOUBLE_CLICK_KEY, on ? null : "0");
           }}
+          assistance={assistance}
+          onAssistance={setAssistance}
           keys={keys}
           onChange={changeKeys}
           onClose={() => setEditingKeys(false)}
@@ -4768,6 +4834,24 @@ export function TtmlCreator({
                 onLines={setLines}
                 onCursor={setCursor}
                 onPlayUnit={playUnit}
+                beat={beat}
+                onBeat={setBeat}
+                divide={divide}
+                onDivide={setDivide}
+                assistance={assistance}
+                onSnap={
+                  assistance.mode === "spectrum"
+                    ? undefined
+                    : (on) =>
+                        setAssistance({
+                          ...assistance,
+                          mode: on ? "beat" : "off",
+                        })
+                }
+                heard={heard}
+                read={read}
+                rate={rate}
+                volume={barVolume / 100}
               />
             }
             spectrogram={spectrogram}
