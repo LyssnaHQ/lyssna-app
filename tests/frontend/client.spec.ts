@@ -19503,6 +19503,13 @@ test("TTML Creator names sections from Genius without touching timings", async (
   const sungTogether = creator.locator(".ttml-line").nth(2).locator(".ttml-word.voiced").first();
   await expect(sungTogether).toHaveCSS("font-style", "normal");
   await expect(sungTogether).toHaveAttribute("style", /--voice-rgb: 199 155 255/);
+  // A section one artist sings takes their colour too.
+  await expect(
+    creator.locator(".ttml-part").first().locator(".ttml-voice"),
+  ).toHaveCSS("color", "rgb(106, 184, 255)");
+  await expect(
+    creator.locator(".ttml-line").first().locator(".ttml-word.voiced").first(),
+  ).toHaveAttribute("style", /--voice-rgb: 106 184 255/);
   await creator.locator(".ttml-part").nth(2).click({ button: "right" });
   await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
   await creator.getByLabel("Section singers").fill("Aiko");

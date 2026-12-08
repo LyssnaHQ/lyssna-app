@@ -1683,7 +1683,7 @@ export function TtmlCreator({
     rgb ? ({ "--voice-rgb": rgb } as CSSProperties) : undefined;
   const wordRgb = (at: Cursor) => {
     const { lineRgb, voiceRgbs } = voiceColours[at.line] ?? {};
-    if (!voiceRgbs) return;
+    if (!voiceRgbs) return lineRgb;
     const own = unitVoice(lines, at);
     return own === TOGETHER
       ? voiceRgbs.at(-1)
@@ -4171,7 +4171,17 @@ export function TtmlCreator({
                                 </span>
                               </Fragment>
                             ))
-                          : line.singer)
+                          : (
+                              <span
+                                className="ttml-voice"
+                                style={voiceStyle(
+                                  voiceColours[lineIndex]?.headingVoices?.[0]
+                                    ?.rgb,
+                                )}
+                              >
+                                {line.singer}
+                              </span>
+                            ))
                       )}
                     </p>
                   )}
