@@ -6409,6 +6409,29 @@ struct TrackOnsets {
     audio_ms: u64,
 }
 
+/// Keeps the visualiser moving while a music video, not Lyssna, plays the
+/// song's sound.
+#[tauri::command]
+async fn video_meters(
+    uri: String,
+    position_ms: f64,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    if !uri.starts_with("spotify:track:") {
+        return Ok(());
+    }
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::waveform::meter_track(&controls.session()?, &uri, position_ms)
+    })
+    .await
+    .map_err(|_| "Meter worker unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
+fn clear_video_meters() {
+    crate::audio::clear_external_meters();
+}
 /// Note onsets for the TTML Creator's Find BPM.
 #[tauri::command]
 async fn track_onsets(
@@ -11950,6 +11973,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ttml_presence,
             track_spectrogram,
             track_onsets,
+            video_meters,
+            clear_video_meters,
             play_clip,
             stop_clip,
             creator_play,

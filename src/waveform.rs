@@ -105,6 +105,19 @@ pub(crate) fn track_spectrogram(
     ))
 }
 
+/// Meters the song at `at_ms` while a music video plays its sound instead.
+pub(crate) fn meter_track(session: &Session, uri: &str, at_ms: f64) -> Result<()> {
+    let stereo = track_pcm(session, uri)?;
+    let span =
+        crate::audio::METER_FRAMES as f64 * 1000.0 / f64::from(librespot_playback::SAMPLE_RATE);
+    let window: Vec<f32> = stereo[frames(&stereo, at_ms - span, at_ms)]
+        .iter()
+        .map(|&sample| f32::from(sample) / FULL_SCALE)
+        .collect();
+    crate::audio::meter_samples(&window);
+    Ok(())
+}
+
 /// Note onsets through the song and how much of it was read, for the TTML
 /// Creator's tempo search.
 pub(crate) fn track_onsets(session: &Session, uri: &str) -> Result<(Vec<crate::beat::Onset>, u64)> {

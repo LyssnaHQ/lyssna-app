@@ -730,6 +730,18 @@ pub fn set_external_meters(levels: [u8; 3], spectrum: [u8; SPECTRUM_BARS]) {
     }
 }
 
+/// Audio a music video plays instead of Lyssna; it is the song's own sound,
+/// so the song's samples stand in for the meters.
+pub const METER_FRAMES: usize = SPECTRUM_FRAMES;
+pub fn meter_samples(stereo: &[f32]) {
+    LEVELS.store(band_levels(stereo), Ordering::Relaxed);
+    if spectrum_wanted()
+        && let Ok(mut bars) = SPECTRUM.lock()
+    {
+        *bars = spectrum_bars(stereo);
+    }
+}
+
 /// Zeroes the shared audio meters when external playback pauses, ends, or disconnects.
 pub fn clear_external_meters() {
     LEVELS.store(0, Ordering::Relaxed);

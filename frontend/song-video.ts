@@ -343,6 +343,29 @@ export function useSongVideo(state: AppState) {
     setVideoShift(video && !activeClock ? offset - video.song_offset_ms : 0);
   }, [video, activeClock, offset]);
 
+  // The video's sound can't be measured, but it is the song's: the song's
+  // own samples at the matching point keep the visualisers moving.
+  const metering = !!video && !!activeClock;
+  const meterShift = video ? offset - video.song_offset_ms : 0;
+  const meterUri = video?.uri;
+  useEffect(() => {
+    if (!metering || !meterUri) return;
+    let busy = false;
+    const timer = window.setInterval(() => {
+      const clock = clockRef.current;
+      if (busy || !clock?.playing) return;
+      busy = true;
+      const at = clock.positionMs + (Date.now() - clock.observedAt) - meterShift;
+      void rpc("video_meters", { uri: meterUri, positionMs: Math.max(0, at) })
+        .catch(() => undefined)
+        .finally(() => (busy = false));
+    }, 33);
+    return () => {
+      window.clearInterval(timer);
+      void rpc("clear_video_meters").catch(() => undefined);
+    };
+  }, [metering, meterUri, meterShift]);
+
   const volume =
     state.playback.device.volume_percent ??
     state.settings.volume_percent ??
