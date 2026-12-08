@@ -205,21 +205,59 @@ export function resolveSongVoices(lines: readonly Line[]): LineVoice[] {
 
   let currentRgbs: readonly string[] | undefined;
 
-  return lines.map((line) => {
+  return lines.map((line, lineIndex) => {
     let headingVoices: HeadingVoice[] | undefined;
     if (line.section) {
       const singer = line.section_singer?.trim() ?? "";
       const parts = headingParts(singer);
       if (parts.length) {
-        headingVoices = parts.map((part) => ({
-          name: part.name,
-          rgb: colorOf(part.name),
-          before: part.before,
-        }));
         const together = togetherName(parts.map((part) => part.name));
+        const togetherRgb = together ? colorOf(together) : undefined;
+        const hasExplicitTogether =
+          !!together &&
+          parts.some((part) => voiceKey(part.name) === voiceKey(together));
+
+        let usesTogether = false;
+        let usesSolo = false;
+        if (together && !hasExplicitTogether) {
+          for (let at = lineIndex; at < lines.length; at++) {
+            if (at > lineIndex && lines[at].section) break;
+            const entry = lines[at];
+            const words = entry.words ?? [];
+            const lineIsTogether = entry.sung_by === TOGETHER;
+            if (words.length) {
+              for (const word of words) {
+                const effective = word.sung_by ?? (lineIsTogether ? TOGETHER : undefined);
+                if (effective === TOGETHER) usesTogether = true;
+                else usesSolo = true;
+              }
+            } else if (entry.text?.trim()) {
+              if (lineIsTogether) usesTogether = true;
+              else usesSolo = true;
+            }
+          }
+        }
+
+        if (usesTogether && !usesSolo && togetherRgb) {
+          headingVoices = [{ name: singer, rgb: togetherRgb, before: "" }];
+        } else {
+          headingVoices = parts.map((part) => ({
+            name: part.name,
+            rgb: colorOf(part.name),
+            before: part.before,
+          }));
+          if (usesTogether && togetherRgb) {
+            headingVoices.push({
+              name: parts.length === 2 ? "Both" : "Everyone",
+              rgb: togetherRgb,
+              before: " · ",
+            });
+          }
+        }
+
         currentRgbs = [
-          ...headingVoices.map((voice) => voice.rgb),
-          ...(together ? [colorOf(together)] : []),
+          ...parts.map((part) => colorOf(part.name)),
+          ...(togetherRgb ? [togetherRgb] : []),
         ];
       } else {
         currentRgbs = undefined;

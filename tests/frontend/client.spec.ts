@@ -19484,26 +19484,42 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
     "Bridge - Aiko & Ren",
   );
+  const voices = creator.locator(".ttml-part").nth(2).locator(".ttml-voice");
+  await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
+  await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
+  await expect(voices.nth(1)).toHaveCSS("font-style", "normal");
   await creator.locator(".ttml-line").nth(2).click({ button: "right" });
   await page
     .getByRole("menu", { name: "Line actions" })
     .getByRole("menuitem", { name: "Sung by both" })
     .click();
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
-    "Bridge - Aiko & Ren",
+    "Bridge - Aiko & Ren · Both",
   );
+  await expect(voices).toHaveCount(3);
+  await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
+  await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
+  await expect(voices.nth(2)).toHaveText("Both");
+  await expect(voices.nth(2)).toHaveCSS("color", "rgb(199, 155, 255)");
   await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(
     /sung-together/,
   );
-  // Singers show in their colours, as in the lyrics view, not in type styles.
-  const voices = creator.locator(".ttml-part").nth(2).locator(".ttml-voice");
-  await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
-  await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
-  await expect(voices.nth(1)).toHaveCSS("font-style", "normal");
   const sungTogether = creator.locator(".ttml-line").nth(2).locator(".ttml-word.voiced").first();
   await expect(sungTogether).toHaveCSS("font-style", "normal");
   await expect(sungTogether).toHaveAttribute("style", /--voice-rgb: 199 155 255/);
-  // A section one artist sings takes their colour too.
+  const totalLines = await creator.locator(".ttml-line").count();
+  for (let i = 3; i < totalLines; i += 1) {
+    await creator.locator(".ttml-line").nth(i).click({ button: "right" });
+    await page
+      .getByRole("menu", { name: "Line actions" })
+      .getByRole("menuitem", { name: "Sung by both" })
+      .click();
+  }
+  await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
+    "Bridge - Aiko & Ren",
+  );
+  await expect(voices).toHaveCount(1);
+  await expect(voices.first()).toHaveCSS("color", "rgb(199, 155, 255)");
   await expect(
     creator.locator(".ttml-part").first().locator(".ttml-voice"),
   ).toHaveCSS("color", "rgb(106, 184, 255)");

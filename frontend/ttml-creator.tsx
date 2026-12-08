@@ -1,7 +1,6 @@
 import { clippedTitle } from "./clipped-title";
 import { voicesOf } from "./song-parts";
 import {
-  headingParts,
   resolveSongVoices,
   voiceStyleFor,
 } from "./voice-colors";
@@ -1667,6 +1666,12 @@ export function TtmlCreator({
   const voiceColours = resolveSongVoices(
     lines.map((line, index) => {
       const voice = lineVoice(lines, index);
+      const sungFor = (at: number) =>
+        at === TOGETHER
+          ? "together"
+          : at >= 0
+            ? voiceStyleFor(at)
+            : undefined;
       return {
         section: line.part,
         section_singer: line.singer,
@@ -1676,6 +1681,10 @@ export function TtmlCreator({
             : voice > 0
               ? voiceStyleFor(voice)
               : undefined,
+        words: line.units.map((_, unit) => {
+          const own = unitVoice(lines, { line: index, unit });
+          return { sung_by: sungFor(own) };
+        }),
       } as Line;
     }),
   );
@@ -4155,33 +4164,21 @@ export function TtmlCreator({
                         />
                       ) : (
                         line.singer &&
-                        (voicesOf(line.singer).length > 1
-                          ? headingParts(line.singer).map((voice, index) => (
-                              <Fragment key={index}>
-                                {voice.before}
-                                <span
-                                  className="ttml-voice"
-                                  style={voiceStyle(
-                                    voiceColours[lineIndex]?.headingVoices?.[
-                                      index
-                                    ]?.rgb,
-                                  )}
-                                >
-                                  {voice.name}
-                                </span>
-                              </Fragment>
-                            ))
-                          : (
-                              <span
-                                className="ttml-voice"
-                                style={voiceStyle(
-                                  voiceColours[lineIndex]?.headingVoices?.[0]
-                                    ?.rgb,
-                                )}
-                              >
-                                {line.singer}
-                              </span>
-                            ))
+                        (voiceColours[lineIndex]?.headingVoices?.length
+                          ? voiceColours[lineIndex].headingVoices.map(
+                              (voice, index) => (
+                                <Fragment key={index}>
+                                  {voice.before}
+                                  <span
+                                    className="ttml-voice"
+                                    style={voiceStyle(voice.rgb)}
+                                  >
+                                    {voice.name}
+                                  </span>
+                                </Fragment>
+                              ),
+                            )
+                          : line.singer)
                       )}
                     </p>
                   )}
