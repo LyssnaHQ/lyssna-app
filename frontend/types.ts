@@ -476,6 +476,8 @@ export interface Snapshot {
   soloist?: SoloistStatus | null;
   /** Spotify refused this account's audio keys to Lyssna's player. */
   keys_refused?: boolean;
+  /** When a refused play last asked for Soloist's setup guide. */
+  soloist_prompt?: number;
   provider_configured: boolean;
   provider_builtin?: boolean;
   provider_kind?: "spicy" | "legacy";
@@ -645,6 +647,8 @@ export type AppEvent =
       type: "soloist";
       status?: SoloistStatus | null;
       keys_refused: boolean;
+      /** Refused with Soloist off: open its setup guide. */
+      prompt?: boolean;
     }
   | { type: "library"; playlists: Playlist[] }
   | { type: "library_folders"; folders: LibraryFolder[] }

@@ -4,7 +4,8 @@ import { SettingRow, Toggle } from "./setting-row";
 import type { Settings, SoloistStatus } from "./types";
 import { IS_MAC } from "./platform";
 
-const DASHBOARD = "https://developer.spotify.com/dashboard/soloist";
+export const SOLOIST_DASHBOARD =
+  "https://developer.spotify.com/dashboard/soloist";
 export const SOLOIST_DEVICE = "Lyssna Player";
 
 export const SOLOIST_MAC_ONLY =
@@ -44,6 +45,7 @@ export function SoloistRows({
   onCall,
   onOpen,
   onNotice,
+  onSetup,
 }: {
   settings: Settings;
   status: SoloistStatus | null | undefined;
@@ -55,6 +57,7 @@ export function SoloistRows({
   ) => Promise<T | undefined>;
   onOpen: (url: string) => void;
   onNotice: (message: string, error?: boolean) => void;
+  onSetup?: () => void;
 }) {
   const [key, setKey] = useState("");
   const [supported, setSupported] = useState(true);
@@ -102,59 +105,67 @@ export function SoloistRows({
         <Toggle
           label="Play through Spotify Soloist"
           checked={on}
-          onChange={(checked) => onSettings({ soloist: checked })}
+          onChange={(checked) => {
+            onSettings({ soloist: checked });
+            if (checked) onSetup?.();
+          }}
         />
       </SettingRow>
-      {on && supported && (
+      {supported && (on || keysRefused) && (
         <SettingRow
           label="Soloist status"
-          help={soloistMessage(status)}
-          keywords="soloist status pairing"
-        />
-      )}
-      {on && supported && status?.state !== "unsupported" && (
-        <SettingRow
-          label="Soloist API key"
-          help={`Create one at Spotify for Developers under Soloist, then paste it here. It is kept in ${IS_MAC ? "Lyssna's encrypted credential store" : "Windows Credential Manager"}.`}
-          keywords="soloist api key developer dashboard"
-          stacked
+          help={on ? soloistMessage(status) : "Not set up yet."}
+          keywords="soloist status pairing setup guide"
         >
-          <div className="settings-key-form">
-            <input
-              className="field"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="Soloist API key"
-              placeholder={
-                status?.state === "needs_key"
-                  ? "Paste your API key"
-                  : "Saved. Paste a new key to replace it"
-              }
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && key.trim()) void save();
-              }}
-            />
-            <div className="inline-actions">
-              <button
-                className="pill"
-                disabled={!key.trim() || saving}
-                onClick={() => void save()}
-              >
-                Save key
-              </button>
-              <button
-                className="pill outline"
-                onClick={() => onOpen(DASHBOARD)}
-              >
-                Get a key <ExternalLink size={13} />
-              </button>
-            </div>
-          </div>
+          {onSetup && status?.state !== "ready" && (
+            <button className="pill outline" onClick={onSetup}>
+              {on ? "Continue setup" : "Set up"}
+            </button>
+          )}
         </SettingRow>
       )}
+      {on &&
+        supported &&
+        status?.state !== "unsupported" &&
+        status?.state !== "needs_key" && (
+          <SettingRow
+            label="Soloist API key"
+            help={`Saved. To use a different key, create one at Spotify for Developers and paste it here. It is kept in ${IS_MAC ? "Lyssna's encrypted credential store" : "Windows Credential Manager"}.`}
+            keywords="soloist api key developer dashboard"
+            stacked
+          >
+            <div className="settings-key-form">
+              <input
+                className="field"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Soloist API key"
+                placeholder="Saved. Paste a new key to replace it"
+                value={key}
+                onChange={(event) => setKey(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && key.trim()) void save();
+                }}
+              />
+              <div className="inline-actions">
+                <button
+                  className="pill"
+                  disabled={!key.trim() || saving}
+                  onClick={() => void save()}
+                >
+                  Save key
+                </button>
+                <button
+                  className="pill outline"
+                  onClick={() => onOpen(SOLOIST_DASHBOARD)}
+                >
+                  Get a key <ExternalLink size={13} />
+                </button>
+              </div>
+            </div>
+          </SettingRow>
+        )}
     </>
   );
 }

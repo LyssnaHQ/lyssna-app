@@ -168,6 +168,7 @@ import { useMotionCover } from "./motion-cover";
 import "./styles.css";
 import "./pages.css";
 import "./settings.css";
+import "./soloist-setup.css";
 import "./glass.css";
 import { VolumeControl } from "./volume-control";
 import { DJButton } from "./dj-button";
@@ -298,6 +299,7 @@ import {
   type RecentSearch,
 } from "./recent-searches";
 import { SOLOIST_DEVICE } from "./soloist-settings";
+import { SoloistSetup, type SoloistReason } from "./soloist-setup";
 import { creatorTransport } from "./creator-player";
 import type { SearchEntry } from "./search-results";
 import { ServiceSwitch } from "./service-switch";
@@ -1114,6 +1116,33 @@ function App() {
     },
     [notify],
   );
+  const [soloistSetup, setSoloistSetup] = useState<SoloistReason | null>(
+    null,
+  );
+  const [soloistSupported, setSoloistSupported] = useState(true);
+  useEffect(() => {
+    void rpc<boolean>("soloist_supported").then(
+      (value) => setSoloistSupported(value !== false),
+      () => undefined,
+    );
+  }, []);
+  useEffect(() => {
+    if (state.soloist_prompt) setSoloistSetup("refused");
+  }, [state.soloist_prompt]);
+  // Free accounts can't play in Lyssna's own player, so the guide opens
+  // once per launch for them.
+  const freeAsked = useRef(false);
+  useEffect(() => {
+    if (
+      !state.free_account ||
+      state.settings.soloist ||
+      !soloistSupported ||
+      freeAsked.current
+    )
+      return;
+    freeAsked.current = true;
+    setSoloistSetup("free");
+  }, [state.free_account, state.settings.soloist, soloistSupported]);
   const loadAccounts = useCallback(
     () => rpc<Profile[]>("saved_accounts"),
     [],
@@ -7400,6 +7429,22 @@ function App() {
             setSettingsTab(null);
             manageAnimator.current();
           }}
+          onSoloistSetup={() => {
+            setSettingsTab(null);
+            setSoloistSetup(state.keys_refused ? "refused" : "manual");
+          }}
+        />
+      )}
+      {state.profile && soloistSetup && (
+        <SoloistSetup
+          settings={state.settings}
+          status={state.soloist}
+          reason={soloistSetup}
+          supported={soloistSupported}
+          onSettings={updateSettings}
+          onCall={call}
+          onOpen={(url) => void call("open_link", { url })}
+          onClose={() => setSoloistSetup(null)}
         />
       )}
       {state.profile && animatorPanel && (

@@ -264,8 +264,10 @@ export function SettingsWindow({
   onCall,
   onNotice,
   onManageAnimator,
+  onSoloistSetup,
 }: {
   initialTab?: Tab;
+  onSoloistSetup?: () => void;
   /** Opens Custom animator tuning beside full screen lyrics. */
   onManageAnimator: () => void;
   state: AppState;
@@ -1822,6 +1824,7 @@ export function SettingsWindow({
           onCall={onCall}
           onOpen={onOpen}
           onNotice={onNotice}
+          onSetup={onSoloistSetup}
         />,
         <SettingRow
           key="native"

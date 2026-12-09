@@ -18405,7 +18405,13 @@ test("Soloist greys out playback settings it cannot honour", async ({
   await expect(row).not.toHaveClass(/unavailable/);
   await expect(quality.locator('option[value="lossless"]')).toHaveCount(0);
   await expect(page.locator(".soloist-refused")).toBeVisible();
-  await page.getByLabel("Play through Spotify Soloist").check();
+  await page.getByLabel("Play through Spotify Soloist").click();
+  // Turning it on hands over to the setup guide.
+  await page
+    .getByRole("dialog", { name: "Starting Spotify Soloist" })
+    .getByRole("button", { name: "Hide" })
+    .click();
+  await openSettings(page, "Playback");
   await expect(row).toHaveClass(/unavailable/);
   // Only Soloist plays Lossless.
   await quality.selectOption("lossless");
@@ -18420,9 +18426,10 @@ test("Soloist greys out playback settings it cannot honour", async ({
       keys_refused: true,
     }),
   );
-  await expect(page.getByText("Add your Soloist API key")).toBeVisible();
-  await page.getByLabel("Soloist API key").fill("abc123");
-  await page.getByRole("button", { name: "Save key" }).click();
+  await page.getByRole("button", { name: "Continue setup" }).click();
+  const guide = page.getByRole("dialog", { name: "Add your Soloist API key" });
+  await guide.getByLabel("Soloist API key").fill("abc123abc123abc123");
+  await guide.getByRole("button", { name: "Save key" }).click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -18432,7 +18439,7 @@ test("Soloist greys out playback settings it cannot honour", async ({
           )?.args.key,
       ),
     )
-    .toBe("abc123");
+    .toBe("abc123abc123abc123");
 });
 
 test("Soloist explains when this computer cannot run it", async ({ page }) => {
@@ -24179,4 +24186,70 @@ test("authors whose syncs were pulled are told how to ask for copies, once", asy
     .toBeGreaterThan(0);
   await page.waitForTimeout(200);
   await expect(notice).toHaveCount(0);
+});
+
+test("a refused account opens the Soloist setup guide, which follows each step", async ({
+  page,
+}) => {
+  await startClient(page);
+  const soloist = (status: unknown, prompt = false) =>
+    page.evaluate(
+      ({ status, prompt }) =>
+        (window as any).__clientTest.emit({
+          type: "soloist",
+          status,
+          keys_refused: true,
+          prompt,
+        }),
+      { status, prompt },
+    );
+  await soloist(null, true);
+  const guide = page.getByRole("dialog", {
+    name: "This account needs Spotify Soloist",
+  });
+  await expect(guide).toBeVisible();
+  await guide.getByRole("button", { name: "Set up Soloist" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__clientTest.commands.some(
+          (entry: any) =>
+            entry.command === "save_settings" && entry.args.settings.soloist,
+        ),
+      ),
+    )
+    .toBe(true);
+  await soloist({ state: "needs_key" });
+  const keyStep = page.getByRole("dialog", {
+    name: "Add your Soloist API key",
+  });
+  const key = keyStep.getByLabel("Soloist API key");
+  await key.fill("not a key");
+  await expect(keyStep.getByRole("alert")).toContainText(
+    "doesn't look like a Soloist API key",
+  );
+  await expect(keyStep.getByRole("button", { name: "Save key" })).toBeDisabled();
+  await key.fill("abcdEFGH1234_-.xyz");
+  await keyStep.getByRole("button", { name: "Save key" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__clientTest.commands.find(
+          (entry: any) => entry.command === "soloist_key",
+        )?.args.key,
+      ),
+    )
+    .toBe("abcdEFGH1234_-.xyz");
+  await soloist({ state: "installing" });
+  await expect(
+    page.getByRole("dialog", { name: "Downloading Spotify Soloist" }),
+  ).toBeVisible();
+  await soloist({ state: "needs_pairing" });
+  await expect(
+    page.getByRole("dialog", { name: "Pick “Lyssna Player” once" }),
+  ).toBeVisible();
+  await soloist({ state: "ready" });
+  const done = page.getByRole("dialog", { name: "Soloist is ready" });
+  await done.getByRole("button", { name: "Done" }).click();
+  await expect(done).toHaveCount(0);
 });

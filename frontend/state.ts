@@ -563,6 +563,11 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         soloist: action.status ?? null,
         keys_refused: action.keys_refused,
+        ...(action.prompt && {
+          // The refused play reports no play or pause; settle the spinner.
+          pending: undefined,
+          soloist_prompt: Date.now(),
+        }),
       };
     case "native":
       return {

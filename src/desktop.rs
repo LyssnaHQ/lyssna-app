@@ -3261,13 +3261,15 @@ impl Desktop {
                                 emit(
                                     json!({"type":"notice","message":"Spotify refused this account here, so Lyssna is switching to Spotify Soloist."}),
                                 );
-                            } else {
+                            } else if !crate::soloist::supported() {
                                 emit(
                                     json!({"type":"notice","message":native::keys_refused_message(),"error":true,"stalled":true}),
                                 );
                             }
+                            // Soloist's setup guide stands in for the notice wherever it can run.
+                            let prompt = !snapshot.settings.soloist && crate::soloist::supported();
                             emit(
-                                json!({"type":"soloist","status":snapshot.soloist,"keys_refused":true}),
+                                json!({"type":"soloist","status":snapshot.soloist,"keys_refused":true,"prompt":prompt}),
                             );
                         }
                         NativeEvent::Position {
