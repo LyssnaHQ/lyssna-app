@@ -176,10 +176,11 @@ test("Spotify's keyboard shortcuts work and list themselves", async ({
     );
   await page.keyboard.press("Control+ArrowRight");
   await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Control+s");
   await expect
     .poll(async () => (await players()).map((request: any) => request.command))
-    .toEqual(["next", "seek", "shuffle"]);
+    .toEqual(["next", "seek", "seek", "shuffle"]);
   await page.keyboard.press("Alt+Shift+s");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Liked Songs",
@@ -187,7 +188,8 @@ test("Spotify's keyboard shortcuts work and list themselves", async ({
   // Typing in search keeps the keys for the text.
   await page.getByPlaceholder("What do you want to play?").click();
   await page.keyboard.press("Shift+ArrowLeft");
-  expect((await players()).length).toBe(3);
+  await page.keyboard.press("ArrowLeft");
+  expect((await players()).length).toBe(4);
   await page.keyboard.press("Control+/");
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog).toBeVisible();

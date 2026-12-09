@@ -3215,14 +3215,14 @@ function App() {
       run: () => play({ command: "next" }),
     },
     {
-      keys: keys("Shift+Left", "Cmd+Shift+Left"),
+      keys: ["Left", keys("Shift+Left", "Cmd+Shift+Left")],
       label: "Seek backward",
       section: "Playback",
       disabled: !playingItem,
       run: () => seekBy(-5_000),
     },
     {
-      keys: keys("Shift+Right", "Cmd+Shift+Right"),
+      keys: ["Right", keys("Shift+Right", "Cmd+Shift+Right")],
       label: "Seek forward",
       section: "Playback",
       disabled: !playingItem,
@@ -3348,6 +3348,24 @@ function App() {
         shortcutList.current,
         isTextInput(event.target),
       );
+      // Bare arrows still move sliders, menus, tabs and Wrapped's stories,
+      // and whatever already handled the press keeps it.
+      const bareArrow =
+        (event.code === "ArrowLeft" || event.code === "ArrowRight") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey;
+      if (
+        bareArrow &&
+        (event.defaultPrevented ||
+          document.querySelector(".wrapped-view") ||
+          (event.target instanceof Element &&
+            event.target.closest(
+              'input, select, textarea, [contenteditable="true"], [role="slider"], [role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="grid"], [role="tree"]',
+            )))
+      )
+        return;
       // TTML Creator seeks and moves its own cursor with these keys.
       if (
         !found ||
