@@ -578,8 +578,9 @@ pub fn cached_or_download_with_bridge(
 ) -> Result<(Arc<Vec<u8>>, u64)> {
     fetch_once(video_id, || {
         let public = match resolve_youtube_audio_status(video_id) {
-            AudioResolve::Ready(meta) => download_audio_bytes(&meta)
-                .map(|bytes| (bytes, meta.duration_ms)),
+            AudioResolve::Ready(meta) => {
+                download_audio_bytes(&meta).map(|bytes| (bytes, meta.duration_ms))
+            }
             AudioResolve::AgeRestricted | AudioResolve::Unavailable => {
                 Err(anyhow::anyhow!("Music video audio unavailable"))
             }
@@ -1085,7 +1086,9 @@ impl VideoAudioPlayer {
 
     pub fn play(&self, request: PlayRequest) {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let _ = self.sender().send(Command::Play(Box::new(request), generation));
+        let _ = self
+            .sender()
+            .send(Command::Play(Box::new(request), generation));
     }
 
     pub fn set_playing(&self, playing: bool) {
@@ -1207,7 +1210,13 @@ fn take_over(
         buffer,
         app,
     } = request;
-    let clamp = |ms: u64| if duration_ms > 0 { ms.min(duration_ms) } else { ms };
+    let clamp = |ms: u64| {
+        if duration_ms > 0 {
+            ms.min(duration_ms)
+        } else {
+            ms
+        }
+    };
     let level = video_level(&video_id, &bytes, target_lufs);
     let mixer = open_output(&buffer, stream)?;
     let prepare = |at: u64| -> Result<_> {

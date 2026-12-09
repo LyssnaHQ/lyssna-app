@@ -6908,9 +6908,9 @@ async fn video_audio_start(
     let (bytes, duration_ms) = tauri::async_runtime::spawn_blocking(move || {
         crate::video_audio::cached_or_download_with_bridge(&vid, Some(&bridge))
     })
-            .await
-            .map_err(|_| "Video audio worker unavailable".to_owned())?
-            .map_err(error)?;
+    .await
+    .map_err(|_| "Video audio worker unavailable".to_owned())?
+    .map_err(error)?;
     let (song_uri, target_lufs) = {
         let snapshot = lock(&inner.snapshot).map_err(error)?;
         if !snapshot.playback.device.name.is_empty()
@@ -6918,7 +6918,11 @@ async fn video_audio_start(
         {
             return Err("Playback is on another device".into());
         }
-        let song_uri = snapshot.playback.item.as_ref().map(|track| track.uri.clone());
+        let song_uri = snapshot
+            .playback
+            .item
+            .as_ref()
+            .map(|track| track.uri.clone());
         // Spotify's stored gain brings a song to -14 LUFS, so the song
         // itself sits at -14 minus that gain.
         let target_lufs = song_uri
