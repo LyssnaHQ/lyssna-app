@@ -6,8 +6,8 @@ use std::{
     io::{BufRead, BufReader, Cursor, Write},
     net::{TcpListener, TcpStream},
     sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        Arc, Condvar, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -47,6 +47,8 @@ use tauri::Emitter;
 use crate::{audio::AudioBuffer, audio_output::OutputStream};
 
 const CHUNK_BYTES: u64 = 2 * 1024 * 1024;
+const DOWNLOAD_CHUNK_BYTES: u64 = 1024 * 1024;
+const DOWNLOAD_WORKERS: usize = 4;
 const MAX_AUDIO_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_CACHED_VIDEOS: usize = 3;
 
@@ -136,31 +138,91 @@ fn audio_cache() -> &'static Mutex<Vec<CachedAudio>> {
     CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-pub fn cached_or_download(video_id: &str) -> Result<(Arc<Vec<u8>>, u64)> {
-    if let Ok(cache) = audio_cache().lock()
-        && let Some((_, bytes, dur)) = cache.iter().find(|(id, _, _)| id == video_id)
-    {
-        return Ok((bytes.clone(), *dur));
+fn cached(video_id: &str) -> Option<(Arc<Vec<u8>>, u64)> {
+    audio_cache()
+        .lock()
+        .ok()?
+        .iter()
+        .find(|(id, _, _)| id == video_id)
+        .map(|(_, bytes, dur)| (bytes.clone(), *dur))
+}
+
+type Fetched = std::result::Result<(Arc<Vec<u8>>, u64), String>;
+type InFlight = Arc<(Mutex<Option<Fetched>>, Condvar)>;
+
+fn in_flight() -> &'static Mutex<HashMap<String, InFlight>> {
+    static PENDING: OnceLock<Mutex<HashMap<String, InFlight>>> = OnceLock::new();
+    PENDING.get_or_init(Default::default)
+}
+
+/// Fetches a video's audio once: a caller that arrives while the prewarm is
+/// still downloading waits for it instead of starting a second download.
+fn fetch_once(
+    video_id: &str,
+    fetch: impl FnOnce() -> Result<(Vec<u8>, u64)>,
+) -> Result<(Arc<Vec<u8>>, u64)> {
+    if let Some(hit) = cached(video_id) {
+        return Ok(hit);
     }
-    let meta = resolve_youtube_audio(video_id).context("Music video audio unavailable")?;
-    let duration_ms = meta.duration_ms;
-    let bytes = Arc::new(download_audio_bytes(&meta)?);
-    if let Ok(mut cache) = audio_cache().lock() {
+    let (slot, leader) = {
+        let mut pending = in_flight().lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = cached(video_id) {
+            return Ok(cached);
+        }
+        match pending.get(video_id) {
+            Some(slot) => (slot.clone(), false),
+            None => {
+                let slot = InFlight::default();
+                pending.insert(video_id.to_owned(), slot.clone());
+                (slot, true)
+            }
+        }
+    };
+    if !leader {
+        let (result, ready) = &*slot;
+        let mut result = result.lock().unwrap_or_else(PoisonError::into_inner);
+        while result.is_none() {
+            result = ready.wait(result).unwrap_or_else(PoisonError::into_inner);
+        }
+        return result
+            .clone()
+            .expect("checked above")
+            .map_err(anyhow::Error::msg);
+    }
+    let fetched = fetch().map(|(bytes, dur)| (Arc::new(bytes), dur));
+    if let Ok((bytes, dur)) = &fetched
+        && let Ok(mut cache) = audio_cache().lock()
+    {
         cache.retain(|(id, _, _)| id != video_id);
         if cache.len() >= MAX_CACHED_VIDEOS {
             cache.remove(0);
         }
-        cache.push((video_id.to_owned(), bytes.clone(), duration_ms));
+        cache.push((video_id.to_owned(), bytes.clone(), *dur));
     }
-    Ok((bytes, duration_ms))
+    let (result, ready) = &*slot;
+    *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(
+        fetched
+            .as_ref()
+            .map(|(bytes, dur)| (bytes.clone(), *dur))
+            .map_err(|error| format!("{error:#}")),
+    );
+    ready.notify_all();
+    in_flight()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(video_id);
+    fetched
+}
+
+pub fn cached_or_download(video_id: &str) -> Result<(Arc<Vec<u8>>, u64)> {
+    fetch_once(video_id, || {
+        let meta = resolve_youtube_audio(video_id).context("Music video audio unavailable")?;
+        Ok((download_audio_bytes(&meta)?, meta.duration_ms))
+    })
 }
 
 pub fn prewarm(video_id: String) {
-    if audio_cache()
-        .lock()
-        .ok()
-        .is_some_and(|c| c.iter().any(|(id, _, _)| id == &video_id))
-    {
+    if cached(&video_id).is_some() {
         return;
     }
     thread::spawn(move || {
@@ -467,24 +529,13 @@ pub fn resolve_signed_streams(
 }
 
 pub fn prewarm_meta(video_id: String, meta: VideoAudioMeta) {
-    if audio_cache()
-        .lock()
-        .ok()
-        .is_some_and(|c| c.iter().any(|(id, _, _)| id == &video_id))
-    {
+    if cached(&video_id).is_some() {
         return;
     }
     thread::spawn(move || {
-        if let Ok(bytes) = download_audio_bytes(&meta) {
-            let bytes = Arc::new(bytes);
-            if let Ok(mut cache) = audio_cache().lock() {
-                cache.retain(|(id, _, _)| id != &video_id);
-                if cache.len() >= MAX_CACHED_VIDEOS {
-                    cache.remove(0);
-                }
-                cache.push((video_id, bytes, meta.duration_ms));
-            }
-        }
+        let _ = fetch_once(&video_id, || {
+            Ok((download_audio_bytes(&meta)?, meta.duration_ms))
+        });
     });
 }
 
@@ -492,28 +543,16 @@ pub fn cached_or_download_with_bridge(
     video_id: &str,
     bridge: Option<&crate::providers::ytm::YtmBridge>,
 ) -> Result<(Arc<Vec<u8>>, u64)> {
-    if let Ok(cache) = audio_cache().lock()
-        && let Some((_, bytes, dur)) = cache.iter().find(|(id, _, _)| id == video_id)
-    {
-        return Ok((bytes.clone(), *dur));
-    }
-    let meta = match resolve_youtube_audio_status(video_id) {
-        AudioResolve::Ready(meta) => meta,
-        AudioResolve::AgeRestricted | AudioResolve::Unavailable => bridge
-            .and_then(|b| resolve_signed_streams(b, video_id))
-            .and_then(|(audio, _, _)| audio)
-            .context("Music video audio unavailable")?,
-    };
-    let duration_ms = meta.duration_ms;
-    let bytes = Arc::new(download_audio_bytes(&meta)?);
-    if let Ok(mut cache) = audio_cache().lock() {
-        cache.retain(|(id, _, _)| id != video_id);
-        if cache.len() >= MAX_CACHED_VIDEOS {
-            cache.remove(0);
-        }
-        cache.push((video_id.to_owned(), bytes.clone(), duration_ms));
-    }
-    Ok((bytes, duration_ms))
+    fetch_once(video_id, || {
+        let meta = match resolve_youtube_audio_status(video_id) {
+            AudioResolve::Ready(meta) => meta,
+            AudioResolve::AgeRestricted | AudioResolve::Unavailable => bridge
+                .and_then(|b| resolve_signed_streams(b, video_id))
+                .and_then(|(audio, _, _)| audio)
+                .context("Music video audio unavailable")?,
+        };
+        Ok((download_audio_bytes(&meta)?, meta.duration_ms))
+    })
 }
 
 fn pick_mp4_audio_format(response: &Value) -> Option<(String, u64)> {
@@ -664,13 +703,90 @@ pub fn resolve_youtube_audio(video_id: &str) -> Option<VideoAudioMeta> {
     }
 }
 
-/// Downloads a direct `googlevideo.com` audio stream in bounded 2 MB ranges
-/// (googlevideo rejects unbounded `bytes=0-` requests with 403).
+/// Downloads a direct `googlevideo.com` audio stream in bounded ranges
+/// (googlevideo rejects unbounded `bytes=0-` requests with 403), several at a
+/// time, since each connection is paced well below the line's speed.
 pub fn download_audio_bytes(meta: &VideoAudioMeta) -> Result<Vec<u8>> {
     let client = crate::auth::http_client()?;
     let total = meta.content_length;
+    anyhow::ensure!(total > 0, "Music video audio stream was empty");
+    let ranges = (0..total)
+        .step_by(DOWNLOAD_CHUNK_BYTES as usize)
+        .map(|start| {
+            (
+                start,
+                start
+                    .saturating_add(DOWNLOAD_CHUNK_BYTES - 1)
+                    .min(total - 1),
+            )
+        })
+        .collect::<Vec<_>>();
+    let fetch = |(start, end): (u64, u64)| -> Result<Vec<u8>> {
+        let resp = client
+            .get(&meta.url)
+            .header("User-Agent", &meta.user_agent)
+            .header("Range", format!("bytes={start}-{end}"))
+            .send()
+            .context("Failed to fetch music video audio chunk")?;
+        anyhow::ensure!(
+            resp.status().is_success(),
+            "Music video audio chunk returned {}",
+            resp.status()
+        );
+        Ok(resp
+            .bytes()
+            .context("Failed reading music video audio")?
+            .to_vec())
+    };
+    let next = AtomicUsize::new(0);
+    let parts = Mutex::new(
+        (0..ranges.len())
+            .map(|_| None)
+            .collect::<Vec<Option<Result<Vec<u8>>>>>(),
+    );
+    thread::scope(|scope| {
+        for _ in 0..DOWNLOAD_WORKERS.min(ranges.len()) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&range) = ranges.get(index) else {
+                        break;
+                    };
+                    let part = fetch(range);
+                    let failed = part.is_err();
+                    parts.lock().unwrap_or_else(PoisonError::into_inner)[index] = Some(part);
+                    if failed {
+                        next.store(ranges.len(), Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
     let mut out = Vec::with_capacity(total as usize);
-    let mut offset: u64 = 0;
+    for (part, (start, end)) in parts
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_iter()
+        .zip(&ranges)
+    {
+        let bytes = part.context("Music video audio download stopped early")??;
+        // A short answer would leave a gap in the file, so fall back to
+        // fetching the rest in order the way googlevideo expects.
+        if bytes.len() as u64 != end - start + 1 {
+            return download_from(meta, &client, out, *start);
+        }
+        out.extend_from_slice(&bytes);
+    }
+    Ok(out)
+}
+
+fn download_from(
+    meta: &VideoAudioMeta,
+    client: &reqwest::blocking::Client,
+    mut out: Vec<u8>,
+    mut offset: u64,
+) -> Result<Vec<u8>> {
+    let total = meta.content_length;
     while offset < total {
         let end = offset.saturating_add(CHUNK_BYTES - 1).min(total - 1);
         let resp = client
