@@ -7135,7 +7135,9 @@ async fn spotify_music_video(
             } else {
                 crate::providers::ytm::innertube::public_search_videos(&query)
             };
+            let video_search = video_search.ok();
             let ranked_videos = video_search
+                .as_ref()
                 .map(|found| {
                     let mut ranked = found
                         .tracks
@@ -7184,6 +7186,24 @@ async fn spotify_music_video(
             }
             if video.is_none() {
                 video = ranked_videos.first().map(|(_, id)| id.clone());
+            }
+            // An official video can carry the song's title in another
+            // language (ループザルーム for Looping the Rooms), so the artist's
+            // own official video of the same length counts too.
+            if video.is_none() {
+                video = video_search
+                    .iter()
+                    .flat_map(|found| &found.tracks)
+                    .find_map(|t| {
+                        let id = t.uri.strip_prefix("ytm:track:")?;
+                        (artist_matches(t)
+                            && t.duration_ms.abs_diff(duration_ms) <= 4_000
+                            && music_video_rank(&t.name, &title).is_some()
+                            && crate::providers::ytm::innertube::public_music_video_type(id)
+                                .as_deref()
+                                == Some("MUSIC_VIDEO_TYPE_OMV"))
+                        .then(|| id.to_owned())
+                    });
             }
         }
         let video =
