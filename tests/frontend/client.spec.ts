@@ -21234,6 +21234,18 @@ test("TTML Creator word menu splits words and moves them to new lines", async ({
     "Only a lyric line",
   );
   await expect(page.getByText("Translated 1 line from Genius")).toBeVisible();
+
+  await creator
+    .locator(".ttml-card-number")
+    .first()
+    .click({ modifiers: ["Control"] });
+  const picks = creator.getByRole("toolbar", { name: "Selected lines" });
+  await picks.getByRole("button", { name: "Select all" }).click();
+  await picks.getByRole("button", { name: "Clear translations" }).click();
+  await expect(creator.getByLabel("Translation of line 1")).toHaveValue("");
+  await expect(
+    picks.getByRole("button", { name: "Clear translations" }),
+  ).toBeDisabled();
 });
 
 test("double-clicking a TTML Creator word edits it when paused and replays while playing", async ({

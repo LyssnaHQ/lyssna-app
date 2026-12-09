@@ -1558,6 +1558,20 @@ export function TtmlCreator({
         Clear timing
       </button>
       <button
+        disabled={![...picked].some((index) => lines[index]?.translation)}
+        onClick={() =>
+          setLines(
+            lines.map((line, index) =>
+              picked.has(index) && line.translation
+                ? { ...line, translation: undefined }
+                : line,
+            ),
+          )
+        }
+      >
+        Clear translations
+      </button>
+      <button
         className="danger"
         onClick={() => restructure(removeLines(lines, picked))}
       >
