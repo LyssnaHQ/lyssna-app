@@ -6904,59 +6904,65 @@ async fn video_audio_start(
         return Ok(0);
     }
     let vid = video_id.clone();
-    let (bytes, duration_ms) =
-        tauri::async_runtime::spawn_blocking(move || crate::video_audio::cached_or_download(&vid))
+    let bridge = inner.ytm_bridge.clone();
+    let (bytes, duration_ms) = tauri::async_runtime::spawn_blocking(move || {
+        crate::video_audio::cached_or_download_with_bridge(&vid, Some(&bridge))
+    })
             .await
             .map_err(|_| "Video audio worker unavailable".to_owned())?
             .map_err(error)?;
-    let (live_spotify_ms, is_playing, target_lufs) = {
+    let (song_uri, target_lufs) = {
         let snapshot = lock(&inner.snapshot).map_err(error)?;
         if !snapshot.playback.device.name.is_empty()
             && snapshot.playback.device.name != native::device_name()
         {
             return Err("Playback is on another device".into());
         }
+        let song_uri = snapshot.playback.item.as_ref().map(|track| track.uri.clone());
         // Spotify's stored gain brings a song to -14 LUFS, so the song
         // itself sits at -14 minus that gain.
-        let target_lufs = snapshot
-            .playback
-            .item
-            .as_ref()
-            .and_then(|track| librespot_playback::track_gain_db(&track.uri))
+        let target_lufs = song_uri
+            .as_deref()
+            .and_then(librespot_playback::track_gain_db)
             .map(|gain| -14.0 - gain);
         crate::video_audio::set_volume(snapshot.settings.volume_percent);
-        let elapsed = if snapshot.playback.is_playing {
+        (song_uri, target_lufs)
+    };
+    let buffer = inner.controls.audio_buffer().map_err(error)?;
+    let live = inner.clone();
+    let live_start = move || {
+        let snapshot = live.snapshot.lock().ok()?;
+        let playback = &snapshot.playback;
+        if playback.item.as_ref().map(|track| &track.uri) != song_uri.as_ref()
+            || (!playback.device.name.is_empty() && playback.device.name != native::device_name())
+        {
+            return None;
+        }
+        let elapsed = if playback.is_playing {
             now_ms().saturating_sub(snapshot.observed_at)
         } else {
             0
         };
-        let pos = snapshot
-            .playback
-            .progress_ms
-            .unwrap_or(0)
-            .saturating_add(elapsed);
-        (pos, playing || snapshot.playback.is_playing, target_lufs)
+        let pos = playback.progress_ms.unwrap_or(0).saturating_add(elapsed);
+        Some((
+            (pos as i64 + shift_ms).max(0) as u64,
+            playing || playback.is_playing,
+        ))
     };
-    let start_ms = (live_spotify_ms as i64 + shift_ms).max(0) as u64;
-    let start_ms = if duration_ms > 0 {
-        start_ms.min(duration_ms)
-    } else {
-        start_ms
+    let pausing = inner.clone();
+    let pause_spotify = move || {
+        let _ = pausing.controls.send(PlayerAction::Pause);
+        let _ = pausing.commands.send(Command::Player {
+            action: PlayerAction::Pause,
+            device: None,
+        });
     };
-    let buffer = inner.controls.audio_buffer().map_err(error)?;
-    // Silence Spotify immediately so it can never overlap with the video audio.
-    buffer.set_temporary_volume(Some(0));
-    let _ = inner.controls.send(PlayerAction::Pause);
-    let _ = inner.commands.send(Command::Player {
-        action: PlayerAction::Pause,
-        device: None,
-    });
     inner.video_audio.play(crate::video_audio::PlayRequest {
         video_id,
         bytes,
-        start_ms,
         duration_ms,
-        playing: is_playing,
+        live_start: Box::new(live_start),
+        pause_spotify: Box::new(pause_spotify),
         target_lufs,
         buffer,
         app,

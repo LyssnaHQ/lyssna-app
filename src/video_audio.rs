@@ -7,11 +7,11 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Condvar, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -54,6 +54,27 @@ const MAX_CACHED_VIDEOS: usize = 3;
 
 type CachedAudio = (String, Arc<Vec<u8>>, u64);
 
+/// How long Spotify and the video overlap when the video takes over.
+const HANDOFF_MS: u64 = 250;
+/// Fades in after a seek or output change so the cut doesn't click.
+const RESTART_FADE_MS: u64 = 10;
+
+/// Lets decoders read the cached download without copying it.
+#[derive(Clone)]
+struct Shared(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Shared {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+fn decoder_for(bytes: &Arc<Vec<u8>>) -> Result<SymphoniaDecoder> {
+    let mut hint = Hint::new();
+    hint.with_extension("mp4");
+    SymphoniaDecoder::new(Cursor::new(Shared(bytes.clone())), hint).context("decode")
+}
+
 /// Most a video is raised or lowered to match the song.
 const MAX_LEVEL_DB: f64 = 12.0;
 
@@ -63,10 +84,8 @@ fn measured() -> &'static Mutex<HashMap<String, (f64, f64)>> {
     MEASURED.get_or_init(Default::default)
 }
 
-fn measure(bytes: &[u8]) -> Result<(f64, f64)> {
-    let mut hint = Hint::new();
-    hint.with_extension("mp4");
-    let mut decoder = SymphoniaDecoder::new(Cursor::new(bytes.to_vec()), hint).context("decode")?;
+fn measure(bytes: &Arc<Vec<u8>>) -> Result<(f64, f64)> {
+    let mut decoder = decoder_for(bytes)?;
     let mut meter = ebur128::EbuR128::new(u32::from(CHANNELS), SAMPLE_RATE, ebur128::Mode::I)?;
     let mut frames = Vec::new();
     let mut peak = 0f64;
@@ -99,38 +118,46 @@ fn level(target: f64, lufs: f64, peak: f64) -> f32 {
     10f64.powf(db / 20.0) as f32
 }
 
-/// Sets `gain` so the video plays as loud as the Spotify song it stands in
-/// for, measuring the video in the background the first time.
-fn match_level(video_id: &str, bytes: Arc<Vec<u8>>, target: Option<f64>, gain: Arc<AtomicU32>) {
-    let Some(target) = target else {
-        return;
-    };
-    let known = measured()
+/// Measures a video once, so its level is known before it starts playing.
+fn loudness(video_id: &str, bytes: &Arc<Vec<u8>>) -> Option<(f64, f64)> {
+    if let Some(known) = measured()
         .lock()
         .ok()
-        .and_then(|cache| cache.get(video_id).copied());
-    if let Some((lufs, peak)) = known {
-        gain.store(level(target, lufs, peak).to_bits(), Ordering::Relaxed);
-        return;
+        .and_then(|cache| cache.get(video_id).copied())
+    {
+        return Some(known);
     }
-    let video_id = video_id.to_owned();
-    thread::spawn(move || match measure(&bytes) {
-        Ok((lufs, peak)) => {
+    match measure(bytes) {
+        Ok(found) => {
             if let Ok(mut cache) = measured().lock() {
                 if cache.len() >= 50 {
                     cache.clear();
                 }
-                cache.insert(video_id, (lufs, peak));
+                cache.insert(video_id.to_owned(), found);
             }
-            let applied = level(target, lufs, peak);
-            crate::native::diagnostic(&format!(
-                "video audio level: video {lufs:.1} LUFS, song {target:.1} LUFS, gain {:.1} dB",
-                20.0 * f64::from(applied).log10()
-            ));
-            gain.store(applied.to_bits(), Ordering::Relaxed);
+            Some(found)
         }
-        Err(error) => log::warn!("Could not measure a music video's loudness: {error:#}"),
-    });
+        Err(error) => {
+            log::warn!("Could not measure a music video's loudness: {error:#}");
+            None
+        }
+    }
+}
+
+/// Gain that makes the video play as loud as the Spotify song it stands in for.
+fn video_level(video_id: &str, bytes: &Arc<Vec<u8>>, target: Option<f64>) -> f32 {
+    let Some(target) = target else {
+        return 1.0;
+    };
+    let Some((lufs, peak)) = loudness(video_id, bytes) else {
+        return 1.0;
+    };
+    let applied = level(target, lufs, peak);
+    crate::native::diagnostic(&format!(
+        "video audio level: video {lufs:.1} LUFS, song {target:.1} LUFS, gain {:.1} dB",
+        20.0 * f64::from(applied).log10()
+    ));
+    applied
 }
 
 fn audio_cache() -> &'static Mutex<Vec<CachedAudio>> {
@@ -190,6 +217,9 @@ fn fetch_once(
             .map_err(anyhow::Error::msg);
     }
     let fetched = fetch().map(|(bytes, dur)| (Arc::new(bytes), dur));
+    if let Ok((bytes, _)) = &fetched {
+        loudness(video_id, bytes);
+    }
     if let Ok((bytes, dur)) = &fetched
         && let Ok(mut cache) = audio_cache().lock()
     {
@@ -539,19 +569,28 @@ pub fn prewarm_meta(video_id: String, meta: VideoAudioMeta) {
     });
 }
 
+/// Like [`cached_or_download`], but when YouTube refuses the public stream
+/// (age limits, or a 403 on the audio itself) it asks the signed-in YouTube
+/// Music page for a signed one.
 pub fn cached_or_download_with_bridge(
     video_id: &str,
     bridge: Option<&crate::providers::ytm::YtmBridge>,
 ) -> Result<(Arc<Vec<u8>>, u64)> {
     fetch_once(video_id, || {
-        let meta = match resolve_youtube_audio_status(video_id) {
-            AudioResolve::Ready(meta) => meta,
-            AudioResolve::AgeRestricted | AudioResolve::Unavailable => bridge
+        let public = match resolve_youtube_audio_status(video_id) {
+            AudioResolve::Ready(meta) => download_audio_bytes(&meta)
+                .map(|bytes| (bytes, meta.duration_ms)),
+            AudioResolve::AgeRestricted | AudioResolve::Unavailable => {
+                Err(anyhow::anyhow!("Music video audio unavailable"))
+            }
+        };
+        public.or_else(|error| {
+            let meta = bridge
                 .and_then(|b| resolve_signed_streams(b, video_id))
                 .and_then(|(audio, _, _)| audio)
-                .context("Music video audio unavailable")?,
-        };
-        Ok((download_audio_bytes(&meta)?, meta.duration_ms))
+                .ok_or(error)?;
+            Ok((download_audio_bytes(&meta)?, meta.duration_ms))
+        })
     })
 }
 
@@ -814,60 +853,77 @@ fn download_from(
 struct DecodedAudioSource {
     decoder: SymphoniaDecoder,
     pending: std::vec::IntoIter<f32>,
-    level: Arc<AtomicU32>,
-    applied_level: f32,
+    skipped: u64,
+    fade_left: u64,
+    fade_total: u64,
+    level: f32,
     played_samples: Arc<AtomicU64>,
     finished: Arc<AtomicBool>,
 }
 
+fn samples_for(ms: u64) -> u64 {
+    ms * u64::from(SAMPLE_RATE) / 1000 * u64::from(CHANNELS)
+}
+
+fn ms_for(samples: u64) -> u64 {
+    samples * 1000 / (u64::from(SAMPLE_RATE) * u64::from(CHANNELS))
+}
+
 impl DecodedAudioSource {
     fn new(
-        bytes: Arc<Vec<u8>>,
-        start_ms: u64,
-        level: Arc<AtomicU32>,
+        bytes: &Arc<Vec<u8>>,
+        level: f32,
         played_samples: Arc<AtomicU64>,
         finished: Arc<AtomicBool>,
-    ) -> Result<(Self, u64)> {
-        let mut hint = Hint::new();
-        hint.with_extension("mp4");
-        let mut decoder =
-            SymphoniaDecoder::new(Cursor::new(bytes.as_ref().clone()), hint).context("decode")?;
-        let mut pending_samples: Vec<f32> = Vec::new();
-        let actual_ms = if start_ms > 0 {
-            // Fast-skip decoded packets in memory for deterministic, sample-exact
-            // seeking on fragmented DASH MP4s where container seek can stall.
-            let to_skip = (start_ms * u64::from(SAMPLE_RATE) * u64::from(CHANNELS) / 1000) as usize;
-            let mut skipped = 0usize;
-            while skipped < to_skip {
-                match decoder.next_packet() {
-                    Ok(Some((_, AudioPacket::Samples(samples)))) => {
-                        let rem = to_skip - skipped;
-                        if samples.len() <= rem {
-                            skipped += samples.len();
-                        } else {
-                            pending_samples = samples[rem..].iter().map(|&s| s as f32).collect();
-                            skipped = to_skip;
-                        }
-                    }
-                    Ok(Some(_)) => continue,
-                    Ok(None) | Err(_) => break,
-                }
+    ) -> Result<Self> {
+        Ok(Self {
+            decoder: decoder_for(bytes)?,
+            pending: Vec::new().into_iter(),
+            skipped: 0,
+            fade_left: 0,
+            fade_total: 0,
+            level,
+            played_samples,
+            finished,
+        })
+    }
+
+    /// Decodes forward to `ms` without playing it, returning where it landed.
+    /// Decoding through is sample-exact; container seeks on fragmented DASH
+    /// MP4s can stall.
+    fn skip_to(&mut self, ms: u64) -> u64 {
+        let target = samples_for(ms);
+        while self.skipped < target {
+            let rem = target - self.skipped;
+            let have = self.pending.as_slice().len() as u64;
+            if have > 0 {
+                let take = rem.min(have);
+                self.pending.nth(take as usize - 1);
+                self.skipped += take;
+                continue;
             }
-            (skipped as u64) * 1000 / (u64::from(SAMPLE_RATE) * u64::from(CHANNELS))
-        } else {
-            0
-        };
-        Ok((
-            Self {
-                decoder,
-                pending: pending_samples.into_iter(),
-                applied_level: f32::from_bits(level.load(Ordering::Relaxed)),
-                level,
-                played_samples,
-                finished,
-            },
-            actual_ms,
-        ))
+            match self.decoder.next_packet() {
+                Ok(Some((_, AudioPacket::Samples(samples)))) => {
+                    if samples.len() as u64 <= rem {
+                        self.skipped += samples.len() as u64;
+                    } else {
+                        self.pending = samples
+                            .iter()
+                            .map(|&s| s as f32)
+                            .collect::<Vec<_>>()
+                            .into_iter();
+                    }
+                }
+                Ok(Some(_)) => continue,
+                Ok(None) | Err(_) => break,
+            }
+        }
+        ms_for(self.skipped)
+    }
+
+    fn ease_in(&mut self, ms: u64) {
+        self.fade_total = samples_for(ms).max(1);
+        self.fade_left = self.fade_total;
     }
 }
 
@@ -878,11 +934,11 @@ impl Iterator for DecodedAudioSource {
         loop {
             if let Some(sample) = self.pending.next() {
                 self.played_samples.fetch_add(1, Ordering::Relaxed);
-                // Eases to a new level over a few milliseconds, so the
-                // change after measuring doesn't click.
-                let level = f32::from_bits(self.level.load(Ordering::Relaxed));
-                self.applied_level += (level - self.applied_level) * 0.0005;
-                let gain = gain() * self.applied_level;
+                let mut gain = gain() * self.level;
+                if self.fade_left > 0 {
+                    gain *= (self.fade_total - self.fade_left) as f32 / self.fade_total as f32;
+                    self.fade_left -= 1;
+                }
                 return Some(sample * gain);
             }
             match self.decoder.next_packet() {
@@ -924,9 +980,12 @@ impl Source for DecodedAudioSource {
 pub struct PlayRequest {
     pub video_id: String,
     pub bytes: Arc<Vec<u8>>,
-    pub start_ms: u64,
     pub duration_ms: u64,
-    pub playing: bool,
+    /// Where the video starts and whether it plays, read again the moment it
+    /// takes over; None once the song has moved on.
+    pub live_start: Box<dyn Fn() -> Option<(u64, bool)> + Send>,
+    /// Pauses Spotify once the video has taken over.
+    pub pause_spotify: Box<dyn FnOnce() + Send>,
     /// Loudness of the Spotify song the video replaces, in LUFS, if known.
     pub target_lufs: Option<f64>,
     pub buffer: AudioBuffer,
@@ -934,7 +993,7 @@ pub struct PlayRequest {
 }
 
 enum Command {
-    Play(Box<PlayRequest>),
+    Play(Box<PlayRequest>, u64),
     SetPlaying(bool),
     Seek(u64),
     Stop,
@@ -949,7 +1008,7 @@ struct ActiveTrack {
     playing: bool,
     played_samples: Arc<AtomicU64>,
     finished: Arc<AtomicBool>,
-    level: Arc<AtomicU32>,
+    level: f32,
     buffer: AudioBuffer,
     app: tauri::AppHandle,
 }
@@ -985,6 +1044,9 @@ impl ActiveTrack {
 pub struct VideoAudioPlayer {
     tx: Mutex<Option<mpsc::Sender<Command>>>,
     active_video: Arc<Mutex<Option<String>>>,
+    /// Bumped by every play and stop, so a video still preparing when it was
+    /// stopped or replaced never takes over.
+    generation: Arc<AtomicU64>,
 }
 
 impl Default for VideoAudioPlayer {
@@ -992,6 +1054,7 @@ impl Default for VideoAudioPlayer {
         Self {
             tx: Mutex::new(None),
             active_video: Arc::new(Mutex::new(None)),
+            generation: Arc::default(),
         }
     }
 }
@@ -1011,16 +1074,18 @@ impl VideoAudioPlayer {
         }
         let (tx, rx) = mpsc::channel();
         let active_flag = self.active_video.clone();
+        let generation = self.generation.clone();
         thread::Builder::new()
             .name("video-audio".into())
-            .spawn(move || run_loop(rx, active_flag))
+            .spawn(move || run_loop(rx, active_flag, generation))
             .ok();
         *guard = Some(tx.clone());
         tx
     }
 
     pub fn play(&self, request: PlayRequest) {
-        let _ = self.sender().send(Command::Play(Box::new(request)));
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.sender().send(Command::Play(Box::new(request), generation));
     }
 
     pub fn set_playing(&self, playing: bool) {
@@ -1040,6 +1105,7 @@ impl VideoAudioPlayer {
     }
 
     pub fn stop(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut slot) = self.active_video.lock() {
             *slot = None;
         }
@@ -1051,44 +1117,147 @@ impl VideoAudioPlayer {
     }
 }
 
+fn open_output(
+    buffer: &AudioBuffer,
+    stream: &mut Option<(OutputStream, u64)>,
+) -> Result<rodio::mixer::Mixer> {
+    let applied = stream.as_ref().map(|(_, rev)| *rev);
+    if let Some(opened) = buffer.output_choice().open(applied)? {
+        *stream = Some(opened);
+    }
+    let Some((opened, _)) = stream.as_ref() else {
+        anyhow::bail!("No audio output");
+    };
+    Ok(opened.mixer().clone())
+}
+
+fn start_sink(
+    mixer: &rodio::mixer::Mixer,
+    source: DecodedAudioSource,
+    playing: bool,
+    sink: &mut Option<rodio::Sink>,
+) {
+    if let Some(old) = sink.take() {
+        old.stop();
+    }
+    let started = rodio::Sink::connect_new(mixer);
+    if !playing {
+        started.pause();
+    }
+    started.append(source);
+    *sink = Some(started);
+}
+
 fn open_and_start(
     track: &mut ActiveTrack,
     start_ms: u64,
     stream: &mut Option<(OutputStream, u64)>,
     sink: &mut Option<rodio::Sink>,
 ) -> Result<()> {
-    let applied = stream.as_ref().map(|(_, rev)| *rev);
-    if let Some(opened) = track.buffer.output_choice().open(applied)? {
-        *stream = Some(opened);
-    }
-    let Some((opened, _)) = stream.as_ref() else {
-        anyhow::bail!("No audio output");
-    };
+    let mixer = open_output(&track.buffer, stream)?;
     let played_samples = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicBool::new(false));
-    let (source, actual_ms) = DecodedAudioSource::new(
-        track.bytes.clone(),
-        start_ms,
-        track.level.clone(),
+    let mut source = DecodedAudioSource::new(
+        &track.bytes,
+        track.level,
         played_samples.clone(),
         finished.clone(),
     )?;
-    if let Some(old) = sink.take() {
-        old.stop();
-    }
-    let started = rodio::Sink::connect_new(opened.mixer());
-    if !track.playing {
-        started.pause();
-    }
-    started.append(source);
+    let actual_ms = source.skip_to(start_ms);
+    source.ease_in(RESTART_FADE_MS);
+    start_sink(&mixer, source, track.playing, sink);
     track.base_ms = actual_ms;
     track.played_samples = played_samples;
     track.finished = finished;
-    *sink = Some(started);
     Ok(())
 }
 
-fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>>) {
+/// Lowers Spotify to silence over `ms` while the video fades in over it.
+fn fade_out(buffer: &AudioBuffer, ms: u64) {
+    let from = (gain() * 100.0).clamp(0.0, 100.0);
+    let began = Instant::now();
+    let total = Duration::from_millis(ms).as_secs_f32();
+    loop {
+        let progress = began.elapsed().as_secs_f32() / total;
+        if progress >= 1.0 {
+            break;
+        }
+        buffer.set_temporary_volume(Some((from * (1.0 - progress)).round() as u8));
+        thread::sleep(Duration::from_millis(4));
+    }
+    buffer.set_temporary_volume(Some(0));
+}
+
+/// Gets the video ready while Spotify keeps playing, then starts it at
+/// Spotify's live position and crossfades the two.
+fn take_over(
+    request: PlayRequest,
+    generation: u64,
+    current: &AtomicU64,
+    stream: &mut Option<(OutputStream, u64)>,
+    sink: &mut Option<rodio::Sink>,
+) -> Result<ActiveTrack> {
+    let PlayRequest {
+        video_id,
+        bytes,
+        duration_ms,
+        live_start,
+        pause_spotify,
+        target_lufs,
+        buffer,
+        app,
+    } = request;
+    let clamp = |ms: u64| if duration_ms > 0 { ms.min(duration_ms) } else { ms };
+    let level = video_level(&video_id, &bytes, target_lufs);
+    let mixer = open_output(&buffer, stream)?;
+    let prepare = |at: u64| -> Result<_> {
+        let played_samples = Arc::new(AtomicU64::new(0));
+        let finished = Arc::new(AtomicBool::new(false));
+        let mut source =
+            DecodedAudioSource::new(&bytes, level, played_samples.clone(), finished.clone())?;
+        source.skip_to(at);
+        Ok((source, played_samples, finished))
+    };
+    let (rough, _) = live_start().context("The song changed")?;
+    let mut prepared = prepare(clamp(rough))?;
+    let (start_ms, playing) = live_start().context("The song changed")?;
+    let start_ms = clamp(start_ms);
+    anyhow::ensure!(
+        current.load(Ordering::Acquire) == generation,
+        "Replaced while preparing"
+    );
+    if ms_for(prepared.0.skipped) > start_ms + 50 {
+        prepared = prepare(start_ms)?;
+    }
+    let (mut source, played_samples, finished) = prepared;
+    let base_ms = source.skip_to(start_ms);
+    source.ease_in(if playing { HANDOFF_MS } else { RESTART_FADE_MS });
+    start_sink(&mixer, source, playing, sink);
+    if playing {
+        fade_out(&buffer, HANDOFF_MS);
+    } else {
+        buffer.set_temporary_volume(Some(0));
+    }
+    pause_spotify();
+    Ok(ActiveTrack {
+        video_id,
+        bytes,
+        base_ms,
+        duration_ms,
+        playing,
+        played_samples,
+        finished,
+        level,
+        buffer,
+        app,
+    })
+}
+
+fn run_loop(
+    rx: mpsc::Receiver<Command>,
+    active_video: Arc<Mutex<Option<String>>>,
+    generation: Arc<AtomicU64>,
+) {
     let mut stream: Option<(OutputStream, u64)> = None;
     let mut sink: Option<rodio::Sink> = None;
     let mut active: Option<ActiveTrack> = None;
@@ -1100,42 +1269,23 @@ fn run_loop(rx: mpsc::Receiver<Command>, active_video: Arc<Mutex<Option<String>>
             Duration::from_secs(60)
         };
         match rx.recv_timeout(timeout) {
-            Ok(Command::Play(req)) => {
-                let PlayRequest {
-                    video_id,
-                    bytes,
-                    start_ms,
-                    duration_ms,
-                    playing,
-                    target_lufs,
-                    buffer,
-                    app,
-                } = *req;
-                let level = Arc::new(AtomicU32::new(1f32.to_bits()));
-                match_level(&video_id, bytes.clone(), target_lufs, level.clone());
-                let mut track = ActiveTrack {
-                    video_id: video_id.clone(),
-                    bytes,
-                    base_ms: start_ms,
-                    duration_ms,
-                    playing,
-                    played_samples: Arc::new(AtomicU64::new(0)),
-                    finished: Arc::new(AtomicBool::new(false)),
-                    level,
-                    buffer,
-                    app,
-                };
-                if open_and_start(&mut track, start_ms, &mut stream, &mut sink).is_ok() {
-                    if let Ok(mut slot) = active_video.lock() {
-                        *slot = Some(video_id);
+            Ok(Command::Play(request, wanted)) => {
+                let video_id = request.video_id.clone();
+                match take_over(*request, wanted, &generation, &mut stream, &mut sink) {
+                    Ok(track) => {
+                        if let Ok(mut slot) = active_video.lock() {
+                            *slot = Some(video_id);
+                        }
+                        track.emit_state(true);
+                        active = Some(track);
                     }
-                    track.emit_state(true);
-                    active = Some(track);
-                } else {
-                    if let Ok(mut slot) = active_video.lock() {
-                        *slot = None;
+                    Err(error) => {
+                        log::info!("Music video audio did not take over: {error:#}");
+                        if let Ok(mut slot) = active_video.lock() {
+                            *slot = None;
+                        }
+                        active = None;
                     }
-                    active = None;
                 }
             }
             Ok(Command::SetPlaying(playing)) => {
