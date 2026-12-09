@@ -169,3 +169,6 @@
   margin: 8px 0 0;
   padding-left: 20px;
 }
+.soloist-setup-dialog .inline-actions:empty {
+  display: none;
+}

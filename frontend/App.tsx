@@ -1116,9 +1116,10 @@ function App() {
     },
     [notify],
   );
-  const [soloistSetup, setSoloistSetup] = useState<SoloistReason | null>(
-    null,
-  );
+  const [soloistSetup, setSoloistSetup] = useState<{
+    reason: SoloistReason;
+    mandatory: boolean;
+  } | null>(null);
   const [soloistSupported, setSoloistSupported] = useState(true);
   useEffect(() => {
     void rpc<boolean>("soloist_supported").then(
@@ -1127,22 +1128,29 @@ function App() {
     );
   }, []);
   useEffect(() => {
-    if (state.soloist_prompt) setSoloistSetup("refused");
+    if (state.soloist_prompt)
+      setSoloistSetup({ reason: "refused", mandatory: true });
   }, [state.soloist_prompt]);
   // Free accounts can't play in Lyssna's own player, so the guide opens
-  // once per launch for them.
+  // until Soloist is set up, picking up where an earlier launch left off.
   const freeAsked = useRef(false);
   useEffect(() => {
+    if (!state.free_account || !soloistSupported || freeAsked.current) return;
+    const step = state.soloist?.state;
     if (
-      !state.free_account ||
-      state.settings.soloist ||
-      !soloistSupported ||
-      freeAsked.current
+      state.settings.soloist &&
+      step !== "needs_key" &&
+      step !== "needs_pairing"
     )
       return;
     freeAsked.current = true;
-    setSoloistSetup("free");
-  }, [state.free_account, state.settings.soloist, soloistSupported]);
+    setSoloistSetup({ reason: "free", mandatory: true });
+  }, [
+    state.free_account,
+    state.settings.soloist,
+    state.soloist?.state,
+    soloistSupported,
+  ]);
   const loadAccounts = useCallback(
     () => rpc<Profile[]>("saved_accounts"),
     [],
@@ -7431,7 +7439,10 @@ function App() {
           }}
           onSoloistSetup={() => {
             setSettingsTab(null);
-            setSoloistSetup(state.keys_refused ? "refused" : "manual");
+            setSoloistSetup({
+              reason: state.keys_refused ? "refused" : "manual",
+              mandatory: false,
+            });
           }}
         />
       )}
@@ -7439,7 +7450,8 @@ function App() {
         <SoloistSetup
           settings={state.settings}
           status={state.soloist}
-          reason={soloistSetup}
+          reason={soloistSetup.reason}
+          mandatory={soloistSetup.mandatory}
           supported={soloistSupported}
           onSettings={updateSettings}
           onCall={call}

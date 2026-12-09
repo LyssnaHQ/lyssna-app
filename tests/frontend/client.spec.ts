@@ -24204,9 +24204,14 @@ test("a refused account opens the Soloist setup guide, which follows each step",
       { status, prompt },
     );
   await soloist(null, true);
-  const guide = page.getByRole("dialog", {
+  const guide = page.getByRole("alertdialog", {
     name: "This account needs Spotify Soloist",
   });
+  await expect(guide).toBeVisible();
+  // Mandatory: no way to dismiss it before Soloist is set up.
+  await expect(guide.getByRole("button", { name: "Not now" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.click(10, 500);
   await expect(guide).toBeVisible();
   await guide.getByRole("button", { name: "Set up Soloist" }).click();
   await expect
@@ -24220,7 +24225,7 @@ test("a refused account opens the Soloist setup guide, which follows each step",
     )
     .toBe(true);
   await soloist({ state: "needs_key" });
-  const keyStep = page.getByRole("dialog", {
+  const keyStep = page.getByRole("alertdialog", {
     name: "Add your Soloist API key",
   });
   const key = keyStep.getByLabel("Soloist API key");
@@ -24241,15 +24246,17 @@ test("a refused account opens the Soloist setup guide, which follows each step",
     )
     .toBe("abcdEFGH1234_-.xyz");
   await soloist({ state: "installing" });
-  await expect(
-    page.getByRole("dialog", { name: "Downloading Spotify Soloist" }),
-  ).toBeVisible();
+  const download = page.getByRole("alertdialog", {
+    name: "Downloading Spotify Soloist",
+  });
+  await expect(download).toBeVisible();
+  await expect(download.getByRole("button")).toHaveCount(0);
   await soloist({ state: "needs_pairing" });
   await expect(
-    page.getByRole("dialog", { name: "Pick “Lyssna Player” once" }),
+    page.getByRole("alertdialog", { name: "Pick “Lyssna Player” once" }),
   ).toBeVisible();
   await soloist({ state: "ready" });
-  const done = page.getByRole("dialog", { name: "Soloist is ready" });
+  const done = page.getByRole("alertdialog", { name: "Soloist is ready" });
   await done.getByRole("button", { name: "Done" }).click();
   await expect(done).toHaveCount(0);
 });

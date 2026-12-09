@@ -40,6 +40,7 @@ export function SoloistSetup({
   settings,
   status,
   reason,
+  mandatory,
   supported,
   onSettings,
   onCall,
@@ -49,6 +50,8 @@ export function SoloistSetup({
   settings: Settings;
   status: SoloistStatus | null | undefined;
   reason: SoloistReason;
+  /** Opened because this account can't play otherwise: it stays until done. */
+  mandatory: boolean;
   supported: boolean;
   onSettings: (settings: Partial<Settings>) => void;
   onCall: <T = void>(
@@ -62,6 +65,7 @@ export function SoloistSetup({
   const step = stepOf(on, status);
   const failed = on && status?.state === "failed" ? status.message : null;
   const unsupported = !supported || status?.state === "unsupported";
+  const required = mandatory && !unsupported;
   const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
   const trimmed = key.trim();
@@ -118,9 +122,11 @@ export function SoloistSetup({
           or restart Lyssna.
         </p>
         <div className="inline-actions">
-          <button className="pill" onClick={onClose}>
-            Close
-          </button>
+          {!required && (
+            <button className="pill" onClick={onClose}>
+              Close
+            </button>
+          )}
           <button className="pill primary" autoFocus onClick={retry}>
             Try again
           </button>
@@ -154,9 +160,11 @@ export function SoloistSetup({
         </ul>
         {why && <Alternative />}
         <div className="inline-actions">
-          <button className="pill" onClick={onClose}>
-            Not now
-          </button>
+          {!required && (
+            <button className="pill" onClick={onClose}>
+              Not now
+            </button>
+          )}
           <button
             className="pill primary"
             autoFocus
@@ -229,9 +237,11 @@ export function SoloistSetup({
           .
         </p>
         <div className="inline-actions">
-          <button className="pill" onClick={onClose}>
-            Finish later
-          </button>
+          {!required && (
+            <button className="pill" onClick={onClose}>
+              Finish later
+            </button>
+          )}
         </div>
       </>
     );
@@ -258,9 +268,11 @@ export function SoloistSetup({
           </p>
         )}
         <div className="inline-actions">
-          <button className="pill" onClick={onClose}>
-            Hide
-          </button>
+          {!required && (
+            <button className="pill" onClick={onClose}>
+              Hide
+            </button>
+          )}
         </div>
       </>
     );
@@ -320,9 +332,11 @@ export function SoloistSetup({
           </ul>
         </details>
         <div className="inline-actions">
-          <button className="pill" onClick={onClose}>
-            Finish later
-          </button>
+          {!required && (
+            <button className="pill" onClick={onClose}>
+              Finish later
+            </button>
+          )}
         </div>
       </>
     );
@@ -349,19 +363,19 @@ export function SoloistSetup({
       className="modal-backdrop soloist-setup-backdrop"
       onClick={(event) => {
         event.stopPropagation();
-        onClose();
+        if (!required) onClose();
       }}
     >
       <section
         className="dialog soloist-setup-dialog"
-        role="dialog"
+        role={required ? "alertdialog" : "dialog"}
         aria-modal="true"
         aria-labelledby="soloist-setup-title"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
           event.stopPropagation();
-          onClose();
+          if (!required) onClose();
         }}
       >
         {!unsupported && (
