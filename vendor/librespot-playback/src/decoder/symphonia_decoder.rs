@@ -170,18 +170,12 @@ impl SymphoniaDecoder {
         // player's rate, as the official client plays them.
         let resampler = (rate != SAMPLE_RATE).then(|| Resampler::new(rate));
 
+        // AAC in MP4, such as a music video's audio, only states its channels
+        // in the decoded frames; the first frame settles it.
         let channels = decoder
             .codec_params()
             .channels
-            .ok_or_else(|| {
-                DecoderError::SymphoniaDecoder("Could not retrieve channel configuration".into())
-            })?
-            .count();
-        if channels == 0 {
-            return Err(DecoderError::SymphoniaDecoder(
-                "Unsupported number of channels: 0".into(),
-            ));
-        }
+            .map_or(0, symphonia::core::audio::Channels::count);
 
         Ok(Self {
             probe_result,
@@ -358,6 +352,12 @@ impl AudioDecoder for SymphoniaDecoder {
                         Some(buffer) => buffer,
                         None => {
                             let spec = *decoded.spec();
+                            self.channels = spec.channels.count();
+                            if self.channels == 0 {
+                                return Err(DecoderError::SymphoniaDecoder(
+                                    "Unsupported number of channels: 0".into(),
+                                ));
+                            }
                             let duration = decoded.capacity() as u64;
                             self.sample_buffer.insert(SampleBuffer::new(duration, spec))
                         }
