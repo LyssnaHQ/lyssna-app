@@ -13,6 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    lyssna::process_priority::restore();
     lyssna::updater::wait_for_previous();
     // Lyssna was SpotiFlex: an install updated in place moves to Lyssna's
     // folder, then SpotiFlex's data moves to Lyssna's names.

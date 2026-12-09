@@ -400,7 +400,9 @@ try {
         $taskName = 'LyssnaLocalLaunch'
         try {
             $action = New-ScheduledTaskAction -Execute $installedExe -WorkingDirectory $installDirectory
-            Register-ScheduledTask -TaskName $taskName -Action $action -Force -ErrorAction Stop | Out-Null
+            # Tasks default to priority 7: below-normal CPU, memory and disk priority.
+            $settings = New-ScheduledTaskSettingsSet -Priority 4
+            Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -Force -ErrorAction Stop | Out-Null
             Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
             Start-Sleep -Milliseconds 500
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
