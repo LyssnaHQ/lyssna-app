@@ -411,20 +411,39 @@
   box-shadow: var(--glass-shadow);
 }
 
-/* The lyrics editor's own menus and dialogs. They scroll or hold scrolling
-   content, so the rim is an inset shadow rather than the ::after layer. */
-.liquid-glass :is(.ttml-meta-menu, .ttml-spectrum-menu, .ttml-dialog) {
-  background: var(--glass-fill-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+/* The lyrics editor's dialogs are frosted sheets. The rim is an inset
+   shadow because their content scrolls. */
+.liquid-glass .ttml-dialog {
+  background: light-dark(#e1e1dc99, #1e1e2399);
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  backdrop-filter: blur(40px) saturate(180%);
   border: 0;
   box-shadow:
     inset 0 0 0 1px light-dark(#0000001f, #ffffff1f),
     inset 0 1px 0 light-dark(#00000026, #ffffff33),
-    0 20px 60px #00000073;
+    var(--glass-shadow);
 }
+/* Its small pop-out menus are the same lens as the right-click menus. */
 .liquid-glass :is(.ttml-meta-menu, .ttml-spectrum-menu) {
+  border: 0;
   border-radius: 14px;
+  background: var(--glass-fill-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.glass-refraction :is(.ttml-meta-menu, .ttml-spectrum-menu) {
+  background: light-dark(#ebebe58c, #14141a8c);
+  -webkit-backdrop-filter: url(#glass-refraction) blur(14px) saturate(2.1);
+  backdrop-filter: url(#glass-refraction) blur(14px) saturate(2.1);
+  box-shadow:
+    inset 0 1px 0 #ffffff73,
+    inset 0 0 0 1px #ffffff17,
+    inset 0 -12px 20px -14px #00000073,
+    0 10px 30px #00000059;
+}
+.glass-refraction.macos :is(.ttml-meta-menu, .ttml-spectrum-menu) {
+  -webkit-backdrop-filter: blur(14px) saturate(2.1) brightness(1.06);
+  backdrop-filter: blur(14px) saturate(2.1) brightness(1.06);
 }
 /* Rows follow the menus' corners inside their padding. */
 .liquid-glass .ttml-spectrum-menu button {
