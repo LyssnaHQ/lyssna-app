@@ -1649,7 +1649,7 @@ export function TtmlCreator({
       setTranslateNote("Translation failed.");
       return;
     }
-    if (!result.from_genius && result.source === "en") {
+    if (!result.lines.some((line) => line.trim())) {
       setTranslateNote(
         "Nothing to translate: these lyrics are already in English.",
       );

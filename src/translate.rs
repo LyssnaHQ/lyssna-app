@@ -28,6 +28,14 @@ pub fn english(client: &Client, track: Option<&Track>, lines: &[String]) -> Resu
         .and_then(|track| crate::genius::english(client, track).ok().flatten())
         .map(|(original, english)| pair_lines(&original, &english))
         .unwrap_or_default();
+    fill(lines, &known, |wanted| google(client, wanted))
+}
+
+fn fill(
+    lines: &[String],
+    known: &HashMap<String, String>,
+    translate: impl FnOnce(&[&str]) -> Result<(Vec<String>, String)>,
+) -> Result<Translated> {
     let mut out = Translated {
         lines: vec![String::new(); lines.len()],
         ..Default::default()
@@ -40,8 +48,10 @@ pub fn english(client: &Client, track: Option<&Track>, lines: &[String]) -> Resu
             continue;
         }
         if let Some(found) = known.get(&key(line)) {
-            out.lines[index] = found.clone();
-            out.from_genius += 1;
+            if key(found) != key(line) {
+                out.lines[index] = found.clone();
+                out.from_genius += 1;
+            }
             continue;
         }
         let slot = wanted
@@ -54,10 +64,14 @@ pub fn english(client: &Client, track: Option<&Track>, lines: &[String]) -> Resu
         waiting.push((index, slot));
     }
     if !wanted.is_empty() {
-        let (translated, source) = google(client, &wanted)?;
+        let (translated, source) = translate(&wanted)?;
         out.source = source;
         for (index, slot) in waiting {
-            out.lines[index] = translated[slot].clone();
+            // A line that comes back as it went, like "Ooh" or an English
+            // line in a Japanese song, is English already.
+            if key(&translated[slot]) != key(wanted[slot]) {
+                out.lines[index] = translated[slot].clone();
+            }
         }
     }
     Ok(out)
@@ -195,6 +209,25 @@ mod tests {
             Some("Bloom proudly")
         );
         assert_eq!(pairs.get(&key("強くなれる")), None);
+    }
+
+    #[test]
+    fn lines_already_in_english_are_left_alone() {
+        let lines = ["Ooh", "愛してる", "I love you", "紅蓮の華よ", "Yeah!"].map(String::from);
+        let known = HashMap::from([
+            (key("紅蓮の華よ"), "O crimson lotus".to_owned()),
+            (key("Yeah!"), "Yeah".to_owned()),
+        ]);
+        let out = fill(&lines, &known, |wanted| {
+            assert_eq!(wanted, ["Ooh", "愛してる", "I love you"]);
+            Ok((
+                vec!["ooh".into(), "I love you".into(), "I love you.".into()],
+                "ja".into(),
+            ))
+        })
+        .unwrap();
+        assert_eq!(out.lines, ["", "I love you", "", "O crimson lotus", ""]);
+        assert_eq!(out.from_genius, 1);
     }
 
     #[test]
