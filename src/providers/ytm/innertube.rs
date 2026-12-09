@@ -1300,8 +1300,44 @@ pub fn public_search_videos(query: &str) -> Result<SearchResults> {
 /// YouTube Music's kind of video: `MUSIC_VIDEO_TYPE_OMV` for an official
 /// music video, `_UGC` for a user upload, `_ATV` for a song's audio track.
 pub fn public_music_video_type(video_id: &str) -> Option<String> {
-    let next = public_ytm_post("/youtubei/v1/next", json!({ "videoId": video_id })).ok()?;
+    let next = public_next(video_id)?;
     music_video_type_from_next(&next, video_id).map(str::to_owned)
+}
+
+/// The public `/next` response for a video, kept for a while: finding a song's
+/// music video asks about the same few videos several times over.
+fn public_next(video_id: &str) -> Option<std::sync::Arc<Value>> {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex, OnceLock, PoisonError},
+        time::{Duration, Instant},
+    };
+    const KEEP: Duration = Duration::from_secs(15 * 60);
+    const MOST: usize = 64;
+    type Kept = HashMap<String, (Instant, Arc<Value>)>;
+    static CACHE: OnceLock<Mutex<Kept>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((at, next)) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(video_id)
+        && at.elapsed() < KEEP
+    {
+        return Some(next.clone());
+    }
+    let next = Arc::new(public_ytm_post("/youtubei/v1/next", json!({ "videoId": video_id })).ok()?);
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.retain(|_, (at, _)| at.elapsed() < KEEP);
+    if cache.len() >= MOST
+        && let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(id, _)| id.clone())
+    {
+        cache.remove(&oldest);
+    }
+    cache.insert(video_id.to_owned(), (Instant::now(), next.clone()));
+    Some(next)
 }
 
 fn music_video_type_from_next<'a>(next: &'a Value, video_id: &str) -> Option<&'a str> {
@@ -1372,7 +1408,7 @@ pub fn public_is_music_video(video_id: &str) -> Option<bool> {
 }
 
 pub fn public_music_video_counterpart(video_id: &str) -> Option<String> {
-    let next = public_ytm_post("/youtubei/v1/next", json!({ "videoId": video_id })).ok()?;
+    let next = public_next(video_id)?;
     let contents = next
         .pointer(
             "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents",

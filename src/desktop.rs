@@ -1305,18 +1305,16 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             let mv_vid = details.video_id.clone();
                             let is_video_native = details.video_type
                                 != crate::providers::ytm::protocol::YtmVideoType::MusicAudio;
+                            // An official video is already the music video, so
+                            // it shows at once instead of after the lookup.
+                            let is_official = details.video_type
+                                == crate::providers::ytm::protocol::YtmVideoType::MusicVideo;
                             thread::spawn(move || {
-                                let counterpart = mv_inner
-                                    .ytm_bridge
-                                    .rpc(
-                                        "getMusicVideo",
-                                        json!({ "videoId": mv_vid }),
-                                        Duration::from_secs(6),
-                                    )
-                                    .ok()
-                                    .and_then(|d| {
-                                        d.get("videoId").and_then(Value::as_str).map(str::to_owned)
-                                    });
+                                let counterpart = if is_official {
+                                    None
+                                } else {
+                                    ytm_counterpart(&mv_inner.ytm_bridge, &mv_vid, !is_video_native)
+                                };
                                 let target_vid =
                                     counterpart.or(is_video_native.then(|| mv_vid.clone()));
                                 // The hidden player plays this very video, so the
@@ -3998,6 +3996,44 @@ fn ytm_rtc_close(session: Option<u64>, state: State<'_, Desktop>) {
             inner.ytm_webview.keep_painting(false);
         }
     });
+}
+
+/// A YouTube Music song's music video. The signed-in player's answer counts
+/// (it sees age-restricted videos), but the public lookup often answers first,
+/// so for a song's audio track whichever finds one first wins. An upload's
+/// public counterpart can be the audio track itself, so only the player is
+/// asked about those.
+fn ytm_counterpart(
+    bridge: &crate::providers::ytm::YtmBridge,
+    video_id: &str,
+    public_too: bool,
+) -> Option<String> {
+    let (tx, rx) = mpsc::channel();
+    {
+        let tx = tx.clone();
+        let bridge = bridge.clone();
+        let id = video_id.to_owned();
+        thread::spawn(move || {
+            let found = bridge
+                .rpc(
+                    "getMusicVideo",
+                    json!({ "videoId": id }),
+                    Duration::from_secs(6),
+                )
+                .ok()
+                .and_then(|d| d.get("videoId").and_then(Value::as_str).map(str::to_owned));
+            let _ = tx.send(found);
+        });
+    }
+    if public_too {
+        let id = video_id.to_owned();
+        thread::spawn(move || {
+            let _ = tx.send(crate::providers::ytm::innertube::public_music_video_counterpart(&id));
+        });
+    } else {
+        drop(tx);
+    }
+    rx.iter().flatten().next()
 }
 
 /// Streams the hidden YouTube Music player's picture while an embed refuses
@@ -7002,7 +7038,13 @@ async fn spotify_music_video(
     };
     let inner = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let spotify_isrc = inner.controls.isrc(&track_uri).ok().flatten();
+        // Only the offset lookup at the end needs the ISRC, so it loads while
+        // the video is found.
+        let isrc = {
+            let inner = inner.clone();
+            let uri = track_uri.clone();
+            thread::spawn(move || inner.controls.isrc(&uri).ok().flatten())
+        };
         let bridge_ready = inner.ytm_bridge.is_ready();
         // A song's counterpart can be a fan upload when its official video is
         // restricted, so reject known non-OMV types while keeping age-restricted
@@ -7173,6 +7215,7 @@ async fn spotify_music_video(
                     }
                 };
             let linked_offset = offset_of(&id);
+            let spotify_isrc = isrc.join().ok().flatten();
             let ytm_offset = linked_offset
                 .or_else(|| {
                     crate::auth::http_client().ok().and_then(|client| {
