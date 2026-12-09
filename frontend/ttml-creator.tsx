@@ -42,6 +42,7 @@ import {
   Type,
   Upload,
   Languages,
+  Captions,
   Undo2,
   Wand2,
   Globe,
@@ -142,6 +143,7 @@ import {
   progress,
   removeLine,
   setLineText,
+  textOf,
   splitMatching,
   replaceMatching,
   splitUnit,
@@ -1623,6 +1625,63 @@ export function TtmlCreator({
         `Romanized ${fromGenius.matched} ${fromGenius.matched === 1 ? "line" : "lines"} from Genius; Lyssna read the rest.`,
       );
   };
+  const [translateNote, setTranslateNote] = useState("");
+  const translateJob = useRef(0);
+  const autoTranslate = async () => {
+    const job = ++translateJob.current;
+    const wanted = lines.map((line) =>
+      line.translation ? "" : textOf(line).trim(),
+    );
+    if (!wanted.some(Boolean)) {
+      setTranslateNote("Every line already has a translation.");
+      return;
+    }
+    setTranslateNote("Translating…");
+    const result = await rpc<{
+      lines: string[];
+      from_genius: number;
+      source: string;
+    }>("translate_english", { track: track ?? null, lines: wanted }).catch(
+      () => null,
+    );
+    if (job !== translateJob.current) return;
+    if (!result) {
+      setTranslateNote("Translation failed.");
+      return;
+    }
+    if (!result.from_genius && result.source === "en") {
+      setTranslateNote(
+        "Nothing to translate: these lyrics are already in English.",
+      );
+      return;
+    }
+    setTranslateNote("");
+    // Lines edited while waiting keep what the person typed.
+    setLines((current) =>
+      current.map((line, index) => {
+        const english = result.lines[index]?.trim();
+        return english &&
+          !line.translation &&
+          textOf(line).trim() === wanted[index]
+          ? { ...line, translation: english }
+          : line;
+      }),
+    );
+    if (result.from_genius)
+      notify(
+        `Translated ${result.from_genius} ${result.from_genius === 1 ? "line" : "lines"} from Genius; Google Translate did the rest.`,
+      );
+  };
+  const translateButton = (
+    <button
+      onClick={() => void autoTranslate()}
+      disabled={translateNote === "Translating…"}
+      title="Fill empty line translations in English. Uses Genius's English translation when it has one, which sends the title and artist to Genius; Google Translate does the rest, which sends it the lyrics."
+    >
+      <Captions size={15} />
+      Auto translate
+    </button>
+  );
   const [drag, setDrag] = useState<Drag | null>(null);
   const [drop, setDrop] = useState("");
   const dragScroll = useRef({ speed: 0, frame: 0 });
@@ -4064,6 +4123,7 @@ export function TtmlCreator({
                   <Languages size={15} />
                   Auto romanize
                 </button>
+                {translateButton}
               </div>
               <button className="primary" onClick={() => setTab("sync")}>
                 Continue to Sync
@@ -4180,12 +4240,13 @@ export function TtmlCreator({
                   <Languages size={15} />
                   Auto romanize
                 </button>
+                {translateButton}
               </span>
             </div>
           )}
-          {romanNote && (
+          {(romanNote || translateNote) && (
             <p className="ttml-hint" role="status">
-              {romanNote}
+              {romanNote || translateNote}
             </p>
           )}
           {pickBar}

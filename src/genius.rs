@@ -12,21 +12,61 @@ pub const ITALIC: (char, char) = ('\u{E000}', '\u{E001}');
 pub const BOLD: (char, char) = ('\u{E002}', '\u{E003}');
 
 pub fn lyrics(client: &Client, track: &Track, styled: bool) -> Result<String> {
-    fetch(client, track, "", pick, styled)
+    let song = find(client, track, "", pick)?;
+    page_lyrics(client, &song.url, styled)
 }
 
 /// The song's lyrics as Genius Romanizations writes them out in Latin letters.
 pub fn romanized(client: &Client, track: &Track) -> Result<String> {
-    fetch(client, track, " romanized", pick_romanized, false)
+    let song = find(client, track, " romanized", pick_romanized)?;
+    page_lyrics(client, &song.url, false)
 }
 
-fn fetch(
+/// The song's lyrics beside Genius's English translation of them, when a
+/// person has written one.
+pub fn english(client: &Client, track: &Track) -> Result<Option<(String, String)>> {
+    let song = find(client, track, "", pick)?;
+    let Some(id) = song.id else {
+        return Ok(None);
+    };
+    let about: Value = client
+        .get(format!("https://genius.com/api/songs/{id}"))
+        .send()
+        .context("Genius is unreachable")?
+        .error_for_status()
+        .context("Genius song lookup failed")?
+        .json()
+        .context("Genius returned invalid data")?;
+    let about = &about["response"]["song"];
+    if about["language"] == "en" {
+        return Ok(None);
+    }
+    let Some(url) = about["translation_songs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|each| each["language"] == "en")
+        .filter_map(|each| each["url"].as_str())
+        .find(|url| genius_page(url))
+    else {
+        return Ok(None);
+    };
+    let original = page_lyrics(client, &song.url, false)?;
+    let english = page_lyrics(client, url, false)?;
+    Ok(Some((original, english)))
+}
+
+struct Song {
+    url: String,
+    id: Option<u64>,
+}
+
+fn find(
     client: &Client,
     track: &Track,
     extra: &str,
     pick: fn(&Value, &str, &str) -> Option<String>,
-    styled: bool,
-) -> Result<String> {
+) -> Result<Song> {
     let artist = track
         .artists
         .first()
@@ -44,7 +84,6 @@ fn fetch(
     // "Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid)", but does for
     // the start of them.
     let short = short_title(&track.name);
-    let mut url = None;
     for title in std::iter::once(track.name.as_str()).chain((short != track.name).then_some(short))
     {
         let found: Value = client
@@ -59,12 +98,19 @@ fn fetch(
             .context("Genius search failed")?
             .json()
             .context("Genius returned invalid data")?;
-        url = pick(&found, &track.name, artist);
-        if url.is_some() {
-            break;
+        if let Some(url) = pick(&found, &track.name, artist) {
+            let id = genius_hits(&found)
+                .into_iter()
+                .flatten()
+                .find(|hit| hit["url"] == url.as_str())
+                .and_then(|hit| hit["id"].as_u64());
+            return Ok(Song { url, id });
         }
     }
-    let url = url.context("Genius has no lyrics for this song")?;
+    anyhow::bail!("Genius has no lyrics for this song")
+}
+
+fn page_lyrics(client: &Client, url: &str, styled: bool) -> Result<String> {
     let page = client
         .get(url)
         .send()
@@ -76,6 +122,11 @@ fn fetch(
     let text = clean(&extract(&page, styled));
     ensure!(!text.is_empty(), "Genius has no lyrics for this song");
     Ok(text)
+}
+
+fn genius_page(url: &str) -> bool {
+    url::Url::parse(url)
+        .is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("genius.com"))
 }
 
 fn short_title(title: &str) -> &str {
@@ -161,12 +212,7 @@ fn genius_hits(found: &Value) -> Option<Vec<&Value>> {
         .iter()
         .flat_map(|section| section["hits"].as_array().into_iter().flatten())
         .map(|hit| &hit["result"])
-        .filter(|result| {
-            result["url"]
-                .as_str()
-                .and_then(|url| url::Url::parse(url).ok())
-                .is_some_and(|url| url.scheme() == "https" && url.host_str() == Some("genius.com"))
-        })
+        .filter(|result| result["url"].as_str().is_some_and(genius_page))
         .collect();
     Some(hits)
 }

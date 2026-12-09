@@ -7694,6 +7694,18 @@ async fn genius_romanized(track: Track) -> std::result::Result<String, String> {
     .map_err(error)
 }
 #[tauri::command]
+async fn translate_english(
+    track: Option<Track>,
+    lines: Vec<String>,
+) -> std::result::Result<crate::translate::Translated, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::translate::english(&crate::auth::http_client()?, track.as_ref(), &lines)
+    })
+    .await
+    .map_err(|_| "Translation unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
 fn creator_volume(volume: u8) {
     crate::creator_stream::set_volume(volume);
 }
@@ -12244,6 +12256,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             creator_release_audio,
             genius_lyrics,
             genius_romanized,
+            translate_english,
             lyssna_account,
             lyssna_pulled_syncs,
             lyssna_sign_in,

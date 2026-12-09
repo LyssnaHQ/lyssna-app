@@ -21217,6 +21217,23 @@ test("TTML Creator word menu splits words and moves them to new lines", async ({
   await expect(
     creator.locator(".ttml-word", { hasText: "jasuto" }),
   ).toHaveAttribute("title", "just");
+
+  await page.evaluate(() => {
+    const client = (window as any).__clientTest;
+    client.answers = {
+      ...client.answers,
+      translate_english: {
+        lines: ["Only a lyric line"],
+        from_genius: 1,
+        source: "es",
+      },
+    };
+  });
+  await creator.getByRole("button", { name: "Auto translate" }).click();
+  await expect(creator.getByLabel("Translation of line 1")).toHaveValue(
+    "Only a lyric line",
+  );
+  await expect(page.getByText("Translated 1 line from Genius")).toBeVisible();
 });
 
 test("double-clicking a TTML Creator word edits it when paused and replays while playing", async ({
