@@ -40,19 +40,31 @@ fn fetch(
         artist
     };
     ensure!(!track.name.is_empty(), "Genius needs the song's title");
-    let found: Value = client
-        .get("https://genius.com/api/search/song")
-        .query(&[
-            ("q", format!("{} {artist}{extra}", track.name)),
-            ("per_page", "10".into()),
-        ])
-        .send()
-        .context("Genius is unreachable")?
-        .error_for_status()
-        .context("Genius search failed")?
-        .json()
-        .context("Genius returned invalid data")?;
-    let url = pick(&found, &track.name, artist).context("Genius has no lyrics for this song")?;
+    // Genius search finds nothing for some long titles, such as
+    // "Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid)", but does for
+    // the start of them.
+    let short = short_title(&track.name);
+    let mut url = None;
+    for title in std::iter::once(track.name.as_str()).chain((short != track.name).then_some(short))
+    {
+        let found: Value = client
+            .get("https://genius.com/api/search/song")
+            .query(&[
+                ("q", format!("{title} {artist}{extra}")),
+                ("per_page", "10".into()),
+            ])
+            .send()
+            .context("Genius is unreachable")?
+            .error_for_status()
+            .context("Genius search failed")?
+            .json()
+            .context("Genius returned invalid data")?;
+        url = pick(&found, &track.name, artist);
+        if url.is_some() {
+            break;
+        }
+    }
+    let url = url.context("Genius has no lyrics for this song")?;
     let page = client
         .get(url)
         .send()
@@ -64,6 +76,63 @@ fn fetch(
     let text = clean(&extract(&page, styled));
     ensure!(!text.is_empty(), "Genius has no lyrics for this song");
     Ok(text)
+}
+
+fn short_title(title: &str) -> &str {
+    let end = [" (", " [", ":", " - "]
+        .iter()
+        .filter_map(|mark| title.find(mark))
+        .min()
+        .unwrap_or(title.len());
+    title[..end].trim()
+}
+
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Shared letter pairs, from 0 (none) to 1 (the same).
+fn likeness(a: &str, b: &str) -> f32 {
+    let pairs = |text: &str| {
+        let chars: Vec<char> = text.chars().collect();
+        let mut pairs: Vec<(char, char)> =
+            chars.windows(2).map(|pair| (pair[0], pair[1])).collect();
+        pairs.sort_unstable();
+        pairs
+    };
+    let (a, b) = (pairs(a), pairs(b));
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let (mut i, mut j, mut shared) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                shared += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    2.0 * shared as f32 / (a.len() + b.len()) as f32
+}
+
+/// The words of a name in any order: Spotify writes some Japanese names
+/// family name first, as "Sawano Hiroyuki" for Genius's "Hiroyuki Sawano".
+fn word_key(name: &str) -> String {
+    let base = name.split(" (").next().unwrap_or(name);
+    let mut words: Vec<String> = base
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    words.sort_unstable();
+    words.concat()
 }
 
 fn normalize(text: &str) -> String {
@@ -78,9 +147,10 @@ fn normalize(text: &str) -> String {
 /// Genius writes many artists as "宝鐘マリン (Houshou Marine)", either of
 /// which Spotify may use.
 fn names(artist: &str) -> Vec<String> {
-    let mut names = vec![normalize(artist)];
+    let mut names = vec![normalize(artist), word_key(artist)];
     if let Some((_, alias)) = artist.split_once(" (") {
-        names.push(normalize(alias.trim_end_matches(')')));
+        let alias = alias.trim_end_matches(')');
+        names.extend([normalize(alias), word_key(alias)]);
     }
     names
 }
@@ -101,37 +171,46 @@ fn genius_hits(found: &Value) -> Option<Vec<&Value>> {
     Some(hits)
 }
 
-/// The hit whose title and one of its main artists match; otherwise the
-/// first by the artist. Only genius.com song pages are followed.
+/// The hit by one of the song's main artists titled just like it; otherwise
+/// the one by the artist whose title is most alike. Only genius.com song
+/// pages are followed.
 fn pick(found: &Value, title: &str, artist: &str) -> Option<String> {
     let hits = genius_hits(found)?;
-    let (title, artist) = (normalize(title), normalize(artist));
+    let (full, title) = (letters(title), normalize(title));
+    let wanted = [normalize(artist), word_key(artist)];
     // A song by two artists lists one as `primary_artist`, and Spotify may
     // put the other first; `primary_artists` has them all.
     let by_artist = |result: &Value| {
-        artist.is_empty()
+        wanted[0].is_empty()
             || std::iter::once(&result["primary_artist"])
                 .chain(result["primary_artists"].as_array().into_iter().flatten())
                 .filter_map(|each| each["name"].as_str())
-                .any(|name| names(name).contains(&artist))
+                .any(|name| names(name).iter().any(|name| wanted.contains(name)))
     };
-    hits.iter()
-        .find(|result| {
-            by_artist(result) && normalize(result["title"].as_str().unwrap_or_default()) == title
-        })
-        .or_else(|| hits.iter().find(|result| by_artist(result)))
+    let ours: Vec<&&Value> = hits.iter().filter(|result| by_artist(result)).collect();
+    let named = |result: &Value| result["title"].as_str().unwrap_or_default().to_owned();
+    // "SymphonicSuite (Aot) Part1-1st" shares its base title with every
+    // other part, so only a hit with nothing after its base title counts.
+    let exact = ours.iter().find(|result| {
+        let name = named(result);
+        normalize(&name) == title && letters(&name) == title
+    });
+    let mut best: Option<(&&Value, f32)> = None;
+    for result in &ours {
+        let score = likeness(&full, &letters(&named(result)));
+        if best.is_none_or(|(_, top)| score > top) {
+            best = Some((result, score));
+        }
+    }
+    exact
+        .copied()
+        .or(best.map(|(result, _)| result))
         .and_then(|result| result["url"].as_str())
         .map(str::to_owned)
 }
 
 /// Genius Romanizations titles its pages "Artist - Title ft. Guest (Romanized)".
 fn pick_romanized(found: &Value, title: &str, artist: &str) -> Option<String> {
-    let letters = |text: &str| -> String {
-        text.chars()
-            .filter(|character| character.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
     let (title, artist) = (normalize(title), letters(artist));
     genius_hits(found)?
         .into_iter()
@@ -407,6 +486,28 @@ mod tests {
             Some("https://genius.com/Henry-moodie-drunk-text-lyrics")
         );
         assert_eq!(pick(&found, "drunk text", "Someone Else"), None);
+    }
+
+    #[test]
+    fn the_right_part_of_a_suite_is_picked_by_its_whole_title() {
+        let found = json!({"response":{"sections":[{"hits":[
+            {"result":{"title":"SymphonicSuite[AoT]Part2-5th: Apple Seed","primary_artist":{"name":"澤野弘之 (Hiroyuki Sawano)"},"url":"https://genius.com/part2-5th"}},
+            {"result":{"title":"SymphonicSuite[AoT]Part2-1st: ətˈæk 0N tάɪtn (WMId)","primary_artist":{"name":"澤野弘之 (Hiroyuki Sawano)"},"url":"https://genius.com/part2-1st"}},
+            {"result":{"title":"SymphonicSuite (Aot) Part1-1st: 0Sk","primary_artist":{"name":"澤野弘之 (Hiroyuki Sawano)"},"url":"https://genius.com/part1-1st"}}
+        ]}]}});
+        assert_eq!(
+            pick(
+                &found,
+                "Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid)",
+                "Sawano Hiroyuki"
+            )
+            .as_deref(),
+            Some("https://genius.com/part2-1st")
+        );
+        assert_eq!(
+            short_title("Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid)"),
+            "Symphonicsuite"
+        );
     }
 
     #[test]
