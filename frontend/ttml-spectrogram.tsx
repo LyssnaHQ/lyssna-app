@@ -345,6 +345,13 @@ export function TtmlSpectrogram({
   const [failed, setFailed] = useState<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
+  const rulerDrawn = useRef<{
+    left: number;
+    zoom: number;
+    width: number;
+    duration: number;
+    scale: number;
+  } | null>(null);
   const target = useRef({ zoom, scroll });
   const live = useRef({ zoom, scroll, width, duration });
   live.current = { zoom, scroll, width, duration };
@@ -575,21 +582,42 @@ export function TtmlSpectrogram({
     const context = element?.getContext("2d");
     if (!element || !context || !width) return;
     const scale = devicePixelRatio;
-    const pixelWidth = Math.round(width * scale);
-    const pixelHeight = Math.round(RULER * scale);
-    // Assigning the size reallocates the canvas even when unchanged, and this runs every frame while following playback.
-    if (element.width !== pixelWidth) element.width = pixelWidth;
-    if (element.height !== pixelHeight) element.height = pixelHeight;
+    const slide = (left: number) => {
+      const shift = Math.round((scroll - left) * scale) / scale;
+      element.style.transform = `translate3d(${-shift}px, 0, 0)`;
+    };
+    // Redrawing costs ~2ms a frame while following playback, so the canvas
+    // spans three views and slides until the view nears its edge.
+    const last = rulerDrawn.current;
+    if (
+      last &&
+      last.zoom === zoom &&
+      last.width === width &&
+      last.duration === duration &&
+      last.scale === scale &&
+      scroll >= last.left &&
+      scroll <= last.left + width * 2
+    ) {
+      slide(last.left);
+      return;
+    }
+    const left = Math.max(0, Math.floor(scroll - width));
+    const span = width * 3;
+    rulerDrawn.current = { left, zoom, width, duration, scale };
+    element.width = Math.round(span * scale);
+    element.height = Math.round(RULER * scale);
+    element.style.width = `${span}px`;
+    slide(left);
     context.setTransform(scale, 0, 0, scale, 0, 0);
-    context.clearRect(0, 0, width, RULER);
+    context.clearRect(0, 0, span, RULER);
     const step = rulerStep(zoom);
     const minor = step / 5;
-    const from = Math.floor(((scroll / zoom) * 1000) / minor) * minor;
-    const to = ((scroll + width) / zoom) * 1000;
+    const from = Math.floor(((left / zoom) * 1000) / minor) * minor;
+    const to = ((left + span) / zoom) * 1000;
     context.font = "10px system-ui, sans-serif";
     context.textBaseline = "top";
     for (let ms = from; ms <= Math.min(to, duration); ms += minor) {
-      const x = Math.round((ms / 1000) * zoom - scroll) + 0.5;
+      const x = Math.round((ms / 1000) * zoom - left) + 0.5;
       const major = Math.abs(ms / step - Math.round(ms / step)) < 1e-6;
       context.fillStyle = major ? "#ffffff8c" : "#ffffff40";
       context.fillRect(x, major ? RULER - 12 : RULER - 5, 1, major ? 12 : 5);
@@ -890,8 +918,7 @@ export function TtmlSpectrogram({
           onPointerLeave={() => setHover(null)}
           onContextMenu={(event) => event.preventDefault()}
         >
-          <canvas
-            ref={ruler}
+          <div
             className="ttml-spectrum-ruler"
             role="slider"
             aria-label="Spectrogram position"
@@ -899,7 +926,9 @@ export function TtmlSpectrogram({
             aria-valuemax={duration}
             aria-valuenow={Math.round(position)}
             onPointerDown={scrub}
-          />
+          >
+            <canvas ref={ruler} />
+          </div>
           <div className="ttml-spectrum-plot" onPointerDown={scrub}>
             <div
               className="ttml-spectrum-content"
