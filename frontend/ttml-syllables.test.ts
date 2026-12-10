@@ -37,6 +37,11 @@ describe("TTML syllable splitting", () => {
     expect(split("hamburger").join("")).toBe("hamburger");
   });
 
+  it("keeps one-sound interjections whole", () => {
+    for (const word of ["Woah", "Whoah,", "woaah", "brr", "Hmm", "skrrt"])
+      expect(split(word)).toEqual([word]);
+  });
+
   it("keeps punctuation on the edges and leaves non-words alone", () => {
     expect(split("Everybody,")).toEqual(["E", "very", "bo", "dy,"]);
     expect(split("2024")).toEqual(["2024"]);

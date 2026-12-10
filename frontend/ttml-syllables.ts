@@ -110,8 +110,13 @@ export function suggestSplit(text: string, learned: LearnedSplits): number[] {
 
 const HYPHENATED = /^[\p{L}’']+(?:-[\p{L}’']+)+$/u;
 
+// The speech fallback reads these as two or more syllables ("wo|ah", "b|r|r").
+const ONE_SOUND = /^(?:w+h*o+a+h*|[^aeiouy]+)$/i;
+
 function syllableSplit(word: string) {
-  return /^[\p{L}’']+$/u.test(word) && /[a-z]/i.test(word)
+  return /^[\p{L}’']+$/u.test(word) &&
+    /[a-z]/i.test(word) &&
+    !ONE_SOUND.test(word)
     ? boundariesFromParts(dictionarySplit(word) ?? speechSplit(word))
     : [];
 }
