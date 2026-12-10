@@ -98,13 +98,12 @@ import {
   formatTime,
   fromLyrics,
   geniusBackgrounds,
-  geniusChanges,
   addMissing,
-  fixFromGenius,
   type GeniusChanges,
+  type GeniusDiffer,
   bracketsToBackground,
-  applyGeniusLyrics,
   type GeniusKind,
+  unmarkGenius,
   mergeNext,
   splitAllWords,
   hasJapanese,
@@ -135,9 +134,6 @@ import {
   romanPieces,
   hasWordRoman,
   parseText,
-  applySections,
-  duetsFromSingers,
-  linesFromGenius,
   unknownSections,
   previousCursor,
   problems,
@@ -177,6 +173,12 @@ import {
   TOGETHER,
 } from "./ttml-creator-model";
 import { romanizeLyrics } from "./romanization";
+import {
+  GENIUS_SIGN_IN,
+  geniusAlign,
+  geniusFailure,
+  geniusLyrics,
+} from "./genius";
 import { MetadataDialog } from "./ttml-metadata";
 import { CreatorSpeed, TtmlWave } from "./ttml-bar";
 import { PauseIcon, PlayIcon } from "./player-icons";
@@ -511,6 +513,7 @@ export function TtmlCreator({
   playbar,
   onClose,
   reviewer = false,
+  signedOut = false,
   marksInstrumental = false,
   unmarksInstrumental = false,
   onReview,
@@ -533,6 +536,8 @@ export function TtmlCreator({
   onClose?: () => void;
   /** The signed-in Lyssna account may review submissions. */
   reviewer?: boolean;
+  /** Not signed in to Lyssna, which Genius needs. */
+  signedOut?: boolean;
   /** Signed in to Lyssna, so the song can be sent as instrumental. */
   marksInstrumental?: boolean;
   /** Trusted and up may also take an instrumental mark back. */
@@ -755,20 +760,24 @@ export function TtmlCreator({
   // way, and only lands while the draft is still untouched.
   const quietSections = useRef(new Set<string>());
   const sectionQuietly = (song: Track, seeded: CreatorLine[], again = false) => {
+    if (signedOut) return;
     if (quietSections.current.has(song.uri) && !again) return;
     quietSections.current.add(song.uri);
     const start = joinHyphenated(seeded);
+    // Sent as they are now, so timings land back unchanged.
+    const sent = linesNow.current;
+    if (toText(sent) !== toText(start)) return;
     const untouched = () =>
-      current.current.uri === song.uri &&
-      toText(linesNow.current) === toText(start);
-    void rpc<string>("genius_lyrics", { track: song, styled: true })
+      current.current.uri === song.uri && linesNow.current === sent;
+    void geniusAlign(song, {
+      mode: "sections",
+      main_artist: song.artists[0]?.name ?? "",
+      lines: sent,
+    })
       .then((found) => {
-        if (!untouched()) return;
-        const sectioned = applySections(linesNow.current, found);
-        if (!sectioned) return;
-        const tagged = duetsFromSingers(sectioned, song.artists[0]?.name ?? "");
-        setLinesRaw(tagged);
-        setText(toText(tagged));
+        if (!untouched() || !found.changed) return;
+        setLinesRaw(found.lines);
+        setText(toText(found.lines));
       })
       .catch(() => {});
   };
@@ -1108,66 +1117,66 @@ export function TtmlCreator({
   const [fetching, setFetching] = useState(false);
   const geniusFor = useRef(track?.uri);
   geniusFor.current = track?.uri;
+  const mainArtist = track?.artists[0]?.name ?? "";
+  const needsSignIn = () => {
+    if (!signedOut) return false;
+    notify(GENIUS_SIGN_IN, true);
+    return true;
+  };
   const fromGenius = () => {
-    if (!track || fetching) return;
+    if (!track || fetching || needsSignIn()) return;
     const asked = track.uri;
     // Starting from nothing, Genius's sections and singers come along.
     const fresh = !lines.length && !text.trim();
     setFetching(true);
-    rpc<string>("genius_lyrics", { track, styled: fresh })
-      .then((found) => {
+    const found: Promise<string> = fresh
+      ? geniusAlign(track, { mode: "draft", main_artist: mainArtist }).then(
+          (drafted) =>
+            drafted.lines.length
+              ? drafted.draft_text
+              : geniusBackgrounds(unmarkGenius(drafted.genius_text)),
+        )
+      : geniusLyrics(track).then((lyrics) =>
+          geniusBackgrounds(unmarkGenius(lyrics.text)),
+        );
+    found
+      .then((drafted) => {
         if (geniusFor.current !== asked) return;
         // Lands in the text editor, so nothing is replaced until Done.
         editedFor.current = asked;
-        const drafted = fresh
-          ? linesFromGenius(found, track.artists[0]?.name ?? "")
-          : [];
-        setText(drafted.length ? toText(drafted) : geniusBackgrounds(found));
+        setText(drafted);
         setTextMode(true);
       })
-      .catch((error) =>
-        notify(`Couldn't get lyrics from Genius: ${error}`, true),
-      )
+      .catch((error) => notify(geniusFailure("lyrics", error), true))
       .finally(() => setFetching(false));
   };
   const helpFromGenius = (kind: GeniusKind) => {
-    if (!track || fetching) return;
+    if (!track || fetching || needsSignIn()) return;
     const asked = track.uri;
+    const before = lines;
     setFetching(true);
-    rpc<string>("genius_lyrics", { track, styled: true })
+    geniusAlign(track, { mode: kind, main_artist: mainArtist, lines: before })
       .then((found) => {
         if (geniusFor.current !== asked) return;
-        if (kind === "sections") {
-          const sectioned = applySections(lines, found);
-          if (!sectioned) {
-            notify("Genius has no sections that match these lines.", true);
-            return;
-          }
-          const tagged = duetsFromSingers(
-            sectioned,
-            track.artists[0]?.name ?? "",
-          );
-          setLines(tagged);
-          setReview({
-            before: lines,
-            genius: found,
-            changes: geniusChanges(lines, tagged, found, kind),
-          });
+        if (kind === "sections" && !found.changed) {
+          notify("Genius has no sections that match these lines.", true);
           return;
         }
         // Missing lines and differences are worth a look even when no
         // line changed.
-        const fixed = applyGeniusLyrics(lines, found) ?? lines;
-        if (fixed !== lines) setLines(fixed);
+        const proposed = found.changed ? found.lines : before;
+        if (found.changed) setLines(proposed);
+        reviewAsk.current++;
         setReview({
-          before: lines,
-          genius: found,
-          changes: geniusChanges(lines, fixed, found, kind),
+          before,
+          genius: found.genius_text,
+          changes: found.changes,
+          reviewed: proposed,
         });
       })
       .catch((error) =>
         notify(
-          `Couldn't get ${kind === "sections" ? "sections" : "lyrics"} from Genius: ${error}`,
+          geniusFailure(kind === "sections" ? "sections" : "lyrics", error),
           true,
         ),
       )
@@ -1187,37 +1196,83 @@ export function TtmlCreator({
     before: CreatorLine[];
     genius: string;
     changes: GeniusChanges;
+    /** The lines `changes` was worked out on; its line numbers point into them. */
+    reviewed: CreatorLine[];
     shown?: CreatorLine[];
     /** Edited by hand since; Undo would throw that away, Ctrl+Z won't. */
     edited?: boolean;
   } | null>(null);
-  // The panel stays open through edits and follows them.
+  // Each review refresh asks Lyssna again; only the latest answer lands.
+  const reviewAsk = useRef(0);
+  const refreshReview = (
+    base: NonNullable<typeof review>,
+    next: CreatorLine[],
+    delay: number,
+  ) => {
+    if (!track) return;
+    const ask = ++reviewAsk.current;
+    const song = track;
+    window.setTimeout(() => {
+      if (ask !== reviewAsk.current) return;
+      geniusAlign(song, {
+        mode: base.changes.kind,
+        genius_text: base.genius,
+        main_artist: song.artists[0]?.name ?? "",
+        lines: next,
+        before: base.before,
+      })
+        .then((found) => {
+          if (ask !== reviewAsk.current) return;
+          setReview((open) =>
+            open && open.before === base.before
+              ? { ...open, changes: found.changes, reviewed: next }
+              : open,
+          );
+        })
+        // The last review stays up; the next edit asks again.
+        .catch(() => {});
+    }, delay);
+  };
+  // The panel stays open through edits and follows them. Lyssna limits
+  // Genius requests, so a run of edits asks once it settles.
   useEffect(() => {
     if (!review || review.shown === lines) return;
-    setReview(
-      review.shown
-        ? {
-            ...review,
-            shown: lines,
-            edited: true,
-            changes: geniusChanges(review.before, lines, review.genius, review.changes.kind),
-          }
-        : { ...review, shown: lines },
-    );
+    if (!review.shown) {
+      setReview({ ...review, shown: lines });
+      return;
+    }
+    setReview({ ...review, shown: lines, edited: true });
+    refreshReview(review, lines, 1500);
   }, [lines, review]);
+  /** The review's lines are still the ones on screen, so its line numbers hold. */
+  const reviewCurrent = () => {
+    if (review?.reviewed === lines) return true;
+    notify("Still checking the edit against Genius. Try again in a moment.");
+    return false;
+  };
   const [geniusOpen, setGeniusOpen] = useState(false);
   const geniusMenu = (
     <span className="ttml-export ttml-genius">
       <button
-        onClick={() => setGeniusOpen(!geniusOpen)}
+        onClick={() => {
+          if (!needsSignIn()) setGeniusOpen(!geniusOpen);
+        }}
         disabled={!track || fetching}
         aria-expanded={geniusOpen}
         aria-busy={fetching}
-        title="Lyrics or sections from Genius. Sends the title and artist to Genius."
+        title={
+          signedOut
+            ? GENIUS_SIGN_IN
+            : "Lyrics or sections from Genius, through Lyssna. Sends the title and artist, and for sections or fixes the draft's lines, to Lyssna, which asks Genius."
+        }
       >
         <Globe size={15} />
         <span className="ttml-label">
-          {fetching ? "Asking Genius…" : "Genius"}
+          {fetching
+            ? "Asking Genius…"
+            : signedOut
+              ? "Sign in for Genius"
+              : "Genius"}
         </span>
       </button>
       {geniusOpen && (
@@ -1682,7 +1737,8 @@ export function TtmlCreator({
     // wherever one of its lines matches.
     const [ours, genius] = await Promise.all([
       romanizeLyrics(request).catch(() => null),
-      track
+      // Genius goes through Lyssna, which needs a sign-in.
+      track && !signedOut
         ? rpc<string>("genius_romanized", { track }).catch(() => "")
         : Promise.resolve(""),
     ]);
@@ -4017,7 +4073,11 @@ export function TtmlCreator({
                 <strong>
                   {fetching ? "Getting lyrics…" : "Lyrics from Genius"}
                 </strong>
-                <small>Plain lyrics without timing, by title and artist</small>
+                <small>
+                  {signedOut
+                    ? "Sign in to Lyssna in Settings first"
+                    : "Plain lyrics without timing, by title and artist"}
+                </small>
               </button>
             </div>
           )}
@@ -4222,7 +4282,7 @@ export function TtmlCreator({
                 <button
                   onClick={() => void autoRomanize()}
                   disabled={romanNote === "Romanizing…"}
-                  title="Fill empty word readings for lyrics in any non-Latin script. Uses Genius's romanized lyrics when it has them, which sends the title and artist to Genius."
+                  title="Fill empty word readings for lyrics in any non-Latin script. Uses Genius's romanized lyrics when it has them and you are signed in to Lyssna, which sends the title and artist to Lyssna and Genius."
                 >
                   <Languages size={15} />
                   Auto romanize
@@ -4339,7 +4399,7 @@ export function TtmlCreator({
                 <button
                   onClick={() => void autoRomanize()}
                   disabled={romanNote === "Romanizing…"}
-                  title="Fill empty word readings for lyrics in any non-Latin script. Uses Genius's romanized lyrics when it has them, which sends the title and artist to Genius."
+                  title="Fill empty word readings for lyrics in any non-Latin script. Uses Genius's romanized lyrics when it has them and you are signed in to Lyssna, which sends the title and artist to Lyssna and Genius."
                 >
                   <Languages size={15} />
                   Auto romanize
@@ -5161,42 +5221,38 @@ export function TtmlCreator({
             setCursor({ line, unit: 0 });
             centre(line);
           }}
-          onKeep={() => setReview(null)}
+          onKeep={() => {
+            reviewAsk.current++;
+            setReview(null);
+          }}
           canUndo={!review.edited}
           onMakeLeads={(chosen, background) => {
+            if (!reviewCurrent()) return;
             const next = lines.map((line, index) =>
               chosen.includes(index) ? { ...line, background } : line,
             );
             setLines(next);
-            setReview({
-              ...review,
-              changes: geniusChanges(review.before, next, review.genius, review.changes.kind),
-              shown: undefined,
-            });
+            setReview({ ...review, shown: undefined });
+            refreshReview(review, next, 0);
           }}
-          onFix={(at, genius) => {
-            const fixed = fixFromGenius(lines[at], genius);
-            if (!fixed) return;
+          onFix={(each: GeniusDiffer) => {
+            if (!each.fixed || !reviewCurrent()) return;
             const next = lines.map((line, index) =>
-              index === at ? fixed : line,
+              index === each.line ? each.fixed! : line,
             );
             setLines(next);
-            setReview({
-              ...review,
-              changes: geniusChanges(review.before, next, review.genius, review.changes.kind),
-              shown: undefined,
-            });
+            setReview({ ...review, shown: undefined });
+            refreshReview(review, next, 0);
           }}
           onAddMissing={() => {
+            if (!reviewCurrent()) return;
             const next = addMissing(lines, review.changes.missing);
             setLines(next);
-            setReview({
-              ...review,
-              changes: geniusChanges(review.before, next, review.genius, review.changes.kind),
-              shown: undefined,
-            });
+            setReview({ ...review, shown: undefined });
+            refreshReview(review, next, 0);
           }}
           onUndo={() => {
+            reviewAsk.current++;
             setLines(review.before);
             setReview(null);
             notify("Undid the changes from Genius.");

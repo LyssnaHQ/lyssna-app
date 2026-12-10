@@ -1002,6 +1002,151 @@ async function startClient(
             callbacks.get(handler.handler)?.({ event, payload }),
         );
       const emit = (payload: any) => emitNamed("lyssna", payload);
+      // Lyssna's Genius alignment, faked just enough for the creator's
+      // wiring: headers by exact line text, and lines Genius has that the
+      // draft lacks or has only the start of.
+      const geniusSong = {
+        id: 1,
+        url: "https://genius.com/test-lyrics",
+        title: "Test",
+        artist: "Test",
+      };
+      const geniusText = (): string =>
+        host.__geniusText ?? "From Genius one\nFrom Genius two";
+      const fakeGeniusAlign = (request: any) => {
+        const text: string = request.genius_text ?? geniusText();
+        const rows = text
+          .split("\n")
+          .map((row) => row.trim())
+          .filter(Boolean);
+        const header = (row: string) => {
+          const match = /^\[([^\]:]*?)(?:\s+\d+)?(?::\s*(.+))?\]$/.exec(row);
+          return match && { part: match[1].trim(), singer: match[2]?.trim() };
+        };
+        const said = (line: any) =>
+          line.units
+            .map((unit: any, at: number) => (at && !unit.joined ? " " : "") + unit.text)
+            .join("")
+            .toLowerCase();
+        const lines: any[] = request.lines ?? [];
+        const changes: any = {
+          kind: request.mode === "lyrics" ? "lyrics" : "sections",
+          sections: [],
+          backgrounds: [],
+          singers: [],
+          mixed: [],
+          leads: [],
+          echoes: [],
+          missing: [],
+          commas: [],
+          differs: [],
+          earlier: [],
+        };
+        const answer = (over: any) => ({
+          song: request.genius_text === undefined ? geniusSong : null,
+          genius_text: text,
+          unknown_sections: [],
+          mode: request.mode,
+          changed: false,
+          lines,
+          sources: lines.map((_: any, at: number) => at),
+          draft_text: "",
+          changes,
+          ...over,
+        });
+        if (request.mode === "draft") {
+          const drafted = rows.flatMap((row) => {
+            const named = header(row);
+            if (!named) return [row];
+            if (!named.part) return [];
+            return [`[${named.part}${named.singer ? ` - ${named.singer}` : ""}]`];
+          });
+          return answer({
+            changed: true,
+            lines: drafted.map((row) => ({
+              units: [{ text: row, joined: false }],
+              background: false,
+              opposite: false,
+            })),
+            sources: drafted.map(() => -1),
+            draft_text: drafted.join("\n"),
+          });
+        }
+        if (request.mode === "sections") {
+          if (request.before) {
+            changes.sections = lines.flatMap((line: any, at: number) =>
+              line.part && line.part !== request.before[at]?.part
+                ? [{ line: at, part: line.part }]
+                : [],
+            );
+            return answer({});
+          }
+          const placed = lines.map((line: any) => {
+            const { part: _part, singer: _singer, ...rest } = line;
+            return rest;
+          });
+          let pending: any;
+          let from = 0;
+          for (const row of rows) {
+            const named = header(row);
+            if (named) {
+              pending = named.part ? named : pending;
+              continue;
+            }
+            const at = placed.findIndex(
+              (line: any, index: number) => index >= from && said(line) === row.toLowerCase(),
+            );
+            if (at < 0) continue;
+            from = at + 1;
+            if (pending) {
+              placed[at] = {
+                ...placed[at],
+                part: pending.part,
+                ...(pending.singer && { singer: pending.singer }),
+              };
+              changes.sections.push({ line: at, part: pending.part, singer: pending.singer });
+              pending = undefined;
+            }
+          }
+          return answer({ changed: changes.sections.length > 0, lines: placed });
+        }
+        let after = -1;
+        for (const row of rows) {
+          if (header(row)) continue;
+          const plain = row.toLowerCase();
+          const same = lines.findIndex((line: any) => said(line) === plain);
+          if (same >= 0) {
+            after = same;
+            continue;
+          }
+          const start = lines.findIndex((line: any) => plain.startsWith(said(line)));
+          if (start >= 0) {
+            after = start;
+            changes.differs.push({
+              line: start,
+              text: said(lines[start]),
+              genius: row,
+              fixable: false,
+            });
+            continue;
+          }
+          const background = row.startsWith("(");
+          changes.missing.push({
+            after,
+            text: row,
+            background,
+            line: {
+              units: row
+                .replace(/[()]/g, "")
+                .split(" ")
+                .map((word) => ({ text: word, joined: false })),
+              background,
+              opposite: false,
+            },
+          });
+        }
+        return answer({});
+      };
       host.__clientTest = {
         commands,
         emit,
@@ -1110,10 +1255,13 @@ async function startClient(
               album: { name: "Come & Go", images: [] },
             };
           if (command === "genius_lyrics")
-            return (
-              (window as any).__geniusText ??
-              "From Genius one\nFrom Genius two"
-            );
+            return {
+              song: geniusSong,
+              text: geniusText(),
+              unknown_sections: [],
+            };
+          if (command === "genius_align")
+            return (host.__geniusAlign ?? fakeGeniusAlign)(args.request);
           if (command === "search_suggestions") {
             if (args.query.startsWith("slow"))
               await new Promise((resolve) => setTimeout(resolve, 500));
@@ -19158,6 +19306,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
 test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
   page,
 }) => {
+  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
   await startClient(page);
   await playLyricTrack(page, false);
   await page.evaluate(
@@ -19319,6 +19468,7 @@ test("TTML Creator previews an untouched draft until Show preview is off", async
 test("TTML Creator takes plain lyrics from Genius into the text editor", async ({
   page,
 }) => {
+  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -19354,6 +19504,7 @@ test("TTML Creator takes plain lyrics from Genius into the text editor", async (
 test("Lyrics from Genius wraps long lines inside its panel", async ({
   page,
 }) => {
+  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -19405,6 +19556,7 @@ test("Lyrics from Genius wraps long lines inside its panel", async ({
 test("TTML Creator names sections from Genius without touching timings", async ({
   page,
 }) => {
+  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -23908,6 +24060,7 @@ test("snow falls behind a winter song's lyrics only in its season", async ({
 test("TTML Creator keeps Genius's sections when it starts from nothing", async ({
   page,
 }) => {
+  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
   await startClient(page);
   await openSettings(page, "Tools");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
@@ -23938,6 +24091,66 @@ test("TTML Creator keeps Genius's sections when it starts from nothing", async (
   );
   await creator.getByRole("button", { name: "Done" }).click();
   await expect(creator.locator(".ttml-part")).toHaveText(["Verse", "Chorus"]);
+});
+
+test("TTML Creator's Genius asks for a Lyssna sign-in and sends lines in the API's shape", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await expect(creator.locator(".ttml-line").first()).toBeVisible();
+  const genius = creator.getByRole("button", { name: "Sign in for Genius" });
+  await genius.click();
+  await expect(
+    page.getByText("Sign in to Lyssna in Settings to use Genius"),
+  ).toBeVisible();
+  await expect(creator.getByRole("menu")).toHaveCount(0);
+  const asked = () =>
+    page.evaluate(
+      () =>
+        (window as any).__clientTest.commands.filter((call: any) =>
+          call.command.startsWith("genius_"),
+        ).length,
+    );
+  expect(await asked()).toBe(0);
+
+  // Signed in, the draft goes to Lyssna with sungBy renamed and the rest as it is.
+  await page.evaluate(() => {
+    (window as any).__lyssnaAccount = { id: "me", role: "user" };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.locator(".player-extras").getByTitle("Lyrics", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  await creator.getByRole("button", { name: "Genius", exact: true }).click();
+  await page.evaluate(() => {
+    (window as any).__geniusAlign = (request: any) => {
+      (window as any).__geniusAsked = request;
+      throw "Too many Genius requests. Try again in 15 seconds";
+    };
+  });
+  await creator.getByRole("menuitem", { name: "Sections from Genius" }).click();
+  await expect(
+    page.getByText("Too many Genius requests. Try again in 15 seconds"),
+  ).toBeVisible();
+  const request = await page.evaluate(() => (window as any).__geniusAsked);
+  expect(request.mode).toBe("sections");
+  expect(request.lines.length).toBeGreaterThan(0);
+  expect(JSON.stringify(request.lines)).not.toContain("sungBy");
+  expect(request.lines[0].units[0]).toHaveProperty("text");
 });
 
 test("Discord status for the TTML Creator needs a Discord-linked Lyssna account and the switch", async ({

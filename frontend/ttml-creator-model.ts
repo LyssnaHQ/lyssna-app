@@ -214,1062 +214,35 @@ const sectionFrom = (line: CreatorLine): SongSection | undefined =>
     : undefined;
 const isSectionLine = (text: string) => /^\[[^\]]*\]$/.test(text.trim());
 
-const plain = (text: string) =>
-  text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-const words = (text: string) =>
-  text.split(/[^\p{L}\p{N}']+/u).map(plain).filter(Boolean);
-const lineWords = (line: CreatorLine) =>
-  words(
-    line.units
-      .map((unit, index) => (index && !unit.joined ? " " : "") + unit.text)
-      .join(""),
-  );
+/** Which half of Genius's help a draft took: sections and who sings
+ *  them, or the lyrics' brackets, capitals and missing lines. */
+export type GeniusKind = "sections" | "lyrics";
 
-function edits(a: string, b: string) {
-  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++)
-      next[j] = Math.min(
-        row[j] + 1,
-        next[j - 1] + 1,
-        row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
-      );
-    row = next;
-  }
-  return row[b.length];
-}
-
-// Spellings drift between Genius and a draft ("walkin'" against "walking"),
-// so longer words a letter apart still match.
-const sameWord = (a: string, b: string) =>
-  a === b || (Math.min(a.length, b.length) >= 4 && edits(a, b) <= 1);
-
-/** Word positions the two lists share, in order, as many as fit (longest common subsequence). */
-function alignWords(ours: string[], theirs: string[]) {
-  const width = theirs.length + 1;
-  const best = new Uint16Array((ours.length + 1) * width);
-  for (let i = ours.length - 1; i >= 0; i--)
-    for (let j = theirs.length - 1; j >= 0; j--)
-      best[i * width + j] = sameWord(ours[i], theirs[j])
-        ? best[(i + 1) * width + j + 1] + 1
-        : Math.max(best[(i + 1) * width + j], best[i * width + j + 1]);
-  const pairs = new Map<number, number>();
-  let i = 0;
-  let j = 0;
-  while (i < ours.length && j < theirs.length) {
-    if (
-      sameWord(ours[i], theirs[j]) &&
-      best[i * width + j] === best[(i + 1) * width + j + 1] + 1
-    )
-      pairs.set(j++, i++);
-    else if (best[(i + 1) * width + j] >= best[i * width + j + 1]) i++;
-    else j++;
-  }
-  return pairs;
-}
-
-// Lyssna marks Genius's italic and bold with these when asked to.
-const STYLE_MARKS: Record<string, [style: number, opens: boolean]> = {
-  "\uE000": [1, true],
-  "\uE001": [1, false],
-  "\uE002": [2, true],
-  "\uE003": [2, false],
-};
-const unmark = (text: string) => text.replace(/[\uE000-\uE003]/g, "");
-
-/** Styled text with each line reopening the styles still running into it. */
-function balanceStyles(text: string): string[] {
-  const on = new Set<number>();
-  return text.split(/\r?\n/).map((line) => {
-    const open = [...on].map((style) => (style === 1 ? "\uE000" : "\uE002"));
-    for (const char of line) {
-      const mark = STYLE_MARKS[char];
-      if (mark) mark[1] ? on.add(mark[0]) : on.delete(mark[0]);
-    }
-    return open.join("") + line;
-  });
-}
-
-/**
- * Who sings a word in Genius's style: plain is the section's first voice;
- * italic and bold are whoever its header sets in that style, else the
- * second and third voice.
- */
-function styleVoice(
-  style: number,
-  voices: string[],
-  styled?: { italic?: string; bold?: string },
-) {
-  if (voices.length < 2) return;
-  if (style === 1) return styled?.italic ?? voices[1];
-  if (style === 2) return styled?.bold ?? voices[2];
-  return voices[0];
-}
-
-const HEADER_SINGER = /:| [-–—] /;
-
-/** Parses a styled Genius section header, grouping artists that share a style into one voice. */
-function parseStyledSection(raw: string):
-  | {
-      section: SongSection;
-      styled: { italic?: string; bold?: string };
-    }
-  | undefined {
-  const bare = unmark(raw).trim();
-  const base = sectionOf(bare);
-  if (!base) return undefined;
-  if (!base.singer) return { section: base, styled: {} };
-
-  const open = raw.indexOf("[");
-  const close = raw.lastIndexOf("]");
-  if (open < 0 || close <= open) return { section: base, styled: {} };
-
-  let italic = false;
-  let bold = false;
-  const chars: { ch: string; style: number }[] = [];
-  for (let i = 0; i < close; i++) {
-    const ch = raw[i];
-    const mark = STYLE_MARKS[ch];
-    if (mark) {
-      if (mark[0] === 1) italic = mark[1];
-      else bold = mark[1];
-      continue;
-    }
-    if (i > open) chars.push({ ch, style: bold ? 2 : italic ? 1 : 0 });
-  }
-
-  const inner = chars.map((entry) => entry.ch).join("");
-  const sep = HEADER_SINGER.exec(inner);
-  if (!sep) return { section: base, styled: {} };
-
-  const singerChars = chars.slice(sep.index + sep[0].length);
-  const byStyle: [string[], string[], string[]] = [[], [], []];
-  const order: number[] = [];
-  const addRun = (style: number, text: string) => {
-    const cleaned = text
-      .replace(/^[\s,&+]+|[\s,&+]+$/g, "")
-      .replace(/^(?:and\b\s*)+|(?:\s*\band)+$/gi, "")
-      .trim();
-    if (!cleaned) return;
-    const target = byStyle[style];
-    if (!target.length) order.push(style);
-    for (const name of artistNames(cleaned)) {
-      if (!target.includes(name)) target.push(name);
-    }
-  };
-
-  let runStyle = -1;
-  let runText = "";
-  for (const { ch, style } of singerChars) {
-    if (style !== runStyle) {
-      if (runText) addRun(runStyle, runText);
-      runStyle = style;
-      runText = ch;
-    } else {
-      runText += ch;
-    }
-  }
-  if (runText) addRun(runStyle, runText);
-
-  const plainVoice = byStyle[0].join(" & ");
-  const italicVoice = byStyle[1].join(" & ");
-  const boldVoice = byStyle[2].join(" & ");
-  if (order.length < 2) return { section: base, styled: {} };
-
-  const styleNames = [plainVoice, italicVoice, boldVoice];
-  // Plain text always maps to voice 0; if there is no plain style, keep header order.
-  const orderedStyles = plainVoice
-    ? [0, ...order.filter((style) => style !== 0)]
-    : order;
-  const present = orderedStyles.map((style) => styleNames[style]);
-
-  const existingVoices = voicesOf(base.singer);
-  const sameVoices =
-    existingVoices.length === present.length &&
-    existingVoices.every((voice, index) => voice === present[index]);
-  const singer = sameVoices ? base.singer : present.join(", ");
-
-  return {
-    section: { part: base.part, singer },
-    styled: {
-      ...(italicVoice && { italic: italicVoice }),
-      ...(boldVoice && { bold: boldVoice }),
-    },
-  };
-}
-
-/**
- * Puts the sections named in `text` ("[Chorus]" lines, as Genius writes
- * them) on the matching lines of a synced draft. Words and timings stay
- * as they are. Genius often breaks lines elsewhere than the draft does, so
- * the two are lined up word by word, and each section starts at the draft
- * line nearest its first word.
- * Undefined when no section could be placed.
- */
-export function applySections(
-  lines: CreatorLine[],
-  genius: string,
-  minimumCoverage = 0,
-): CreatorLine[] | undefined {
-  const text = namedVerses(genius);
-  const ours: string[] = [];
-  const lineOf: number[] = [];
-  const firstWord = new Map<number, number>();
-  const leads: number[] = [];
-  lines.forEach((line, index) => {
-    if (line.background) return;
-    leads.push(index);
-    firstWord.set(index, ours.length);
-    for (const word of lineWords(line)) {
-      ours.push(word);
-      lineOf.push(index);
-    }
-  });
-
-  // Section headers lose their styling here; normalize grouped styled voices first.
-  const headers = styledHeaders(text);
-  const unstyled = balanceStyles(text)
-    .map((raw) => {
-      if (!isSectionLine(unmark(raw))) return raw;
-      const parsed = parseStyledSection(raw);
-      return parsed
-        ? `[${parsed.section.part}${parsed.section.singer ? `: ${parsed.section.singer}` : ""}]`
-        : unmark(raw);
-    })
-    .join("\n");
-  // Backing vocals don't line up with the draft's leads, unless they are
-  // all a section has: Genius writes an intro of ad-libs as "(Giga)".
-  const parsed = parseText(geniusBackgrounds(unstyled));
-  const isLead = (line: CreatorLine) =>
-    !line.background && lineWords(line).length > 0;
-  const sectionHasLead = (index: number) => {
-    let from = index;
-    while (from > 0 && !sectionFrom(parsed[from])) from--;
-    let to = index + 1;
-    while (to < parsed.length && !sectionFrom(parsed[to])) to++;
-    return parsed.slice(from, to).some(isLead);
-  };
-  const theirs: string[] = [];
-  const lineStart: number[] = [];
-  const sections: { section: SongSection; from: number; to: number }[] = [];
-  let pending: SongSection | undefined;
-  for (const [index, line] of parsed.entries()) {
-    pending = sectionFrom(line) ?? pending;
-    if (line.background && sectionHasLead(index)) continue;
-    const found = lineWords(line);
-    if (!found.length) continue;
-    if (pending)
-      sections.push({ section: pending, from: theirs.length, to: 0 });
-    pending = undefined;
-    for (const _ of found) lineStart.push(theirs.length);
-    theirs.push(...found);
-    if (sections.length) sections[sections.length - 1].to = theirs.length;
-  }
-
-  const pairs = alignWords(ours, theirs);
-  if (pairs.size < Math.min(ours.length, theirs.length) * minimumCoverage)
-    return;
-  const parts = new Map<number, SongSection>();
-  for (const { section, from, to } of sections) {
-    let j = from;
-    while (j < to && !pairs.has(j)) j++;
-    if (j === to) continue;
-    // Step back over words of that Genius line the draft left out, then
-    // round to the nearest line start.
-    let before = j - 1;
-    while (before >= 0 && !pairs.has(before)) before--;
-    const word = Math.max(
-      before < 0 ? 0 : pairs.get(before)! + 1,
-      pairs.get(j)! - (j - lineStart[j]),
-    );
-    const lead = leads.indexOf(lineOf[word]);
-    const start = firstWord.get(leads[lead])!;
-    const end = firstWord.get(leads[lead + 1]) ?? ours.length;
-    const at = word - start <= (end - start) / 2 ? lead : lead + 1;
-    if (at < leads.length && !parts.has(leads[at]))
-      parts.set(leads[at], section);
-  }
-  if (!parts.size) return;
-  const tagged = lines.map((line, index) => {
-    const { part: _, singer: __, ...rest } = line;
-    const section = parts.get(index);
-    return section ? { ...rest, ...section } : rest;
-  });
-  return geniusVoices(tagged, text, headers, "sections");
-}
-
-/**
- * Lyrics fixes from Genius on a synced draft: what Genius brackets moves to
- * background lines, lines start with Genius's capitals, and commas left at a
- * line's end go. Sections, words and timings stay. Undefined when nothing
- * changed.
- */
-export function applyGeniusLyrics(
-  lines: CreatorLine[],
-  genius: string,
-): CreatorLine[] | undefined {
-  const text = namedVerses(genius);
-  const fixed = geniusVoices(lines, text, styledHeaders(text), "lyrics");
-  return JSON.stringify(fixed) === JSON.stringify(lines) ? undefined : fixed;
-}
-
-/**
- * Rap battles and cyphers head each verse on Genius with only who raps it,
- * "[Dan Bull]"; those read as "[Verse: Dan Bull]". Typed lyrics keep such
- * lines as unknown headers instead.
- */
-function namedVerses(text: string) {
-  return text.replace(
-    /^([\uE000-\uE003]*)\[([^\]\n]+)\]([\uE000-\uE003]*)[ \t]*$/gm,
-    (line, open: string, header: string, close: string) => {
-      const name = unmark(header).replace(/\s+/g, " ").trim();
-      return sectionOf(`[${name}]`) ||
-        !/\p{L}/u.test(name) ||
-        /[:?]/.test(name)
-        ? line
-        : `${open}[Verse: ${header.trim()}]${close}`;
-    },
-  );
-}
-
-interface Token {
-  word: string;
-  /** As written. */
-  text: string;
-  /** 0 plain, 1 italic, 2 bold. */
-  style: number;
-  /** The bracketed run it sits in, or -1. */
-  group: number;
-  units: number[];
-}
-
-// Kana and kanji have no spaces, and Genius and a draft break them into
-// words differently, so each is matched on its own.
-const OWN_WORD = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
-const WORD_CHAR = /[\p{L}\p{N}\p{M}'’]/u;
-// Genius swaps some Latin letters in its lyrics for Cyrillic twins.
-const TWINS: Record<string, string> = {
-  а: "a",
-  е: "e",
-  о: "o",
-  р: "p",
-  с: "c",
-  у: "y",
-  х: "x",
-  і: "i",
-  ј: "j",
-  ѕ: "s",
-  ԁ: "d",
-  ӏ: "l",
-};
-const wordOf = (text: string) => {
-  const word = plain(text);
-  return /[a-z]/.test(word)
-    ? word.replace(/[аеорсухіјѕԁӏ]/g, (twin) => TWINS[twin])
-    : word;
-};
-
-function tokenize(
-  chars: [char: string, unit: number][],
-  count: { groups: number },
-): Token[] {
-  const tokens: Token[] = [];
-  let italic = false;
-  let bold = false;
-  let depth = 0;
-  let group = -1;
-  let current = "";
-  let style = 0;
-  let inGroup = -1;
-  let units: number[] = [];
-  const end = () => {
-    const word = wordOf(current);
-    if (word) tokens.push({ word, text: current, style, group: inGroup, units });
-    current = "";
-    units = [];
-  };
-  for (const [char, unit] of chars) {
-    if (WORD_CHAR.test(char)) {
-      const own = OWN_WORD.test(char);
-      if (own) end();
-      if (!current) {
-        style = bold ? 2 : italic ? 1 : 0;
-        inGroup = depth > 0 ? group : -1;
-      }
-      current += char;
-      if (unit >= 0 && units[units.length - 1] !== unit) units.push(unit);
-      if (own) end();
-      continue;
-    }
-    end();
-    if (char === "(" || char === "（") {
-      if (depth++ === 0) group = count.groups++;
-    } else if (char === ")" || char === "）") depth = Math.max(0, depth - 1);
-    const mark = STYLE_MARKS[char];
-    if (mark?.[0] === 1) italic = mark[1];
-    else if (mark) bold = mark[1];
-  }
-  end();
-  return tokens;
-}
-
-const unitChars = (line: CreatorLine) =>
-  line.units.flatMap((unit, index) =>
-    [...((index && !unit.joined ? " " : "") + unit.text)].map(
-      (char): [string, number] => [char, index],
-    ),
-  );
-
-type GeniusWord = {
-  word: string;
-  voice?: string;
-  group: number;
-  /** Starts its Genius line with a capital. */
-  capital: boolean;
-  /** Which Genius section it is in, counting headers. */
-  section: number;
-};
-
-/**
- * The draft words that sit in one of Genius's bracketed runs, as
- * [from, to) unit ranges. A run counts when it holds at least half of
- * that bracket's words, so a stray match doesn't pull a word out.
- */
-function bracketRuns(
-  line: CreatorLine,
-  tokens: Token[],
-  match: Map<Token, GeniusWord>,
-  groupSize: Map<number, number>,
-): [number, number][] {
-  const status: (number | undefined)[] = line.units.map(() => undefined);
-  const lettered: number[] = [];
-  for (const token of tokens) {
-    const found = match.get(token);
-    for (const unit of token.units) {
-      if (lettered[lettered.length - 1] !== unit) lettered.push(unit);
-      if (found && status[unit] === undefined) status[unit] = found.group;
-    }
-  }
-  // A word spelled differently than on Genius goes with the words around
-  // it when they agree.
-  for (let at = 0; at < lettered.length; at++) {
-    if (status[lettered[at]] !== undefined) continue;
-    let end = at;
-    while (end < lettered.length && status[lettered[end]] === undefined) end++;
-    const before = at > 0 ? status[lettered[at - 1]] : undefined;
-    const after = end < lettered.length ? status[lettered[end]] : undefined;
-    const fill = before !== undefined && before === after ? before : -1;
-    for (let gap = at; gap < end; gap++) status[lettered[gap]] = fill;
-    at = end - 1;
-  }
-  // Punctuation goes with the word before it.
-  for (let unit = 0; unit < status.length; unit++)
-    status[unit] ??= status[unit - 1] ?? status[unit + 1] ?? -1;
-  for (let unit = status.length - 1; unit >= 0; unit--)
-    if (status[unit] === undefined) status[unit] = status[unit + 1] ?? -1;
-
-  const runs: [number, number][] = [];
-  for (let from = 0; from < status.length; ) {
-    const group = status[from]!;
-    let to = from + 1;
-    while (to < status.length && status[to] === group) to++;
-    if (group >= 0) {
-      const hits = tokens.filter(
-        (token) =>
-          match.get(token)?.group === group &&
-          token.units.every((unit) => unit >= from && unit < to),
-      ).length;
-      if (hits * 2 >= (groupSize.get(group) ?? 1)) runs.push([from, to]);
-    }
-    from = to;
-  }
-  return runs;
-}
-
-/** The voices each styled section header sets in italic and in bold. */
-function styledHeaders(text: string) {
-  const headers = new Map<string, { italic?: string; bold?: string }>();
-  for (const raw of balanceStyles(text)) {
-    const bare = unmark(raw);
-    if (!isSectionLine(bare)) continue;
-    const parsed = parseStyledSection(raw);
-    const singer = parsed?.section.singer;
-    if (singer && !headers.has(singer)) headers.set(singer, parsed.styled);
-  }
-  return headers;
-}
-
-/** The draft's words lined up with Genius's, every one, brackets too. */
-function alignGenius(
-  lines: CreatorLine[],
-  text: string,
-  headers: Map<string, { italic?: string; bold?: string }>,
-) {
-  const theirs: GeniusWord[] = [];
-  const groupSize = new Map<number, number>();
-  const count = { groups: 0 };
-  let who: string | undefined;
-  let section = 0;
-  for (const raw of balanceStyles(text)) {
-    const bare = unmark(raw).trim();
-    if (isSectionLine(bare)) {
-      who = parseStyledSection(raw)?.section.singer;
-      section++;
-      continue;
-    }
-    const voices = voicesOf(who ?? "");
-    const styled = headers.get(who ?? "");
-    for (const [at, token] of tokenize(
-      [...raw].map((char): [string, number] => [char, -1]),
-      count,
-    ).entries()) {
-      theirs.push({
-        word: token.word,
-        voice: styleVoice(token.style, voices, styled),
-        group: token.group,
-        capital: at === 0 && /^\p{Lu}/u.test(token.text),
-        section,
-      });
-      if (token.group >= 0)
-        groupSize.set(token.group, (groupSize.get(token.group) ?? 0) + 1);
-    }
-  }
-  const tokensOf = lines.map((line) =>
-    tokenize(unitChars(line), { groups: 0 }),
-  );
-  const ours = tokensOf.flat();
-  const match = new Map<Token, GeniusWord>();
-  for (const [j, i] of alignWords(
-    ours.map((token) => token.word),
-    theirs.map((word) => word.word),
-  ))
-    match.set(ours[i], theirs[j]);
-  return { tokensOf, match, groupSize, theirs };
-}
-
+/** A line Genius sings that the draft leaves out. */
 export interface MissingLine {
   /** The draft line it goes after; -1 is before the first. */
   after: number;
   text: string;
   background: boolean;
   voice?: string;
+  /** The untimed line to put in. */
+  line: CreatorLine;
 }
 
-/**
- * What Genius sings that the draft leaves out: a bracketed part or the
- * rest of a Genius line with none of its words in the draft. Each goes
- * after the draft line holding the Genius words just before it.
- */
-const NUMBERS = [
-  "zero",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
-];
-// Numbers written either way ("4", "four") aren't a real difference.
-const asNumber = (word: string) => {
-  const number = NUMBERS.indexOf(word);
-  return number >= 0 ? String(number) : word;
-};
-const looseWord = (a: string, b: string) =>
-  sameWord(a, b) || asNumber(a) === asNumber(b);
-
-/**
- * The line brought in line with Genius without touching its timings:
- * characters it lacks put into their word ("パレー" to "パレード"), or
- * whole words swapped for Genius's where both have as many words. A word
- * split into syllables is left alone, since there's no telling where its
- * new spelling would split. Undefined when nothing can be fixed.
- */
-export function fixFromGenius(
-  line: CreatorLine,
-  genius: string,
-): CreatorLine | undefined {
-  return addCharacters(line, genius) ?? swapWords(line, genius);
+export interface GeniusDiffer {
+  line: number;
+  text: string;
+  genius: string;
+  fixable: boolean;
+  /** The line brought in line with Genius, when it can be. */
+  fixed?: CreatorLine;
 }
 
-function swapWords(
-  line: CreatorLine,
-  genius: string,
-): CreatorLine | undefined {
-  const core = (text: string) =>
-    text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/u)?.[0] ?? "";
-  const words: number[][] = [];
-  line.units.forEach((unit, index) => {
-    if (unit.joined && words.length) words[words.length - 1].push(index);
-    else words.push([index]);
-  });
-  const latin = (text: string) => !!text && !OWN_WORD.test(text);
-  const ours = words.filter((units) =>
-    latin(core(units.map((index) => line.units[index].text).join(""))),
-  );
-  const theirs = unmark(genius)
-    .split(/\s+/)
-    .map(core)
-    .filter(latin);
-  // Japanese and the like must already match; only Latin words swap.
-  const own = (text: string) =>
-    Array.from(text)
-      .filter((char) => OWN_WORD.test(char))
-      .join("");
-  if (
-    ours.length !== theirs.length ||
-    own(line.units.map((unit) => unit.text).join("")) !== own(unmark(genius))
-  )
-    return;
-  const units = [...line.units];
-  let changed = false;
-  ours.forEach((group, at) => {
-    const text = group.map((index) => line.units[index].text).join("");
-    const mine = core(text);
-    let wanted = theirs[at];
-    if (looseWord(wordOf(mine), wordOf(wanted)) || group.length > 1) return;
-    // Keep the draft's capitalisation of the word's first letter.
-    if (mine[0] !== mine[0].toLowerCase())
-      wanted = wanted[0].toUpperCase() + wanted.slice(1);
-    else if (wanted[0] !== wanted[0].toLowerCase() && at > 0)
-      wanted = wanted[0].toLowerCase() + wanted.slice(1);
-    const unit = units[group[0]];
-    units[group[0]] = { ...unit, text: unit.text.replace(mine, wanted) };
-    changed = true;
-  });
-  return changed ? { ...line, units } : undefined;
-}
-
-function addCharacters(
-  line: CreatorLine,
-  genius: string,
-): CreatorLine | undefined {
-  const isLetter = (char: string) => /[\p{L}\p{N}]/u.test(char);
-  const ours: { unit: number; at: number; char: string }[] = [];
-  line.units.forEach((unit, index) =>
-    Array.from(unit.text).forEach((char, at) => {
-      if (isLetter(char)) ours.push({ unit: index, at, char });
-    }),
-  );
-  const added = new Map<string, string>();
-  let next = 0;
-  for (const char of Array.from(unmark(genius))) {
-    if (!isLetter(char)) continue;
-    if (next < ours.length && ours[next].char.toLowerCase() === char.toLowerCase()) {
-      next++;
-      continue;
-    }
-    if (!OWN_WORD.test(char)) return;
-    const before = ours[next - 1];
-    const key = before ? `${before.unit}:${before.at + 1}` : "0:0";
-    added.set(key, (added.get(key) ?? "") + char);
-  }
-  if (next < ours.length || !added.size) return;
-  return {
-    ...line,
-    units: line.units.map((unit, index) => {
-      const chars = Array.from(unit.text);
-      let changed = false;
-      for (let at = chars.length; at >= 0; at--) {
-        const extra = added.get(`${index}:${at}`);
-        if (!extra) continue;
-        chars.splice(at, 0, extra);
-        changed = true;
-      }
-      return changed ? { ...unit, text: chars.join("") } : unit;
-    }),
-  };
-}
-
-export const geniusMissing = (lines: CreatorLine[], text: string) =>
-  geniusGaps(lines, text).missing;
-
-/**
- * Where Genius and the draft part ways: Genius parts the draft leaves out,
- * and draft lines missing some of Genius's words or characters
- * ("パレー" where Genius has "パレード").
- */
-function geniusGaps(lines: CreatorLine[], text: string) {
-  const { tokensOf, match, theirs } = alignGenius(
-    lines,
-    text,
-    styledHeaders(text),
-  );
-  const lineOf = new Map<GeniusWord, number>();
-  tokensOf.forEach((tokens, index) => {
-    for (const token of tokens) {
-      const found = match.get(token);
-      if (found) lineOf.set(found, index);
-    }
-  });
-  const missing: MissingLine[] = [];
-  const differs = new Map<number, string[]>();
-  let next = 0;
-  let after = -1;
-  for (const raw of balanceStyles(text)) {
-    if (isSectionLine(unmark(raw))) continue;
-    // Bracketed parts and the words between them, as Genius sets them.
-    const parts: { text: string; background: boolean }[] = [];
-    let depth = 0;
-    let part = "";
-    const end = (background: boolean) => {
-      if (part.trim()) parts.push({ text: part, background });
-      part = "";
-    };
-    for (const char of raw) {
-      if (char === "(" || char === "（") {
-        if (depth++ === 0) {
-          end(false);
-          continue;
-        }
-      } else if ((char === ")" || char === "）") && depth > 0) {
-        if (--depth === 0) {
-          end(true);
-          continue;
-        }
-      }
-      part += char;
-    }
-    end(depth > 0);
-    for (const each of parts) {
-      const words = tokenize(
-        [...each.text].map((char): [string, number] => [char, -1]),
-        { groups: 0 },
-      ).length;
-      const own = theirs.slice(next, next + words);
-      next += words;
-      if (!own.length) continue;
-      const kept = own.filter((word) => lineOf.has(word));
-      // A backing line comes after its lead in the draft even where Genius
-      // brackets it first, so the in-order match can miss it; its words in
-      // a line nearby mean it's there.
-      const nearby = () =>
-        tokensOf
-          .slice(Math.max(0, after - 4), Math.max(0, after + 5))
-          .some((tokens) => {
-            const left = tokens.map((token) => token.word);
-            let found = 0;
-            for (const word of own) {
-              const at = left.findIndex((each) => sameWord(each, word.word));
-              if (at < 0) continue;
-              left.splice(at, 1);
-              found++;
-            }
-            return found * 2 >= own.length;
-          });
-      const bare = unmark(each.text)
-        .trim()
-        .replace(/^[,，、\s]+|[,，、\s]+$/gu, "")
-        .replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
-      if (kept.length * 4 < own.length && !nearby()) {
-        if (bare)
-          missing.push({
-            after,
-            text: bare,
-            background: each.background,
-            voice: own[0].voice,
-          });
-      } else if (kept.length) {
-        // Words of it that no draft line around its own has.
-        const at = kept.map((word) => lineOf.get(word)!);
-        const near = tokensOf
-          .slice(Math.max(0, Math.min(...at) - 1), Math.max(...at) + 2)
-          .flat()
-          .map((token) => token.word);
-        const lost = own.filter((word) => {
-          const found = near.findIndex((each) => looseWord(each, word.word));
-          if (found >= 0) near.splice(found, 1);
-          return found < 0;
-        });
-        if (lost.length && bare) {
-          const line = Math.min(...at);
-          differs.set(line, [
-            ...(differs.get(line) ?? []),
-            each.background ? `(${bare})` : bare,
-          ]);
-        }
-      }
-      for (const word of own) {
-        const line = lineOf.get(word);
-        if (line !== undefined) after = Math.max(after, line);
-      }
-    }
-  }
-  return {
-    missing,
-    differs: [...differs]
-      .sort((a, b) => a[0] - b[0])
-      .map(([line, parts]) => {
-        const genius = parts.join(" ");
-        return {
-          line,
-          text: lines[line].units.map((unit) => unit.text).join(" "),
-          genius,
-          fixable: !!fixFromGenius(lines[line], genius),
-        };
-      }),
-  };
-}
-
-/** Adds Genius lines the draft left out, untimed, where they go. */
-export function addMissing(
-  lines: CreatorLine[],
-  missing: MissingLine[],
-): CreatorLine[] {
-  const made = (item: MissingLine): CreatorLine => {
-    const voices = sectionVoices(lines, Math.max(item.after, 0));
-    const at = lines[Math.max(item.after, 0)];
-    return {
-      units: parseText(item.text.replace(/[()（）]/g, ""))[0]?.units ?? [],
-      background: item.background,
-      opposite: at?.opposite ?? false,
-      ...(item.voice &&
-        voices.includes(item.voice) &&
-        item.voice !== voices[0] && { sungBy: item.voice }),
-    };
-  };
-  const at = (index: number) =>
-    missing.filter((item) => item.after === index).map(made);
-  return [
-    ...at(-1),
-    ...lines.flatMap((line, index) => [line, ...at(index)]),
-  ].filter((line) => line.units.length);
-}
-
-/**
- * Whole lines the draft and Genius disagree on: background lines Genius
- * sings outside any bracket, and lead lines it has all in brackets. A
- * draft may set either apart on purpose, so they are only pointed out.
- */
-function geniusDisputes(lines: CreatorLine[], text: string) {
-  const { tokensOf, match } = alignGenius(lines, text, new Map());
-  const first = lines.findIndex((line) => line.units.length);
-  const leads: number[] = [];
-  const echoes: number[] = [];
-  lines.forEach((line, index) => {
-    const found = tokensOf[index].map((token) => match.get(token));
-    const lead = found.filter((word) => word?.group === -1).length;
-    const bracketed = found.filter((word) => word && word.group >= 0).length;
-    if (line.background) {
-      if (lead && lead * 2 >= found.length && !bracketed) leads.push(index);
-    } else if (
-      // A song's opening ad-libs are its lead.
-      index !== first &&
-      bracketed &&
-      bracketed * 2 >= found.length &&
-      !lead
-    )
-      echoes.push(index);
-  });
-  return { leads, echoes };
-}
-
-/** Background lines Genius sings as lead, outside any bracket. */
-export const geniusLeads = (lines: CreatorLine[], text: string) =>
-  geniusDisputes(lines, text).leads;
-
-/** Lead lines Genius has all in brackets, as backing vocals. */
-export const geniusEchoes = (lines: CreatorLine[], text: string) =>
-  geniusDisputes(lines, text).echoes;
-
-/**
- * Who sings and what's a backing vocal, from Genius's styling: italic and
- * bold say who sings, so a line takes the voice of its first word and
- * words another voice sings keep theirs; what Genius brackets moves to a
- * background line, even where the draft sings it in the lead line.
- */
-function geniusVoices(
-  placed: CreatorLine[],
-  text: string,
-  headers: Map<string, { italic?: string; bold?: string }>,
-  kind: GeniusKind,
-): CreatorLine[] {
-  const { tokensOf, match, groupSize } = alignGenius(placed, text, headers);
-  const sections = kind === "sections";
-
-  // Placing sections skips Genius's bracketed words, so a section whose
-  // first lines the draft sings from them ("Waking something ancient")
-  // started late. It moves back over lead lines Genius has in it.
-  const sectionOfLine = tokensOf.map(
-    (tokens) =>
-      tokens.map((token) => match.get(token)).find(Boolean)?.section,
-  );
-  const tagged = [...placed];
-  tagged.forEach((line, index) => {
-    const at = sectionOfLine[index];
-    if (!sections || !line.part || at === undefined) return;
-    let start = index;
-    for (let before = index - 1; before >= 0; before--) {
-      if (tagged[before].part) break;
-      if (tagged[before].background) continue;
-      if (sectionOfLine[before] !== at) break;
-      start = before;
-    }
-    if (start === index) return;
-    const { part, singer, ...rest } = line;
-    tagged[index] = rest;
-    tagged[start] = {
-      ...tagged[start],
-      part,
-      ...(singer !== undefined && { singer }),
-    };
-  });
-
-  const matchedLines = new Set<number>();
-  const voicedLines = tagged.map((unpunctuated, index) => {
-    if (!sections) {
-      // Genius ends a line where a draft split it after a comma ("廻れ、").
-      const original = {
-        ...unpunctuated,
-        units: dropEndComma(unpunctuated.units),
-      };
-      // A lead line Genius starts with a capital starts with one here too.
-      const opening = tokensOf[index][0];
-      return !original.background &&
-        opening?.units[0] === 0 &&
-        match.get(opening)?.capital
-        ? {
-            ...original,
-            units: [capitalFirst(original.units[0]), ...original.units.slice(1)],
-          }
-        : original;
-    }
-    const line = unpunctuated;
-    const voices = sectionVoices(tagged, index);
-    if (voices.length < 2) return line;
-    let lineVoice: string | undefined;
-    const unitVoices = new Map<number, string>();
-    for (const token of tokensOf[index]) {
-      const voice = match.get(token)?.voice;
-      if (!voice || !voices.includes(voice)) continue;
-      lineVoice ??= voice;
-      for (const unit of token.units)
-        if (!unitVoices.has(unit)) unitVoices.set(unit, voice);
-    }
-    if (!lineVoice) return line;
-    matchedLines.add(index);
-    const { sungBy: _, ...rest } = line;
-    return {
-      ...rest,
-      ...(lineVoice !== voices[0] && { sungBy: lineVoice }),
-      units: line.units.map((unit, at) => {
-        const voice = unitVoices.get(at);
-        if (!voice) return unit;
-        const { sungBy: __, ...bare } = unit;
-        return voice === lineVoice ? bare : { ...bare, sungBy: voice };
-      }),
-    };
-  });
-
-  if (sections) {
-    // Layered/harmony drafts can repeat the same line simultaneously while Genius lists it once.
-    const sameText = (a: CreatorLine, b: CreatorLine) => {
-      const aw = lineWords(a);
-      const bw = lineWords(b);
-      return aw.length > 0 && aw.length === bw.length && aw.every((word, at) => word === bw[at]);
-    };
-    const overlaps = (a: CreatorLine, b: CreatorLine) => {
-      const sa = lineSpan(a);
-      const sb = lineSpan(b);
-      return !!sa && !!sb && sa.start < sb.end && sb.start < sa.end;
-    };
-    return voicedLines.map((line, index) => {
-      if (matchedLines.has(index)) return line;
-      const voices = sectionVoices(voicedLines, index);
-      if (voices.length < 2) return line;
-      const peer = [index - 1, index + 1].find(
-        (other) =>
-          matchedLines.has(other) &&
-          sectionVoices(voicedLines, other).join("\0") === voices.join("\0") &&
-          sameText(line, voicedLines[other]) &&
-          overlaps(line, voicedLines[other]),
-      );
-      if (peer === undefined) return line;
-      const source = voicedLines[peer];
-      const { sungBy: _, ...rest } = line;
-      return {
-        ...rest,
-        ...(source.sungBy && { sungBy: source.sungBy }),
-      };
-    });
-  }
-  return voicedLines.flatMap((line, index) => {
-    const runs = bracketRuns(line, tokensOf[index], match, groupSize);
-    if (!runs.length) return [line];
-    // A background line Genius brackets only part of holds a lead too
-    // ("この刻が say my name"): the rest goes back to the lead, when
-    // several of its words are ones Genius sings outside brackets.
-    if (line.background) {
-      const inRun = (unit: number) =>
-        runs.some(([from, to]) => unit >= from && unit < to);
-      const lead = tokensOf[index].filter(
-        (token) => !token.units.some(inRun),
-      );
-      const sung = lead.filter((token) => match.get(token)?.group === -1);
-      if (sung.length < 2 || sung.length * 2 < lead.length) return [line];
-    }
-    const units = [...line.units];
-    const inRun = (at: number) =>
-      runs.some(([from, to]) => at >= from && at < to);
-    for (const [from, to] of runs) {
-      units[from] = {
-        ...units[from],
-        joined: false,
-        text: `(${units[from].text.replace(/^[(（]/, "")}`,
-      };
-      // A comma after the bracket ("ancient), oh") belongs to the lead.
-      const [, word, comma] = units[to - 1].text.match(
-        /^(.*?)[)）]?([,，、;]*)$/su,
-      )!;
-      units[to - 1] = { ...units[to - 1], text: `${word})` };
-      const before = units[from - 1];
-      if (
-        comma &&
-        before &&
-        !inRun(from - 1) &&
-        to < units.length &&
-        !/[,，、;.!?。！？…]$/u.test(before.text)
-      )
-        units[from - 1] = { ...before, text: before.text + comma };
-      if (units[to]) units[to] = { ...units[to], joined: false };
-    }
-    // A draft line that is all one Genius bracket was set apart as a line
-    // on purpose, often a voice sung over the lead, so it stays a lead.
-    const split = splitBrackets(
-      { ...line, units, background: false },
-      true,
-    );
-    if (split.length === 1 && !split[0].background) return [line];
-    const voices = sectionVoices(voicedLines, index);
-    const own = line.sungBy ?? voices[0];
-    return split.map((part, at) => {
-      const units = dropEndComma(part.units);
-      if (voices.length < 2) return { ...part, units };
-      const sung = units.map((unit) => unit.sungBy ?? own);
-      const { sungBy: _, ...rest } = part;
-      return {
-        ...rest,
-        ...(sung[0] !== voices[0] && { sungBy: sung[0] }),
-        units: units.map((unit, at) => {
-          const { sungBy: __, ...bare } = unit;
-          return sung[at] === sung[0] ? bare : { ...bare, sungBy: sung[at] };
-        }),
-      };
-    });
-  });
-}
-
-/** Which half of Genius's help a draft took: sections and who sings
- *  them, or the lyrics' brackets, capitals and missing lines. */
-export type GeniusKind = "sections" | "lyrics";
-
+/** What Lyssna's Genius alignment found, as the API reports it but with
+ *  lines in the creator's shape. */
 export interface GeniusChanges {
   kind: GeniusKind;
-  sections: { line: number; part: string }[];
+  sections: { line: number; part: string; singer?: string }[];
   /** Lines that became background vocals. */
   backgrounds: { line: number; text: string }[];
   /** Lines each voice other than a section's first sings. */
@@ -1285,116 +258,100 @@ export interface GeniusChanges {
   /** Lines that lost a comma left at their end. */
   commas: number[];
   /** Draft lines missing some of what Genius has there. */
-  differs: { line: number; text: string; genius: string; fixable: boolean }[];
+  differs: GeniusDiffer[];
   /** Sections, backing vocals and singers the draft already had. */
   earlier: { line: number; label: string }[];
 }
+
+/** What `POST /v1/genius/align` answers, with lines in the creator's shape. */
+export interface GeniusAlignment {
+  song: { id: number; url: string; title: string; artist: string } | null;
+  genius_text: string;
+  unknown_sections: string[];
+  mode: GeniusKind | "draft";
+  changed: boolean;
+  lines: CreatorLine[];
+  sources: number[];
+  draft_text: string;
+  changes: GeniusChanges;
+}
+
+/** Renames one key on an object, leaving every other field as it is. */
+function renamed<T extends object>(value: T, from: string, to: string): T {
+  if (!(from in value)) return value;
+  const { [from]: moved, ...rest } = value as Record<string, unknown>;
+  return { ...rest, [to]: moved } as T;
+}
+
+/** The creator's lines in the API's shape: only `sungBy` becomes `sung_by`,
+ *  on lines and units; every other field goes as it is. */
+export const linesToApi = (lines: CreatorLine[]) =>
+  lines.map((line) =>
+    renamed(
+      {
+        ...line,
+        units: line.units.map((unit) => renamed(unit, "sungBy", "sung_by")),
+      },
+      "sungBy",
+      "sung_by",
+    ),
+  );
+
+/** The API's lines back in the creator's shape. */
+export const linesFromApi = (lines: CreatorLine[]): CreatorLine[] =>
+  lines.map((line) =>
+    renamed(
+      {
+        ...line,
+        units: line.units.map((unit) => renamed(unit, "sung_by", "sungBy")),
+      },
+      "sung_by",
+      "sungBy",
+    ),
+  );
+
+/** An align answer with its lines, and the lines in its changes, in the
+ *  creator's shape. */
+export function alignmentFromApi(answer: GeniusAlignment): GeniusAlignment {
+  const one = (line: CreatorLine) => linesFromApi([line])[0];
+  return {
+    ...answer,
+    lines: linesFromApi(answer.lines ?? []),
+    changes: {
+      ...answer.changes,
+      missing: answer.changes.missing.map((each) => ({
+        ...each,
+        line: one(each.line),
+      })),
+      differs: answer.changes.differs.map((each) =>
+        each.fixed ? { ...each, fixed: one(each.fixed) } : each,
+      ),
+    },
+  };
+}
+
+/** Puts in each line Genius sings that the draft leaves out, untimed,
+ *  after the line the review names. */
+export function addMissing(
+  lines: CreatorLine[],
+  missing: MissingLine[],
+): CreatorLine[] {
+  const at = (index: number) =>
+    missing.filter((item) => item.after === index).map((item) => item.line);
+  return [
+    ...at(-1),
+    ...lines.flatMap((line, index) => [line, ...at(index)]),
+  ].filter((line) => line.units.length);
+}
+
+/** Genius's text without the italic and bold marks the API keeps. */
+export const unmarkGenius = (text: string) =>
+  text.replace(/[-]/g, "");
 
 export const textOf = (line: CreatorLine) =>
   line.units
     .map((unit, index) => (index && !unit.joined ? " " : "") + unit.text)
     .join("");
-
-/** What Sections or Lyrics fixes from Genius changed, for a look before
- *  keeping it. */
-export function geniusChanges(
-  before: CreatorLine[],
-  after: CreatorLine[],
-  genius?: string,
-  kind: GeniusKind = "sections",
-): GeniusChanges {
-  const lyrics = kind === "lyrics";
-  const { leads, echoes: bracketed } =
-    genius && lyrics
-      ? geniusDisputes(after, genius)
-      : { leads: [], echoes: [] };
-  // What the draft already had isn't a change: each line's state before,
-  // counted so a repeated chorus line matches once per copy.
-  const had = (key: (line: CreatorLine) => string | undefined) => {
-    const left = new Map<string, number>();
-    for (const line of before) {
-      const each = key(line);
-      if (each !== undefined) left.set(each, (left.get(each) ?? 0) + 1);
-    }
-    return (line: CreatorLine) => {
-      const each = key(line);
-      const count = each === undefined ? 0 : (left.get(each) ?? 0);
-      if (count) left.set(each!, count - 1);
-      return count > 0;
-    };
-  };
-  const hadSection = had((line) =>
-    line.part ? `${textOf(line)}\u0000${line.part}` : undefined,
-  );
-  const hadBackground = had((line) =>
-    line.background ? textOf(line) : undefined,
-  );
-  const hadSinger = had((line) =>
-    line.sungBy ? `${textOf(line)}\u0000${line.sungBy}` : undefined,
-  );
-  const hadMixed = had((line) =>
-    line.units.some((unit) => unit.sungBy)
-      ? line.units.map((unit) => `${unit.text}\u0000${unit.sungBy ?? ""}`).join("\u0001")
-      : undefined,
-  );
-  const changes: GeniusChanges = {
-    kind,
-    sections: [],
-    backgrounds: [],
-    singers: [],
-    mixed: [],
-    leads: leads.map((line) => ({ line, text: textOf(after[line]) })),
-    echoes: bracketed.map((line) => ({ line, text: textOf(after[line]) })),
-    ...(genius && lyrics
-      ? geniusGaps(after, genius)
-      : { missing: [], differs: [] }),
-    commas: [],
-    earlier: [],
-  };
-  const earlier = (line: number, label: string) =>
-    changes.earlier.push({ line, label });
-  const trimmed = new Map<string, number>();
-  for (const line of before) {
-    const text = textOf(line);
-    const bare = text.replace(/[,，、]+$/u, "");
-    if (bare !== text) trimmed.set(bare, (trimmed.get(bare) ?? 0) + 1);
-  }
-  after.forEach((line, index) => {
-    if (lyrics) {
-      if (line.background) {
-        if (!hadBackground(line))
-          changes.backgrounds.push({ line: index, text: textOf(line) });
-        else earlier(index, `(${textOf(line)})`);
-      }
-      const left = trimmed.get(textOf(line)) ?? 0;
-      if (left) {
-        trimmed.set(textOf(line), left - 1);
-        changes.commas.push(index);
-      }
-      return;
-    }
-    if (line.part) {
-      if (!hadSection(line))
-        changes.sections.push({ line: index, part: line.part });
-      else earlier(index, line.part);
-    }
-    if (line.sungBy && hadSinger(line))
-      earlier(index, `Sung by ${line.sungBy}`);
-    else if (line.sungBy) {
-      let group = changes.singers.find((each) => each.voice === line.sungBy);
-      if (!group) {
-        group = { voice: line.sungBy, lines: [] };
-        changes.singers.push(group);
-      }
-      group.lines.push(index);
-    }
-    if (line.units.some((unit) => unit.sungBy)) {
-      if (!hadMixed(line)) changes.mixed.push(index);
-      else earlier(index, "Words sung by another voice");
-    }
-  });
-  return changes;
-}
 
 /** "[...]" lines that name no Genius section, so add no tag. */
 export function unknownSections(text: string): string[] {
@@ -3755,28 +2712,6 @@ export function setSectionSinger(
 }
 
 /** The voices the section around a line names; empty when it names fewer than two. */
-/**
- * Duets by who sings: lines the song's main artist sings stay lead vocals,
- * and every other artist's lines go to the duet side. A line's singer is
- * the voice set on it, else its section's first.
- */
-export function duetsFromSingers(
-  lines: CreatorLine[],
-  mainArtist: string,
-): CreatorLine[] {
-  const main = mainArtist.trim().toLowerCase();
-  if (!main) return lines;
-  let voices: string[] = [];
-  return lines.map((line) => {
-    if (line.part !== undefined)
-      voices = line.singer ? voicesOf(line.singer) : [];
-    const singer = line.sungBy ?? voices[0];
-    if (!singer) return line;
-    const opposite = singer.trim().toLowerCase() !== main;
-    return opposite === line.opposite ? line : { ...line, opposite };
-  });
-}
-
 export function sectionVoices(lines: CreatorLine[], index: number): string[] {
   for (let at = index; at >= 0; at--) {
     const line = lines[at];
@@ -4074,17 +3009,4 @@ export function assignUnitArtist(
     }
   }
   return next;
-}
-
-/** A draft from Genius's styled lyrics, with its sections and the duets
- *  its singer credits imply, for a creator that had nothing yet. */
-export function linesFromGenius(
-  styled: string,
-  mainArtist: string,
-): CreatorLine[] {
-  const parsed = parseText(geniusBackgrounds(unmark(styled)));
-  return duetsFromSingers(
-    applySections(parsed, styled) ?? parsed,
-    mainArtist,
-  );
 }

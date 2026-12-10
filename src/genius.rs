@@ -1,31 +1,108 @@
-//! Untimed lyrics from Genius for the TTML Creator: its public song search,
-//! then the lyrics on the song's page.
+//! Genius for the TTML Creator through Lyssna's API, which looks songs up
+//! and lines Genius's lyrics up with a draft for the signed-in user. Genius's
+//! English translations, which the API doesn't serve, still come from
+//! Genius's public song search and song pages.
 
+use crate::lyssna_account::GeniusNotFound;
 use crate::model::Track;
 use anyhow::{Context, Result, ensure};
 use reqwest::blocking::Client;
 use serde_json::Value;
 
-/// Marks around italic and bold text when asked for: Genius sets the
-/// second singer in italic and the third in bold.
-pub const ITALIC: (char, char) = ('\u{E000}', '\u{E001}');
-pub const BOLD: (char, char) = ('\u{E002}', '\u{E003}');
+/// Marks the API sets around italic and bold text: Genius sets the second
+/// singer in italic and the third in bold.
+pub const MARKS: [char; 4] = ['\u{E000}', '\u{E001}', '\u{E002}', '\u{E003}'];
 
-pub fn lyrics(client: &Client, track: &Track, styled: bool) -> Result<String> {
-    let song = find(client, track, "", pick)?;
-    page_lyrics(client, &song.url, styled)
+/// The title and artist to ask Genius for: the whole title, then its start
+/// when Genius finds nothing for the whole one.
+fn query(track: &Track) -> Result<(Vec<&str>, String)> {
+    let artist = track
+        .artists
+        .first()
+        .map(|artist| artist.name.as_str())
+        .unwrap_or_default();
+    let artist = if crate::providers::strip_ytm_track_uri(&track.uri).is_some() {
+        crate::local_isrc::clean_ytm_artist(artist)
+    } else {
+        artist.to_owned()
+    };
+    ensure!(!track.name.is_empty(), "Genius needs the song's title");
+    // Genius search finds nothing for some long titles, such as
+    // "Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid)", but does for
+    // the start of them.
+    let short = short_title(&track.name);
+    let mut titles = vec![track.name.as_str()];
+    if !short.is_empty() && short != track.name {
+        titles.push(short);
+    }
+    Ok((titles, artist))
+}
+
+/// Tries each title in turn while Genius has no song for it.
+fn each_title<T>(track: &Track, mut ask: impl FnMut(&str, &str) -> Result<T>) -> Result<T> {
+    let (titles, artist) = query(track)?;
+    let mut last = None;
+    for title in titles {
+        match ask(title, &artist) {
+            Err(error) if error.is::<GeniusNotFound>() => last = Some(error),
+            done => return done,
+        }
+    }
+    Err(last.unwrap_or_else(|| GeniusNotFound.into()))
+}
+
+/// The song's lyrics from Genius: `{song, text, unknown_sections}`, with
+/// italic and bold marked in `text`.
+pub fn lyrics(client: &Client, track: &Track) -> Result<Value> {
+    each_title(track, |title, artist| {
+        crate::lyssna_account::genius_lyrics(client, title, artist)
+    })
+}
+
+/// Genius's sections, lyrics fixes or a fresh draft for the creator's
+/// lines. Without `genius_text` or `genius_id` in the request, the song is
+/// looked up by the track's title and artist.
+pub fn align(client: &Client, track: &Track, request: Value) -> Result<Value> {
+    let Value::Object(request) = request else {
+        anyhow::bail!("Genius request must be an object");
+    };
+    if request.contains_key("genius_text") || request.contains_key("genius_id") {
+        return crate::lyssna_account::genius_align(client, &Value::Object(request));
+    }
+    each_title(track, |title, artist| {
+        let mut asked = request.clone();
+        asked.insert("title".into(), title.into());
+        asked.insert("artist".into(), artist.into());
+        crate::lyssna_account::genius_align(client, &Value::Object(asked))
+    })
 }
 
 /// The song's lyrics as Genius Romanizations writes them out in Latin letters.
 pub fn romanized(client: &Client, track: &Track) -> Result<String> {
-    let song = find(client, track, " romanized", pick_romanized)?;
-    page_lyrics(client, &song.url, false)
+    let (_, artist) = query(track)?;
+    each_title(track, |title, _| {
+        let found = crate::lyssna_account::genius_lyrics(
+            client,
+            &format!("{title} (Romanized)"),
+            "Genius Romanizations",
+        )?;
+        let page = found["song"]["title"].as_str().unwrap_or_default();
+        ensure!(romanized_page(page, &track.name, &artist), GeniusNotFound);
+        let text = unmark(found["text"].as_str().unwrap_or_default());
+        ensure!(!text.trim().is_empty(), GeniusNotFound);
+        Ok(text)
+    })
+}
+
+/// Genius's text without the API's italic and bold marks.
+fn unmark(text: &str) -> String {
+    text.chars().filter(|each| !MARKS.contains(each)).collect()
 }
 
 /// The song's lyrics beside Genius's English translation of them, when a
 /// person has written one.
 pub fn english(client: &Client, track: &Track) -> Result<Option<(String, String)>> {
-    let song = find(client, track, "", pick)?;
+    let song = find(client, track)?;
     let Some(id) = song.id else {
         return Ok(None);
     };
@@ -51,8 +128,8 @@ pub fn english(client: &Client, track: &Track) -> Result<Option<(String, String)
     else {
         return Ok(None);
     };
-    let original = page_lyrics(client, &song.url, false)?;
-    let english = page_lyrics(client, url, false)?;
+    let original = page_lyrics(client, &song.url)?;
+    let english = page_lyrics(client, url)?;
     Ok(Some((original, english)))
 }
 
@@ -61,35 +138,13 @@ struct Song {
     id: Option<u64>,
 }
 
-fn find(
-    client: &Client,
-    track: &Track,
-    extra: &str,
-    pick: fn(&Value, &str, &str) -> Option<String>,
-) -> Result<Song> {
-    let artist = track
-        .artists
-        .first()
-        .map(|artist| artist.name.as_str())
-        .unwrap_or_default();
-    let cleaned_artist;
-    let artist = if crate::providers::strip_ytm_track_uri(&track.uri).is_some() {
-        cleaned_artist = crate::local_isrc::clean_ytm_artist(artist);
-        cleaned_artist.as_str()
-    } else {
-        artist
-    };
-    ensure!(!track.name.is_empty(), "Genius needs the song's title");
-    // Genius search finds nothing for some long titles, such as
-    // "Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid)", but does for
-    // the start of them.
-    let short = short_title(&track.name);
-    for title in std::iter::once(track.name.as_str()).chain((short != track.name).then_some(short))
-    {
+fn find(client: &Client, track: &Track) -> Result<Song> {
+    let (titles, artist) = query(track)?;
+    for title in titles {
         let found: Value = client
             .get("https://genius.com/api/search/song")
             .query(&[
-                ("q", format!("{title} {artist}{extra}")),
+                ("q", format!("{title} {artist}")),
                 ("per_page", "10".into()),
             ])
             .send()
@@ -98,7 +153,7 @@ fn find(
             .context("Genius search failed")?
             .json()
             .context("Genius returned invalid data")?;
-        if let Some(url) = pick(&found, &track.name, artist) {
+        if let Some(url) = pick(&found, &track.name, &artist) {
             let id = genius_hits(&found)
                 .into_iter()
                 .flatten()
@@ -107,10 +162,10 @@ fn find(
             return Ok(Song { url, id });
         }
     }
-    anyhow::bail!("Genius has no lyrics for this song")
+    Err(GeniusNotFound.into())
 }
 
-fn page_lyrics(client: &Client, url: &str, styled: bool) -> Result<String> {
+fn page_lyrics(client: &Client, url: &str) -> Result<String> {
     let page = client
         .get(url)
         .send()
@@ -119,7 +174,7 @@ fn page_lyrics(client: &Client, url: &str, styled: bool) -> Result<String> {
         .context("Genius song page failed")?
         .text()
         .context("Cannot read the Genius page")?;
-    let text = clean(&extract(&page, styled));
+    let text = clean(&extract(&page));
     ensure!(!text.is_empty(), "Genius has no lyrics for this song");
     Ok(text)
 }
@@ -256,39 +311,25 @@ fn pick(found: &Value, title: &str, artist: &str) -> Option<String> {
 }
 
 /// Genius Romanizations titles its pages "Artist - Title ft. Guest (Romanized)".
-fn pick_romanized(found: &Value, title: &str, artist: &str) -> Option<String> {
+fn romanized_page(page: &str, title: &str, artist: &str) -> bool {
     let (title, artist) = (normalize(title), letters(artist));
-    genius_hits(found)?
-        .into_iter()
-        .find(|result| {
-            let Some((by, song)) = result["title"]
-                .as_str()
-                .and_then(|name| name.strip_suffix(" (Romanized)"))
-                .and_then(|name| name.split_once(" - "))
-            else {
-                return false;
-            };
-            let song = [" ft. ", " feat. ", " (ft. ", " (feat. "]
-                .iter()
-                .fold(song, |song, mark| song.split(mark).next().unwrap_or(song));
-            result["primary_artist"]["name"] == "Genius Romanizations"
-                && normalize(song) == title
-                && (artist.is_empty() || letters(by).contains(&artist))
-        })
-        .and_then(|result| result["url"].as_str())
-        .map(str::to_owned)
+    let Some((by, song)) = page
+        .strip_suffix(" (Romanized)")
+        .and_then(|name| name.split_once(" - "))
+    else {
+        return false;
+    };
+    let song = [" ft. ", " feat. ", " (ft. ", " (feat. "]
+        .iter()
+        .fold(song, |song, mark| song.split(mark).next().unwrap_or(song));
+    normalize(song) == title && (artist.is_empty() || letters(by).contains(&artist))
 }
 
 const VOID: [&str; 6] = ["br", "img", "hr", "input", "meta", "link"];
 
 /// Text inside the page's lyrics containers, leaving out the parts Genius
 /// marks as not lyrics (contributors, translations and the like).
-fn extract(html: &str, styled: bool) -> String {
-    let marks = |name: &str| match name {
-        "i" | "em" if styled => Some(ITALIC),
-        "b" | "strong" if styled => Some(BOLD),
-        _ => None,
-    };
+fn extract(html: &str) -> String {
     let mut out = String::new();
     // Each open element inside a container: its name and whether it is left out.
     let mut open: Vec<(String, bool)> = Vec::new();
@@ -321,11 +362,6 @@ fn extract(html: &str, styled: bool) -> String {
         }
         if closing {
             if let Some(index) = open.iter().rposition(|(open, _)| *open == name) {
-                if let Some((_, close)) = marks(&name)
-                    && !open.iter().any(|(_, skip)| *skip)
-                {
-                    out.push(close);
-                }
                 open.truncate(index);
                 if open.is_empty() {
                     out.push('\n');
@@ -342,12 +378,6 @@ fn extract(html: &str, styled: bool) -> String {
             }
         } else {
             let skip = tag.contains("data-exclude-from-selection=\"true\"");
-            if let Some((start, _)) = marks(&name)
-                && !skip
-                && !open.iter().any(|(_, skip)| *skip)
-            {
-                out.push(start);
-            }
             open.push((name, skip));
         }
     }
@@ -498,21 +528,8 @@ mod tests {
     fn lyrics_come_from_the_containers_with_section_headers() {
         let page = r#"<html><div data-lyrics-container="true" class="a"><div data-exclude-from-selection="true"><span>26 Contributors</span><div>Translations</div></div>[Verse 1]<br/>I wish I was <i>more</i> than just<br>Someone you&#x27;d walk by &amp; forget<br></div><p>Not lyrics</p><div data-lyrics-container="true">[Chorus]<br><a href="/x"><span>Drunk text</span></a><br/></div></html>"#;
         assert_eq!(
-            clean(&extract(page, false)),
+            clean(&extract(page)),
             "[Verse 1]\nI wish I was more than just\nSomeone you'd walk by & forget\n[Chorus]\nDrunk text"
-        );
-    }
-
-    #[test]
-    fn italic_and_bold_are_marked_when_asked_for() {
-        let page = r#"<div data-lyrics-container="true">[Verse 1: Ashnikko, <i>Konomi</i>]<br>Plain <i>soft</i> and <b>loud</b><br></div>"#;
-        assert_eq!(
-            clean(&extract(page, true)),
-            "[Verse 1: Ashnikko, \u{E000}Konomi\u{E001}]\nPlain \u{E000}soft\u{E001} and \u{E002}loud\u{E003}"
-        );
-        assert_eq!(
-            clean(&extract(page, false)),
-            "[Verse 1: Ashnikko, Konomi]\nPlain soft and loud"
         );
     }
 
@@ -588,20 +605,57 @@ mod tests {
     }
 
     #[test]
-    fn the_romanized_page_is_picked_by_title_and_either_artist_name() {
-        let found = json!({"response":{"sections":[{"hits":[
-            {"result":{"title":"Recollect","primary_artist":{"name":"鈴木このみ (Konomi Suzuki)"},"url":"https://genius.com/original"}},
-            {"result":{"title":"鈴木このみ (Konomi Suzuki) - Recollect ft. Ashnikko (English Translation)","primary_artist":{"name":"Genius English Translations"},"url":"https://genius.com/english"}},
-            {"result":{"title":"鈴木このみ (Konomi Suzuki) - Recollect ft. Ashnikko (Romanized)","primary_artist":{"name":"Genius Romanizations"},"url":"https://genius.com/romanized"}}
-        ]}]}});
+    fn the_romanized_page_is_checked_by_title_and_either_artist_name() {
+        let page = "鈴木このみ (Konomi Suzuki) - Recollect ft. Ashnikko (Romanized)";
         for artist in ["Konomi Suzuki", "鈴木このみ"] {
-            assert_eq!(
-                pick_romanized(&found, "Recollect", artist).as_deref(),
-                Some("https://genius.com/romanized")
-            );
+            assert!(romanized_page(page, "Recollect", artist));
         }
-        assert_eq!(pick_romanized(&found, "Recollect", "Someone Else"), None);
-        assert_eq!(pick_romanized(&found, "Other Song", "Konomi Suzuki"), None);
+        assert!(!romanized_page(page, "Recollect", "Someone Else"));
+        assert!(!romanized_page(page, "Other Song", "Konomi Suzuki"));
+        assert!(!romanized_page(
+            "鈴木このみ (Konomi Suzuki) - Recollect (English Translation)",
+            "Recollect",
+            "Konomi Suzuki"
+        ));
+    }
+
+    #[test]
+    fn the_whole_title_is_asked_for_first_then_its_start() {
+        let track = Track {
+            name: "Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid)".into(),
+            artists: vec![crate::model::Artist {
+                name: "Sawano Hiroyuki".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut asked = Vec::new();
+        let found = each_title(&track, |title, artist| {
+            asked.push(format!("{title} / {artist}"));
+            if asked.len() == 1 {
+                Err(GeniusNotFound.into())
+            } else {
+                Ok(title.to_owned())
+            }
+        });
+        assert_eq!(found.unwrap(), "Symphonicsuite");
+        assert_eq!(
+            asked,
+            [
+                "Symphonicsuite (Aot) Part2-1st: Attack on Titan (Wmid) / Sawano Hiroyuki",
+                "Symphonicsuite / Sawano Hiroyuki"
+            ]
+        );
+        let failed: Result<()> = each_title(&track, |_, _| anyhow::bail!("Genius is busy"));
+        assert_eq!(failed.unwrap_err().to_string(), "Genius is busy");
+    }
+
+    #[test]
+    fn the_api_marks_come_off_plain_text() {
+        assert_eq!(
+            unmark("Plain \u{E000}soft\u{E001} \u{E002}loud\u{E003}"),
+            "Plain soft loud"
+        );
     }
 
     /// Live check: `cargo test genius_live -- --ignored --nocapture`.
@@ -617,8 +671,53 @@ mod tests {
             }],
             ..Default::default()
         };
-        let text = lyrics(&client, &track, false).unwrap();
-        println!("{}", text.lines().take(4).collect::<Vec<_>>().join(" / "));
-        assert!(text.lines().count() > 10);
+        let (original, english) = english(&client, &track).unwrap().unwrap_or_default();
+        println!(
+            "{}",
+            original.lines().take(4).collect::<Vec<_>>().join(" / ")
+        );
+        println!(
+            "{}",
+            english.lines().take(4).collect::<Vec<_>>().join(" / ")
+        );
+    }
+
+    /// Live check through Lyssna with this computer's saved Lyssna sign-in:
+    /// `cargo test genius_api_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn genius_api_live() {
+        let client = crate::auth::http_client().unwrap();
+        let track = Track {
+            name: "Shallow".into(),
+            artists: vec![crate::model::Artist {
+                name: "Lady Gaga".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let found = lyrics(&client, &track).unwrap();
+        println!("{}", found["song"]);
+        let text = found["text"].as_str().unwrap();
+        let drafted = align(
+            &client,
+            &track,
+            json!({"mode": "draft", "genius_text": text, "main_artist": "Lady Gaga"}),
+        )
+        .unwrap();
+        let draft = drafted["draft_text"].as_str().unwrap();
+        println!("{}", draft.lines().take(6).collect::<Vec<_>>().join(" / "));
+        assert!(draft.lines().count() > 10);
+        let idol = Track {
+            name: "アイドル".into(),
+            artists: vec![crate::model::Artist {
+                name: "YOASOBI".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let latin = romanized(&client, &idol).unwrap();
+        println!("{}", latin.lines().take(4).collect::<Vec<_>>().join(" / "));
+        assert!(latin.lines().count() > 10);
     }
 }

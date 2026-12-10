@@ -1,5 +1,5 @@
-import { rpc } from "./bridge";
-import { applySections, type CreatorLine } from "./ttml-creator-model";
+import { geniusAlign } from "./genius";
+import type { CreatorLine } from "./ttml-creator-model";
 import type { Track } from "./types";
 
 export function youtubeMusicUploadBlock(track?: Track) {
@@ -15,11 +15,11 @@ export function youtubeMusicUploadBlock(track?: Track) {
 
 export async function sectionsForUpload(lines: CreatorLine[], track: Track) {
   if (lines.some((line) => line.part?.trim())) return lines;
-  const genius = await rpc<string>("genius_lyrics", { track, styled: true }).catch(
+  const found = await geniusAlign(track, { mode: "sections", lines }).catch(
     () => undefined,
   );
-  const tagged = genius ? applySections(lines, genius, 0.5) : undefined;
-  if (!tagged) return lines;
+  const tagged = found?.changed ? found.lines : undefined;
+  if (!tagged || tagged.length !== lines.length) return lines;
   return lines.map((line, index) => {
     const part = tagged[index]?.part;
     return part ? { ...line, part } : line;

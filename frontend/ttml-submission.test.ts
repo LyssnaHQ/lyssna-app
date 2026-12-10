@@ -14,7 +14,31 @@ const track: Track = {
   duration_ms: 10_000,
   is_local: false,
 };
-const lyrics = "[Verse 1]\nMorning comes around\n[Chorus]\nSing the melody";
+const changes = {
+  kind: "sections",
+  sections: [],
+  backgrounds: [],
+  singers: [],
+  mixed: [],
+  leads: [],
+  echoes: [],
+  missing: [],
+  commas: [],
+  differs: [],
+  earlier: [],
+};
+/** What Lyssna's align answers, with its lines as the API writes them. */
+const aligned = (lines: object[], changed = true) => ({
+  song: null,
+  genius_text: "",
+  unknown_sections: [],
+  mode: "sections",
+  changed,
+  lines,
+  sources: lines.map((_, index) => index),
+  draft_text: "",
+  changes,
+});
 const timed = () =>
   parseText("Morning comes around\nSing the melody").map((line, row) => ({
     ...line,
@@ -29,9 +53,18 @@ describe("TTML upload preparation", () => {
   beforeEach(() => vi.mocked(rpc).mockReset());
 
   it("adds matched Genius headers to the uploaded TTML without changing words or timing", async () => {
-    vi.mocked(rpc).mockResolvedValue(lyrics);
     const lines = timed();
+    vi.mocked(rpc).mockResolvedValue(
+      aligned([
+        { ...lines[0], part: "Verse", sung_by: "Someone" },
+        { ...lines[1], part: "Chorus" },
+      ]),
+    );
     const prepared = await sectionsForUpload(lines, track);
+    expect(rpc).toHaveBeenCalledWith("genius_align", {
+      track,
+      request: { mode: "sections", lines },
+    });
     expect(prepared.map((line) => line.part)).toEqual(["Verse", "Chorus"]);
     expect(prepared.map((line) => line.units)).toEqual(lines.map((line) => line.units));
     const ttml = toTtml(prepared, { name: track.name, artists: [] });
@@ -47,7 +80,7 @@ describe("TTML upload preparation", () => {
 
     vi.mocked(rpc).mockRejectedValueOnce(new Error("Genius unavailable"));
     expect(await sectionsForUpload(lines, track)).toBe(lines);
-    vi.mocked(rpc).mockResolvedValueOnce("[Verse]\nMorning grass ocean rain tree");
+    vi.mocked(rpc).mockResolvedValueOnce(aligned(lines, false));
     expect(await sectionsForUpload(lines, track)).toBe(lines);
   });
 

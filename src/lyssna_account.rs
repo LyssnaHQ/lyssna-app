@@ -1345,6 +1345,83 @@ pub fn sign_out(client: &Client) -> Result<()> {
     forget()
 }
 
+/// Lyssna found no Genius song for the title and artist asked for.
+#[derive(Debug)]
+pub struct GeniusNotFound;
+
+impl std::fmt::Display for GeniusNotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Genius has no lyrics for this song")
+    }
+}
+
+impl std::error::Error for GeniusNotFound {}
+
+pub const GENIUS_SIGN_IN: &str = "Sign in to Lyssna in Settings to use Genius";
+
+fn seconds(retry_after: Option<&str>) -> Option<u64> {
+    retry_after
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+}
+
+/// Plain wording for the Genius routes' own errors; the rest fall back to
+/// what every route answers.
+fn genius_failure(rejected: Rejection) -> anyhow::Error {
+    let wait = |busy: &str| match seconds(rejected.retry_after.as_deref()) {
+        Some(seconds) => anyhow!("{busy}. Try again in {seconds} seconds"),
+        None => anyhow!("{busy}. Try again in a moment"),
+    };
+    match (rejected.status, rejected.code.as_deref()) {
+        (StatusCode::NOT_FOUND, _) => GeniusNotFound.into(),
+        (StatusCode::TOO_MANY_REQUESTS, _) => wait("Too many Genius requests"),
+        (StatusCode::SERVICE_UNAVAILABLE, _) => wait("Genius is busy"),
+        (StatusCode::BAD_GATEWAY, _) => anyhow!("Genius could not be reached. Try again later"),
+        (StatusCode::UNAUTHORIZED, code) if code != Some("invalid_key") => anyhow!(GENIUS_SIGN_IN),
+        _ => rejected.into_error(),
+    }
+}
+
+/// One request to Lyssna's Genius routes as the signed-in user.
+fn genius_call(client: &Client, request: RequestBuilder) -> Result<serde_json::Value> {
+    let Some(token) = access_token(client)? else {
+        bail!(GENIUS_SIGN_IN);
+    };
+    let response = keyed(request)
+        .bearer_auth(token)
+        .send()
+        .context("Cannot reach Lyssna")?;
+    if !response.status().is_success() {
+        let rejected = rejection(response);
+        if rejected.status == StatusCode::UNAUTHORIZED
+            && rejected.code.as_deref() != Some("invalid_key")
+        {
+            let _guard = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+            forget()?;
+        }
+        return Err(genius_failure(rejected));
+    }
+    Ok(response.json()?)
+}
+
+/// A song's lyrics from Genius, with italic and bold marked as `genius::ITALIC` and `genius::BOLD`.
+pub fn genius_lyrics(client: &Client, title: &str, artist: &str) -> Result<serde_json::Value> {
+    genius_call(
+        client,
+        client
+            .get(format!("{API}/v1/genius/lyrics"))
+            .query(&[("title", title), ("artist", artist)]),
+    )
+}
+
+/// Genius's sections, lyrics fixes or a fresh draft for the creator's lines.
+pub fn genius_align(client: &Client, body: &serde_json::Value) -> Result<serde_json::Value> {
+    genius_call(
+        client,
+        client.post(format!("{API}/v1/genius/align")).json(body),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1698,5 +1775,50 @@ mod tests {
         let mut other = serde_json::json!({"apple_original": {}});
         assert!(!drops_apple_credit(&refused("no_changes"), &mut other));
         assert!(other.get("apple_original").is_some());
+    }
+
+    #[test]
+    fn genius_errors_get_plain_wording() {
+        let rejected = |status: StatusCode, code: &str, retry_after: Option<&str>| Rejection {
+            status,
+            retry_after: retry_after.map(str::to_owned),
+            code: Some(code.into()),
+            message: Some("server wording".into()),
+        };
+        let text = |status, code, retry_after| {
+            genius_failure(rejected(status, code, retry_after)).to_string()
+        };
+        assert!(
+            genius_failure(rejected(StatusCode::NOT_FOUND, "genius_not_found", None))
+                .is::<GeniusNotFound>()
+        );
+        assert_eq!(
+            text(StatusCode::TOO_MANY_REQUESTS, "rate_limited", Some("15")),
+            "Too many Genius requests. Try again in 15 seconds"
+        );
+        assert_eq!(
+            text(StatusCode::SERVICE_UNAVAILABLE, "genius_busy", None),
+            "Genius is busy. Try again in a moment"
+        );
+        assert_eq!(
+            text(StatusCode::BAD_GATEWAY, "genius_unavailable", None),
+            "Genius could not be reached. Try again later"
+        );
+        assert_eq!(
+            text(StatusCode::UNAUTHORIZED, "unauthorized", None),
+            GENIUS_SIGN_IN
+        );
+        assert_eq!(
+            text(StatusCode::UNAUTHORIZED, "invalid_key", None),
+            "This copy of Lyssna has an invalid API key. Update the app"
+        );
+        assert_eq!(
+            text(StatusCode::FORBIDDEN, "insufficient_scope", None),
+            "This sign-in cannot do that. Sign in again from Settings"
+        );
+        assert_eq!(
+            text(StatusCode::PAYLOAD_TOO_LARGE, "too_large", None),
+            "server wording"
+        );
     }
 }

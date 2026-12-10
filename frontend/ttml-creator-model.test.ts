@@ -34,11 +34,6 @@ import {
   timingCursor,
   sameReadings,
   splitReadings,
-  geniusChanges,
-  geniusLeads,
-  geniusEchoes,
-  geniusMissing,
-  fixFromGenius,
   setSection,
   setSectionSinger,
   sectionStart,
@@ -48,7 +43,6 @@ import {
   lineVoice,
   unitVoice,
   TOGETHER,
-  addMissing,
   clearLines,
   clearAll,
   progress,
@@ -92,7 +86,6 @@ import {
   hasJapanese,
   splitAllWords,
   splitJapanese,
-  applyGeniusLyrics,
   mergeNext,
   splitMatching,
   splitUnit,
@@ -101,12 +94,21 @@ import {
   toTtml,
   toggleJoin,
   sectionName,
-  applySections,
-  duetsFromSingers,
   canSeed,
   romanPieces,
 } from "./ttml-creator-model";
-import type { CreatorLine, Cursor } from "./ttml-creator-model";
+import {
+  addMissing,
+  alignmentFromApi,
+  linesFromApi,
+  linesToApi,
+  unmarkGenius,
+} from "./ttml-creator-model";
+import type {
+  CreatorLine,
+  Cursor,
+  GeniusAlignment,
+} from "./ttml-creator-model";
 import { romanizeLyrics } from "./romanization";
 import type { Lyrics } from "./types";
 
@@ -122,12 +124,6 @@ function timeAll(text: string) {
   }
   return markEnd(lines, cursor, time).lines;
 }
-
-/** Sections from Genius, then Lyrics from Genius, as a reviewer might. */
-const geniusBoth = (lines: CreatorLine[], genius: string) => {
-  const sectioned = applySections(lines, genius);
-  return sectioned && (applyGeniusLyrics(sectioned, genius) ?? sectioned);
-};
 
 describe("TTML Creator model", () => {
   it("reads syllables, background vocals and the second singer from text", () => {
@@ -223,39 +219,6 @@ describe("TTML Creator model", () => {
     expect(ttml.match(/<p /g)).toHaveLength(2);
   });
 
-  it("takes sections from Genius onto synced lines and keeps timings", () => {
-    const lines = timeAll("Hello there\nGeneral Kenobi\nYou are bold");
-    const tagged = applySections(
-      lines,
-      "[Intro]\nHello there!\n[Verse 1]\nSomething else\nGeneral Kenobi\n[Chorus]\nYou are bold",
-    )!;
-    expect(tagged.map((line) => line.part)).toEqual([
-      "Intro",
-      "Verse",
-      "Chorus",
-    ]);
-    expect(tagged[1].units[0].start).toBe(lines[1].units[0].start);
-    expect(applySections(lines, "[Chorus]\nnothing alike")).toBeUndefined();
-  });
-
-  it("reads Genius headers naming only a rapper as their verses", () => {
-    const lines = timeAll(
-      "Grab a hundred\nPut them on a track\nIt's a bird up high\nParachute down low",
-    );
-    const tagged = applySections(
-      lines,
-      "[Intro: Dan Bull]\nGrab a hundred\n[Dan Bull]\nPut them on a track\n[Mat4yo]\nIt's a bird up high\n[Randolph]\nParachute down low",
-    )!;
-    expect(
-      tagged.map((line) => [line.part, line.singer]),
-    ).toEqual([
-      ["Intro", "Dan Bull"],
-      ["Verse", "Dan Bull"],
-      ["Verse", "Mat4yo"],
-      ["Verse", "Randolph"],
-    ]);
-  });
-
   it("lands a tap on the earlier line still being timed", () => {
     const lines = parseText("die and live it\nrip the fabric");
     lines[0].units[0] = { ...lines[0].units[0], start: 1000, end: 1200 };
@@ -290,89 +253,6 @@ describe("TTML Creator model", () => {
     ]);
   });
 
-  it("sets who sings from Genius's italic and bold", () => {
-    const lines = timeAll(
-      "Transforming the pain\nZero modori\nI'm lost unmei mawa re\nYuukyuu no",
-    );
-    const tagged = applySections(
-      lines,
-      "[Verse 1: Ashnikko, \uE000Konomi\uE001]\nTransforming the pain\n\uE000Zero modori\uE001\nI'm lost \uE000unmei mawa\nre\uE001\n\uE000Yuukyuu no\uE001",
-    )!;
-    expect(tagged[0].singer).toBe("Ashnikko, Konomi");
-    expect(tagged.map((line) => line.sungBy)).toEqual([
-      undefined,
-      "Konomi",
-      undefined,
-      "Konomi",
-    ]);
-    expect(tagged[2].units.map((unit) => unit.sungBy)).toEqual([
-      undefined,
-      undefined,
-      "Konomi",
-      "Konomi",
-      "Konomi",
-    ]);
-  });
-
-  it("keeps styled group voices joined by ampersand intact in Genius headers", () => {
-    const lines = timeAll(
-      "Now I'm the villain in your story\nAn angel fell from glory\nWas a hero in your eyes",
-    );
-    const singleSpan = applySections(
-      lines,
-      "[Chorus: John Michael Howell & \uE000John Michael Howell & ZVC\uE001]\n\uE000Now I'm the villain in your story\uE001\n\uE000An angel fell from glory\uE001\nWas a hero in your eyes",
-    )!;
-    expect(singleSpan[0].singer).toBe(
-      "John Michael Howell, John Michael Howell & ZVC",
-    );
-    expect(singleSpan.map((line) => line.sungBy)).toEqual([
-      "John Michael Howell & ZVC",
-      "John Michael Howell & ZVC",
-      undefined,
-    ]);
-
-    const splitSpans = applySections(
-      lines,
-      "[Chorus: John Michael Howell & \uE000John Michael Howell\uE001 & \uE000ZVC\uE001]\n\uE000Now I'm the villain in your story\uE001\n\uE000An angel fell from glory\uE001\nWas a hero in your eyes",
-    )!;
-    expect(splitSpans[0].singer).toBe(
-      "John Michael Howell, John Michael Howell & ZVC",
-    );
-    expect(splitSpans.map((line) => line.sungBy)).toEqual([
-      "John Michael Howell & ZVC",
-      "John Michael Howell & ZVC",
-      undefined,
-    ]);
-  });
-
-  it("assigns the matched Genius voice to overlapping duplicate harmony lines", () => {
-    const base = timeAll(
-      "Now I'm the villain in your story\nNow I'm the villain in your story\nWas a hero in your eyes",
-    );
-    // Line 1 overlaps line 0 (e.g. a layered harmony track starting 30ms later).
-    const layered = base.map((line, index) =>
-      index !== 1
-        ? line
-        : {
-            ...line,
-            units: base[0].units.map((unit) => ({
-              ...unit,
-              start: (unit.start ?? 0) + 30,
-              end: (unit.end ?? 0) + 30,
-            })),
-          },
-    );
-    const tagged = applySections(
-      layered,
-      "[Chorus: John Michael Howell & \uE000John Michael Howell\uE001 & \uE000ZVC\uE001]\n\uE000Now I'm the villain in your story\uE001\nWas a hero in your eyes",
-    )!;
-    expect(tagged.map((line) => line.sungBy)).toEqual([
-      "John Michael Howell & ZVC",
-      "John Michael Howell & ZVC",
-      undefined,
-    ]);
-  });
-
   it("ends an earlier line's word that was timed to end too late", () => {
     // "mine" (1400) ran past "closing" (1800); the retiming tap ends it.
     const lines = markEnd(timeAll("of mine\nclosing the"), { line: 0, unit: 1 }, 2400)
@@ -383,161 +263,10 @@ describe("TTML Creator model", () => {
     });
   });
 
-  it("puts every artist but the song's main one on the duet side", () => {
-    const tagged = applySections(
-      timeAll("First line\nSecond line\nThird line\nFourth line"),
-      "[Verse: Main Artist]\nFirst line\n[Chorus: Guest, Main Artist]\nSecond line\nThird line\n[Bridge: Guest]\nFourth line",
-    )!;
-    expect(
-      duetsFromSingers(tagged, "Main Artist").map((line) => line.opposite),
-    ).toEqual([false, true, false, true]);
-  });
-
-  it("moves what Genius brackets to a backing line, with its own voice", () => {
-    const lines = timeAll("Konrinzai big juicer ready to crush");
-    const tagged = geniusBoth(
-      lines,
-      "[Chorus: Konomi, \uE000Ashnikko\uE001]\n(Konrinzai) \uE000Big juicer ready to crush\uE001",
-    )!;
-    expect(
-      tagged.map((line) => [
-        line.units.map((unit) => unit.text).join(" "),
-        line.background,
-        line.sungBy,
-      ]),
-    ).toEqual([
-      ["Big juicer ready to crush", false, "Ashnikko"],
-      ["Konrinzai", true, undefined],
-    ]);
-    expect(tagged[0].part).toBe("Chorus");
-    expect(tagged[0].units.every((unit) => !unit.sungBy)).toBe(true);
-  });
-
-  it("splits Genius brackets at both ends of a line apart from its lead", () => {
-    const lines = timeAll("あの星が tell me where to go\n(Run it)");
-    const tagged = geniusBoth(
-      lines,
-      "[Chorus: Aiko, \uE000Mira\uE001]\n(あの星が) \uE000Tell me where to go\uE001 (\uE000Run it\uE001)",
-    )!;
-    const text = (line: CreatorLine) =>
-      line.units
-        .map((unit, index) => (index && !unit.joined ? " " : "") + unit.text)
-        .join("");
-    expect(
-      tagged.map((line) => [text(line), line.background, line.sungBy]),
-    ).toEqual([
-      ["Tell me where to go", false, "Mira"],
-      ["あの星が", true, undefined],
-      ["Run it", true, "Mira"],
-    ]);
-  });
-
-  it("capitalises a lead line that Genius starts with a capital", () => {
-    const lines = timeAll("you're gonna be fine\nwe stay low");
-    const tagged = geniusBoth(
-      lines,
-      "[Verse: Aiko]\nYou're gonna be fine, we stay low",
-    )!;
-    expect(tagged.map((line) => line.units[0].text)).toEqual(["You're", "we"]);
-  });
-
   it("capitalises what leads a line once its opening bracket moves out", () => {
     const [lead, echo] = splitBrackets(parseText("(Watch it) you're next")[0]);
     expect(lead.units.map((unit) => unit.text)).toEqual(["You're", "next"]);
     expect(echo.units.map((unit) => unit.text)).toEqual(["Watch", "it"]);
-  });
-
-  it("keeps a draft line that is all one Genius bracket as a lead", () => {
-    const lines = timeAll("Ah, oh, whoa\nSomething old\nMake it new");
-    const tagged = applySections(
-      lines,
-      "[Chorus: Aiko & Mira]\nAh (Something old), oh, whoa (Make it new)",
-    )!;
-    expect(tagged.map((line) => line.background)).toEqual([
-      false,
-      false,
-      false,
-    ]);
-  });
-
-  it("starts a section at lines the draft sings from its bracketed words", () => {
-    const lines = timeAll("We fight on\nSomething old\nMake it new\nRise up high");
-    const tagged = applySections(
-      lines,
-      "[Verse: Aiko]\nWe fight on\n[Pre-Chorus: Aiko, Mira]\nAh (Something old), oh (Make it new)\nRise up high",
-    )!;
-    expect(tagged.map((line) => line.part)).toEqual([
-      "Verse",
-      "Pre-Chorus",
-      undefined,
-      undefined,
-    ]);
-    expect(tagged.map((line) => line.sungBy)).toEqual([
-      undefined,
-      "Mira",
-      "Mira",
-      undefined,
-    ]);
-  });
-
-  it("points out background lines Genius sings as lead", () => {
-    const lines = timeAll("Break it, save it\n囚われ\nYeah!\nStay here").map(
-      (line, index) => ({ ...line, background: index < 3 }),
-    );
-    expect(
-      geniusLeads(lines, "[Chorus]\n(Break it, save it) 囚われ (Yeah)\nStay here"),
-    ).toEqual([1]);
-  });
-
-  it("drops a comma Lyrics from Genius finds at the end of a line", () => {
-    const lines = timeAll("I'm lost, 運命廻れ、\n悠久");
-    const tagged = geniusBoth(
-      lines,
-      "[Verse: Aiko, Mira]\nI'm lost, 運命廻れ\n悠久",
-    )!;
-    expect(tagged[0].units.at(-1)!.text).toBe("れ");
-    expect(geniusChanges(lines, tagged, undefined, "lyrics").commas).toEqual([0]);
-  });
-
-  it("points out where the draft lacks characters Genius has", () => {
-    const lines = timeAll("Start here\n悠久のパレー\nGo on");
-    const genius = "[Verse]\nStart here\n悠久のパレード\nGo on";
-    const tagged = geniusBoth(lines, genius)!;
-    expect(geniusChanges(lines, tagged, genius, "lyrics").differs).toEqual([
-      { line: 1, text: "悠 久 の パ レー", genius: "悠久のパレード", fixable: true },
-    ]);
-    const fixed = fixFromGenius(tagged[1], "悠久のパレード")!;
-    expect(fixed.units.map((unit) => unit.text).join("")).toBe("悠久のパレード");
-    expect(fixed.units.at(-1)!.start).toBe(tagged[1].units.at(-1)!.start);
-  });
-
-  it("swaps whole words for Genius's but leaves split words alone", () => {
-    const line = parseText("Break my neck, in-can-ta-tion, chess board")[0];
-    const units = line.units.map((unit, index) => ({
-      ...unit,
-      start: index * 100,
-      joined: index === 4 || index === 5,
-    }));
-    const fixed = fixFromGenius(
-      { ...line, units },
-      "Break neck incantation, chessboard, I",
-    );
-    expect(fixed).toBeUndefined();
-    const same = fixFromGenius(
-      { ...line, units: units.slice(0, 2) },
-      "Brake my",
-    )!;
-    expect(same.units.map((unit) => unit.text)).toEqual(["Brake", "my"]);
-    expect(same.units[0].start).toBe(0);
-    const split = parseText("Wa king some")[0].units.map((unit, index) => ({
-      ...unit,
-      joined: index === 1,
-    }));
-    const kept = fixFromGenius(
-      { ...line, units: split },
-      "Walking sum",
-    )!;
-    expect(kept.units.map((unit) => unit.text)).toEqual(["Wa", "king", "sum"]);
   });
 
   it("starts, renames and removes sections, keeping their singers", () => {
@@ -565,193 +294,6 @@ describe("TTML Creator model", () => {
     expect(sectionStart(lines, 3)).toBe(0);
   });
 
-  it("leaves out of the review what the draft already had", () => {
-    const lines = timeAll("Start here\nGo on\nGo on");
-    const genius = "[Verse: Aiko & Mira]\nStart here\n[Chorus: Mira]\nGo on\nGo on";
-    const once = applySections(lines, genius)!;
-    expect(geniusChanges(lines, once).sections.length).toBe(2);
-    const again = applySections(once, genius)!;
-    const changes = geniusChanges(once, again);
-    expect(changes.sections).toEqual([]);
-    expect(changes.singers).toEqual([]);
-    expect(changes.backgrounds).toEqual([]);
-    expect(changes.earlier.map((each) => each.label)).toEqual([
-      "Verse",
-      "Chorus",
-    ]);
-  });
-
-  it("fixes Genius's spellings but counts numbers either way the same", () => {
-    const lines = timeAll("Start here\nWow, oh, whoa\n1, 2, 3, 4\n影 Whoa");
-    const genius =
-      "[Outro]\nStart here\nWow, oh, woah\nOne, two, three, four\n影 woah";
-    const tagged = geniusBoth(lines, genius)!;
-    const { differs } = geniusChanges(lines, tagged, genius, "lyrics");
-    expect(differs.map((each) => [each.line, each.fixable])).toEqual([
-      [1, true],
-      [3, true],
-    ]);
-    expect(
-      fixFromGenius(tagged[1], "Wow, oh, woah")!.units.map((unit) => unit.text),
-    ).toEqual(["Wow,", "oh,", "woah"]);
-    expect(
-      fixFromGenius(tagged[3], "影 woah")!.units.map((unit) => unit.text),
-    ).toEqual(["影", "Woah"]);
-  });
-
-  it("points out lead lines Genius has all in brackets", () => {
-    const lines = timeAll(
-      "Giga yeah\nAh\nSomething old\nOh whoa\nMake it new",
-    ).map((line, index) => ({ ...line, background: index === 3 }));
-    const genius =
-      "[Intro]\n(Giga yeah)\n[Pre-Chorus]\nAh (Something old), oh, whoa (Make it new)";
-    expect(geniusEchoes(lines, genius)).toEqual([2, 4]);
-    expect(geniusLeads(lines, genius)).toEqual([3]);
-  });
-
-  it("finds and adds what Genius sings that the draft leaves out", () => {
-    const lines = timeAll("Start here\nWhoa oh whoa\nCheck it out");
-    const genius =
-      "[Outro: Aiko & Mira]\nStart here\nWhoa, oh, whoa (Hahaha)\nCheck it out";
-    const tagged = applySections(lines, genius)!;
-    const missing = geniusMissing(tagged, genius);
-    expect(missing).toEqual([
-      { after: 1, text: "Hahaha", background: true, voice: "Mira" },
-    ]);
-    const added = addMissing(tagged, missing);
-    expect(
-      added.map((line) => [
-        line.units.map((unit) => unit.text).join(" "),
-        line.background,
-        line.sungBy,
-        line.units[0].start,
-      ]),
-    ).toEqual([
-      ["Start here", false, undefined, expect.any(Number)],
-      ["Whoa oh whoa", false, undefined, expect.any(Number)],
-      ["Hahaha", true, "Mira", undefined],
-      ["Check it out", false, undefined, expect.any(Number)],
-    ]);
-    expect(geniusMissing(added, genius)).toEqual([]);
-  });
-
-  it("lists what Sections and Lyrics from Genius changed", () => {
-    const lines = timeAll("Start here\nあの星が tell me where to go\n(Run it)");
-    const genius =
-      "[Chorus: Aiko, Mira]\nStart here\n(あの星が) Tell me where to go (Run it)";
-    const sectioned = applySections(lines, genius)!;
-    expect(geniusChanges(lines, sectioned, "Start here")).toEqual({
-      kind: "sections",
-      sections: [{ line: 0, part: "Chorus" }],
-      backgrounds: [],
-      singers: [],
-      mixed: [],
-      leads: [],
-      echoes: [],
-      missing: [],
-      commas: [],
-      differs: [],
-      earlier: [],
-    });
-    const fixed = applyGeniusLyrics(sectioned, genius)!;
-    expect(geniusChanges(sectioned, fixed, "Start here", "lyrics")).toEqual({
-      kind: "lyrics",
-      sections: [],
-      backgrounds: [{ line: 2, text: "あの星が" }],
-      singers: [],
-      mixed: [],
-      leads: [],
-      echoes: [],
-      missing: [],
-      commas: [],
-      differs: [],
-      earlier: [{ line: 3, label: "(Run it)" }],
-    });
-  });
-
-  it("gives a background line back its lead when Genius brackets only part", () => {
-    const lines = timeAll("Start here\nあの星が tell me where to go\nOh whoa").map(
-      (line, index) => ({ ...line, background: index > 0 }),
-    );
-    const tagged = geniusBoth(
-      lines,
-      "[Chorus: Aiko, Mira]\nStart here\n(あの星が) Tell me where to go\nOh, whoa",
-    )!;
-    expect(
-      tagged.map((line) => [
-        line.units.map((unit) => unit.text).join(" "),
-        line.background,
-        line.sungBy,
-      ]),
-    ).toEqual([
-      ["Start here", false, undefined],
-      ["Tell me where to go", false, "Mira"],
-      ["あ の 星 が", true, undefined],
-      ["Oh whoa", true, undefined],
-    ]);
-  });
-
-  it("keeps the comma after a bracket mid-line on the lead", () => {
-    const lines = timeAll("Ah (Something old), oh, whoa (Make it new)");
-    const tagged = geniusBoth(
-      lines,
-      "[Chorus: Aiko & \uE000Mira\uE001]\nAh (\uE000Something old\uE001), oh, whoa (\uE000Make it new\uE001)",
-    )!;
-    expect(
-      tagged.map((line) => line.units.map((unit) => unit.text).join(" ")),
-    ).toEqual([
-      "Ah, oh, whoa",
-      "Something old",
-      "Make it new",
-    ]);
-  });
-
-  it("matches kana one by one, however the draft spaces them", () => {
-    const lines = timeAll("まだかな? Waiting in the rain").map((line) => ({
-      ...line,
-      units: line.units.map((unit) => ({ ...unit, joined: false })),
-    }));
-    const tagged = geniusBoth(
-      lines,
-      "[Chorus: Aiko, \uE000Mira\uE001]\n(まだ かな？) \uE000Waiting in the rain\uE001",
-    )!;
-    expect(
-      tagged.map((line) => [
-        line.units.map((unit) => unit.text),
-        line.background,
-      ]),
-    ).toEqual([
-      [["Waiting", "in", "the", "rain"], false],
-      [["ま", "だ", "か", "な?"], true],
-    ]);
-  });
-
-  it("reads Genius words with Cyrillic letters swapped in", () => {
-    const lines = timeAll("Face it, die and live");
-    const tagged = applySections(
-      lines,
-      "[Chorus: Aiko, \uE000Mira\uE001, \uE002Mira & Aiko\uE003]\n\uE000Face it\uE001, \uE002diе and livе\uE003",
-    )!;
-    expect(tagged[0].sungBy).toBe("Mira");
-    expect(tagged[0].units.map((unit) => unit.sungBy)).toEqual([
-      undefined,
-      undefined,
-      "Mira & Aiko",
-      "Mira & Aiko",
-      "Mira & Aiko",
-    ]);
-  });
-
-  it("leaves a lead word alone that only a stray match ties to a bracket", () => {
-    const lines = timeAll("We go home tonight");
-    const tagged = applySections(
-      lines,
-      "[Verse: Aiko, \uE000Mira\uE001]\nWe walk home tonight (go)",
-    )!;
-    expect(tagged).toHaveLength(1);
-    expect(tagged[0].background).toBe(false);
-  });
-
   it("reads a line opening and closing with two bracket pairs as a lead", () => {
     const [line] = parseText("(Ooh) we go (yeah)");
     expect(line.background).toBe(false);
@@ -760,45 +302,6 @@ describe("TTML Creator model", () => {
       "we",
       "go",
       "(yeah)",
-    ]);
-  });
-
-  it("gives plain lines to the first voice when the header sets it bold", () => {
-    const lines = timeAll("Transforming the pain\nZero modori");
-    const tagged = applySections(
-      lines,
-      "[Verse 1: \uE002Ashnikko\uE003, \uE000Konomi\uE001]\nTransforming the pain\n\uE000Zero modori\uE001",
-    )!;
-    expect(tagged.map((line) => line.sungBy)).toEqual([undefined, "Konomi"]);
-  });
-
-  it("places a Genius section of nothing but bracketed ad-libs", () => {
-    const lines = timeAll("Giga, TeddyLoid\nTransforming the pain\nI'm lost");
-    const tagged = applySections(
-      lines,
-      "[Intro]\n(Giga, TeddyLoid)\n\n[Verse 1]\nTransforming the pain\nI'm lost (oh)",
-    )!;
-    expect(tagged.map((line) => line.part)).toEqual([
-      "Intro",
-      "Verse",
-      undefined,
-    ]);
-  });
-
-  it("places Genius sections when Genius breaks lines elsewhere", () => {
-    const lines = timeAll(
-      "alpha river runs\nbravo stones under, charlie lantern\ndelta window\necho meadow foxtrot\ngolf tower",
-    );
-    const tagged = applySections(
-      lines,
-      "[Chorus]\nalpha river runs\nbravo stones\n\n[Verse 2]\ncharlie lanterns, delta window\n[Pre-Chorus]\necho meadow\nfoxtrot golf tower",
-    )!;
-    expect(tagged.map((line) => line.part)).toEqual([
-      "Chorus",
-      undefined,
-      "Verse",
-      "Pre-Chorus",
-      undefined,
     ]);
   });
 
@@ -2251,5 +1754,101 @@ describe("assigning artists from lines and words", () => {
       "ZVC",
       "D A N N Y",
     ]);
+  });
+});
+
+describe("TTML Creator and Lyssna's Genius alignment", () => {
+  const line: CreatorLine = {
+    units: [
+      { text: "Hold", joined: false, start: 4000, end: 4300, sungBy: "B" },
+      { text: "on", joined: false, roman: "o|n" },
+    ],
+    background: false,
+    opposite: true,
+    translation: "Vydrž",
+    part: "Chorus",
+    singer: "A & B",
+    sungBy: "B",
+  };
+
+  it("renames only sungBy on the way to the API and back", () => {
+    const sent = linesToApi([line]);
+    expect(sent).toEqual([
+      {
+        units: [
+          { text: "Hold", joined: false, start: 4000, end: 4300, sung_by: "B" },
+          { text: "on", joined: false, roman: "o|n" },
+        ],
+        background: false,
+        opposite: true,
+        translation: "Vydrž",
+        part: "Chorus",
+        singer: "A & B",
+        sung_by: "B",
+      },
+    ]);
+    expect(linesFromApi(sent as unknown as CreatorLine[])).toEqual([line]);
+  });
+
+  it("reads the lines inside the review's changes in the creator's shape", () => {
+    const [api] = linesToApi([line]) as unknown as CreatorLine[];
+    const missing = { ...api, background: true };
+    const answer = {
+      song: null,
+      genius_text: "",
+      unknown_sections: [],
+      mode: "lyrics",
+      changed: false,
+      lines: [api],
+      sources: [0],
+      draft_text: "",
+      changes: {
+        kind: "lyrics",
+        sections: [],
+        backgrounds: [],
+        singers: [],
+        mixed: [],
+        leads: [],
+        echoes: [],
+        missing: [{ after: 0, text: "(Hold on)", background: true, line: missing }],
+        commas: [],
+        differs: [
+          { line: 0, text: "Hold on", genius: "Hold on tight", fixable: false },
+          { line: 0, text: "Hold on", genius: "Hold on", fixable: true, fixed: api },
+        ],
+        earlier: [],
+      },
+    } as GeniusAlignment;
+    const read = alignmentFromApi(answer);
+    expect(read.lines).toEqual([line]);
+    expect(read.changes.missing[0].line.sungBy).toBe("B");
+    expect(read.changes.differs[0].fixed).toBeUndefined();
+    expect(read.changes.differs[1].fixed).toEqual(line);
+  });
+
+  it("adds missing lines after the line the review names", () => {
+    const blank = (text: string): CreatorLine => ({
+      units: [{ text, joined: false }],
+      background: true,
+      opposite: false,
+    });
+    const lines = [blank("one"), blank("two")];
+    const added = addMissing(lines, [
+      { after: -1, text: "zero", background: true, line: blank("zero") },
+      { after: 0, text: "half", background: true, line: blank("half") },
+      { after: 1, text: "", background: true, line: { ...blank(""), units: [] } },
+    ]);
+    expect(added.map((each) => each.units[0].text)).toEqual([
+      "zero",
+      "one",
+      "half",
+      "two",
+    ]);
+  });
+
+  it("strips the API's italic and bold marks", () => {
+    expect(unmarkGenius("\uE000soft\uE001 and \uE002loud\uE003")).toBe(
+      "soft and loud",
+    );
   });
 });

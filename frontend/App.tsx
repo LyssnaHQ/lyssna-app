@@ -4734,6 +4734,7 @@ function App() {
               }
               onClose={() => setCenter("lyrics")}
               reviewer={reviewer}
+              signedOut={lyssnaRole === null}
               marksInstrumental={marksInstrumental}
               unmarksInstrumental={marksInstrumental}
               onReview={() => {

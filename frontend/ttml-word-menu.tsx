@@ -607,8 +607,8 @@ export function GeniusReview({
   /** Makes these lines background vocals, or lead lines. */
   onMakeLeads: (lines: number[], background: boolean) => void;
   onAddMissing: () => void;
-  /** Puts in characters a line lacks against Genius. */
-  onFix: (line: number, genius: string) => void;
+  /** Brings a line in line with Genius, as the review worked it out. */
+  onFix: (each: GeniusChanges["differs"][number]) => void;
   /** Stops listing a difference, where Genius has it wrong. */
   onIgnore: (each: GeniusChanges["differs"][number]) => void;
 }) {
@@ -751,7 +751,7 @@ export function GeniusReview({
                   <button
                     className="ttml-review-chip primary"
                     title="Put in what this line lacks; timings stay"
-                    onClick={() => onFix(each.line, each.genius)}
+                    onClick={() => onFix(each)}
                   >
                     Fix
                   </button>

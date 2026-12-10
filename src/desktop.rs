@@ -7680,13 +7680,21 @@ async fn lyssna_backfill_isrc(
     .map_err(error)
 }
 #[tauri::command]
-async fn genius_lyrics(track: Track, styled: Option<bool>) -> std::result::Result<String, String> {
+async fn genius_lyrics(track: Track) -> std::result::Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::genius::lyrics(
-            &crate::auth::http_client()?,
-            &track,
-            styled.unwrap_or(false),
-        )
+        crate::genius::lyrics(&crate::auth::http_client()?, &track)
+    })
+    .await
+    .map_err(|_| "Genius lookup unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
+async fn genius_align(
+    track: Track,
+    request: serde_json::Value,
+) -> std::result::Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::genius::align(&crate::auth::http_client()?, &track, request)
     })
     .await
     .map_err(|_| "Genius lookup unavailable".to_owned())?
@@ -12365,6 +12373,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             creator_load_audio,
             creator_release_audio,
             genius_lyrics,
+            genius_align,
             genius_romanized,
             translate_english,
             lyssna_account,
