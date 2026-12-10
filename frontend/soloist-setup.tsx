@@ -115,7 +115,7 @@ export function SoloistSetup({
         <Alternative />
         <div className="inline-actions">
           <button className="pill primary" autoFocus onClick={onClose}>
-            Close
+            <span>Close</span>
           </button>
         </div>
       </>
@@ -135,11 +135,11 @@ export function SoloistSetup({
         <div className="inline-actions">
           {!required && (
             <button className="pill" onClick={onClose}>
-              Close
+              <span>Close</span>
             </button>
           )}
           <button className="pill primary" autoFocus onClick={retry}>
-            Try again
+            <span>Try again</span>
           </button>
         </div>
       </>
@@ -154,26 +154,15 @@ export function SoloistSetup({
         </h2>
         {why && <p>{why}</p>}
         <p>
-          Spotify Soloist is Spotify's official background player. Lyssna
-          downloads it from Spotify and runs it for you, and your music plays
-          through it. You set it up once and it takes about two minutes.
+          Soloist is Spotify's official background player. Lyssna downloads it
+          and runs it for you. It's a one-time setup of about two minutes, and
+          needs a free API key made with a Spotify Premium account.
         </p>
-        <h3>You'll need</h3>
-        <ul className="soloist-setup-needs">
-          <li>
-            A free Soloist API key from Spotify for Developers. It has to be
-            made while logged in with a Spotify Premium account.
-          </li>
-          <li>
-            The Spotify app on your phone or another computer, logged in to this
-            same account, to pick Lyssna once.
-          </li>
-        </ul>
         {why && <Alternative />}
         <div className="inline-actions">
           {!required && (
             <button className="pill" onClick={onClose}>
-              Not now
+              <span>Not now</span>
             </button>
           )}
           <button
@@ -181,7 +170,7 @@ export function SoloistSetup({
             autoFocus
             onClick={() => onSettings({ soloist: true })}
           >
-            Set up Soloist
+            <span>Set up Soloist</span>
           </button>
         </div>
       </>
@@ -200,7 +189,8 @@ export function SoloistSetup({
               className="pill outline"
               onClick={() => onOpen(SOLOIST_DASHBOARD)}
             >
-              Open Spotify for Developers <ExternalLink size={13} />
+              <span>Open Spotify for Developers</span>{" "}
+              <ExternalLink size={13} />
             </button>
           </li>
           <li>
@@ -229,7 +219,7 @@ export function SoloistSetup({
                 disabled={!trimmed || badKey || saving}
                 onClick={() => void save()}
               >
-                Save key
+                <span>Save key</span>
               </button>
             </div>
             {badKey && (
@@ -250,7 +240,7 @@ export function SoloistSetup({
         <div className="inline-actions">
           {!required && (
             <button className="pill" onClick={onClose}>
-              Finish later
+              <span>Finish later</span>
             </button>
           )}
         </div>
@@ -281,7 +271,7 @@ export function SoloistSetup({
         <div className="inline-actions">
           {!required && (
             <button className="pill" onClick={onClose}>
-              Hide
+              <span>Hide</span>
             </button>
           )}
         </div>
@@ -383,7 +373,7 @@ export function SoloistSetup({
         <div className="inline-actions">
           {!required && (
             <button className="pill" onClick={onClose}>
-              Finish later
+              <span>Finish later</span>
             </button>
           )}
         </div>
@@ -400,7 +390,7 @@ export function SoloistSetup({
         </p>
         <div className="inline-actions">
           <button className="pill primary" autoFocus onClick={onClose}>
-            Done
+            <span>Done</span>
           </button>
         </div>
       </>
@@ -454,9 +444,8 @@ export function SoloistSetup({
 function Alternative() {
   return (
     <p className="soloist-setup-note">
-      Without Soloist, you can still play through the Spotify app: open it, then
-      pick its device from Lyssna's Devices button. Picking Lyssna in the
-      Spotify app's own device list won't work.
+      Without Soloist, open the Spotify app and pick it from Lyssna's Devices
+      button. Picking Lyssna in the Spotify app's device list won't work.
     </p>
   );
 }

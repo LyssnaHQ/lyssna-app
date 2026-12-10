@@ -13,10 +13,6 @@
   line-height: 1.25;
   text-wrap: balance;
 }
-.soloist-setup-dialog h3 {
-  margin: 4px 0 0;
-  font-size: 13px;
-}
 .soloist-setup-dialog p,
 .soloist-setup-dialog li {
   margin: 0;
@@ -89,12 +85,6 @@
 .soloist-setup-label {
   line-height: 1;
   text-box: trim-both cap alphabetic;
-}
-.soloist-setup-needs {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding-left: 20px;
 }
 .soloist-setup-list {
   display: grid;
@@ -173,7 +163,10 @@
   justify-content: flex-start;
   margin-top: 0;
 }
-.soloist-setup-open .pill span {
+/* Metropolis capitals sit above the line box's centre; trimming to the cap
+   height centres them, and the padding keeps the pills their usual height. */
+.soloist-setup-dialog .pill > span {
+  padding-block: 2px;
   line-height: 1;
   text-box: trim-both cap alphabetic;
 }
