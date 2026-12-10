@@ -216,7 +216,7 @@ pub fn uninstall() -> Result<()> {
     }
     let exe = std::env::current_exe()?;
     let _ = Command::new(&exe).arg("--quit").status();
-    std::thread::sleep(Duration::from_millis(800));
+    std::thread::sleep(Duration::from_millis(1500));
     for link in [start_menu_shortcut(), desktop_shortcut()]
         .into_iter()
         .flatten()
@@ -227,7 +227,6 @@ pub fn uninstall() -> Result<()> {
     let _ = crate::links::unregister();
     registry::delete(UNINSTALL_KEY);
     clear_skipped();
-    remove_later(&exe);
     unsafe {
         MessageBoxW(
             None,
@@ -236,6 +235,8 @@ pub fn uninstall() -> Result<()> {
             MB_OK,
         );
     }
+    // Only once this process is about to exit, or its file is still locked.
+    remove_later(&exe);
     Ok(())
 }
 
@@ -299,10 +300,19 @@ fn clear_skipped() {
     }
 }
 
-/// Asks a running copy at `exe` to close, so its file can be replaced.
+/// Asks a running copy at `exe` to close and waits until it has, so its
+/// file can be replaced and a newly started copy isn't handed to it.
 fn quit(exe: &Path) {
-    if exe.is_file() {
-        let _ = Command::new(exe).arg("--quit").status();
+    if !exe.is_file() {
+        return;
+    }
+    let _ = Command::new(exe).arg("--quit").status();
+    // A running executable can't be opened for writing.
+    for _ in 0..40 {
+        if fs::OpenOptions::new().write(true).open(exe).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
