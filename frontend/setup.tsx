@@ -59,7 +59,7 @@ export function Setup() {
         </button>
       </header>
       <section className="setup-body">
-        <div className="setup-logo" aria-hidden="true">
+        <div className="setup-mark" aria-hidden="true">
           <Logo size={56} />
         </div>
         <h1>Install Lyssna</h1>

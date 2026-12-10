@@ -43,10 +43,10 @@ html:has(.setup) body {
   flex: 1;
   padding: 4px 36px 0;
 }
-.setup-logo {
+.setup-mark {
   margin-bottom: 18px;
 }
-.setup-logo .logo {
+.setup-mark .logo {
   display: block;
   margin: 0;
 }
