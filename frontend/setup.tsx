@@ -66,7 +66,7 @@ export function Setup() {
         <p className="setup-lead">
           {defaults?.installed
             ? `Lyssna is already installed. Installing replaces it with version ${defaults.version}.`
-            : `Version ${defaults?.version ?? ""}. Your settings and sign-ins are kept separately and stay put.`}
+            : `Version ${defaults?.version ?? ""}. Your settings and sign-ins carry over.`}
         </p>
 
         <label className="setup-label" htmlFor="setup-folder">
