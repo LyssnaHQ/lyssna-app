@@ -575,8 +575,11 @@ export function TtmlSpectrogram({
     const context = element?.getContext("2d");
     if (!element || !context || !width) return;
     const scale = devicePixelRatio;
-    element.width = Math.round(width * scale);
-    element.height = Math.round(RULER * scale);
+    const pixelWidth = Math.round(width * scale);
+    const pixelHeight = Math.round(RULER * scale);
+    // Assigning the size reallocates the canvas even when unchanged, and this runs every frame while following playback.
+    if (element.width !== pixelWidth) element.width = pixelWidth;
+    if (element.height !== pixelHeight) element.height = pixelHeight;
     context.setTransform(scale, 0, 0, scale, 0, 0);
     context.clearRect(0, 0, width, RULER);
     const step = rulerStep(zoom);
