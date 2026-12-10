@@ -6283,7 +6283,13 @@ async fn track_waveform(
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let session = controls.session()?;
-        crate::waveform::track_peaks(&session, &uri, buckets).map(|peaks| peaks.to_vec())
+        crate::waveform::track_peaks(&session, &uri, buckets)
+            .map(|peaks| peaks.to_vec())
+            .inspect_err(|failure| {
+                if !crate::waveform::is_audio_key_refusal(failure) {
+                    crate::native::diagnostic(&format!("waveform {uri} failed: {failure:#}"));
+                }
+            })
     })
     .await
     .map_err(|_| "Waveform worker unavailable".to_owned())?

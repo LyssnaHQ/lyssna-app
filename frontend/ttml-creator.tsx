@@ -3112,16 +3112,30 @@ export function TtmlCreator({
     )
       return;
     let current = true;
-    rpc<number[]>("track_waveform", { uri: trackUri, audioId, buckets: 2400 })
-      .then(
-        (values) =>
-          current &&
-          Array.isArray(values) &&
-          setPeaks({ source: waveformSource, values: Uint8Array.from(values) }),
-      )
-      .catch(() => {});
+    let retry: number | undefined;
+    const load = (attempt: number) =>
+      rpc<number[]>("track_waveform", { uri: trackUri, audioId, buckets: 2400 })
+        .then(
+          (values) =>
+            current &&
+            Array.isArray(values) &&
+            setPeaks({
+              source: waveformSource,
+              values: Uint8Array.from(values),
+            }),
+        )
+        .catch(() => {
+          // A dropped download at the start of a track fails the decode once.
+          if (current && attempt < 4)
+            retry = window.setTimeout(
+              () => load(attempt + 1),
+              1500 * 2 ** attempt,
+            );
+        });
+    load(0);
     return () => {
       current = false;
+      window.clearTimeout(retry);
     };
   }, [playbar?.wave, trackUri, audioId, waveformSource, peaks?.source]);
   const spectral = spectrogram && !!track;
