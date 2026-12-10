@@ -46,6 +46,10 @@ html:has(.setup) body {
 .setup-logo {
   margin-bottom: 18px;
 }
+.setup-logo .logo {
+  display: block;
+  margin: 0;
+}
 .setup h1 {
   margin: 0;
   font-size: 26px;

@@ -12025,12 +12025,19 @@ pub fn run_setup() -> Result<(), Box<dyn std::error::Error>> {
                 tauri::WebviewUrl::App("index.html?view=setup".into()),
             )
             .title("Install Lyssna")
-            .inner_size(520.0, 560.0)
+            .icon(tauri::image::Image::new_owned(
+                crate::app_icon::icon_rgba(256),
+                256,
+                256,
+            ))?
+            .inner_size(520.0, 500.0)
             .resizable(false)
             .maximizable(false)
             .decorations(false)
             .background_color(tauri::window::Color(8, 8, 12, 255))
-            .data_directory(crate::rename::webview_directory()?)
+            // Its own profile: WebView2 refuses a second window on the app's
+            // profile while the app runs with other browser settings.
+            .data_directory(crate::rename::webview_directory()?.join("Setup"))
             .center()
             .build()?;
             Ok(())

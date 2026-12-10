@@ -89,7 +89,9 @@ export function Setup() {
             <span>Browse</span>
           </button>
         </div>
-        <p className="setup-hint">Lyssna goes in {target}</p>
+        <p className="setup-hint">
+          {target === folder.trim() ? "\u00a0" : `Lyssna goes in ${target}`}
+        </p>
 
         <label className="setup-check">
           <input
