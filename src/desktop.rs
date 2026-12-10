@@ -11956,9 +11956,92 @@ const YOUTUBE_EMBED_STYLE: &str = r#"(() => {
   else document.addEventListener("DOMContentLoaded", add);
 })();"#;
 
+// One copy of the embedded interface, shared by the app and Windows setup.
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn setup_defaults() -> crate::setup::Defaults {
+    crate::setup::defaults()
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn setup_pick_folder(window: tauri::WebviewWindow, start: String) -> Option<String> {
+    let owner = window.hwnd().ok().map(|handle| handle.0 as isize);
+    tauri::async_runtime::spawn_blocking(move || crate::setup::pick_folder(owner, &start))
+        .await
+        .ok()
+        .flatten()
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn setup_install(
+    app: tauri::AppHandle,
+    folder: String,
+    start_menu: bool,
+    desktop: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::setup::install(&folder, start_menu, desktop)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{error:#}"))?;
+    app.exit(0);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn setup_skip(app: tauri::AppHandle) -> Result<(), String> {
+    crate::setup::skip().map_err(|error| format!("{error:#}"))?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Windows setup in its own small window. It ends by starting the installed
+/// copy, or this one again past setup, since a process runs one event loop.
+#[cfg(windows)]
+pub fn run_setup() -> Result<(), Box<dyn std::error::Error>> {
+    let mut context = context();
+    for window in &mut context.config_mut().app.windows {
+        window.create = false;
+    }
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            setup_defaults,
+            setup_pick_folder,
+            setup_install,
+            setup_skip
+        ])
+        .setup(|app| {
+            tauri::WebviewWindowBuilder::new(
+                app,
+                "setup",
+                tauri::WebviewUrl::App("index.html?view=setup".into()),
+            )
+            .title("Install Lyssna")
+            .inner_size(520.0, 560.0)
+            .resizable(false)
+            .maximizable(false)
+            .decorations(false)
+            .background_color(tauri::window::Color(8, 8, 12, 255))
+            .data_directory(crate::rename::webview_directory()?)
+            .center()
+            .build()?;
+            Ok(())
+        })
+        .run(context)?;
+    Ok(())
+}
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     use tauri_plugin_window_state::StateFlags;
-    let context = tauri::generate_context!();
+    let context = context();
     #[cfg(windows)]
     let context = {
         let mut context = context;

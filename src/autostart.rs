@@ -123,6 +123,30 @@ pub fn set(launch: Launch) -> Result<()> {
     )
 }
 
+/// Points an existing startup entry at a newly installed copy.
+#[cfg(windows)]
+pub fn move_to(exe: &std::path::Path) {
+    if let Ok(Some(command)) = registry::read(registry::NAME) {
+        let launch = parse(Some(&command));
+        let _ = registry::write(
+            registry::NAME,
+            command_line(&exe.to_string_lossy(), launch).as_deref(),
+        );
+    }
+}
+
+/// Removes the startup entry when it opens `exe`.
+#[cfg(windows)]
+pub fn remove_for(exe: &std::path::Path) {
+    if let Ok(Some(command)) = registry::read(registry::NAME)
+        && command
+            .to_lowercase()
+            .contains(&exe.to_string_lossy().to_lowercase())
+    {
+        let _ = registry::write(registry::NAME, None);
+    }
+}
+
 /// Carry SpotiFlex's Run entry over to Lyssna's, pointing at this copy.
 #[cfg(windows)]
 pub fn migrate() -> Result<()> {

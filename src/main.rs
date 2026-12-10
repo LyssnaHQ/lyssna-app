@@ -48,6 +48,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lyssna::providers::ytm::spike::run(hidden)?;
         return Ok(());
     }
+    #[cfg(windows)]
+    if std::env::args().any(|argument| argument == lyssna::setup::UNINSTALL_ARG) {
+        lyssna::setup::uninstall()?;
+        return Ok(());
+    }
+    #[cfg(all(windows, feature = "desktop"))]
+    if lyssna::setup::needed() {
+        lyssna::desktop::run_setup()?;
+        return Ok(());
+    }
     #[cfg(feature = "desktop")]
     lyssna::desktop::run()?;
     #[cfg(all(not(feature = "desktop"), feature = "legacy-ui"))]

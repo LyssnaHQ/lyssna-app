@@ -68,6 +68,8 @@ pub mod rename;
 pub mod resume;
 pub mod search;
 pub mod settings_transfer;
+#[cfg(windows)]
+pub mod setup;
 pub mod soloist;
 pub mod soloist_link;
 pub mod spotify;

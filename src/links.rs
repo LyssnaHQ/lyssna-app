@@ -125,6 +125,16 @@ pub fn register() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+pub fn unregister() -> anyhow::Result<()> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+    use windows::core::{HSTRING, PCWSTR};
+
+    let key = HSTRING::from(format!(r"Software\Classes\{SCHEME}"));
+    let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr())) };
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
