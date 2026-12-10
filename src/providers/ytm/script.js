@@ -776,6 +776,21 @@
     } catch (_err) {}
   }
 
+  // YouTube's player only knows its own speed steps, so it puts the video back
+  // to 1x whenever it resyncs (buffering, quality switches, new segments).
+  document.addEventListener(
+    "ratechange",
+    (event) => {
+      const video = event.target;
+      if (!(video instanceof HTMLMediaElement) || pendingPlaybackRate === 1.0) return;
+      if (Math.abs(video.playbackRate - pendingPlaybackRate) < 0.001) return;
+      if (document.querySelector(".html5-video-player.ad-showing")) return;
+      video.preservesPitch = true;
+      video.playbackRate = pendingPlaybackRate;
+    },
+    true,
+  );
+
   function dispatchNavigate(endpoint) {
     if (!endpoint || typeof endpoint !== "object") return;
     let resolved = endpoint;
