@@ -24188,6 +24188,62 @@ test("authors whose syncs were pulled are told how to ask for copies, once", asy
   await expect(notice).toHaveCount(0);
 });
 
+test("the Soloist device pick opens the Spotify app on this computer", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(() => {
+    const test = (window as any).__clientTest;
+    const invoke = (window as any).__TAURI_INTERNALS__.invoke;
+    (window as any).__TAURI_INTERNALS__.invoke = async (
+      command: string,
+      args: any,
+    ) => {
+      if (command === "spotify_app_installed") return true;
+      if (command === "open_spotify_app") {
+        test.commands.push({ command, args });
+        return undefined;
+      }
+      return invoke(command, args);
+    };
+  });
+  const soloist = (status: unknown, prompt = false) =>
+    page.evaluate(
+      ({ status, prompt }) =>
+        (window as any).__clientTest.emit({
+          type: "soloist",
+          status,
+          keys_refused: true,
+          prompt,
+        }),
+      { status, prompt },
+    );
+  await soloist(null, true);
+  await page
+    .getByRole("alertdialog", { name: "This account needs Spotify Soloist" })
+    .getByRole("button", { name: "Set up Soloist" })
+    .click();
+  await soloist({ state: "needs_pairing" });
+  const pick = page.getByRole("alertdialog", {
+    name: "Pick “Lyssna Player” once",
+  });
+  const phone = pick.getByText("Open the Spotify app on your phone");
+  await expect(pick).toContainText("Connect to a device");
+  await expect(phone).toBeHidden();
+  await pick.getByRole("button", { name: "Open Spotify" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__clientTest.commands.some(
+          (entry: any) => entry.command === "open_spotify_app",
+        ),
+      ),
+    )
+    .toBe(true);
+  await pick.getByText("Use your phone instead").click();
+  await expect(phone).toBeVisible();
+});
+
 test("a refused account opens the Soloist setup guide, which follows each step", async ({
   page,
 }) => {

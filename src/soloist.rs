@@ -361,6 +361,95 @@ impl HiddenCommand for Command {
     }
 }
 
+/// The Spotify desktop app on this computer finds Soloist without any
+/// network setup, so the device pick is quickest there.
+#[cfg(windows)]
+fn spotify_exe() -> Option<PathBuf> {
+    let exe = PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("Spotify")
+        .join("Spotify.exe");
+    exe.is_file().then_some(exe)
+}
+
+/// The Microsoft Store build has no fixed path, only its link handler.
+#[cfg(windows)]
+fn spotify_link_handler() -> bool {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::w;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CLASSES_ROOT,
+            w!("spotify"),
+            w!("URL Protocol"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+    };
+    status == ERROR_SUCCESS
+}
+
+#[cfg(windows)]
+pub fn spotify_app_installed() -> bool {
+    spotify_exe().is_some() || spotify_link_handler()
+}
+
+#[cfg(target_os = "macos")]
+pub fn spotify_app_installed() -> bool {
+    Command::new("/usr/bin/open")
+        .args(["-Ra", "Spotify"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn spotify_app_installed() -> bool {
+    false
+}
+
+/// Opens the Spotify desktop app, or brings it forward when it's running.
+#[cfg(windows)]
+pub fn open_spotify_app() -> Result<()> {
+    if let Some(exe) = spotify_exe() {
+        Command::new(exe).spawn().context("Cannot open Spotify")?;
+        return Ok(());
+    }
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    use windows::core::{PCWSTR, w};
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("spotify:"),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // ShellExecute reports success with a value above 32.
+    ensure!(result.0 as isize > 32, "Cannot open Spotify");
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_spotify_app() -> Result<()> {
+    let status = Command::new("/usr/bin/open")
+        .args(["-a", "Spotify"])
+        .status()
+        .context("Cannot open Spotify")?;
+    ensure!(status.success(), "Cannot open Spotify");
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn open_spotify_app() -> Result<()> {
+    bail!("The Spotify app isn't available here")
+}
+
 #[cfg(windows)]
 fn verify_signature(path: &Path) -> Result<()> {
     signature::signer(path).and_then(|signer| {

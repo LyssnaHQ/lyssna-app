@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import type { Settings, SoloistStatus } from "./types";
 import { IS_MAC } from "./platform";
@@ -68,6 +68,17 @@ export function SoloistSetup({
   const required = mandatory && !unsupported;
   const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
+  const [desktopApp, setDesktopApp] = useState(false);
+  useEffect(() => {
+    if (step !== 3) return;
+    let live = true;
+    void onCall<boolean>("spotify_app_installed").then((installed) => {
+      if (live) setDesktopApp(!!installed);
+    });
+    return () => {
+      live = false;
+    };
+  }, [step, onCall]);
   const trimmed = key.trim();
   const badKey = !!trimmed && !looksLikeSoloistKey(trimmed);
   const save = async () => {
@@ -281,30 +292,68 @@ export function SoloistSetup({
       <>
         <h2 id="soloist-setup-title">Pick “{SOLOIST_DEVICE}” once</h2>
         <p>
-          Soloist signs in through the Spotify app. You only do this the first
-          time.
+          Soloist signs in through the Spotify app, using the same account as
+          Lyssna. You only do this once.
         </p>
-        <ol className="soloist-setup-list">
-          <li>
-            <span>
-              Open the Spotify app on your phone or another computer, logged in
-              to the same Spotify account as Lyssna.
-            </span>
-          </li>
-          <li>
-            <span>Put it on the same Wi-Fi or network as this computer.</span>
-          </li>
-          <li>
-            <span>
-              Play any song, tap the devices icon and pick{" "}
-              <strong>{SOLOIST_DEVICE}</strong>.
-            </span>
-          </li>
-        </ol>
+        {desktopApp ? (
+          <>
+            <div className="inline-actions soloist-setup-open">
+              <button
+                className="pill primary"
+                autoFocus
+                onClick={() => void onCall("open_spotify_app")}
+              >
+                <span>Open Spotify</span> <ExternalLink size={13} />
+              </button>
+            </div>
+            <ol className="soloist-setup-list">
+              <li>
+                <span>
+                  In Spotify, click <strong>Connect to a device</strong> at the
+                  bottom right, next to the volume.
+                </span>
+              </li>
+              <li>
+                <span>
+                  Pick <strong>{SOLOIST_DEVICE}</strong>.
+                </span>
+              </li>
+            </ol>
+          </>
+        ) : (
+          <ol className="soloist-setup-list">
+            <li>
+              <span>
+                Open the Spotify app on your phone, on the same Wi-Fi as this
+                computer.
+              </span>
+            </li>
+            <li>
+              <span>
+                Play any song, tap the devices icon and pick{" "}
+                <strong>{SOLOIST_DEVICE}</strong>.
+              </span>
+            </li>
+          </ol>
+        )}
         <p className="soloist-setup-wait" role="status">
           <LoaderCircle className="spin" size={18} />
           <span>Waiting for you to pick {SOLOIST_DEVICE}…</span>
         </p>
+        {desktopApp && (
+          <details className="soloist-setup-help">
+            <summary>Use your phone instead</summary>
+            <ul>
+              <li>
+                Open the Spotify app on your phone, on the same Wi-Fi as this
+                computer.
+              </li>
+              <li>
+                Play any song, tap the devices icon and pick {SOLOIST_DEVICE}.
+              </li>
+            </ul>
+          </details>
+        )}
         <details className="soloist-setup-help">
           <summary>{SOLOIST_DEVICE} isn't in the list</summary>
           <ul>

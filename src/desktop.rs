@@ -8433,6 +8433,16 @@ fn soloist_supported() -> bool {
 fn soloist_has_key() -> bool {
     crate::soloist::api_key().is_ok_and(|key| key.is_some())
 }
+
+#[tauri::command]
+fn spotify_app_installed() -> bool {
+    crate::soloist::spotify_app_installed()
+}
+
+#[tauri::command]
+fn open_spotify_app() -> std::result::Result<(), String> {
+    crate::soloist::open_spotify_app().map_err(error)
+}
 #[tauri::command]
 fn configure_spicy_lyrics(
     key: String,
@@ -12286,6 +12296,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             soloist_key,
             soloist_has_key,
             soloist_supported,
+            spotify_app_installed,
+            open_spotify_app,
             resume_after_restart,
             take_link,
             window_fullscreen,
