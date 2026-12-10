@@ -10,6 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   Fragment,
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -354,6 +355,32 @@ const meta = (track: Track): SongMeta => ({
   spotifyId: track.uri.startsWith("ytm:track:") ? undefined : track.id,
   durationMs: track.duration_ms,
   songwriters: track.songwriters,
+});
+
+// React 19 rewrites an input's name and type on every update, so the adder
+// on each line re-renders only when its line does.
+const LineAdder = memo(function LineAdder({
+  line,
+  onFocus,
+  onKeyDown,
+}: {
+  line: number;
+  onFocus: (line: number) => void;
+  onKeyDown: (
+    event: ReactKeyboardEvent<HTMLInputElement>,
+    line: number,
+  ) => void;
+}) {
+  return (
+    <input
+      className="ttml-chip-add"
+      aria-label={`Add words to line ${line + 1}`}
+      placeholder="Type word here"
+      spellCheck={false}
+      onFocus={() => onFocus(line)}
+      onKeyDown={(event) => onKeyDown(event, line)}
+    />
+  );
 });
 
 function TimePill({ ms, end }: { ms?: number; end?: boolean }) {
@@ -1027,6 +1054,55 @@ export function TtmlCreator({
     history.current.past.push(linesNow.current);
     setLinesRaw(next);
   }, [setLinesRaw]);
+  const focusAdder = useCallback(
+    (line: number) =>
+      setCursor((at) => (at.line === line ? at : { line, unit: 0 })),
+    [],
+  );
+  const adderKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement>, lineIndex: number) => {
+      if (event.key === "Escape") event.currentTarget.blur();
+      const box = event.currentTarget;
+      const key = event.key.toLowerCase();
+      const lines = linesNow.current;
+      // An empty box hands undo to the creator, so a line
+      // just added with Enter can be taken back.
+      if (
+        !box.value &&
+        (IS_MAC ? event.metaKey : event.ctrlKey) &&
+        (key === "z" || key === "y")
+      ) {
+        event.preventDefault();
+        box.blur();
+        (key === "y" || event.shiftKey ? redo : undo)();
+        return;
+      }
+      if (
+        !box.value &&
+        event.key === "Backspace" &&
+        !lines[lineIndex]?.units.length &&
+        lines.length > 1
+      ) {
+        event.preventDefault();
+        const next = removeLine(lines, lineIndex);
+        setLines(next);
+        setCursor(
+          clampCursor(next, {
+            line: Math.max(0, lineIndex - 1),
+            unit: 0,
+          }),
+        );
+        return;
+      }
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = appendWords(lines, lineIndex, box.value);
+      box.value = "";
+      if (next !== lines) setLines(next);
+    },
+    [undo, redo, setLines],
+  );
 
   const [textMode, setTextMode] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -4332,60 +4408,10 @@ export function TtmlCreator({
                   </Fragment>
                 );
               const adder = (
-                <input
-                  className="ttml-chip-add"
-                  aria-label={`Add words to line ${lineIndex + 1}`}
-                  placeholder="Type word here"
-                  spellCheck={false}
-                  onFocus={() =>
-                    setCursor((at) =>
-                      at.line === lineIndex ? at : { line: lineIndex, unit: 0 },
-                    )
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") event.currentTarget.blur();
-                    const box = event.currentTarget;
-                    const key = event.key.toLowerCase();
-                    // An empty box hands undo to the creator, so a line
-                    // just added with Enter can be taken back.
-                    if (
-                      !box.value &&
-                      (IS_MAC ? event.metaKey : event.ctrlKey) &&
-                      (key === "z" || key === "y")
-                    ) {
-                      event.preventDefault();
-                      box.blur();
-                      (key === "y" || event.shiftKey ? redo : undo)();
-                      return;
-                    }
-                    if (
-                      !box.value &&
-                      event.key === "Backspace" &&
-                      !line.units.length &&
-                      lines.length > 1
-                    ) {
-                      event.preventDefault();
-                      const next = removeLine(lines, lineIndex);
-                      setLines(next);
-                      setCursor(
-                        clampCursor(next, {
-                          line: Math.max(0, lineIndex - 1),
-                          unit: 0,
-                        }),
-                      );
-                      return;
-                    }
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const next = appendWords(
-                      lines,
-                      lineIndex,
-                      event.currentTarget.value,
-                    );
-                    event.currentTarget.value = "";
-                    if (next !== lines) setLines(next);
-                  }}
+                <LineAdder
+                  line={lineIndex}
+                  onFocus={focusAdder}
+                  onKeyDown={adderKeyDown}
                 />
               );
               return (
