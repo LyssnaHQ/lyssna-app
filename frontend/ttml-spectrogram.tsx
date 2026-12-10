@@ -400,9 +400,11 @@ export function TtmlSpectrogram({
     observer.observe(element);
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
-      browsed.current = performance.now();
+      const locked = centred.current.center && centred.current.playing;
       const box = element.getBoundingClientRect();
-      const x = event.clientX - box.left;
+      // Centred and playing, the view belongs to the playhead: zoom keeps it
+      // in the middle and scrolling does nothing.
+      const x = locked ? box.width / 2 : event.clientX - box.left;
       const goal = target.current;
       if (event.ctrlKey) {
         const at = (goal.scroll + x) / goal.zoom;
@@ -415,6 +417,8 @@ export function TtmlSpectrogram({
           scroll: clampScroll(at * zoomTo - x, zoomTo),
         };
       } else {
+        if (locked) return;
+        browsed.current = performance.now();
         target.current = {
           ...goal,
           scroll: clampScroll(
@@ -445,6 +449,12 @@ export function TtmlSpectrogram({
   // Scrolling away while the song plays holds the view for a while before
   // following the playhead again.
   const browsed = useRef(-Infinity);
+  const centred = useRef({ center, playing });
+  centred.current = { center, playing };
+  const pausedAt = useRef(-Infinity);
+  useEffect(() => {
+    if (!playing) pausedAt.current = performance.now();
+  }, [playing]);
   useEffect(() => {
     const jumped = Math.abs(shown - last.current) > 1000;
     last.current = shown;
@@ -456,7 +466,9 @@ export function TtmlSpectrogram({
     // Reopening the creator while paused starts the view at the playhead.
     const opening = !placed.current;
     placed.current = true;
-    if (center && ((playing && resting) || jumped || opening)) {
+    // Paused, the view stays on the playhead until the listener scrolls away.
+    const browsedSincePause = !playing && browsed.current > pausedAt.current;
+    if (center && (playing || !browsedSincePause || jumped || opening)) {
       // Centred, the song slides under a still playhead, so no glide.
       const goal = clampScroll(x - width / 2, target.current.zoom);
       if (frame.current !== null) cancelAnimationFrame(frame.current);
