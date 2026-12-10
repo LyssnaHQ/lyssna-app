@@ -2924,8 +2924,10 @@ small {
 .now-artists {
   font-size: 17px;
   color: light-dark(#1e1e1ec9, #e1e1e1c9);
-  margin-top: 7px;
-  line-height: 1.5;
+  /* Pulled up rather than a tighter line height, which would clip accented
+     capitals in the marquee. */
+  margin-top: -4px;
+  line-height: 1.4;
 }
 .now-track-stats {
   font-size: 13px;
@@ -9297,7 +9299,7 @@ button.contributor-avatar {
 }
 
 .now-track:has(+ .song-video-switch) {
-  padding-bottom: 6px;
+  padding-bottom: 2px;
 }
 .song-video-switch {
   display: flex;
