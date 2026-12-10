@@ -1233,8 +1233,8 @@ export function TtmlCreator({
         .catch(() => {});
     }, delay);
   };
-  // The panel stays open through edits and follows them. Lyssna limits
-  // Genius requests, so a run of edits asks once it settles.
+  // The panel stays open through edits and follows them, asking Lyssna
+  // again once a run of edits settles.
   useEffect(() => {
     if (!review || review.shown === lines) return;
     if (!review.shown) {
@@ -1242,7 +1242,7 @@ export function TtmlCreator({
       return;
     }
     setReview({ ...review, shown: lines, edited: true });
-    refreshReview(review, lines, 1500);
+    refreshReview(review, lines, 400);
   }, [lines, review]);
   /** The review's lines are still the ones on screen, so its line numbers hold. */
   const reviewCurrent = () => {

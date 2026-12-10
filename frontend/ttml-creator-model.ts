@@ -276,24 +276,42 @@ export interface GeniusAlignment {
   changes: GeniusChanges;
 }
 
-/** Renames one key on an object, leaving every other field as it is. */
-function renamed<T extends object>(value: T, from: string, to: string): T {
-  if (!(from in value)) return value;
-  const { [from]: moved, ...rest } = value as Record<string, unknown>;
-  return { ...rest, [to]: moved } as T;
+/** Renames keys on an object, leaving every other field as it is. */
+function renamed<T extends object>(
+  value: T,
+  names: [from: string, to: string][],
+): T {
+  const out = { ...value } as Record<string, unknown>;
+  for (const [from, to] of names) {
+    if (!(from in out)) continue;
+    out[to] = out[from];
+    delete out[from];
+  }
+  return out as T;
 }
 
-/** The creator's lines in the API's shape: only `sungBy` becomes `sung_by`,
- *  on lines and units; every other field goes as it is. */
+/** Fields the API reads, in its snake_case; every other field goes as it is. */
+const UNIT_NAMES: [string, string][] = [
+  ["sungBy", "sung_by"],
+  ["explicitSpace", "explicit_space"],
+];
+const LINE_NAMES: [string, string][] = [
+  ["sungBy", "sung_by"],
+  ["lineTiming", "line_timing"],
+];
+const back = (names: [string, string][]) =>
+  names.map(([ours, theirs]): [string, string] => [theirs, ours]);
+
+/** The creator's lines in the API's shape: `sungBy`, `explicitSpace` and
+ *  `lineTiming` go in snake_case; every other field goes as it is. */
 export const linesToApi = (lines: CreatorLine[]) =>
   lines.map((line) =>
     renamed(
       {
         ...line,
-        units: line.units.map((unit) => renamed(unit, "sungBy", "sung_by")),
+        units: line.units.map((unit) => renamed(unit, UNIT_NAMES)),
       },
-      "sungBy",
-      "sung_by",
+      LINE_NAMES,
     ),
   );
 
@@ -303,10 +321,9 @@ export const linesFromApi = (lines: CreatorLine[]): CreatorLine[] =>
     renamed(
       {
         ...line,
-        units: line.units.map((unit) => renamed(unit, "sung_by", "sungBy")),
+        units: line.units.map((unit) => renamed(unit, back(UNIT_NAMES))),
       },
-      "sung_by",
-      "sungBy",
+      back(LINE_NAMES),
     ),
   );
 

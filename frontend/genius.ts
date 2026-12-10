@@ -30,6 +30,8 @@ export interface AlignRequest {
   lines?: CreatorLine[];
   /** The draft before a change was applied; asks only for the review. */
   before?: CreatorLine[];
+  /** Sections only: the share of words that must line up for any to be placed. */
+  min_coverage?: number;
 }
 
 /** Genius's sections, lyrics fixes or a fresh draft, lined up with the

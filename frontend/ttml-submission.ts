@@ -15,7 +15,11 @@ export function youtubeMusicUploadBlock(track?: Track) {
 
 export async function sectionsForUpload(lines: CreatorLine[], track: Track) {
   if (lines.some((line) => line.part?.trim())) return lines;
-  const found = await geniusAlign(track, { mode: "sections", lines }).catch(
+  const found = await geniusAlign(track, {
+    mode: "sections",
+    lines,
+    min_coverage: 0.5,
+  }).catch(
     () => undefined,
   );
   const tagged = found?.changed ? found.lines : undefined;

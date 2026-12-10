@@ -1761,8 +1761,9 @@ describe("TTML Creator and Lyssna's Genius alignment", () => {
   const line: CreatorLine = {
     units: [
       { text: "Hold", joined: false, start: 4000, end: 4300, sungBy: "B" },
-      { text: "on", joined: false, roman: "o|n" },
+      { text: "on", joined: false, roman: "o|n", explicitSpace: true },
     ],
+    lineTiming: { start: 4000, end: 5000 },
     background: false,
     opposite: true,
     translation: "Vydrž",
@@ -1771,14 +1772,15 @@ describe("TTML Creator and Lyssna's Genius alignment", () => {
     sungBy: "B",
   };
 
-  it("renames only sungBy on the way to the API and back", () => {
+  it("renames only the fields the API reads, on the way there and back", () => {
     const sent = linesToApi([line]);
     expect(sent).toEqual([
       {
         units: [
           { text: "Hold", joined: false, start: 4000, end: 4300, sung_by: "B" },
-          { text: "on", joined: false, roman: "o|n" },
+          { text: "on", joined: false, roman: "o|n", explicit_space: true },
         ],
+        line_timing: { start: 4000, end: 5000 },
         background: false,
         opposite: true,
         translation: "Vydrž",

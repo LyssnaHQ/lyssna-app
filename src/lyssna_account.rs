@@ -1404,12 +1404,31 @@ fn genius_call(client: &Client, request: RequestBuilder) -> Result<serde_json::V
     Ok(response.json()?)
 }
 
-/// A song's lyrics from Genius, with italic and bold marked as `genius::ITALIC` and `genius::BOLD`.
-pub fn genius_lyrics(client: &Client, title: &str, artist: &str) -> Result<serde_json::Value> {
+/// A song's lyrics from Genius, with italic and bold marked as U+E000…U+E003;
+/// or, `romanized`, Genius Romanizations' page for it in plain text.
+pub fn genius_lyrics(
+    client: &Client,
+    title: &str,
+    artist: &str,
+    romanized: bool,
+) -> Result<serde_json::Value> {
+    let mut query = vec![("title", title), ("artist", artist)];
+    if romanized {
+        query.push(("romanized", "1"));
+    }
+    genius_call(
+        client,
+        client.get(format!("{API}/v1/genius/lyrics")).query(&query),
+    )
+}
+
+/// A song's lyrics beside Genius's English translation, both plain; `original`
+/// and `english` are null when it has none or is already in English.
+pub fn genius_translation(client: &Client, title: &str, artist: &str) -> Result<serde_json::Value> {
     genius_call(
         client,
         client
-            .get(format!("{API}/v1/genius/lyrics"))
+            .get(format!("{API}/v1/genius/translation"))
             .query(&[("title", title), ("artist", artist)]),
     )
 }

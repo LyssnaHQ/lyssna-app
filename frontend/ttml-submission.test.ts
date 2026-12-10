@@ -63,7 +63,7 @@ describe("TTML upload preparation", () => {
     const prepared = await sectionsForUpload(lines, track);
     expect(rpc).toHaveBeenCalledWith("genius_align", {
       track,
-      request: { mode: "sections", lines },
+      request: { mode: "sections", lines, min_coverage: 0.5 },
     });
     expect(prepared.map((line) => line.part)).toEqual(["Verse", "Chorus"]);
     expect(prepared.map((line) => line.units)).toEqual(lines.map((line) => line.units));
