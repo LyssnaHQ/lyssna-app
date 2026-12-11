@@ -5752,6 +5752,10 @@ function App() {
                                       className="text-link track-name"
                                       onClick={(event) => {
                                         event.stopPropagation();
+                                        // stopPropagation skips the global
+                                        // blur-after-click, so blur here.
+                                        if (event.detail > 0)
+                                          event.currentTarget.blur();
                                         selectRow(index, event);
                                         // Ctrl and Shift clicks only select.
                                         if (
