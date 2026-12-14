@@ -1871,43 +1871,46 @@ export function SettingsWindow({
             onChange={(audio_quality) => onSettings({ audio_quality })}
           />
         </SettingRow>,
-        flag(
-          "crossfade",
-          "Crossfade songs",
-          soloistPlays
-            ? "Fade each song into the next when one runs into the other, as Spotify does. Spotify Soloist picks this up the next time playback is paused."
-            : "Fade each song into the next when one runs into the other, as Spotify does.",
-          "crossfade fade transition gapless overlap blend",
-          needsPremium,
-        ),
-        settings.crossfade && !free ? (
-          <SettingRow
-            key="crossfade-seconds"
-            label={`Crossfade length: ${settings.crossfade_seconds || 5} s`}
-            help="How long the end of one song overlaps the start of the next."
-            keywords="crossfade seconds length duration"
-          >
-            <SettingsRange
-              label="Crossfade seconds"
-              value={settings.crossfade_seconds || 5}
-              min={1}
-              max={12}
-              fallback={5}
-              onChange={(crossfade_seconds) =>
-                onSettings({ crossfade_seconds })
-              }
-            />
-          </SettingRow>
-        ) : null,
-        settings.crossfade && !free
-          ? flag(
-              "crossfade_picked",
-              "Crossfade when you pick or skip",
-              "Also fade when you play a song yourself or skip forward or back. Off starts the new song straight away.",
-              "crossfade manual pick skip click play song",
-              soloistPlays,
-            )
-          : null,
+        // Spotify Soloist always plays without crossfade, so the rows only
+        // show for Lyssna's own player.
+        ...(soloistPlays
+          ? []
+          : [
+              flag(
+                "crossfade",
+                "Crossfade songs",
+                "Fade each song into the next when one runs into the other, as Spotify does.",
+                "crossfade fade transition gapless overlap blend",
+                needsPremium,
+              ),
+              settings.crossfade && !free ? (
+                <SettingRow
+                  key="crossfade-seconds"
+                  label={`Crossfade length: ${settings.crossfade_seconds || 5} s`}
+                  help="How long the end of one song overlaps the start of the next."
+                  keywords="crossfade seconds length duration"
+                >
+                  <SettingsRange
+                    label="Crossfade seconds"
+                    value={settings.crossfade_seconds || 5}
+                    min={1}
+                    max={12}
+                    fallback={5}
+                    onChange={(crossfade_seconds) =>
+                      onSettings({ crossfade_seconds })
+                    }
+                  />
+                </SettingRow>
+              ) : null,
+              settings.crossfade && !free
+                ? flag(
+                    "crossfade_picked",
+                    "Crossfade when you pick or skip",
+                    "Also fade when you play a song yourself or skip forward or back. Off starts the new song straight away.",
+                    "crossfade manual pick skip click play song",
+                  )
+                : null,
+            ]),
       ],
     ],
     [

@@ -18825,7 +18825,9 @@ test("Soloist greys out playback settings it cannot honour", async ({
   await openSettings(page, "Playback");
   const row = page.locator(".setting-row", { hasText: "Audio output" });
   const quality = page.getByLabel("Streaming quality", { exact: true });
+  const crossfade = page.getByRole("switch", { name: "Crossfade songs" });
   await expect(row).not.toHaveClass(/unavailable/);
+  await expect(crossfade).toBeVisible();
   await expect(quality.locator('option[value="lossless"]')).toHaveCount(0);
   await expect(page.locator(".soloist-refused")).toBeVisible();
   await page.getByLabel("Play through Spotify Soloist").click();
@@ -18836,6 +18838,8 @@ test("Soloist greys out playback settings it cannot honour", async ({
     .click();
   await openSettings(page, "Playback");
   await expect(row).toHaveClass(/unavailable/);
+  // Soloist never crossfades.
+  await expect(crossfade).toHaveCount(0);
   // Only Soloist plays Lossless.
   await quality.selectOption("lossless");
   await expect(quality).toHaveValue("lossless");
@@ -24538,29 +24542,32 @@ test("the account menu switches to, adds and removes accounts signed in here", a
   await expect(page.locator(".track-row")).toHaveCount(0);
 });
 
-test("Spotify Free caps quality at High and turns crossfade off, keeping the choices", async ({
+test("Spotify Free caps quality at High and Soloist hides crossfade, keeping the choices", async ({
   page,
 }) => {
   await startClient(page);
-  await page.evaluate(() => {
-    const test = (window as any).__clientTest;
-    test.emit({ type: "account_plan", free: true });
-  });
   await openSettings(page, "Playback");
-  await page.getByLabel("Play through Spotify Soloist").check();
+  const crossfade = page.locator(".setting-row", { hasText: "Crossfade songs" });
+  await expect(crossfade).toBeVisible();
+  await page.getByLabel("Play through Spotify Soloist").click();
+  await page
+    .getByRole("dialog", { name: "Starting Spotify Soloist" })
+    .getByRole("button", { name: "Hide" })
+    .click();
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({ type: "account_plan", free: true }),
+  );
+  await openSettings(page, "Playback");
   const quality = page.getByLabel("Streaming quality", { exact: true });
   await expect(quality.locator('option[value="lossless"]')).toHaveCount(0);
   await expect(
     page.locator(".setting-row", { hasText: "Streaming quality" }),
   ).toContainText("Spotify Free plays up to High");
-  const crossfade = page.locator(".setting-row", { hasText: "Crossfade songs" });
-  await expect(crossfade).toHaveClass(/unavailable/);
-  await expect(crossfade).toContainText("Needs Spotify Premium");
+  await expect(crossfade).toHaveCount(0);
   await page.evaluate(() =>
     (window as any).__clientTest.emit({ type: "account_plan", free: false }),
   );
   await expect(quality.locator('option[value="lossless"]')).toHaveCount(1);
-  await expect(crossfade).not.toHaveClass(/unavailable/);
 });
 
 test("snow falls behind a winter song's lyrics only in its season", async ({

@@ -230,7 +230,6 @@ fn set_soloist(inner: &Inner, wanted: bool) {
     };
     if wanted && slot.is_none() {
         if let Ok(snapshot) = inner.snapshot.lock() {
-            crate::soloist::set_crossfade(soloist_crossfade(&snapshot.settings));
             apply_quality(&snapshot.settings);
             crate::soloist_link::remember_volume(snapshot.settings.volume_percent);
         }
@@ -258,11 +257,9 @@ fn set_soloist(inner: &Inner, wanted: bool) {
                         }
                     }
                     // After a song ends on its own, the next one's audio
-                    // trails Soloist's first reports of it. A crossfade
-                    // starts it under the last song's tail instead.
+                    // trails Soloist's first reports of it.
                     let uri = state.track.as_ref().map(|track| track.uri.clone());
-                    if !crate::soloist::crossfades()
-                        && let (Some(previous), Some(uri)) = (&last_playing, &uri)
+                    if let (Some(previous), Some(uri)) = (&last_playing, &uri)
                         && let Some(lag) = crate::soloist_link::handover_lag(previous, &state)
                     {
                         native::diagnostic(&format!("soloist holds the next song {lag} ms"));
@@ -2358,7 +2355,6 @@ impl Desktop {
                             snapshot.free_account = free;
                             FREE_ACCOUNT.store(free, Ordering::Release);
                             apply_quality(&snapshot.settings);
-                            crate::soloist::set_crossfade(soloist_crossfade(&snapshot.settings));
                             emit(json!({"type":"account_plan","free":free}));
                         }
                         Event::ProfileRefreshed(profile) => {
@@ -7963,13 +7959,6 @@ fn apply_quality(settings: &crate::config::Settings) {
     crate::soloist::set_quality(playing.spotify_level());
     crate::offline_sync::set_quality(settings.download_quality.kbps());
 }
-fn soloist_crossfade(settings: &crate::config::Settings) -> u8 {
-    if FREE_ACCOUNT.load(Ordering::Acquire) {
-        0
-    } else {
-        settings.active_crossfade_seconds()
-    }
-}
 /// TTML Creator repeats one song and stops at its end; a crossfade would
 /// fade out its last seconds into its own start.
 static CROSSFADE_HELD: AtomicBool = AtomicBool::new(false);
@@ -7984,9 +7973,6 @@ fn apply_crossfade(
         settings.active_crossfade_seconds()
     };
     controls.set_crossfade(account, seconds, settings.crossfade_picked);
-    // Soloist takes a new crossfade only by restarting, which drops its song
-    // and position; the creator plays the song itself while Soloist waits.
-    crate::soloist::set_crossfade(soloist_crossfade(settings));
 }
 #[tauri::command]
 fn hold_crossfade(held: bool, state: State<'_, Desktop>) -> std::result::Result<(), String> {
