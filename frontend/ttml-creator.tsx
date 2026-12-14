@@ -806,10 +806,6 @@ export function TtmlCreator({
   }, [recordingId, local, isPlaying]);
   const sync = useCreatorSync({
     audioId: audioId === undefined ? recordingId : undefined,
-    durationMs: audioDuration,
-    read: clock.read,
-    playing: state.playback.is_playing,
-    onPlayer,
     notify,
   });
 
