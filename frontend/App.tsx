@@ -2520,6 +2520,13 @@ function App() {
       .isFullscreen()
       .then((value) => setImmersive(!!value));
   }, []);
+  // The website's full screen is only the Lyrics page, so leaving that page
+  // leaves it too, and the creator gets its player bar back.
+  useEffect(() => {
+    if (__LYSSNA_WEB__ && immersive && center !== "lyrics")
+      void fullscreen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [center, immersive]);
   const closeAnimatorPanel = () => {
     setAnimatorPanel(false);
     if (animatorFullscreen.current) void fullscreen(false);
@@ -4832,7 +4839,9 @@ function App() {
               onSave={save}
               queueOpen={sidebar && panel === "queue"}
             >
-              {draftLyrics && playingUri && (
+              {/* The website reaches the Lyrics page only from the
+                  creator, so the way back always shows there. */}
+              {(draftLyrics || __LYSSNA_WEB__) && playingUri && (
                 <div className="ttml-draft-banner" role="status">
                   <span>Showing your TTML draft</span>
                   <button onClick={() => setCenter("ttml")}>

@@ -58,7 +58,7 @@ let first: { bytes: ArrayBuffer; loaded: Promise<Loaded> } | undefined;
 
 // The visitor's file itself, so the Lyrics page can play it once the
 // creator, which plays its own decoded copy, has closed.
-let song: { uri: string; url: string } | undefined;
+let song: { uri: string; url: string; bytes: ArrayBuffer } | undefined;
 
 const music = new Audio();
 music.preload = "auto";
@@ -81,6 +81,7 @@ function emit(payload: unknown) {
 }
 
 let speed = 1;
+let immersive = false;
 const now = () =>
   playing ? position + (performance.now() - positionAt) * speed : position;
 
@@ -179,7 +180,7 @@ export async function prepare(file: File, as?: Track) {
     if (isrcs.length) matched = { uri: as.uri, isrcs };
   }
   if (song) URL.revokeObjectURL(song.url);
-  song = { uri: track.uri, url: URL.createObjectURL(file) };
+  song = { uri: track.uri, url: URL.createObjectURL(file), bytes };
   position = 0;
   stop();
   playing = false;
@@ -497,11 +498,46 @@ function audioContext() {
 function stop() {
   playEpoch++;
   clearTimeout(endTimer);
+  clearTimeout(quieting);
   music.pause();
+  music.volume = gain(volume);
   try {
     clip?.stop();
   } catch {}
   clip = undefined;
+}
+
+// The creator stops its audio as it closes and the Lyrics page starts the
+// same song a moment later, and the other way round. A stop only silences
+// the song at once and pauses it shortly after, so a start that follows
+// carries on with it instead of pausing and seeking.
+let quieting = 0;
+function quiet() {
+  if (music.paused) return stop();
+  playEpoch++;
+  clearTimeout(endTimer);
+  try {
+    clip?.stop();
+  } catch {}
+  clip = undefined;
+  music.volume = 0;
+  clearTimeout(quieting);
+  quieting = window.setTimeout(() => {
+    music.pause();
+    music.volume = gain(volume);
+  }, 250);
+}
+
+function carryOn(url: string, fromMs: number, rate: number) {
+  if (music.paused || music.src !== url) return false;
+  clearTimeout(quieting);
+  playEpoch++;
+  clearTimeout(endTimer);
+  music.volume = gain(volume);
+  music.playbackRate = rate;
+  if (Math.abs(music.currentTime * 1000 - fromMs) > 30)
+    music.currentTime = fromMs / 1000;
+  return true;
 }
 
 function fileFor(audioId?: number) {
@@ -512,6 +548,11 @@ function fileFor(audioId?: number) {
 
 async function playSong(fromMs: number) {
   if (!song || song.uri !== track?.uri) return;
+  if (carryOn(song.url, fromMs, speed)) {
+    position = fromMs;
+    positionAt = performance.now();
+    return report(true);
+  }
   stop();
   const epoch = playEpoch;
   if (music.src !== song.url) {
@@ -565,9 +606,11 @@ async function creatorPlay(args: {
   speed: number;
   volume: number;
 }) {
+  const file = fileFor(args.audioId);
+  const rate = Math.max(0.25, args.speed / 100);
+  if (args.toMs === null && carryOn(file.url, args.fromMs, rate)) return;
   stop();
   const epoch = playEpoch;
-  const file = fileFor(args.audioId);
   if (music.src !== file.url) {
     music.src = file.url;
     music.load();
@@ -642,7 +685,7 @@ function player(request: {
     case "pause":
       position = now();
       playing = false;
-      if (!files.size) stop();
+      if (!files.size) quiet();
       return report();
     case "seek":
       position = request.positionMs ?? 0;
@@ -689,8 +732,12 @@ async function invoke(command: string, args: any = {}) {
     case "plugin:event|unlisten":
       handlers.delete(args.eventId);
       return;
+    // Full screen here is the app's immersive Lyrics page inside the tab.
     case "plugin:window|is_fullscreen":
-      return false;
+      return immersive;
+    case "window_fullscreen":
+      immersive = !!args.enabled;
+      return;
     case "bootstrap":
       return snapshot();
     case "player":
@@ -710,18 +757,26 @@ async function invoke(command: string, args: any = {}) {
       const bytes = args as ArrayBuffer;
       const ready = first;
       first = undefined;
-      const { id, durationMs } =
+      // Checked before decoding, which empties the buffer it reads.
+      const ours = !!song && sameBytes(song.bytes, bytes);
+      const loaded =
         ready && sameBytes(ready.bytes, bytes)
           ? await ready.loaded
           : await decode(bytes);
-      return { audioId: id, durationMs };
+      // The song's own address, so the creator and the Lyrics page play
+      // one audio stream and can hand it over without a gap.
+      if (song && ours && loaded.url !== song.url) {
+        URL.revokeObjectURL(loaded.url);
+        loaded.url = song.url;
+      }
+      return { audioId: loaded.id, durationMs: loaded.durationMs };
     }
     case "creator_release_audio": {
       const file = files.get(args.audioId);
       if (!file) return;
       files.delete(args.audioId);
       if (latest === file) latest = undefined;
-      URL.revokeObjectURL(file.url);
+      if (file.url !== song?.url) URL.revokeObjectURL(file.url);
       return engine("release", [file.id]);
     }
     case "creator_play":
@@ -729,7 +784,7 @@ async function invoke(command: string, args: any = {}) {
     case "play_clip":
       return playClip(args);
     case "stop_clip":
-      return stop();
+      return quiet();
     case "creator_volume":
       setVolume(args.volume);
       return;
