@@ -189,6 +189,7 @@ import {
 } from "./timing-assistance";
 import { createPortal } from "react-dom";
 import { rpc } from "./bridge";
+import { CreatorSyncLock, SyncButton, useCreatorSync } from "./creator-sync";
 import { askSignIn } from "./sign-in-request";
 import {
   hasLyrics,
@@ -545,6 +546,10 @@ export function TtmlCreator({
   const [track, setTrack] = useState<Track | undefined>(playing);
   useEffect(() => {
     if (!track && playing) setTrack(playing);
+    // On the website the loaded file is the song, so a new file moves the
+    // draft onto it.
+    else if (__LYSSNA_WEB__ && playing && playing.uri !== track?.uri)
+      setTrack(playing);
   }, [track, playing]);
 
   const [lines, setLinesState] = useState<CreatorLine[]>([]);
@@ -649,12 +654,17 @@ export function TtmlCreator({
     audioId: number;
     revision: number;
     covered: [number, number][];
+    shift_ms: number;
   }>();
   useEffect(() => {
     if (recordingId === undefined) return;
     let current = true;
     const poll = () =>
-      rpc<{ revision: number; covered: [number, number][] }>(
+      rpc<{
+        revision: number;
+        covered: [number, number][];
+        shift_ms: number;
+      }>(
         "creator_recording",
         { audioId: recordingId },
       )
@@ -751,14 +761,46 @@ export function TtmlCreator({
     }, 250);
     return () => window.clearInterval(timer);
   }, [local, slowed, own.playing, own.read, recordedOver, notify]);
-  const position = (local ? own.position : clock.position) + heard;
+  // Soloist's reports place a seek where it was asked to land, not where
+  // its audio does; the recording measures the gap for each stretch.
+  const [liveShift, setLiveShift] = useState<number>();
+  const soloShift =
+    local || !recordingOver
+      ? 0
+      : (liveShift ?? (coverage ? coverage.shift_ms : 0));
+  const soloShiftRef = useRef(soloShift);
+  soloShiftRef.current = soloShift;
+  const position =
+    (local ? own.position : clock.position + soloShift) + heard;
   const readClock = local ? own.read : clock.read;
   const read = useCallback(
-    (at?: number) => readClock(at) + heard,
-    [readClock, heard],
+    (at?: number) => readClock(at) + soloShift + heard,
+    [readClock, soloShift, heard],
   );
   const rate = local ? own.rate : (state.playback_rate ?? 1);
   const isPlaying = local ? own.playing : state.playback.is_playing;
+  useEffect(() => {
+    setLiveShift(undefined);
+    if (recordingId === undefined || local || !isPlaying) return;
+    let current = true;
+    const timer = window.setInterval(() => {
+      rpc<{ shift_ms: number }>("creator_recording", { audioId: recordingId })
+        .then((found) => current && setLiveShift(found.shift_ms))
+        .catch(() => undefined);
+    }, 400);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+    };
+  }, [recordingId, local, isPlaying]);
+  const sync = useCreatorSync({
+    audioId: audioId === undefined ? recordingId : undefined,
+    durationMs: audioDuration,
+    read: clock.read,
+    playing: state.playback.is_playing,
+    onPlayer,
+    notify,
+  });
 
   const [savedAt, setSavedAt] = useState<number | undefined>();
   // Apple Music's sync the draft was seeded from: uploading names it, so
@@ -787,12 +829,20 @@ export function TtmlCreator({
     );
   }, []);
 
+  const onScreen = useRef({ lines, text });
+  onScreen.current = { lines, text };
   useEffect(() => {
     if (!track) return;
     const draft = loadDraft(track.uri);
-    const loaded = joinHyphenated(draft?.lines ?? []);
+    const carry =
+      __LYSSNA_WEB__ &&
+      !draft &&
+      (onScreen.current.lines.length > 0 || !!onScreen.current.text.trim());
+    const loaded = carry
+      ? onScreen.current.lines
+      : joinHyphenated(draft?.lines ?? []);
     setLinesRaw(loaded);
-    setText(draft?.text ?? "");
+    setText(carry ? onScreen.current.text : (draft?.text ?? ""));
     setMetadata(draft?.metadata);
     setSavedAt(draft?.savedAt);
     setAppleOriginal(draft?.appleOriginal);
@@ -962,7 +1012,7 @@ export function TtmlCreator({
     uri: playing?.uri,
   });
   soloistRef.current = {
-    read: clock.read,
+    read: () => clock.read() + soloShift,
     playing: state.playback.is_playing,
     uri: playing?.uri,
   };
@@ -1058,7 +1108,15 @@ export function TtmlCreator({
         const finished = at >= (track?.duration_ms ?? 0) - 1000;
         direct(onPlayerRef.current, {
           command: "seek",
-          positionMs: finished ? 0 : Math.round(at),
+          positionMs: finished
+            ? 0
+            : Math.max(
+                0,
+                Math.round(
+                  at -
+                    (recordingOver ? (coverageRef.current?.shift_ms ?? 0) : 0),
+                ),
+              ),
         });
         if (sounding && !finished)
           direct(onPlayerRef.current, { command: "play" });
@@ -2675,7 +2733,10 @@ export function TtmlCreator({
   );
   const seek = useCallback(
     (ms: number) =>
-      onPlayer({ command: "seek", positionMs: Math.max(0, Math.round(ms)) }),
+      onPlayer({
+        command: "seek",
+        positionMs: Math.max(0, Math.round(ms - soloShiftRef.current)),
+      }),
     [onPlayer],
   );
   // Right-clicking a word on the spectrogram plays only that word, as in
@@ -5603,6 +5664,9 @@ export function TtmlCreator({
                 <X size={16} aria-hidden="true" />
               </button>
             )}
+            {audioId === undefined && recordingOver && !local && (
+              <SyncButton syncing={sync.syncing} onSync={sync.start} />
+            )}
             <button
               className={`icon-button${spectral ? " active" : ""}`}
               aria-label="Spectrogram"
@@ -5615,6 +5679,7 @@ export function TtmlCreator({
           </>,
           playbar.extras,
         )}
+      {sync.syncing && <CreatorSyncLock progress={sync.progress} />}
     </section>
   );
 }

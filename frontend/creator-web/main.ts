@@ -115,6 +115,18 @@ async function feed(file: File) {
   }
 }
 
+// The creator files audio under the song it shows, so the new file waits
+// until the creator has moved onto it.
+async function switchTo(name: string, file: File) {
+  await waitFor(
+    () =>
+      document.querySelector(
+        ".ttml-creator header strong, .ttml-creator strong",
+      )?.textContent === name,
+  ).catch(() => {});
+  await feed(file);
+}
+
 // On the website the file is the song, so Load audio with another file
 // opens the creator on that song instead of timing this one against it.
 let switching = false;
@@ -130,10 +142,7 @@ document.addEventListener(
     switching = true;
     void (async () => {
       try {
-        await prepare(file);
-        await showCreator(false);
-        await showCreator(true);
-        await feed(file);
+        await switchTo(await prepare(file), file);
       } catch (error) {
         window.alert(
           `${error instanceof Error ? error.message : error}. Try another file.`,
@@ -191,10 +200,7 @@ window.addEventListener(SONG_NEEDED, (event) => {
     void (async () => {
       switching = true;
       try {
-        await prepare(file, song);
-        await showCreator(false);
-        await showCreator(true);
-        await feed(file);
+        await switchTo(await prepare(file, song), file);
       } catch (error) {
         window.alert(
           `${error instanceof Error ? error.message : error}. Try another file.`,

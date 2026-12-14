@@ -177,6 +177,7 @@ export async function prepare(file: File, as?: Track) {
   stop();
   playing = false;
   report();
+  return track.name;
 }
 
 /** Lyssna's API as the visitor signed in on lyssna.org, by its session cookie. */
