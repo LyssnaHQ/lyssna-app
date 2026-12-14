@@ -20,7 +20,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { CreatorAccount } from "./creator-account";
+import { CreatorAccount, CreatorAccountButton } from "./creator-account";
 import { IS_MAC, MODIFIER } from "./platform";
 import { SettingRow, SettingsQuery, Toggle } from "./setting-row";
 import {
@@ -480,15 +480,25 @@ export function CreatorSettingsDialog({
               <span>Reset keys</span>
             </button>
           )}
-          <label className="lyrics-settings-search">
-            <Search size={15} />
-            <input
-              aria-label="Search settings"
-              placeholder="Search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
+          <div className="lyrics-settings-head-actions">
+            {__LYSSNA_WEB__ && (
+              <CreatorAccountButton
+                onOpen={() => {
+                  setTab("Profile");
+                  setQuery("");
+                }}
+              />
+            )}
+            <label className="lyrics-settings-search">
+              <Search size={15} />
+              <input
+                aria-label="Search settings"
+                placeholder="Search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+          </div>
           <button
             className="icon-button"
             aria-label="Close settings"

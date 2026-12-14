@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, LogIn, LogOut, UserPlus } from "lucide-react";
+import { ExternalLink, LogIn, LogOut, UserPlus, UserRound } from "lucide-react";
 import { rpc, subscribe } from "./bridge";
 import type { Account } from "./lyssna-account";
 import { SettingRow } from "./setting-row";
 import { askSignIn } from "./sign-in-request";
 
-/** The website's creator: the lyssna.org account it shares cookies with. */
-export function CreatorAccount() {
+function useCreatorAccount() {
   const [account, setAccount] = useState<Account | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -27,6 +26,47 @@ export function CreatorAccount() {
       void stop.then((unlisten) => unlisten());
     };
   }, []);
+  return { account, loading };
+}
+
+/** The header's account button, as in Lyssna's own settings. */
+export function CreatorAccountButton({ onOpen }: { onOpen: () => void }) {
+  const { account, loading } = useCreatorAccount();
+  const [failed, setFailed] = useState<string>();
+  const avatar = account?.avatar_url ?? undefined;
+  return (
+    <button
+      type="button"
+      className="lyrics-settings-account"
+      aria-label={
+        account
+          ? `Lyssna account, ${account.username || "signed in"}`
+          : "Sign in to Lyssna"
+      }
+      onClick={() => {
+        onOpen();
+        if (!account && !loading) askSignIn();
+      }}
+    >
+      {avatar && avatar !== failed ? (
+        <img src={avatar} alt="" onError={() => setFailed(avatar)} />
+      ) : (
+        <UserRound size={16} aria-hidden="true" />
+      )}
+      <span>
+        {account
+          ? account.username || "Account"
+          : loading
+            ? "Account"
+            : "Sign in"}
+      </span>
+    </button>
+  );
+}
+
+/** The website's creator: the lyssna.org account it shares cookies with. */
+export function CreatorAccount() {
+  const { account, loading } = useCreatorAccount();
   const role =
     account && account.role !== "user"
       ? `${account.role[0].toUpperCase()}${account.role.slice(1)} · `
