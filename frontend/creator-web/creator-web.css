@@ -255,3 +255,22 @@ body .workspace {
   height: 1px;
   opacity: 0;
 }
+
+.ttml-preview.ttml-web-preview {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  bottom: 96px;
+  z-index: 5;
+  width: var(--web-preview-width);
+  background: #121212;
+}
+.ttml-web-preview > .ttml-hint {
+  margin: 24px;
+}
+body:has(.ttml-web-preview) {
+  --web-preview-width: min(420px, 34vw);
+}
+body:has(.ttml-web-preview) .workspace {
+  padding-right: calc(var(--web-preview-width) + 16px);
+}
