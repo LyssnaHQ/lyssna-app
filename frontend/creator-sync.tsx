@@ -7,6 +7,7 @@ export type CreatorSync = {
   syncing: boolean;
   progress: number;
   start: () => void;
+  cancel: () => void;
 };
 
 /**
@@ -25,10 +26,12 @@ export function useCreatorSync({
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const running = useRef(false);
+  const cancelled = useRef(false);
 
   const start = useCallback(() => {
     if (audioId === undefined || running.current) return;
     running.current = true;
+    cancelled.current = false;
     setProgress(0);
     setSyncing(true);
     const poll = window.setInterval(() => {
@@ -46,13 +49,23 @@ export function useCreatorSync({
             : "Waveform and spectrogram recorded, but Lyssna couldn't double-check their timing. Sync again if they look off.",
         ),
       )
-      .catch((error) => notifyRef.current(`Sync stopped: ${error}`, true))
+      .catch((error) =>
+        cancelled.current
+          ? notifyRef.current("Sync cancelled.")
+          : notifyRef.current(`Sync stopped: ${error}`, true),
+      )
       .finally(() => {
         window.clearInterval(poll);
         running.current = false;
         setSyncing(false);
       });
   }, [audioId]);
+
+  const cancel = useCallback(() => {
+    if (!running.current) return;
+    cancelled.current = true;
+    void rpc("creator_sync_cancel").catch(() => {});
+  }, []);
 
   useEffect(
     () => () => {
@@ -67,6 +80,12 @@ export function useCreatorSync({
     const hold = (event: Event) => {
       if (event instanceof KeyboardEvent && event.altKey && event.key === "F4")
         return;
+      if (
+        event instanceof KeyboardEvent &&
+        event.type === "keydown" &&
+        event.key === "Escape"
+      )
+        cancel();
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -81,12 +100,19 @@ export function useCreatorSync({
         window.removeEventListener(kind, hold, { capture: true });
       document.body.classList.remove("creator-syncing");
     };
-  }, [syncing]);
+  }, [syncing, cancel]);
 
-  return { syncing, progress, start };
+  return { syncing, progress, start, cancel };
 }
 
-export function CreatorSyncLock({ progress }: { progress: number }) {
+export function CreatorSyncLock({
+  progress,
+  onCancel,
+}: {
+  progress: number;
+  onCancel: () => void;
+}) {
+  const [cancelling, setCancelling] = useState(false);
   const percent = Math.round(progress * 100);
   return createPortal(
     <div
@@ -110,7 +136,7 @@ export function CreatorSyncLock({ progress }: { progress: number }) {
         <p id="creator-sync-detail">
           Soloist plays the song once from the start, then a few short moments
           to check the timing, so the waveform and spectrogram line up with what
-          you hear. Controls are locked until it finishes.
+          you hear. Controls are locked until it finishes or you cancel.
         </p>
         <div
           className="creator-sync-bar"
@@ -121,7 +147,20 @@ export function CreatorSyncLock({ progress }: { progress: number }) {
         >
           <div style={{ width: `${percent}%` }} />
         </div>
-        <span className="creator-sync-percent">{percent}%</span>
+        <div className="creator-sync-footer">
+          <button
+            type="button"
+            className="pill outline"
+            disabled={cancelling}
+            onClick={() => {
+              setCancelling(true);
+              onCancel();
+            }}
+          >
+            {cancelling ? "Cancelling…" : "Cancel"}
+          </button>
+          <span className="creator-sync-percent">{percent}%</span>
+        </div>
       </div>
     </div>,
     document.body,

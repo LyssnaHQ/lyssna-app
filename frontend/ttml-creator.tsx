@@ -5713,7 +5713,9 @@ export function TtmlCreator({
           </>,
           playbar.extras,
         )}
-      {sync.syncing && <CreatorSyncLock progress={sync.progress} />}
+      {sync.syncing && (
+        <CreatorSyncLock progress={sync.progress} onCancel={sync.cancel} />
+      )}
     </section>
   );
 }

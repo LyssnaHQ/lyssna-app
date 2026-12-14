@@ -21245,6 +21245,33 @@ test("TTML Creator Sync hands the recording pass to Lyssna", async ({
   expect((await calls("player")).slice(before)).toEqual([]);
 });
 
+test("TTML Creator Sync can be cancelled", async ({ page }) => {
+  const calls = await openCreatorWithSoloist(page, {
+    name: "Lyssna Player",
+    id: "soloist",
+  });
+  await page.evaluate(() => {
+    const test = (window as any).__clientTest;
+    test.answers.creator_sync = new Promise((_, reject) => {
+      test.failSync = reject;
+    });
+  });
+  await page
+    .getByRole("button", { name: "Sync waveform and spectrogram" })
+    .click();
+  const lock = page.getByRole("alertdialog", { name: "Syncing waveform…" });
+  await lock.getByRole("button", { name: "Cancel" }).click();
+  await expect
+    .poll(async () => (await calls("creator_sync_cancel")).length)
+    .toBe(1);
+  await expect(lock.getByRole("button", { name: "Cancelling…" })).toBeDisabled();
+  await page.evaluate(() =>
+    (window as any).__clientTest.failSync("it was cancelled."),
+  );
+  await expect(lock).toHaveCount(0);
+  await expect(page.getByText("Sync cancelled.")).toBeVisible();
+});
+
 test("TTML Creator puts a waveform and speed in the player bar", async ({
   page,
 }) => {
