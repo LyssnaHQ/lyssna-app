@@ -971,6 +971,9 @@ export function LyricsDisplay({
   // The first placement, as the page opens or an effect switches, lands on
   // the current line at once rather than sliding up from the top.
   const placed = useRef(false);
+  // The TTML Creator hands its position back just after the page opens, so
+  // a line change that soon is still part of the opening placement.
+  const placedAt = useRef(0);
   const ticked = useRef(0);
   const wording = useRef({
     lyrics,
@@ -1140,7 +1143,12 @@ export function LyricsDisplay({
         );
         return;
       }
-      if (reworded || !placed.current) {
+      if (
+        reworded ||
+        !placed.current ||
+        performance.now() - placedAt.current < 400
+      ) {
+        if (!placed.current) placedAt.current = performance.now();
         placed.current = true;
         reworded = false;
         cancelAnimationFrame(frame);
