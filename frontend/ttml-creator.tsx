@@ -3557,7 +3557,7 @@ export function TtmlCreator({
       if (reviewEditor.request() !== pendingReview) return;
       reviewEditor.cancel(pendingReview);
       notify("Couldn't open the submission. Try playing it again.", true);
-    }, 12_000);
+    }, (__LYSSNA_WEB__ ? 600 : 12) * 1000);
     return () => window.clearTimeout(timeout);
   }, [pendingReview]);
   // A submission opens once its song plays, so the editor holds that song;

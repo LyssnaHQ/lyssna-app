@@ -152,7 +152,7 @@ const sameBytes = (a: ArrayBuffer, b: ArrayBuffer) => {
 
 /** Decodes the visitor's song before the app starts, so the creator opens
  * on it with the right length. */
-export async function prepare(file: File) {
+export async function prepare(file: File, as?: Track) {
   const bytes = await file.arrayBuffer();
   const loaded = decode(bytes.slice(0));
   first = { bytes, loaded };
@@ -168,6 +168,11 @@ export async function prepare(file: File) {
     duration_ms: Math.round(durationMs),
     is_local: true,
   };
+  if (as) {
+    track = { ...as, duration_ms: Math.round(durationMs) };
+    const isrcs = known.get(as.uri) ?? [];
+    if (isrcs.length) matched = { uri: as.uri, isrcs };
+  }
   position = 0;
   stop();
   playing = false;
@@ -225,6 +230,7 @@ type CatalogueTrack = {
 // gets one when its visitor matches it to the song by ISRC or Spotify link.
 let matched: { uri: string; isrcs: string[] } | undefined;
 let fileName = "";
+const known = new Map<string, string[]>();
 const LENGTH_SLACK_MS = 2000;
 
 export function isrcOf(value: string) {
@@ -257,6 +263,65 @@ const isrcsOf = (items: CatalogueTrack[]) =>
   [
     ...new Set(items.flatMap((item) => item.isrcs.map(isrcOf).filter(Boolean))),
   ] as string[];
+
+/** A Lyssna catalogue entry as the app's track. */
+function catalogueTrack(item: CatalogueTrack): Track | undefined {
+  const isrc = item.isrcs.map(isrcOf).find(Boolean);
+  const uri = item.spotify_id
+    ? `spotify:track:${item.spotify_id}`
+    : isrc && `isrc:${isrc}`;
+  if (!uri) return undefined;
+  known.set(uri, isrcsOf([item]));
+  return {
+    uri,
+    ...(item.spotify_id ? { id: item.spotify_id } : {}),
+    name: item.title,
+    artists: item.artists.map((name) => ({ name }) as Track["artists"][number]),
+    album: {
+      name: item.album ?? "",
+      images: item.cover_url ? [{ url: item.cover_url, width: 640 }] : [],
+    } as Track["album"],
+    duration_ms: item.duration_ms ?? 0,
+    ...(isrc ? { isrc } : {}),
+    is_local: false,
+  } as Track;
+}
+
+async function resolveTrack(args: {
+  uri?: string;
+  isrc?: string;
+  durationMs?: number;
+}) {
+  const id = args.uri && spotifyIdOf(args.uri);
+  const query = id ?? (args.isrc && isrcOf(args.isrc));
+  if (!query) throw new Error("No song to look up");
+  const items = await resolveTracks(query);
+  const item =
+    items.find((each) => id && each.spotify_id === id) ??
+    items.find(
+      (each) =>
+        !args.durationMs ||
+        (each.duration_ms != null &&
+          Math.abs(each.duration_ms - args.durationMs) <= LENGTH_SLACK_MS),
+    );
+  const found = item && catalogueTrack(item);
+  if (!found) throw new Error("Lyssna couldn't find that song");
+  return found;
+}
+
+export const SONG_NEEDED = "lyssna:song-needed";
+
+// The website can't stream songs, so a song the app asks to play, such as a
+// submission under review, waits for the visitor's own copy of it.
+async function askForSong(uri: string) {
+  const song = await resolveTrack({ uri }).catch(() => undefined);
+  window.dispatchEvent(
+    new CustomEvent(SONG_NEEDED, {
+      detail:
+        song ?? ({ uri, name: "this song", artists: [] } as unknown as Track),
+    }),
+  );
+}
 
 function adopt(asked: Track, song: CatalogueTrack, isrcs: string[]) {
   matched = { uri: asked.uri, isrcs };
@@ -328,6 +393,36 @@ async function autoMatch(asked: Track, fileName: string) {
     if (isrcs.length > 1) return null;
   }
   return null;
+}
+
+/** The Review tab's API calls, as the signed-in visitor. */
+async function review(method: string, path: string, body?: unknown) {
+  if (!/^\/v1\//.test(path)) throw new Error("Not a review request");
+  let response: Response;
+  try {
+    response = await fetch(API + path, {
+      method: method.toUpperCase(),
+      headers: {
+        "Lyssna-Key": KEY,
+        ...(method === "post" ? { "Content-Type": "application/json" } : {}),
+      },
+      body: method === "post" ? JSON.stringify(body ?? {}) : undefined,
+      credentials: "include",
+    });
+  } catch {
+    throw new Error("Cannot reach Lyssna");
+  }
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    if (failure?.error === "forbidden")
+      throw new Error("Your Lyssna account can't review lyrics");
+    if (response.status === 401 && failure?.error !== "invalid_key")
+      throw new Error("Sign in to Lyssna first");
+    throw new Error(failure?.message ?? `Lyssna answered ${response.status}`);
+  }
+  if (new URL(API + path).pathname.endsWith("/ttml")) return response.text();
+  if (response.status === 204) return null;
+  return response.json();
 }
 
 const SUBMIT_FAILURES: Record<string, string> = {
@@ -473,11 +568,16 @@ async function playClip(args: {
 
 function player(request: {
   command: string;
+  uri?: string;
   positionMs?: number;
   volume?: number;
 }) {
   switch (request.command) {
     case "play":
+      if (request.uri && request.uri !== track?.uri) {
+        void askForSong(request.uri);
+        return report();
+      }
       position = now();
       positionAt = performance.now();
       playing = true;
@@ -603,6 +703,26 @@ async function invoke(command: string, args: any = {}) {
           : new Map<string, string>();
       return fill(args.lines ?? [], known, google);
     }
+    case "resolve_track":
+      return resolveTrack(args);
+    case "lyssna_review":
+      return review(args.method, args.path, args.body);
+    case "lyssna_review_watch":
+    case "lyssna_review_unwatch":
+    case "lyssna_published":
+    case "resolve_review_youtube_music":
+      return null;
+    case "open_review_link":
+      if (/^https:\/\//.test(String(args.url)))
+        window.open(args.url, "_blank", "noopener");
+      return;
+    case "open_creator_profile":
+      window.open(
+        `/${encodeURIComponent(args.username)}`,
+        "_blank",
+        "noopener",
+      );
+      return;
     case "local_track_isrc":
       if (matched?.uri === args.track?.uri) return matched?.isrcs[0] ?? null;
       return args.track?.is_local

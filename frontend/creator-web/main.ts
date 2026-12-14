@@ -1,7 +1,9 @@
 import "@fontsource/metropolis/latin-500.css";
 import "@fontsource/metropolis/latin-700.css";
 import "@fontsource/metropolis/latin-800.css";
-import { openCreator, prepare } from "./backend";
+import { openCreator, prepare, SONG_NEEDED } from "./backend";
+import { reviewEditor } from "../review-editor";
+import type { Track } from "../types";
 import "./creator-web.css";
 import "./sign-in";
 
@@ -87,7 +89,8 @@ const audioField = (field: EventTarget | null) =>
   field instanceof HTMLInputElement &&
   field.type === "file" &&
   field.accept.includes(".mp3") &&
-  !start.contains(field);
+  !start.contains(field) &&
+  !field.closest(".creator-song-needed");
 
 let feeding = false;
 async function feed(file: File) {
@@ -142,6 +145,68 @@ document.addEventListener(
   },
   true,
 );
+
+const escapeText = (text: string) => {
+  const span = document.createElement("span");
+  span.textContent = text;
+  return span.innerHTML;
+};
+
+// A file picker only opens from a click, so the song the app asked for
+// waits behind a dialog button.
+let asking: HTMLDialogElement | undefined;
+window.addEventListener(SONG_NEEDED, (event) => {
+  const song = (event as CustomEvent<Track>).detail;
+  asking?.remove();
+  const dialog = document.createElement("dialog");
+  asking = dialog;
+  dialog.className = "creator-song-needed";
+  const artists = song.artists.map((artist) => artist.name).join(", ");
+  dialog.innerHTML = `
+    <h2>Load this song</h2>
+    <p>The website can't stream songs. Choose your own copy of <strong>${escapeText(song.name)}</strong>${artists ? ` by ${escapeText(artists)}` : ""} to open it here.</p>
+    <div class="creator-song-needed-actions">
+      <button type="button" data-cancel><span>Cancel</span></button>
+      <label><input type="file" accept="${ACCEPT}" /><span>Choose a song file</span></label>
+    </div>
+  `;
+  const close = (cancelled: boolean) => {
+    dialog.close();
+    dialog.remove();
+    if (asking === dialog) asking = undefined;
+    const pending = reviewEditor.request();
+    if (cancelled && pending?.uri === song.uri) reviewEditor.cancel(pending);
+  };
+  dialog
+    .querySelector("[data-cancel]")!
+    .addEventListener("click", () => close(true));
+  dialog.addEventListener("cancel", (cancel) => {
+    cancel.preventDefault();
+    close(true);
+  });
+  dialog.querySelector("input")!.addEventListener("change", (change) => {
+    const file = (change.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    close(false);
+    void (async () => {
+      switching = true;
+      try {
+        await prepare(file, song);
+        await showCreator(false);
+        await showCreator(true);
+        await feed(file);
+      } catch (error) {
+        window.alert(
+          `${error instanceof Error ? error.message : error}. Try another file.`,
+        );
+      } finally {
+        switching = false;
+      }
+    })();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+});
 
 let busy = false;
 async function begin(file: File) {
