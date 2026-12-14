@@ -93,7 +93,9 @@ const audioField = (field: EventTarget | null) =>
   !field.closest(".creator-song-needed");
 
 let feeding = false;
+let current: File | undefined;
 async function feed(file: File) {
+  current = file;
   const audio = await waitFor(() =>
     [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')].find(
       audioField,
@@ -230,7 +232,15 @@ async function begin(file: File) {
   await showCreator(true);
   await feed(file);
   hideAppOnly();
-  const watch = new MutationObserver(hideAppOnly);
+  let shown = true;
+  const watch = new MutationObserver(() => {
+    hideAppOnly();
+    // The creator lets go of its audio when the Lyrics page preview opens,
+    // so it gets the song back on its return and picks up where it plays.
+    const now = !!document.querySelector(".ttml-creator");
+    if (now && !shown && current && !switching) void feed(current);
+    shown = now;
+  });
   watch.observe(document.body, { childList: true, subtree: true });
   watch.observe(document.head, {
     childList: true,
