@@ -1,10 +1,11 @@
 //! Records the song Spotify Soloist is playing, straight from its own audio
 //! session, into an in-memory [`Recording`] placed by song time.
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::api::PlayerAction;
 use crate::recording::{Recording, SAMPLE_RATE, frame_at};
 
 use crate::soloist_link::State;
@@ -19,7 +20,8 @@ const JUMP_MS: f64 = 100.0;
 // does, so each stretch over audio already recorded is placed by matching
 // its loudness against that audio instead.
 const ALIGN_MS: f64 = 2000.0;
-const SEARCH_MS: f64 = 1000.0;
+// Soloist's reports run up to a second off around seeks and song changes.
+const SEARCH_MS: f64 = 4000.0;
 const BIN_FRAMES: usize = SAMPLE_RATE as usize / 1000;
 const MIN_MATCH: f32 = 0.6;
 
@@ -137,7 +139,8 @@ fn capture(pid: u32) -> Result<(), Box<dyn std::error::Error>> {
         &Direction::Capture,
         &StreamMode::EventsShared {
             autoconvert: true,
-            buffer_duration_hns: 200_000,
+            // Room for a slow alignment pass without dropping audio.
+            buffer_duration_hns: 2_000_000,
         },
     )?;
     let event = client.set_get_eventhandle()?;
@@ -174,9 +177,20 @@ fn capture(pid: u32) -> Result<(), Box<dyn std::error::Error>> {
                 stereo.fill(0.0);
             }
             let at = clock.unix_ms(info.timestamp);
+            let report = report();
+            listen(
+                &stereo,
+                at,
+                volume_gain(report.as_ref()),
+                info.flags.data_discontinuity,
+            );
+            if SYNCING.load(Ordering::Acquire) {
+                placer.idle((stereo.len() / 2) as i64);
+                continue;
+            }
             placer.packet(
                 &recording,
-                report(),
+                report,
                 Packet {
                     at,
                     stereo,
@@ -256,6 +270,10 @@ struct Placer {
     settle_until: f64,
     pending: VecDeque<Packet>,
     target: Option<(usize, u64)>,
+    // Placed by its sound against audio already recorded.
+    aligned: bool,
+    // Over recorded audio it doesn't match, so it is left out.
+    dropped: bool,
 }
 
 impl Placer {
@@ -315,9 +333,7 @@ impl Placer {
             }
         }
         packet.frame = self.captured;
-        packet.gain = report
-            .volume
-            .map_or(1.0, |volume| 1.0 / spotify_gain(f32::from(volume) / 100.0));
+        packet.gain = volume_gain(Some(&report));
         self.captured += frames;
         let now = packet.at;
         self.pending.push_back(packet);
@@ -331,9 +347,19 @@ impl Placer {
                 break;
             }
             if let Some(oldest) = self.pending.pop_front() {
-                self.write(recording, oldest);
+                self.write(recording, oldest, Some(&report));
             }
         }
+    }
+
+    /// Lets audio pass unplaced while Sync records the song itself.
+    fn idle(&mut self, frames: i64) {
+        self.captured += frames;
+        self.pending.clear();
+        self.offsets.clear();
+        self.estimate = None;
+        self.origin = None;
+        self.last = None;
     }
 
     /// Settles where this stretch sits in the song: by its sound where the
@@ -350,18 +376,32 @@ impl Placer {
         let predicted = estimate + first;
         let back = predicted.min(frame_at(SEARCH_MS) as i64).max(0);
         let ahead = frame_at(SEARCH_MS) as i64;
-        let around = (predicted - back).max(0) as usize..(predicted + window + ahead) as usize;
-        if !recording.covers(&around) {
+        let around =
+            (predicted - back).max(0) as usize..(predicted + window + ahead).max(0) as usize;
+        if recording.covered_frames(&around) < window as usize {
             self.origin = Some(estimate);
+            self.aligned = false;
+            self.dropped = false;
             recording.set_shift_ms(0);
             return;
         }
         if heard < window && !finishing {
             return;
         }
-        let shift = align(recording, &self.pending, predicted, back, ahead).unwrap_or(0);
-        self.origin = Some(estimate + shift);
-        recording.set_shift_ms((shift as f64 * 1000.0 / f64::from(SAMPLE_RATE)).round() as i64);
+        self.origin = Some(estimate);
+        match align(recording, &self.pending, predicted, back, ahead) {
+            Some(shift) => {
+                self.origin = Some(estimate + shift);
+                self.aligned = true;
+                self.dropped = false;
+                recording.set_shift_ms(ms_of(shift).round() as i64);
+            }
+            None => {
+                self.aligned = false;
+                self.dropped = true;
+                recording.set_shift_ms(0);
+            }
+        }
     }
 
     /// Keeps audio captured before `at`, drops the rest, and starts a new stretch.
@@ -369,7 +409,7 @@ impl Placer {
         self.place(recording, true);
         while let Some(packet) = self.pending.pop_front() {
             if packet.at < at && self.origin.is_some() {
-                self.write(recording, packet);
+                self.write(recording, packet, None);
             }
         }
         self.offsets.clear();
@@ -381,17 +421,41 @@ impl Placer {
         self.cut(recording, f64::INFINITY);
     }
 
-    fn write(&self, recording: &Recording, mut packet: Packet) {
+    fn write(&self, recording: &Recording, mut packet: Packet, report: Option<&Report>) {
         let Some(origin) = self.origin else {
             return;
         };
+        // Soloist's position report and what it plays drift apart within a
+        // stretch too, so the playhead keeps following the audio.
+        if self.aligned
+            && let Some(report) = report
+            && report.playing
+            && report.uri.as_deref() == Some(recording.uri.as_str())
+        {
+            let heard = ms_of(origin + packet.frame) - report.position_at(packet.at);
+            recording.set_shift_ms(heard.round() as i64);
+        }
+        if self.dropped {
+            return;
+        }
         if packet.gain != 1.0 {
             for sample in &mut packet.stereo {
                 *sample = (*sample * packet.gain).clamp(-1.0, 1.0);
             }
         }
-        recording.write(origin + packet.frame, &packet.stereo);
+        recording.fill(origin + packet.frame, &packet.stereo);
     }
+}
+
+fn ms_of(frames: i64) -> f64 {
+    frames as f64 * 1000.0 / f64::from(SAMPLE_RATE)
+}
+
+fn volume_gain(report: Option<&Report>) -> f32 {
+    let gain = report
+        .and_then(|report| report.volume)
+        .map_or(1.0, |volume| 1.0 / spotify_gain(f32::from(volume) / 100.0));
+    if gain.is_finite() { gain } else { 1.0 }
 }
 
 fn contiguous_frames(pending: &VecDeque<Packet>) -> i64 {
@@ -500,9 +564,12 @@ fn heard_mono(pending: &VecDeque<Packet>, frames: usize) -> Vec<f32> {
 
 /// Narrows a loudness match down to the exact frame.
 fn refine(recording: &Recording, heard: &[f32], coarse: i64) -> i64 {
+    refine_in(&recording.samples(), heard, coarse)
+}
+
+fn refine_in(samples: &[f32], heard: &[f32], coarse: i64) -> i64 {
     let span = BIN_FRAMES as i64;
     let length = heard.len().min(SAMPLE_RATE as usize / 2);
-    let samples = recording.samples();
     let mut best = (f32::MIN, coarse);
     for start in coarse - span..=coarse + span {
         let Ok(first) = usize::try_from(start) else {
@@ -530,6 +597,466 @@ fn refine(recording: &Recording, heard: &[f32], coarse: i64) -> i64 {
 fn spotify_gain(level: f32) -> f32 {
     let level = level.clamp(0.0, 1.0);
     (level / 0.1).min(1.0) * 10f32.powf((level.max(0.1) - 1.0) * 50.0 / 20.0)
+}
+
+// Soloist's paused stream is digital silence; any song audio is louder.
+const SOUND: f32 = 1e-6;
+const QUIET_MS: f64 = 400.0;
+const SETTLE_MS: u64 = 400;
+const START_MS: u64 = 6000;
+const STALL_MS: u64 = 6000;
+// Soloist cuts a song about three seconds short when it ends on its own and
+// moves on, which would end the pass on another song.
+const END_MARGIN_MS: f64 = 3500.0;
+const PROBE_MS: f64 = 2000.0;
+const PROBE_BACK_MS: f64 = 8000.0;
+const PROBE_AHEAD_MS: f64 = 1000.0;
+const PROBE_MATCH: f32 = 0.7;
+const PASS_SHARE: f32 = 0.85;
+const DROPPED: &str = "some audio was dropped while recording. Try again.";
+
+static SYNCING: AtomicBool = AtomicBool::new(false);
+static CANCEL: AtomicBool = AtomicBool::new(false);
+static LAST_SOUND: AtomicU64 = AtomicU64::new(0);
+static TAPE: Mutex<Option<Tape>> = Mutex::new(None);
+static PROGRESS: Mutex<Option<f32>> = Mutex::new(None);
+
+/// Everything Soloist plays from its first sound on, unplaced.
+#[derive(Default)]
+struct Tape {
+    stereo: Vec<f32>,
+    heard: bool,
+    broken: bool,
+    limit: usize,
+}
+
+impl Tape {
+    fn add(&mut self, stereo: &[f32], sound: Option<usize>, gain: f32, discontinuity: bool) {
+        if discontinuity && self.heard {
+            self.broken = true;
+        }
+        let from = if self.heard {
+            0
+        } else {
+            match sound {
+                Some(at) => at - at % 2,
+                None => return,
+            }
+        };
+        self.heard = true;
+        let room = self.limit.saturating_sub(self.frames()) * 2;
+        self.stereo.extend(
+            stereo[from..]
+                .iter()
+                .take(room)
+                .map(|sample| (sample * gain).clamp(-1.0, 1.0)),
+        );
+    }
+
+    fn frames(&self) -> usize {
+        self.stereo.len() / 2
+    }
+}
+
+fn listen(stereo: &[f32], at: f64, gain: f32, discontinuity: bool) {
+    let sound = stereo.iter().position(|sample| sample.abs() > SOUND);
+    if sound.is_some() {
+        let end = at + ms_of((stereo.len() / 2) as i64);
+        LAST_SOUND.store(end.to_bits(), Ordering::Release);
+    }
+    if let Ok(mut tape) = TAPE.lock()
+        && let Some(tape) = tape.as_mut()
+    {
+        tape.add(stereo, sound, gain, discontinuity);
+    }
+}
+
+fn unix_now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs_f64() * 1000.0)
+        .unwrap_or_default()
+}
+
+pub(crate) fn sync_progress() -> Option<f32> {
+    PROGRESS.lock().ok().and_then(|progress| *progress)
+}
+
+fn set_progress(value: Option<f32>) {
+    if let Ok(mut progress) = PROGRESS.lock() {
+        *progress = value;
+    }
+}
+
+pub(crate) fn cancel_sync() {
+    CANCEL.store(true, Ordering::Release);
+}
+
+/// Records the song again in one unbroken pass, then checks where it sits
+/// with a few short plays from known places. Soloist's reports say when a
+/// play was asked for, not when its audio starts, so nothing here trusts
+/// their timing: a play from a paused position starts its first sound at
+/// exactly that position. True when the check confirmed the timing.
+pub(crate) fn sync(
+    recording: &Arc<Recording>,
+    send: &dyn Fn(PlayerAction) -> bool,
+) -> Result<bool, String> {
+    if SYNCING.swap(true, Ordering::AcqRel) {
+        return Err("a sync is already running.".into());
+    }
+    CANCEL.store(false, Ordering::Release);
+    set_progress(Some(0.0));
+    let start = report().filter(|start| start.uri.as_deref() == Some(recording.uri.as_str()));
+    let back = start
+        .as_ref()
+        .map(|start| (start.position_at(unix_now()).max(0.0), start.playing));
+    let result = match start {
+        Some(start) => pass(recording, send, &start),
+        None => Err("play this song on Spotify Soloist first.".into()),
+    };
+    if let Ok(mut tape) = TAPE.lock() {
+        *tape = None;
+    }
+    if let Some((position, playing)) = back
+        && report().is_some_and(|now| now.uri.as_deref() == Some(recording.uri.as_str()))
+    {
+        send(PlayerAction::Seek(position as u64));
+        if playing {
+            send(PlayerAction::Play(None));
+        }
+    }
+    SYNCING.store(false, Ordering::Release);
+    set_progress(None);
+    result
+}
+
+fn pass(
+    recording: &Recording,
+    send: &dyn Fn(PlayerAction) -> bool,
+    start: &Report,
+) -> Result<bool, String> {
+    if start.volume == Some(0) {
+        return Err("turn the volume up first.".into());
+    }
+    if !RUNNING.load(Ordering::Acquire) {
+        return Err("Lyssna can't hear Spotify Soloist right now.".into());
+    }
+    let end_ms = (recording.duration_ms() - END_MARGIN_MS).max(1000.0);
+    hush(send)?;
+    send(PlayerAction::Seek(0));
+    wait(SETTLE_MS)?;
+    arm(end_ms + 1000.0);
+    send(PlayerAction::Play(None));
+    if !heard_within(START_MS)? {
+        return Err("Spotify Soloist didn't start playing.".into());
+    }
+    let began = Instant::now();
+    let mut grew = (Instant::now(), 0);
+    loop {
+        wait(50)?;
+        let (frames, broken) = taped();
+        if broken {
+            return Err(DROPPED.into());
+        }
+        let now = report();
+        if now
+            .as_ref()
+            .is_none_or(|now| now.uri.as_deref() != Some(recording.uri.as_str()))
+        {
+            return Err("the song changed.".into());
+        }
+        set_progress(Some(
+            PASS_SHARE * (frames as f32 / frame_at(end_ms) as f32).min(1.0),
+        ));
+        let position = now.map_or(0.0, |now| {
+            if now.playing {
+                now.position_at(unix_now())
+            } else {
+                0.0
+            }
+        });
+        if frames >= frame_at(end_ms) || position >= end_ms {
+            break;
+        }
+        if frames > grew.1 {
+            grew = (Instant::now(), frames);
+        } else if grew.0.elapsed() > Duration::from_millis(STALL_MS) {
+            return Err("Spotify Soloist stopped playing.".into());
+        }
+        if began.elapsed() > Duration::from_secs_f64(end_ms / 1000.0 + 60.0) {
+            return Err("it took too long.".into());
+        }
+    }
+    // What arrives after this is the pause fading out, or silence.
+    let cut = taped().0;
+    send(PlayerAction::Pause);
+    let tape = take_tape();
+    if tape.broken {
+        return Err(DROPPED.into());
+    }
+    let mut song = tape.stereo;
+    song.truncate(cut * 2);
+    // Placed by its first sound for now; the checks correct for any silence
+    // the song opens with.
+    recording.reset();
+    recording.write(0, &song);
+    let points = probe_points(&song);
+    let mut found = Vec::new();
+    for (index, &point) in points.iter().enumerate() {
+        set_progress(Some(
+            PASS_SHARE + (1.0 - PASS_SHARE) * index as f32 / points.len() as f32,
+        ));
+        if let Some(shift) = probe(send, &song, point)? {
+            found.push(shift);
+        }
+    }
+    let shift = agreed(&found)?;
+    if let Some(shift) = shift {
+        recording.reset();
+        recording.write(-shift, &song);
+    }
+    Ok(shift.is_some())
+}
+
+/// Plays a moment from a paused `point` and finds where its first sound
+/// sits in `song`: how far `song` is off from the song's own timing there.
+fn probe(
+    send: &dyn Fn(PlayerAction) -> bool,
+    song: &[f32],
+    point: usize,
+) -> Result<Option<i64>, String> {
+    hush(send)?;
+    send(PlayerAction::Seek(ms_of(point as i64).round() as u64));
+    wait(SETTLE_MS)?;
+    arm(PROBE_MS);
+    send(PlayerAction::Play(None));
+    let heard = heard_within(START_MS)?;
+    if heard {
+        let waited = Instant::now();
+        while taped().0 < frame_at(PROBE_MS) && waited.elapsed() < Duration::from_secs(5) {
+            wait(20)?;
+        }
+    }
+    send(PlayerAction::Pause);
+    let tape = take_tape();
+    if !heard || tape.broken || tape.frames() < frame_at(PROBE_MS) * 3 / 4 {
+        return Ok(None);
+    }
+    Ok(locate(song, &tape.stereo, point))
+}
+
+fn hush(send: &dyn Fn(PlayerAction) -> bool) -> Result<(), String> {
+    send(PlayerAction::Pause);
+    let waited = Instant::now();
+    loop {
+        let last = f64::from_bits(LAST_SOUND.load(Ordering::Acquire));
+        if unix_now() - last >= QUIET_MS {
+            return Ok(());
+        }
+        if waited.elapsed() > Duration::from_secs(5) {
+            return Err("Spotify Soloist kept playing after pausing.".into());
+        }
+        wait(20)?;
+    }
+}
+
+fn wait(ms: u64) -> Result<(), String> {
+    let until = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < until {
+        if CANCEL.load(Ordering::Acquire) {
+            return Err("it was cancelled.".into());
+        }
+        std::thread::sleep(Duration::from_millis(10).min(until - Instant::now()));
+    }
+    Ok(())
+}
+
+fn arm(limit_ms: f64) {
+    if let Ok(mut tape) = TAPE.lock() {
+        *tape = Some(Tape {
+            limit: frame_at(limit_ms),
+            ..Tape::default()
+        });
+    }
+}
+
+fn taped() -> (usize, bool) {
+    TAPE.lock()
+        .ok()
+        .and_then(|tape| tape.as_ref().map(|tape| (tape.frames(), tape.broken)))
+        .unwrap_or((0, true))
+}
+
+fn heard_within(ms: u64) -> Result<bool, String> {
+    let waited = Instant::now();
+    while waited.elapsed() < Duration::from_millis(ms) {
+        if TAPE
+            .lock()
+            .is_ok_and(|tape| tape.as_ref().is_some_and(|tape| tape.heard))
+        {
+            return Ok(true);
+        }
+        wait(10)?;
+    }
+    Ok(false)
+}
+
+fn take_tape() -> Tape {
+    TAPE.lock()
+        .ok()
+        .and_then(|mut tape| tape.take())
+        .unwrap_or(Tape {
+            broken: true,
+            ..Tape::default()
+        })
+}
+
+/// Up to three places to check from, each with steady sound around it so a
+/// small error still lands in it, and changing sound after it to match on.
+fn probe_points(song: &[f32]) -> Vec<usize> {
+    const STEP: usize = SAMPLE_RATE as usize / 100;
+    let levels: Vec<f32> = song
+        .as_chunks::<{ STEP * 2 }>()
+        .0
+        .iter()
+        .map(|bin| bin.iter().map(|sample| sample.abs()).sum::<f32>() / (STEP * 2) as f32)
+        .collect();
+    let guard = 20;
+    let span = (PROBE_MS / 10.0) as usize;
+    let usable = guard..levels.len().saturating_sub(span + 100);
+    if usable.len() < 300 {
+        return Vec::new();
+    }
+    let score = |bin: usize| {
+        let steady = levels[bin - guard..bin + guard]
+            .iter()
+            .copied()
+            .fold(f32::MAX, f32::min);
+        let ahead = &levels[bin..bin + span];
+        let mean = ahead.iter().sum::<f32>() / span as f32;
+        let spread = (ahead
+            .iter()
+            .map(|level| (level - mean).powi(2))
+            .sum::<f32>()
+            / span as f32)
+            .sqrt();
+        steady * spread
+    };
+    let mut points: Vec<usize> = [0.25, 0.5, 0.75]
+        .iter()
+        .filter_map(|share| {
+            let centre = usable.start + (usable.len() as f64 * share) as usize;
+            let radius = usable.len() / 8;
+            (centre - radius..centre + radius)
+                .step_by(2)
+                .map(|bin| (score(bin), bin))
+                .filter(|(score, _)| *score > 0.0)
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, bin)| bin * STEP)
+        })
+        .collect();
+    points.dedup();
+    points
+}
+
+/// Where a moment played from `point` sits in `song`, relative to `point`,
+/// when its sound clearly matches from its very first frame.
+fn locate(song: &[f32], heard: &[f32], point: usize) -> Option<i64> {
+    let total = song.len() / 2;
+    let from = point.saturating_sub(frame_at(PROBE_BACK_MS));
+    let to = (point + frame_at(PROBE_AHEAD_MS) + heard.len() / 2).min(total);
+    let (lag, matched) = best_match(&envelope(&song[from * 2..to * 2]), &envelope(heard))?;
+    if matched < PROBE_MATCH {
+        return None;
+    }
+    let mono: Vec<f32> = heard
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[left, right]| left + right)
+        .collect();
+    let exact = refine_in(song, &mono, (from + lag * BIN_FRAMES) as i64);
+    // A stale bit of earlier audio ahead of the seek would put the first
+    // sound somewhere else; such a play says nothing about the timing.
+    let head = frame_at(30.0);
+    let start = usize::try_from(exact).ok()?;
+    let recorded: Vec<f32> = song
+        .get(start * 2..(start + head) * 2)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[left, right]| left + right)
+        .collect();
+    if correlation(&recorded, mono.get(..head)?) < 0.5 {
+        return None;
+    }
+    Some(exact - point as i64)
+}
+
+/// Lag (in envelope bins) and match of the best fit of `heard` in `recorded`.
+fn best_match(recorded: &[f32], heard: &[f32]) -> Option<(usize, f32)> {
+    let count = heard.len();
+    if count < 100 || recorded.len() < count {
+        return None;
+    }
+    let mean = heard.iter().sum::<f32>() / count as f32;
+    let heard: Vec<f32> = heard.iter().map(|value| value - mean).collect();
+    let norm = heard.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if norm < 1e-6 {
+        return None;
+    }
+    let mut best: Option<(usize, f32)> = None;
+    for lag in 0..=recorded.len() - count {
+        let window = &recorded[lag..lag + count];
+        let window_mean = window.iter().sum::<f32>() / count as f32;
+        let (mut dot, mut power) = (0.0f32, 0.0f32);
+        for (value, heard) in window.iter().zip(&heard) {
+            let centred = value - window_mean;
+            dot += centred * heard;
+            power += centred * centred;
+        }
+        if power <= 0.0 {
+            continue;
+        }
+        let matched = dot / (norm * power.sqrt());
+        if best.is_none_or(|(_, best)| matched > best) {
+            best = Some((lag, matched));
+        }
+    }
+    best
+}
+
+fn correlation(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(a, b)| a * b).sum();
+    let power = a.iter().map(|a| a * a).sum::<f32>() * b.iter().map(|b| b * b).sum::<f32>();
+    if power <= 0.0 {
+        0.0
+    } else {
+        dot / power.sqrt()
+    }
+}
+
+/// The checks' common answer; checks that disagree mean the pass itself
+/// skipped or stalled somewhere, so its timing can't be trusted.
+fn agreed(found: &[i64]) -> Result<Option<i64>, String> {
+    if found.len() < 2 {
+        return Ok(found.first().copied());
+    }
+    let mut sorted = found.to_vec();
+    sorted.sort_unstable();
+    let median = sorted[sorted.len() / 2];
+    let close: Vec<i64> = sorted
+        .into_iter()
+        .filter(|shift| (shift - median).abs() <= frame_at(10.0) as i64)
+        .collect();
+    if close.len() >= 2 {
+        Ok(Some(close[close.len() / 2]))
+    } else {
+        Err(
+            "playback stuttered while recording, so its timing couldn't be checked. Try again."
+                .into(),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -623,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stretch_unlike_the_recording_keeps_the_reported_place() {
+    fn a_stretch_unlike_the_recording_leaves_it_alone() {
         let recording = Recording::new("spotify:track:x".into(), 20_000.0);
         let mut placer = Placer::default();
         played(
@@ -636,7 +1163,134 @@ mod tests {
         played_as(&mut placer, &recording, &seeked, 0, |_| 0.0);
         placer.finish(&recording);
         assert_eq!(recording.shift_ms(), 0);
-        assert_eq!(recording.samples()[frame_at(2000.0) * 2], 0.0);
+        let at = frame_at(2000.0);
+        assert_eq!(recording.samples()[at * 2], song(at as i64));
+    }
+
+    #[test]
+    fn a_stretch_seconds_off_still_finds_its_place() {
+        let recording = Recording::new("spotify:track:x".into(), 20_000.0);
+        let mut placer = Placer::default();
+        played_as(
+            &mut placer,
+            &recording,
+            &report(0.0, 0.0, true),
+            frame_at(200.0) as i64,
+            varied,
+        );
+        // Soloist says 4 s, but plays from 1.5 s.
+        let seeked = report(4000.0, 10_000.0, true);
+        played_as(
+            &mut placer,
+            &recording,
+            &seeked,
+            frame_at(1500.0) as i64,
+            varied,
+        );
+        placer.finish(&recording);
+        assert!(
+            (recording.shift_ms() + 2700).abs() <= 2,
+            "{}",
+            recording.shift_ms()
+        );
+    }
+
+    fn mix(mut value: u64) -> u64 {
+        value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        value ^ (value >> 31)
+    }
+
+    /// Music-like sound that never repeats, unlike `song`.
+    fn varied(frame: i64) -> f32 {
+        let loudness = (mix((frame / 3000) as u64 ^ 0xa5a5) % 1000) as f32 / 1000.0;
+        let noise = (mix(frame as u64) % 2000) as f32 / 1000.0 - 1.0;
+        loudness * noise
+    }
+
+    fn stereo(frames: std::ops::Range<i64>) -> Vec<f32> {
+        frames
+            .flat_map(|frame| [varied(frame), varied(frame)])
+            .collect()
+    }
+
+    #[test]
+    fn the_tape_starts_at_the_first_sound() {
+        let mut tape = Tape {
+            limit: 10,
+            ..Tape::default()
+        };
+        tape.add(&[0.0; 8], None, 2.0, false);
+        assert!(!tape.heard);
+        tape.add(&[0.0, 0.0, 0.1, 0.2, 0.3, 0.4], Some(2), 2.0, false);
+        assert_eq!(tape.stereo, vec![0.2, 0.4, 0.6, 0.8]);
+        tape.add(&[0.0; 40], None, 1.0, true);
+        assert!(tape.broken);
+        assert_eq!(tape.frames(), 10);
+    }
+
+    #[test]
+    fn a_check_finds_how_far_the_pass_sits_from_the_song() {
+        // The pass began at the first sound, 300 ms into the song.
+        let lead = frame_at(300.0) as i64;
+        let total = frame_at(30_000.0) as i64;
+        let pass = stereo(lead..total);
+        let point = frame_at(12_000.0);
+        let heard = stereo(point as i64..point as i64 + frame_at(2000.0) as i64);
+        assert_eq!(locate(&pass, &heard, point), Some(-lead));
+    }
+
+    #[test]
+    fn a_check_that_starts_with_stale_audio_says_nothing() {
+        let total = frame_at(30_000.0) as i64;
+        let pass = stereo(0..total);
+        let point = frame_at(12_000.0);
+        let mut heard = stereo(frame_at(20_000.0) as i64..frame_at(20_100.0) as i64);
+        heard.extend(stereo(
+            point as i64 + frame_at(100.0) as i64..point as i64 + frame_at(2000.0) as i64,
+        ));
+        assert_eq!(locate(&pass, &heard, point), None);
+    }
+
+    #[test]
+    fn a_synced_recording_lands_on_the_songs_own_timing() {
+        // The song opens with 700 ms of silence, so the pass starts there.
+        let lead = frame_at(700.0) as i64;
+        let total = frame_at(60_000.0) as i64;
+        let pass = stereo(lead..total);
+        let found: Vec<i64> = probe_points(&pass)
+            .into_iter()
+            .filter_map(|point| {
+                let heard = stereo(point as i64..point as i64 + frame_at(2000.0) as i64);
+                locate(&pass, &heard, point)
+            })
+            .collect();
+        assert_eq!(found.len(), 3);
+        let shift = agreed(&found).unwrap().unwrap();
+        let recording = Recording::new("spotify:track:x".into(), 60_000.0);
+        recording.write(-shift, &pass);
+        let samples = recording.samples();
+        for at in [frame_at(5_000.0), frame_at(30_000.0), frame_at(55_000.0)] {
+            assert_eq!(samples[at * 2], varied(at as i64), "frame {at}");
+        }
+    }
+
+    #[test]
+    fn checks_must_agree() {
+        assert_eq!(agreed(&[]), Ok(None));
+        assert_eq!(agreed(&[-500]), Ok(Some(-500)));
+        assert_eq!(agreed(&[-500, -510, 9000]), Ok(Some(-500)));
+        assert!(agreed(&[-500, 9000]).is_err());
+    }
+
+    #[test]
+    fn checks_play_from_sounding_places_spread_through_the_song() {
+        let pass = stereo(0..frame_at(60_000.0) as i64);
+        let points = probe_points(&pass);
+        assert_eq!(points.len(), 3);
+        assert!(points.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(probe_points(&vec![0.0; frame_at(60_000.0) * 2]).is_empty());
     }
 
     #[test]

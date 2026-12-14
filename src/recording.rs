@@ -34,6 +34,7 @@ pub(crate) struct Recording {
     revision: AtomicU64,
     generation: AtomicU64,
     shift_ms: AtomicI64,
+    shown_shift_ms: AtomicI64,
 }
 
 impl Recording {
@@ -46,6 +47,7 @@ impl Recording {
             revision: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             shift_ms: AtomicI64::new(0),
+            shown_shift_ms: AtomicI64::new(0),
         }
     }
 
@@ -79,6 +81,60 @@ impl Recording {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
+    /// Writes only the frames not recorded yet, so audio already in place
+    /// stays exactly where it is.
+    pub(crate) fn fill(&self, first: i64, stereo: &[f32]) {
+        let end = first + (stereo.len() / CHANNELS) as i64;
+        let gaps: Vec<Range<usize>> = {
+            let Ok(covered) = self.covered.lock() else {
+                return;
+            };
+            let mut gaps = Vec::new();
+            let mut from = first.max(0) as usize;
+            let to = end.max(0) as usize;
+            for range in covered.iter() {
+                if range.end <= from {
+                    continue;
+                }
+                if range.start >= to {
+                    break;
+                }
+                if range.start > from {
+                    gaps.push(from..range.start);
+                }
+                from = from.max(range.end);
+            }
+            if from < to {
+                gaps.push(from..to);
+            }
+            gaps
+        };
+        for gap in gaps {
+            let skip = (gap.start as i64 - first) as usize * CHANNELS;
+            let take = (gap.end - gap.start) * CHANNELS;
+            self.write(gap.start as i64, &stereo[skip..skip + take]);
+        }
+    }
+
+    /// How many frames of `frames` are recorded.
+    pub(crate) fn covered_frames(&self, frames: &Range<usize>) -> usize {
+        self.covered.lock().map_or(0, |covered| {
+            covered
+                .iter()
+                .map(|range| {
+                    range
+                        .end
+                        .min(frames.end)
+                        .saturating_sub(range.start.max(frames.start))
+                })
+                .sum()
+        })
+    }
+
+    pub(crate) fn duration_ms(&self) -> f64 {
+        ms_at(self.samples().len() / CHANNELS)
+    }
+
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
@@ -93,6 +149,7 @@ impl Recording {
             covered.clear();
         }
         self.shift_ms.store(0, Ordering::Release);
+        self.shown_shift_ms.store(0, Ordering::Release);
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.revision.fetch_add(1, Ordering::Release);
     }
@@ -107,18 +164,15 @@ impl Recording {
         self.shift_ms.load(Ordering::Acquire)
     }
 
+    /// The creator reads the shift live while playing; a change only
+    /// counts as new when it moves the playhead visibly.
     pub(crate) fn set_shift_ms(&self, shift: i64) {
-        if self.shift_ms.swap(shift, Ordering::AcqRel) != shift {
+        self.shift_ms.store(shift, Ordering::Release);
+        let shown = self.shown_shift_ms.load(Ordering::Acquire);
+        if (shown - shift).abs() >= 5 {
+            self.shown_shift_ms.store(shift, Ordering::Release);
             self.revision.fetch_add(1, Ordering::Release);
         }
-    }
-
-    pub(crate) fn covers(&self, frames: &Range<usize>) -> bool {
-        self.covered.lock().is_ok_and(|covered| {
-            covered
-                .iter()
-                .any(|range| range.start <= frames.start && frames.end <= range.end)
-        })
     }
 
     /// Recorded stretches in song milliseconds.
@@ -199,6 +253,20 @@ mod tests {
             kept(&format!("spotify:track:keep-{song}"), 100.0);
         }
         assert!(!Arc::ptr_eq(&first, &kept("spotify:track:keep-a", 100.0)));
+    }
+
+    #[test]
+    fn filling_leaves_recorded_audio_alone() {
+        let recording = Recording::new("spotify:track:x".into(), 1000.0);
+        recording.write(100, &[0.5; 2 * 100]);
+        recording.fill(50, &[0.25; 2 * 200]);
+        let samples = recording.samples();
+        assert_eq!(samples[50 * 2], 0.25);
+        assert_eq!(samples[150 * 2], 0.5);
+        assert_eq!(samples[220 * 2], 0.25);
+        drop(samples);
+        assert_eq!(recording.covered_frames(&(0..1000)), 200);
+        assert_eq!(recording.covered_frames(&(120..160)), 40);
     }
 
     #[test]

@@ -6828,6 +6828,8 @@ struct CreatorRecording {
     revision: u64,
     covered: Vec<[f64; 2]>,
     shift_ms: i64,
+    /// How far a running Sync has got, 0 to 1.
+    sync: Option<f32>,
 }
 
 #[tauri::command]
@@ -6840,25 +6842,58 @@ fn creator_recording(
             revision: recording.revision(),
             covered: recording.covered_ms(),
             shift_ms: recording.shift_ms(),
+            #[cfg(windows)]
+            sync: crate::soloist_capture::sync_progress(),
+            #[cfg(not(windows))]
+            sync: None,
         }),
         crate::waveform::Pcm::Decoded(pcm) => Ok(CreatorRecording {
             revision: 0,
             covered: vec![[0.0, crate::waveform::pcm_duration(pcm.as_slice())]],
             shift_ms: 0,
+            sync: None,
         }),
     }
 }
 
-/// Drops what was recorded of the song, so Sync can record it again whole.
+/// Records the song again through Soloist and checks its timing; true
+/// when the check confirmed it.
 #[tauri::command]
-fn creator_resync(audio_id: u32, state: State<'_, Desktop>) -> std::result::Result<(), String> {
-    match state.0.creator_files.pcm(audio_id).map_err(error)? {
-        crate::waveform::Pcm::Recorded(recording) => {
-            recording.reset();
-            Ok(())
-        }
-        crate::waveform::Pcm::Decoded(_) => Ok(()),
+async fn creator_sync(
+    audio_id: u32,
+    state: State<'_, Desktop>,
+) -> std::result::Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let crate::waveform::Pcm::Recorded(recording) =
+            state.0.creator_files.pcm(audio_id).map_err(error)?
+        else {
+            return Err("sync works while Spotify Soloist plays the song.".to_owned());
+        };
+        let inner = state.0.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let send = |action: PlayerAction| {
+                lock(&inner.soloist_link)
+                    .ok()
+                    .and_then(|link| link.as_ref().map(|link| link.send(&action)))
+                    .unwrap_or(false)
+            };
+            crate::soloist_capture::sync(&recording, &send)
+        })
+        .await
+        .map_err(|_| "the sync worker stopped.".to_owned())?
     }
+    #[cfg(not(windows))]
+    {
+        let _ = (audio_id, state);
+        Err("sync needs Windows.".to_owned())
+    }
+}
+
+#[tauri::command]
+fn creator_sync_cancel() {
+    #[cfg(windows)]
+    crate::soloist_capture::cancel_sync();
 }
 
 /// Plays decoded audio through Lyssna's own output with pitch-preserving speed.
@@ -12620,7 +12655,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             creator_load_audio,
             creator_record_soloist,
             creator_recording,
-            creator_resync,
+            creator_sync,
+            creator_sync_cancel,
             creator_release_audio,
             genius_lyrics,
             genius_align,

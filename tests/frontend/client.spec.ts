@@ -21220,6 +21220,27 @@ test("TTML Creator uses the song's own audio while Lyssna plays it, even with So
   ).toHaveCount(0);
 });
 
+test("TTML Creator Sync hands the recording pass to Lyssna", async ({
+  page,
+}) => {
+  const calls = await openCreatorWithSoloist(page, {
+    name: "Lyssna Player",
+    id: "soloist",
+  });
+  const sync = page.getByRole("button", {
+    name: "Sync waveform and spectrogram",
+  });
+  await expect(sync).toBeVisible();
+  const before = (await calls("player")).length;
+  await sync.click();
+  await expect
+    .poll(async () => (await calls("creator_sync")).at(-1))
+    .toEqual({ audioId: 7 });
+  await expect(page.getByText("Waveform and spectrogram synced.")).toBeVisible();
+  // Lyssna drives Soloist itself; the page sends no player commands.
+  expect((await calls("player")).slice(before)).toEqual([]);
+});
+
 test("TTML Creator puts a waveform and speed in the player bar", async ({
   page,
 }) => {

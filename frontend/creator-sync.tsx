@@ -2,12 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RefreshCw } from "lucide-react";
 import { rpc } from "./bridge";
-import type { PlayerRequest } from "./types";
-
-// Soloist goes on to the next song at the end, which would end the sync on
-// another song; stopping just short keeps it on this one.
-const END_MARGIN_MS = 400;
-const STALL_MS = 6000;
 
 export type CreatorSync = {
   syncing: boolean;
@@ -16,92 +10,56 @@ export type CreatorSync = {
 };
 
 /**
- * Records the song again in one unbroken pass through Soloist, from the
- * start, with every control locked so nothing breaks the pass.
+ * Records the song again through Soloist and checks its timing, with every
+ * control locked so nothing breaks the pass. Lyssna drives Soloist itself.
  */
 export function useCreatorSync({
   audioId,
-  durationMs,
-  read,
-  playing,
-  onPlayer,
   notify,
 }: {
   audioId?: number;
-  durationMs: number;
-  /** Soloist's position, as it reports it. */
-  read: () => number;
-  playing: boolean;
-  onPlayer: (request: PlayerRequest) => void;
   notify: (message: string, error?: boolean) => void;
 }): CreatorSync {
   const [syncing, setSyncing] = useState(false);
   const [progress, setProgress] = useState(0);
-  const live = useRef({ audioId, durationMs, read, playing, onPlayer, notify });
-  live.current = { audioId, durationMs, read, playing, onPlayer, notify };
-  const run = useRef(0);
-  const timer = useRef<number | undefined>(undefined);
-
-  const stop = useCallback((error?: string) => {
-    run.current++;
-    window.clearInterval(timer.current);
-    timer.current = undefined;
-    setSyncing(false);
-    if (error) live.current.notify(`Sync stopped: ${error}`, true);
-  }, []);
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const running = useRef(false);
 
   const start = useCallback(() => {
-    const { audioId, durationMs, read, playing } = live.current;
-    if (audioId === undefined || !durationMs || timer.current !== undefined)
-      return;
-    const id = ++run.current;
-    const back = { position: read(), playing };
+    if (audioId === undefined || running.current) return;
+    running.current = true;
     setProgress(0);
     setSyncing(true);
-    const send = (request: PlayerRequest) => live.current.onPlayer(request);
-    rpc("creator_resync", { audioId })
-      .then(() => {
-        if (run.current !== id) return;
-        send({ command: "seek", positionMs: 0 });
-        if (!live.current.playing) send({ command: "play" });
-        const began = performance.now();
-        let heard = began;
-        timer.current = window.setInterval(() => {
-          const now = live.current;
-          if (run.current !== id) return;
-          if (now.audioId !== audioId) {
-            stop("the song changed.");
-            return;
-          }
-          const at = now.read();
-          if (now.playing) heard = performance.now();
-          else if (performance.now() - heard > STALL_MS) {
-            stop("the song stopped playing.");
-            return;
-          }
-          if (performance.now() - began > durationMs + 60_000) {
-            stop("it took too long.");
-            return;
-          }
-          setProgress(Math.min(1, at / durationMs));
-          if (now.playing && at >= durationMs - END_MARGIN_MS) {
-            send({ command: "pause" });
-            send({
-              command: "seek",
-              positionMs: Math.max(0, Math.round(back.position)),
-            });
-            if (back.playing) send({ command: "play" });
-            stop();
-            now.notify("Waveform and spectrogram synced.");
-          }
-        }, 200);
-      })
-      .catch((error) => {
-        if (run.current === id) stop(String(error));
+    const poll = window.setInterval(() => {
+      void rpc<{ sync?: number | null }>("creator_recording", { audioId })
+        .then((found) => {
+          if (typeof found.sync === "number") setProgress(found.sync);
+        })
+        .catch(() => undefined);
+    }, 250);
+    rpc<boolean>("creator_sync", { audioId })
+      .then((checked) =>
+        notifyRef.current(
+          checked
+            ? "Waveform and spectrogram synced."
+            : "Waveform and spectrogram recorded, but Lyssna couldn't double-check their timing. Sync again if they look off.",
+        ),
+      )
+      .catch((error) => notifyRef.current(`Sync stopped: ${error}`, true))
+      .finally(() => {
+        window.clearInterval(poll);
+        running.current = false;
+        setSyncing(false);
       });
-  }, [stop]);
+  }, [audioId]);
 
-  useEffect(() => () => stop(), [stop]);
+  useEffect(
+    () => () => {
+      if (running.current) void rpc("creator_sync_cancel").catch(() => {});
+    },
+    [],
+  );
 
   // Every key is held back while syncing, except closing the window.
   useEffect(() => {
@@ -150,8 +108,9 @@ export function CreatorSyncLock({ progress }: { progress: number }) {
           <span id="creator-sync-title">Syncing waveform…</span>
         </div>
         <p id="creator-sync-detail">
-          Soloist plays the song once from the start to line up the waveform and
-          spectrogram with what you hear. Controls are locked until it finishes.
+          Soloist plays the song once from the start, then a few short moments
+          to check the timing, so the waveform and spectrogram line up with what
+          you hear. Controls are locked until it finishes.
         </p>
         <div
           className="creator-sync-bar"
