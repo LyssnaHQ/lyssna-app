@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { RotateCcw } from "lucide-react";
 import type { Settings } from "./types";
 import { SettingRow } from "./setting-row";
 type StoredFont = { family: string; name: string; data: Blob };
@@ -232,13 +233,27 @@ export function FontSettings({
                 }
                 onChange={(event) => {
                   const name = event.target.value;
+                  if (name.trim().toLowerCase() === "default")
+                    return onSettings({ [key]: "" });
                   const imported = fonts.find(
                     (font) => font.name.toLowerCase() === name.toLowerCase(),
                   );
                   onSettings({ [key]: imported?.family ?? name });
                 }}
               />
+              {settings[key] && (
+                <button
+                  type="button"
+                  className="icon-button font-reset"
+                  aria-label={`Use the default ${label.toLowerCase()}`}
+                  title="Use the default font"
+                  onClick={() => onSettings({ [key]: "" })}
+                >
+                  <RotateCcw size={15} aria-hidden="true" />
+                </button>
+              )}
               <datalist id={`${key}-fonts`}>
+                <option value="Default" />
                 {systemFonts.map((name) => (
                   <option key={name} value={name} />
                 ))}
