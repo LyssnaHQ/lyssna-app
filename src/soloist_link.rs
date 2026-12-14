@@ -149,19 +149,22 @@ enum LinkCommand {
     Control(Value),
 }
 
-// Lyssna's volume, sent after every play: Soloist can start a song at its
-// own last volume instead of the app's.
+// Lyssna's volume, sent on connect and after every play: Soloist starts
+// at its own last volume (often 100) instead of the app's.
 static VOLUME: AtomicU8 = AtomicU8::new(u8::MAX);
 
 pub fn remember_volume(volume: u8) {
     VOLUME.store(volume.min(100), Ordering::Release);
 }
 
+fn remembered_volume() -> Option<u8> {
+    Some(VOLUME.load(Ordering::Acquire)).filter(|volume| *volume <= 100)
+}
+
 fn with_volume(outgoing: Value) -> Vec<Value> {
-    let volume = VOLUME.load(Ordering::Acquire);
     let plays = outgoing["command"].as_str() == Some("play");
     let mut sent = vec![outgoing];
-    if plays && volume <= 100 {
+    if plays && let Some(volume) = remembered_volume() {
         sent.push(command("set_volume", json!({"volume": volume})));
     }
     sent
@@ -367,6 +370,12 @@ fn run(
     let ask_queue = command("get_queue", json!({"limit": QUEUE_LENGTH}));
     if socket.send(Message::text(ask_queue.to_string())).is_err() {
         return;
+    }
+    if let Some(volume) = remembered_volume() {
+        let set = command("set_volume", json!({"volume": volume}));
+        if socket.send(Message::text(set.to_string())).is_err() {
+            return;
+        }
     }
     let mut playing: Option<String> = None;
     while !stop.load(Ordering::Acquire) {
@@ -925,7 +934,7 @@ impl Playback {
             } else {
                 self.options.repeat
             },
-            volume: self.volume,
+            volume: remembered_volume().or(self.volume),
         }
     }
 }
