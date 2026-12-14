@@ -252,6 +252,8 @@ import "./ttml-creator.css";
 
 const MIN_SPEED = 0.25;
 const MAX_SPEED = 1.5;
+// Covers the time Soloist takes to act on a pause.
+const SOLOIST_END_LEAD_MS = 250;
 const clampSpeed = (value: number) =>
   Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(value * 20) / 20));
 const SPLITS_KEY = "lyssna.ttml-splits";
@@ -1203,6 +1205,24 @@ export function TtmlCreator({
     onPlayer({ command: "pause" });
     onPlayer({ command: "seek", positionMs: 0 });
   }, [position, here, audioFile, isPlaying, track, onPlayer]);
+  // Soloist reports a wrap only after its start has already sounded again,
+  // so it stops just before its end instead.
+  const soloistEnds = here && !local && !audioFile && soloist && isPlaying;
+  useEffect(() => {
+    const duration = track?.duration_ms ?? 0;
+    if (!soloistEnds || duration <= 5000) return;
+    const at = readClock();
+    if (at >= duration) return;
+    const wait = Math.max(
+      0,
+      (duration - SOLOIST_END_LEAD_MS - at) / Math.max(rate, 0.1),
+    );
+    const timer = window.setTimeout(() => {
+      onPlayer({ command: "pause" });
+      onPlayer({ command: "seek", positionMs: 0 });
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [soloistEnds, track, readClock, rate, onPlayer]);
 
   const setLines = useCallback(
     (next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[])) => {
