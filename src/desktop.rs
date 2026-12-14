@@ -148,6 +148,8 @@ struct Inner {
     soloist_device: Mutex<Option<String>>,
     /// Move playback to Soloist as soon as it is ready.
     soloist_takeover: AtomicBool,
+    // The song was already playing here, so it moves as it is.
+    soloist_carry: AtomicBool,
     soloist_link: Mutex<Option<crate::soloist_link::Link>>,
     events_in: mpsc::Sender<Event>,
 }
@@ -1771,14 +1773,15 @@ fn take_over(inner: &Inner, app: &tauri::AppHandle, id: &str) {
             )
         })
     });
+    let carry = inner.soloist_carry.swap(false, Ordering::AcqRel);
     let moved = inner
         .controls
         .remote_action(PlayerAction::Transfer(id.to_owned()), None)
         .and_then(|()| match resume {
-            Some((uri, _)) => inner
+            Some((uri, _)) if !carry => inner
                 .controls
                 .remote_action(PlayerAction::Play(Some(uri)), Some(id)),
-            None => Ok(()),
+            _ => Ok(()),
         });
     let message = match moved {
         Ok(()) => "Playing through Spotify Soloist.".to_owned(),
@@ -2098,6 +2101,7 @@ impl Desktop {
             soloist: Mutex::new(None),
             soloist_device: Mutex::new(None),
             soloist_takeover: AtomicBool::new(false),
+            soloist_carry: AtomicBool::new(false),
             soloist_link: Mutex::new(None),
             events_in: worker.events_in.clone(),
         });
@@ -8545,7 +8549,12 @@ fn apply_settings(
         // Cinema or popout window reaches the main one and the reverse.
         let _ = app.emit("lyssna", json!({"type":"settings","settings":&settings}));
         let soloist = settings.soloist;
-        let takeover = soloist && !snapshot.settings.soloist && snapshot.keys_refused;
+        // Turning Soloist on makes it this computer's player, so what plays
+        // here moves to it.
+        let here = snapshot.playback.item.is_some()
+            && snapshot.playback.device.name == native::device_name();
+        let takeover = soloist && !snapshot.settings.soloist && (snapshot.keys_refused || here);
+        let carry = takeover && !snapshot.keys_refused;
         let leaving = !soloist && snapshot.settings.soloist;
         snapshot.settings = settings;
         sync_ytm_discord_presence(&snapshot, &state.0.ytm_bridge);
@@ -8555,6 +8564,7 @@ fn apply_settings(
         drop(snapshot);
         set_soloist(&state.0, soloist);
         if takeover {
+            state.0.soloist_carry.store(carry, Ordering::Release);
             state.0.soloist_takeover.store(true, Ordering::Release);
         }
         Ok(())
