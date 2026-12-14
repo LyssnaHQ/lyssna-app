@@ -6827,6 +6827,7 @@ fn creator_record_soloist(
 struct CreatorRecording {
     revision: u64,
     covered: Vec<[f64; 2]>,
+    shift_ms: i64,
 }
 
 #[tauri::command]
@@ -6838,11 +6839,25 @@ fn creator_recording(
         crate::waveform::Pcm::Recorded(recording) => Ok(CreatorRecording {
             revision: recording.revision(),
             covered: recording.covered_ms(),
+            shift_ms: recording.shift_ms(),
         }),
         crate::waveform::Pcm::Decoded(pcm) => Ok(CreatorRecording {
             revision: 0,
             covered: vec![[0.0, crate::waveform::pcm_duration(pcm.as_slice())]],
+            shift_ms: 0,
         }),
+    }
+}
+
+/// Drops what was recorded of the song, so Sync can record it again whole.
+#[tauri::command]
+fn creator_resync(audio_id: u32, state: State<'_, Desktop>) -> std::result::Result<(), String> {
+    match state.0.creator_files.pcm(audio_id).map_err(error)? {
+        crate::waveform::Pcm::Recorded(recording) => {
+            recording.reset();
+            Ok(())
+        }
+        crate::waveform::Pcm::Decoded(_) => Ok(()),
     }
 }
 
@@ -12605,6 +12620,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             creator_load_audio,
             creator_record_soloist,
             creator_recording,
+            creator_resync,
             creator_release_audio,
             genius_lyrics,
             genius_align,

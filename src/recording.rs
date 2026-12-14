@@ -2,7 +2,7 @@
 //! memory only, placed by song time, as 32-bit float stereo.
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 
 pub(crate) const SAMPLE_RATE: u32 = librespot_playback::SAMPLE_RATE;
@@ -32,6 +32,8 @@ pub(crate) struct Recording {
     samples: RwLock<Vec<f32>>,
     covered: Mutex<Vec<Range<usize>>>,
     revision: AtomicU64,
+    generation: AtomicU64,
+    shift_ms: AtomicI64,
 }
 
 impl Recording {
@@ -42,6 +44,8 @@ impl Recording {
             samples: RwLock::new(vec![0.0; frames * CHANNELS]),
             covered: Mutex::new(Vec::new()),
             revision: AtomicU64::new(0),
+            generation: AtomicU64::new(0),
+            shift_ms: AtomicI64::new(0),
         }
     }
 
@@ -77,6 +81,44 @@ impl Recording {
 
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
+    }
+
+    /// Forgets everything recorded, so the song can be recorded again in one pass.
+    pub(crate) fn reset(&self) {
+        self.samples
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fill(0.0);
+        if let Ok(mut covered) = self.covered.lock() {
+            covered.clear();
+        }
+        self.shift_ms.store(0, Ordering::Release);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// How far the recorded audio playing now sits from Soloist's reported
+    /// position, in song milliseconds.
+    pub(crate) fn shift_ms(&self) -> i64 {
+        self.shift_ms.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_shift_ms(&self, shift: i64) {
+        if self.shift_ms.swap(shift, Ordering::AcqRel) != shift {
+            self.revision.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn covers(&self, frames: &Range<usize>) -> bool {
+        self.covered.lock().is_ok_and(|covered| {
+            covered
+                .iter()
+                .any(|range| range.start <= frames.start && frames.end <= range.end)
+        })
     }
 
     /// Recorded stretches in song milliseconds.
