@@ -21134,6 +21134,92 @@ test("TTML Creator records Spotify Soloist and slows down what it has heard", as
   expect(await calls("creator_prepare")).toEqual([]);
 });
 
+async function openCreatorWithSoloist(
+  page: import("@playwright/test").Page,
+  device: { name: string; id: string },
+) {
+  await page.addInitScript(() => {
+    const clone = window.structuredClone;
+    window.structuredClone = ((value: any, options?: any) => {
+      const copy = clone(value, options);
+      if (copy && typeof copy === "object" && "local_device_name" in copy) {
+        copy.settings = { ...copy.settings, soloist: true };
+        copy.soloist = { state: "ready" };
+      }
+      return copy;
+    }) as typeof structuredClone;
+  });
+  await startClient(page);
+  const song = {
+    id: "0123456789abcdefghijkl",
+    uri: "spotify:track:0123456789abcdefghijkl",
+    name: "Come & Go (with Marshmello)",
+    artists: [{ id: "a", name: "Juice WRLD" }],
+    album: { id: "0123456789abcdefghijkl", name: "Album", images: [] },
+    duration_ms: 180000,
+  };
+  await page.evaluate(
+    ({ song, device }) => {
+      const test = (window as any).__clientTest;
+      test.answers = {
+        ...test.answers,
+        creator_record_soloist: { audioId: 7, durationMs: 180000 },
+        creator_recording: { revision: 3, covered: [[0, 60000]] },
+        creator_sync: true,
+      };
+      test.emit({
+        type: "playback",
+        changed: true,
+        observed_at: Date.now(),
+        playback: {
+          is_playing: true,
+          progress_ms: 3000,
+          shuffle_state: false,
+          repeat_state: "off",
+          device: { ...device, is_active: true },
+          item: song,
+        },
+      });
+    },
+    { song, device },
+  );
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  return (command: string) =>
+    page.evaluate(
+      (command) =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === command)
+          .map((entry: any) => entry.args),
+      command,
+    );
+}
+
+test("TTML Creator uses the song's own audio while Lyssna plays it, even with Soloist on", async ({
+  page,
+}) => {
+  const calls = await openCreatorWithSoloist(page, {
+    name: "Lyssna (test)",
+    id: "native",
+  });
+  await expect
+    .poll(async () => (await calls("track_waveform")).length)
+    .toBeGreaterThan(0);
+  expect(await calls("creator_record_soloist")).toEqual([]);
+  expect((await calls("track_waveform")).at(-1)?.audioId).toBeUndefined();
+  await expect(
+    page.getByRole("button", { name: "Sync waveform and spectrogram" }),
+  ).toHaveCount(0);
+});
+
 test("TTML Creator puts a waveform and speed in the player bar", async ({
   page,
 }) => {

@@ -613,9 +613,20 @@ export function TtmlCreator({
     };
   }, [loadedAudioId]);
   // Over Soloist the creator works from a recording of what Soloist plays,
-  // made as the song plays and kept in memory.
+  // made as the song plays and kept in memory. Only while Soloist really
+  // plays it: with Lyssna's own player the song's file is exact, and a
+  // recording of an idle Soloist stays empty.
+  const soloistSong = useRef<string | undefined>(undefined);
+  const shownDevice = state.playback.device.name;
+  if (state.settings.soloist && shownDevice === SOLOIST_DEVICE)
+    soloistSong.current = audioTrack;
+  // Soloist can briefly show no device.
+  else if (!state.settings.soloist || shownDevice)
+    soloistSong.current = undefined;
   const recordUri =
-    state.settings.soloist && !audioFile ? audioTrack : undefined;
+    !audioFile && audioTrack && soloistSong.current === audioTrack
+      ? audioTrack
+      : undefined;
   const recordDuration = track?.duration_ms ?? 0;
   const [recording, setRecording] = useState<{
     uri: string;
