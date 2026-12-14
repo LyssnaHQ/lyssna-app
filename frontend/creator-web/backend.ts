@@ -678,6 +678,7 @@ function player(request: {
         return report();
       }
       position = now();
+      if (track && position >= track.duration_ms - 250) position = 0;
       positionAt = performance.now();
       playing = true;
       if (!files.size) void playSong(position);
