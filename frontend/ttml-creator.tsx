@@ -1486,6 +1486,13 @@ export function TtmlCreator({
       className={previewOn ? "active" : ""}
       title="Show this draft on the Lyrics page, even before anything is saved"
       onClick={() => {
+        // The website has no other way onto the Lyrics page, so the preview
+        // opens it with the draft showing.
+        if (__LYSSNA_WEB__) {
+          setShowsPreview(true);
+          setPreviewOn(true);
+          return onClose?.();
+        }
         setShowsPreview(!previewOn);
         setPreviewOn(!previewOn);
       }}
@@ -1544,11 +1551,9 @@ export function TtmlCreator({
     () => readStorage(WORD_ROMAN_KEY) === "1",
   );
   const previewing = classic && tab === "preview";
-  // The website has no Lyrics page, so its preview sits beside the creator.
-  const webPreview = __LYSSNA_WEB__ && previewOn && !classic;
   const preview = useMemo(
-    () => (previewing || webPreview ? toLyrics(lines) : null),
-    [previewing, webPreview, lines],
+    () => (previewing ? toLyrics(lines) : null),
+    [previewing, lines],
   );
   // Word starts picked with Ctrl or Shift, dragged as one bunch.
   const [group, setGroup] = useState<Cursor[]>([]);
@@ -4359,17 +4364,6 @@ export function TtmlCreator({
         </div>
       )}
 
-      {webPreview &&
-        createPortal(
-          <aside className="ttml-preview ttml-web-preview" aria-label="Preview">
-            {preview?.lines.length && renderPreview ? (
-              renderPreview(preview, previewLive)
-            ) : (
-              <p className="ttml-hint">Time some words to see them here.</p>
-            )}
-          </aside>,
-          document.querySelector(".application") ?? document.body,
-        )}
       {previewing && !textMode && (
         <div className="ttml-preview">
           {preview?.lines.length && renderPreview ? (

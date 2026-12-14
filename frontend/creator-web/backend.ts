@@ -56,6 +56,10 @@ const files = new Map<number, Loaded>();
 let latest: Loaded | undefined;
 let first: { bytes: ArrayBuffer; loaded: Promise<Loaded> } | undefined;
 
+// The visitor's file itself, so the Lyrics page can play it once the
+// creator, which plays its own decoded copy, has closed.
+let song: { uri: string; url: string } | undefined;
+
 const music = new Audio();
 music.preload = "auto";
 music.preservesPitch = true;
@@ -173,6 +177,8 @@ export async function prepare(file: File, as?: Track) {
     const isrcs = known.get(as.uri) ?? [];
     if (isrcs.length) matched = { uri: as.uri, isrcs };
   }
+  if (song) URL.revokeObjectURL(song.url);
+  song = { uri: track.uri, url: URL.createObjectURL(file) };
   position = 0;
   stop();
   playing = false;
@@ -503,6 +509,48 @@ function fileFor(audioId?: number) {
   return file;
 }
 
+async function playSong(fromMs: number) {
+  if (!song || song.uri !== track?.uri) return;
+  stop();
+  const epoch = playEpoch;
+  if (music.src !== song.url) {
+    music.src = song.url;
+    music.load();
+  }
+  music.volume = gain(volume);
+  music.playbackRate = 1;
+  if (music.readyState < HTMLMediaElement.HAVE_METADATA)
+    await new Promise((done) =>
+      music.addEventListener("loadedmetadata", done, { once: true }),
+    );
+  if (epoch !== playEpoch) return;
+  music.currentTime = fromMs / 1000;
+  await music.play().catch(() => undefined);
+  if (epoch !== playEpoch) return;
+  // The clock follows the audio from the moment it actually starts.
+  position = fromMs;
+  positionAt = performance.now();
+  report(true);
+}
+
+// The app's clock for this computer moves only about half a second past
+// each report, as Lyssna's own player reports several times a second.
+setInterval(() => {
+  if (!playing) return;
+  if (!files.size && !music.paused && music.src === song?.url) {
+    position = music.currentTime * 1000;
+    positionAt = performance.now();
+  }
+  report();
+}, 250);
+
+music.addEventListener("ended", () => {
+  if (files.size || !playing) return;
+  position = track?.duration_ms ?? position;
+  playing = false;
+  report();
+});
+
 async function creatorPlay(args: {
   audioId?: number;
   fromMs: number;
@@ -582,14 +630,17 @@ function player(request: {
       position = now();
       positionAt = performance.now();
       playing = true;
+      if (!files.size) void playSong(position);
       return report();
     case "pause":
       position = now();
       playing = false;
+      if (!files.size) stop();
       return report();
     case "seek":
       position = request.positionMs ?? 0;
       positionAt = performance.now();
+      if (!files.size && playing) void playSong(position);
       return report(true);
     case "volume":
       setVolume(request.volume ?? 0);
@@ -607,6 +658,7 @@ function snapshot(): Snapshot {
       ...emptyState.settings,
       ttml_creator: true,
       volume_percent: volume,
+      now_playing_open: false,
     },
     profile: {
       id: "web",

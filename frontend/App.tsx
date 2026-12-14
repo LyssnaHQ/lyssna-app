@@ -4838,14 +4838,16 @@ function App() {
                   <button onClick={() => setCenter("ttml")}>
                     Back to Creator
                   </button>
-                  <button
-                    onClick={() => {
-                      dismissDraft(playingUri);
-                      setDraftDismissed((count) => count + 1);
-                    }}
-                  >
-                    Original lyrics
-                  </button>
+                  {!__LYSSNA_WEB__ && (
+                    <button
+                      onClick={() => {
+                        dismissDraft(playingUri);
+                        setDraftDismissed((count) => count + 1);
+                      }}
+                    >
+                      Original lyrics
+                    </button>
+                  )}
                   <button
                     aria-pressed={draftReviewer}
                     title="Show the draft with the TTML Reviewer's settings"
