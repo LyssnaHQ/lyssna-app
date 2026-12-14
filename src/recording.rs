@@ -84,39 +84,72 @@ impl Recording {
     /// Writes only the frames not recorded yet, so audio already in place
     /// stays exactly where it is.
     pub(crate) fn fill(&self, first: i64, stereo: &[f32]) {
-        let end = first + (stereo.len() / CHANNELS) as i64;
-        let gaps: Vec<Range<usize>> = {
-            let Ok(covered) = self.covered.lock() else {
-                return;
-            };
-            let mut gaps = Vec::new();
-            let mut from = first.max(0) as usize;
-            let to = end.max(0) as usize;
-            for range in covered.iter() {
-                if range.end <= from {
-                    continue;
-                }
-                if range.start >= to {
-                    break;
-                }
-                if range.start > from {
-                    gaps.push(from..range.start);
-                }
-                from = from.max(range.end);
-            }
-            if from < to {
-                gaps.push(from..to);
-            }
-            gaps
-        };
-        for gap in gaps {
+        for gap in self.gaps(first, stereo) {
             let skip = (gap.start as i64 - first) as usize * CHANNELS;
             let take = (gap.end - gap.start) * CHANNELS;
             self.write(gap.start as i64, &stereo[skip..skip + take]);
         }
     }
 
-    /// How many frames of `frames` are recorded.
+    /// Like [`Self::fill`], but stays unrecorded so later audio replaces
+    /// it: the fade at either end of a stretch.
+    pub(crate) fn fill_soft(&self, first: i64, stereo: &[f32]) {
+        let gaps = self.gaps(first, stereo);
+        if gaps.is_empty() {
+            return;
+        }
+        let mut samples = self
+            .samples
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let total = samples.len() / CHANNELS;
+        for gap in gaps {
+            let end = gap.end.min(total);
+            if end <= gap.start {
+                continue;
+            }
+            let skip = (gap.start as i64 - first) as usize * CHANNELS;
+            samples[gap.start * CHANNELS..end * CHANNELS]
+                .copy_from_slice(&stereo[skip..skip + (end - gap.start) * CHANNELS]);
+        }
+        drop(samples);
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    fn gaps(&self, first: i64, stereo: &[f32]) -> Vec<Range<usize>> {
+        let end = first + (stereo.len() / CHANNELS) as i64;
+        let Ok(covered) = self.covered.lock() else {
+            return Vec::new();
+        };
+        let mut gaps = Vec::new();
+        let mut from = first.max(0) as usize;
+        let to = end.max(0) as usize;
+        for range in covered.iter() {
+            if range.end <= from {
+                continue;
+            }
+            if range.start >= to {
+                break;
+            }
+            if range.start > from {
+                gaps.push(from..range.start);
+            }
+            from = from.max(range.end);
+        }
+        if from < to {
+            gaps.push(from..to);
+        }
+        gaps
+    }
+
+    pub(crate) fn covered_ranges(&self) -> Vec<Range<usize>> {
+        self.covered
+            .lock()
+            .map(|covered| covered.clone())
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
     pub(crate) fn covered_frames(&self, frames: &Range<usize>) -> usize {
         self.covered.lock().map_or(0, |covered| {
             covered

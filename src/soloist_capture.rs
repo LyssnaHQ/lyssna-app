@@ -24,6 +24,16 @@ const ALIGN_MS: f64 = 2000.0;
 const SEARCH_MS: f64 = 4000.0;
 const BIN_FRAMES: usize = SAMPLE_RATE as usize / 1000;
 const MIN_MATCH: f32 = 0.6;
+// Silence this long is a real break in the sound, not a quiet sample.
+const SILENT_RUN_FRAMES: usize = SAMPLE_RATE as usize / 200;
+const GAP_MS: f64 = 20.0;
+const ONSET_WAIT_MS: f64 = 2000.0;
+const STALE_MS: f64 = 300.0;
+const CORRECTION_MS: f64 = 1000.0;
+const SUSPECT_MS: f64 = 400.0;
+// Playback fades in and out over about this long at a pause, seek or resume.
+const SOFT_MS: f64 = 150.0;
+const ALIGN_MARGIN_MS: f64 = 500.0;
 
 #[derive(Clone, PartialEq)]
 struct Report {
@@ -274,6 +284,27 @@ struct Placer {
     aligned: bool,
     // Over recorded audio it doesn't match, so it is left out.
     dropped: bool,
+    onset: Option<Onset>,
+    suspect: Option<(Report, f64)>,
+    silent_run: usize,
+    last_end: Option<f64>,
+    // Captured frames before this are the stretch's fade-in.
+    soft_until: i64,
+}
+
+/// A seek or resume waiting for its first sound, which plays the reported
+/// position exactly; the reports themselves trail the audio.
+struct Onset {
+    position_ms: f64,
+    asked_at: f64,
+    found_at: Option<f64>,
+}
+
+/// Where sound starts in a packet, and whether it follows real silence.
+struct Scan {
+    sound: Option<usize>,
+    fresh: Option<usize>,
+    quiet: bool,
 }
 
 impl Placer {
@@ -284,7 +315,6 @@ impl Placer {
         mut packet: Packet,
         discontinuity: bool,
     ) {
-        let frames = (packet.stereo.len() / 2) as i64;
         let target = (
             std::ptr::from_ref(recording) as usize,
             recording.generation(),
@@ -295,7 +325,13 @@ impl Placer {
             self.offsets.clear();
             self.estimate = None;
             self.origin = None;
+            self.onset = None;
+            self.suspect = None;
         }
+        let frames = (packet.stereo.len() / 2) as i64;
+        let gap = self.last_end.is_some_and(|end| packet.at > end + GAP_MS);
+        self.last_end = Some(packet.at + ms_of(frames));
+        let scan = self.scan(&packet.stereo, gap || discontinuity);
         if discontinuity {
             self.cut(recording, packet.at);
         }
@@ -306,11 +342,35 @@ impl Placer {
                 .last
                 .as_ref()
                 .is_some_and(|last| report.continues(last));
-            if !continues {
-                self.cut(recording, report.measured_at);
-                self.settle_until = report.measured_at + SEEK_SETTLING_MS;
+            // Soloist also corrects its position mid-song; only a break in
+            // the sound around the report shows it was a real seek.
+            let correction = self.estimate.is_some()
+                && self.last.as_ref().is_some_and(|last| {
+                    last.playing
+                        && report.playing
+                        && last.uri == report.uri
+                        && (report.position_ms - last.position_at(report.measured_at)).abs()
+                            < CORRECTION_MS
+                });
+            if continues {
+            } else if correction {
+                self.suspect = Some((
+                    report.clone(),
+                    report.measured_at.max(packet.at) + SUSPECT_MS,
+                ));
+            } else {
+                self.suspect = None;
+                self.restart(recording, report, report.measured_at);
             }
             self.last = Some(report.clone());
+        }
+        if let Some((seek, until)) = self.suspect.clone() {
+            if scan.quiet || scan.fresh.is_some() {
+                self.suspect = None;
+                self.restart(recording, &seek, packet.at);
+            } else if packet.at > until {
+                self.suspect = None;
+            }
         }
         let Some(report) = report else {
             return;
@@ -318,13 +378,46 @@ impl Placer {
         let wanted = report.playing
             && report.uri.as_deref() == Some(recording.uri.as_str())
             && report.volume != Some(0)
-            && packet.at >= self.settle_until;
+            && (packet.at >= self.settle_until || self.onset.is_some());
         if !wanted {
             self.captured += frames;
             return;
         }
+        if let Some(onset) = &mut self.onset {
+            match onset.found_at {
+                None if packet.at > onset.asked_at + ONSET_WAIT_MS => self.onset = None,
+                None => match (scan.fresh, scan.sound) {
+                    (Some(at), _) => {
+                        onset.found_at = Some(packet.at);
+                        let position = onset.position_ms;
+                        self.start_at(&mut packet, at, position);
+                    }
+                    (None, None) => {
+                        self.captured += frames;
+                        return;
+                    }
+                    // It sounded straight on, so there's no clean start.
+                    (None, Some(_)) => self.onset = None,
+                },
+                Some(found) if packet.at > found + STALE_MS => self.onset = None,
+                Some(_) => {
+                    // What sounded first was stale audio from before the seek.
+                    if let Some(at) = scan.fresh {
+                        let position = onset.position_ms;
+                        onset.found_at = Some(packet.at);
+                        self.pending.clear();
+                        self.origin = None;
+                        self.start_at(&mut packet, at, position);
+                    }
+                }
+            }
+        }
+        let frames = (packet.stereo.len() / 2) as i64;
         let song_frame = frame_at(report.position_at(packet.at).max(0.0)) as i64;
         if self.estimate.is_none() {
+            if self.offsets.is_empty() {
+                self.soft_until = self.captured + frame_at(SOFT_MS) as i64;
+            }
             self.offsets.push(song_frame - self.captured);
             if self.offsets.len() >= ORIGIN_SAMPLES {
                 let mut sorted = self.offsets.clone();
@@ -347,9 +440,55 @@ impl Placer {
                 break;
             }
             if let Some(oldest) = self.pending.pop_front() {
-                self.write(recording, oldest, Some(&report));
+                self.write(recording, oldest, Some(&report), i64::MAX);
             }
         }
+    }
+
+    /// Ends the stretch at `at` and waits for the sound of the one `report` starts.
+    fn restart(&mut self, recording: &Recording, report: &Report, at: f64) {
+        self.cut(recording, at);
+        self.settle_until = report.measured_at + SEEK_SETTLING_MS;
+        self.onset = (report.playing && report.uri.as_deref() == Some(recording.uri.as_str()))
+            .then_some(Onset {
+                position_ms: report.position_ms,
+                asked_at: report.measured_at,
+                found_at: None,
+            });
+    }
+
+    /// Starts the stretch at frame `at` of `packet`, which plays `position_ms`.
+    fn start_at(&mut self, packet: &mut Packet, at: usize, position_ms: f64) {
+        packet.stereo.drain(..at * 2);
+        self.captured += at as i64;
+        self.estimate = Some(frame_at(position_ms) as i64 - self.captured);
+        self.offsets.clear();
+        self.offsets.push(0);
+        self.soft_until = self.captured + frame_at(SOFT_MS) as i64;
+    }
+
+    fn scan(&mut self, stereo: &[f32], broken: bool) -> Scan {
+        if broken {
+            self.silent_run = self.silent_run.max(SILENT_RUN_FRAMES);
+        }
+        let mut scan = Scan {
+            sound: None,
+            fresh: None,
+            quiet: false,
+        };
+        for (index, [left, right]) in stereo.as_chunks::<2>().0.iter().enumerate() {
+            if left.abs() <= SOUND && right.abs() <= SOUND {
+                self.silent_run += 1;
+                scan.quiet |= self.silent_run >= SILENT_RUN_FRAMES;
+                continue;
+            }
+            scan.sound.get_or_insert(index);
+            if self.silent_run >= SILENT_RUN_FRAMES && scan.fresh.is_none() {
+                scan.fresh = Some(index);
+            }
+            self.silent_run = 0;
+        }
+        scan
     }
 
     /// Lets audio pass unplaced while Sync records the song itself.
@@ -360,10 +499,12 @@ impl Placer {
         self.estimate = None;
         self.origin = None;
         self.last = None;
+        self.onset = None;
+        self.suspect = None;
     }
 
-    /// Settles where this stretch sits in the song: by its sound where the
-    /// song around it is already recorded, otherwise by Soloist's reports.
+    /// Settles where this stretch sits in the song: by its sound where it
+    /// runs over audio already recorded, otherwise by its start.
     fn place(&mut self, recording: &Recording, finishing: bool) {
         let (None, Some(estimate)) = (self.origin, self.estimate) else {
             return;
@@ -373,43 +514,69 @@ impl Placer {
         };
         let heard = contiguous_frames(&self.pending);
         let window = frame_at(ALIGN_MS) as i64;
+        let reach = frame_at(SEARCH_MS) as i64;
         let predicted = estimate + first;
-        let back = predicted.min(frame_at(SEARCH_MS) as i64).max(0);
-        let ahead = frame_at(SEARCH_MS) as i64;
-        let around =
-            (predicted - back).max(0) as usize..(predicted + window + ahead).max(0) as usize;
-        if recording.covered_frames(&around) < window as usize {
-            self.origin = Some(estimate);
-            self.aligned = false;
-            self.dropped = false;
-            recording.set_shift_ms(0);
+        let Some(lead) = recorded_ahead(recording, predicted, window, reach) else {
+            self.settle(recording, estimate, false, false);
+            return;
+        };
+        if heard < lead + window {
+            if finishing {
+                // It ends before reaching the recorded audio, so it only
+                // fills the gap in front of it.
+                self.settle(recording, estimate, false, false);
+            }
             return;
         }
-        if heard < window && !finishing {
-            return;
-        }
-        self.origin = Some(estimate);
-        match align(recording, &self.pending, predicted, back, ahead) {
+        let at = predicted + lead;
+        match align(
+            recording,
+            &self.pending,
+            lead as usize,
+            at,
+            at.min(reach).max(0),
+            reach,
+        ) {
             Some(shift) => {
-                self.origin = Some(estimate + shift);
-                self.aligned = true;
-                self.dropped = false;
+                self.settle(recording, estimate + shift, true, false);
                 recording.set_shift_ms(ms_of(shift).round() as i64);
             }
-            None => {
-                self.aligned = false;
-                self.dropped = true;
-                recording.set_shift_ms(0);
-            }
+            None => self.settle(recording, estimate, false, true),
+        }
+    }
+
+    fn settle(&mut self, recording: &Recording, origin: i64, aligned: bool, dropped: bool) {
+        self.origin = Some(origin);
+        self.aligned = aligned;
+        self.dropped = dropped;
+        if !aligned {
+            recording.set_shift_ms(0);
         }
     }
 
     /// Keeps audio captured before `at`, drops the rest, and starts a new stretch.
     fn cut(&mut self, recording: &Recording, at: f64) {
         self.place(recording, true);
-        while let Some(packet) = self.pending.pop_front() {
-            if packet.at < at && self.origin.is_some() {
-                self.write(recording, packet, None);
+        let kept: Vec<Packet> = self
+            .pending
+            .drain(..)
+            .filter(|packet| packet.at < at)
+            .collect();
+        // The stretch's last sound, which fades out as playback stops.
+        let tail = kept
+            .iter()
+            .rev()
+            .find_map(|packet| {
+                let frames = packet.stereo.as_chunks::<2>().0;
+                frames
+                    .iter()
+                    .rposition(|[left, right]| left.abs() > SOUND || right.abs() > SOUND)
+                    .map(|index| packet.frame + index as i64 + 1)
+            })
+            .map_or(i64::MAX, |end| end - frame_at(SOFT_MS) as i64);
+        if self.origin.is_some() {
+            for packet in kept {
+                self.write(recording, packet, None, tail);
             }
         }
         self.offsets.clear();
@@ -421,7 +588,7 @@ impl Placer {
         self.cut(recording, f64::INFINITY);
     }
 
-    fn write(&self, recording: &Recording, mut packet: Packet, report: Option<&Report>) {
+    fn write(&self, recording: &Recording, mut packet: Packet, report: Option<&Report>, tail: i64) {
         let Some(origin) = self.origin else {
             return;
         };
@@ -443,8 +610,78 @@ impl Placer {
                 *sample = (*sample * packet.gain).clamp(-1.0, 1.0);
             }
         }
-        recording.fill(origin + packet.frame, &packet.stereo);
+        let first = packet.frame;
+        for run in sounding(&packet.stereo) {
+            let soft_head =
+                (self.soft_until - first).clamp(run.start as i64, run.end as i64) as usize;
+            let soft_tail = (tail - first).clamp(soft_head as i64, run.end as i64) as usize;
+            for (range, soft) in [
+                (run.start..soft_head, true),
+                (soft_head..soft_tail, false),
+                (soft_tail..run.end, true),
+            ] {
+                if range.is_empty() {
+                    continue;
+                }
+                let at = origin + first + range.start as i64;
+                let stereo = &packet.stereo[range.start * 2..range.end * 2];
+                if soft {
+                    recording.fill_soft(at, stereo);
+                } else {
+                    recording.fill(at, stereo);
+                }
+            }
+        }
     }
+}
+
+/// The frames of `stereo` that aren't part of a real silence.
+fn sounding(stereo: &[f32]) -> Vec<std::ops::Range<usize>> {
+    let frames = stereo.as_chunks::<2>().0;
+    let mut runs = Vec::new();
+    let mut start = 0;
+    let mut silent_from = None;
+    for (index, [left, right]) in frames.iter().enumerate() {
+        if left.abs() <= SOUND && right.abs() <= SOUND {
+            silent_from.get_or_insert(index);
+            continue;
+        }
+        if let Some(from) = silent_from.take()
+            && index - from >= SILENT_RUN_FRAMES
+        {
+            if from > start {
+                runs.push(start..from);
+            }
+            start = index;
+        }
+    }
+    let end = match silent_from {
+        Some(from) if frames.len() - from >= SILENT_RUN_FRAMES => from,
+        _ => frames.len(),
+    };
+    if end > start {
+        runs.push(start..end);
+    }
+    runs
+}
+
+/// How far into a stretch starting at song frame `predicted` it first runs
+/// over at least `window` frames of recorded audio, within `reach`.
+fn recorded_ahead(recording: &Recording, predicted: i64, window: i64, reach: i64) -> Option<i64> {
+    let margin = frame_at(ALIGN_MARGIN_MS) as i64;
+    recording
+        .covered_ranges()
+        .into_iter()
+        .filter_map(|range| {
+            let (start, end) = (range.start as i64, range.end as i64);
+            let lead = if start <= predicted {
+                0
+            } else {
+                start - predicted + margin
+            };
+            (lead <= reach && end - (predicted + lead) >= window).then_some(lead)
+        })
+        .min()
 }
 
 fn ms_of(frames: i64) -> f64 {
@@ -487,14 +724,17 @@ fn envelope(stereo: &[f32]) -> Vec<f32> {
 fn align(
     recording: &Recording,
     pending: &VecDeque<Packet>,
+    skip: usize,
     predicted: i64,
     back: i64,
     ahead: i64,
 ) -> Option<i64> {
-    let frames = contiguous_frames(pending).min(frame_at(ALIGN_MS) as i64) as usize;
+    let frames = (contiguous_frames(pending) - skip as i64).min(frame_at(ALIGN_MS) as i64);
+    let frames = usize::try_from(frames).ok()?;
     let heard: Vec<f32> = pending
         .iter()
         .flat_map(|packet| packet.stereo.iter().copied())
+        .skip(skip * 2)
         .take(frames * 2)
         .collect();
     let heard = envelope(&heard);
@@ -544,10 +784,16 @@ fn align(
     if matched < MIN_MATCH {
         return None;
     }
-    Some(refine(recording, &heard_mono(pending, frames), predicted + coarse) - predicted)
+    Some(
+        refine(
+            recording,
+            &heard_mono(pending, skip, frames),
+            predicted + coarse,
+        ) - predicted,
+    )
 }
 
-fn heard_mono(pending: &VecDeque<Packet>, frames: usize) -> Vec<f32> {
+fn heard_mono(pending: &VecDeque<Packet>, skip: usize, frames: usize) -> Vec<f32> {
     pending
         .iter()
         .flat_map(|packet| {
@@ -558,6 +804,7 @@ fn heard_mono(pending: &VecDeque<Packet>, frames: usize) -> Vec<f32> {
                 .iter()
                 .map(|[left, right]| left + right)
         })
+        .skip(skip)
         .take(frames)
         .collect()
 }
@@ -1094,8 +1341,18 @@ mod tests {
         placer.finish(&recording);
         let covered = recording.covered_ms();
         assert_eq!(covered.len(), 1);
-        assert!((covered[0][0] - 1200.0).abs() < 1.0, "{covered:?}");
-        assert!((covered[0][1] - 2200.0).abs() < 1.0, "{covered:?}");
+        // Its ends are fades, kept but open to better audio.
+        assert!(
+            (covered[0][0] - (1200.0 + SOFT_MS)).abs() < 1.0,
+            "{covered:?}"
+        );
+        assert!(
+            (covered[0][1] - (2200.0 - SOFT_MS)).abs() < 1.0,
+            "{covered:?}"
+        );
+        let samples = recording.samples();
+        assert_eq!(samples[frame_at(1210.0) * 2], 0.5);
+        assert_eq!(samples[frame_at(2190.0) * 2], 0.5);
     }
 
     #[test]
@@ -1112,7 +1369,139 @@ mod tests {
         placer.finish(&recording);
         let covered = recording.covered_ms();
         assert_eq!(covered.len(), 1);
-        assert!((covered[0][1] - 1000.0).abs() < 1.0, "{covered:?}");
+        // The last of it is the fade-out, kept but open to better audio.
+        assert!(
+            (covered[0][1] - (1000.0 - SOFT_MS)).abs() < 1.0,
+            "{covered:?}"
+        );
+        assert_eq!(recording.samples()[frame_at(990.0) * 2], 0.5);
+    }
+
+    fn feed(
+        placer: &mut Placer,
+        recording: &Recording,
+        report: &Report,
+        start_at: f64,
+        packets: usize,
+        sound: impl Fn(i64) -> f32,
+    ) {
+        for step in 0..packets {
+            let at = start_at + step as f64 * 10.0;
+            let stereo = (step as i64 * 441..(step as i64 + 1) * 441)
+                .flat_map(|index| [sound(index), sound(index)])
+                .collect();
+            let packet = Packet {
+                at,
+                stereo,
+                gain: 1.0,
+                frame: 0,
+            };
+            placer.packet(recording, Some(report.clone()), packet, false);
+        }
+    }
+
+    #[test]
+    fn silence_before_a_late_pause_report_is_not_recorded() {
+        let recording = Recording::new("spotify:track:x".into(), 10_000.0);
+        let mut placer = Placer::default();
+        let playing = report(0.0, 0.0, true);
+        // Sound for 600 ms, then the stream goes quiet 400 ms before the
+        // pause is reported.
+        feed(&mut placer, &recording, &playing, 200.0, 100, |index| {
+            if index < 441 * 60 { varied(index) } else { 0.0 }
+        });
+        placer.packet(
+            &recording,
+            Some(report(1200.0, 1200.0, false)),
+            packet(1210.0, 0.0),
+            false,
+        );
+        placer.finish(&recording);
+        let covered = recording.covered_ms();
+        assert_eq!(covered.len(), 1, "{covered:?}");
+        assert!(covered[0][1] <= 800.0, "{covered:?}");
+    }
+
+    #[test]
+    fn a_resume_lands_where_its_sound_starts_not_where_reports_say() {
+        let recording = Recording::new("spotify:track:x".into(), 20_000.0);
+        let mut placer = Placer::default();
+        placer.packet(
+            &recording,
+            Some(report(1500.0, 9_000.0, false)),
+            packet(9_000.0, 0.0),
+            false,
+        );
+        // Asked to play from 1.5 s at 10 s; the sound starts 300 ms later.
+        let resumed = report(1500.0, 10_000.0, true);
+        let lag = frame_at(300.0) as i64;
+        let from = frame_at(1500.0) as i64;
+        feed(&mut placer, &recording, &resumed, 10_000.0, 400, |index| {
+            if index < lag {
+                0.0
+            } else {
+                varied(from + index - lag)
+            }
+        });
+        placer.finish(&recording);
+        let samples = recording.samples();
+        for ms in [1700.0, 3000.0, 4500.0] {
+            let at = frame_at(ms);
+            assert_eq!(samples[at * 2], varied(at as i64), "{ms} ms");
+        }
+    }
+
+    #[test]
+    fn a_report_correction_mid_song_leaves_no_hole() {
+        let recording = Recording::new("spotify:track:x".into(), 20_000.0);
+        let mut placer = Placer::default();
+        let playing = report(0.0, 0.0, true);
+        let from = frame_at(200.0) as i64;
+        feed(&mut placer, &recording, &playing, 200.0, 300, |index| {
+            varied(from + index)
+        });
+        // Soloist corrects itself by 250 ms; the sound carries straight on.
+        let corrected = report(3250.0, 3000.0, true);
+        let next = from + 300 * 441;
+        feed(&mut placer, &recording, &corrected, 3200.0, 300, |index| {
+            varied(next + index)
+        });
+        placer.finish(&recording);
+        let covered = recording.covered_ms();
+        assert_eq!(covered.len(), 1, "{covered:?}");
+        let at = frame_at(4500.0);
+        assert_eq!(recording.samples()[at * 2], varied(at as i64));
+    }
+
+    #[test]
+    fn a_stretch_running_into_recorded_audio_fills_the_gap_in_line() {
+        let recording = Recording::new("spotify:track:x".into(), 30_000.0);
+        let mut placer = Placer::default();
+        let later = frame_at(8000.0) as i64;
+        feed(
+            &mut placer,
+            &recording,
+            &report(7800.0, 0.0, true),
+            200.0,
+            600,
+            |index| varied(later + index),
+        );
+        // Reports put this one 120 ms late, and it plays without a clean start.
+        let earlier = frame_at(5000.0) as i64;
+        feed(
+            &mut placer,
+            &recording,
+            &report(5000.0 - 200.0 + 120.0, 20_000.0, true),
+            20_200.0,
+            700,
+            |index| varied(earlier + index),
+        );
+        placer.finish(&recording);
+        let samples = recording.samples();
+        for ms in [5500.0, 7000.0, 7990.0] {
+            let at = frame_at(ms);
+            assert_eq!(samples[at * 2], varied(at as i64), "{ms} ms");
+        }
     }
 
     fn song(frame: i64) -> f32 {
@@ -1340,8 +1729,12 @@ mod tests {
         played(&mut placer, &recording, &seeked, frame_at(1450.0) as i64);
         placer.finish(&recording);
         assert_eq!(recording.shift_ms(), 0);
+        // Its sound starts after a break, so it lands where the seek asked.
         let covered = recording.covered_ms();
-        assert!((covered[0][0] - 1700.0).abs() < 1.0, "{covered:?}");
+        assert!(
+            (covered[0][0] - (1500.0 + SOFT_MS)).abs() < 1.0,
+            "{covered:?}"
+        );
     }
 
     #[test]
