@@ -22342,6 +22342,75 @@ test("TTML Creator holds crossfade so its repeat never fades into itself", async
   await expect.poll(holds).toBe(false);
 });
 
+test("TTML Creator stops at the song's end and plays it again only when asked", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const requests = () =>
+    page.evaluate(() =>
+      (window as any).__clientTest.commands
+        .filter((entry: any) => entry.command === "player")
+        .map((entry: any) => entry.args.request),
+    );
+  const emit = (is_playing: boolean, progress_ms: number) =>
+    page.evaluate(
+      ({ is_playing, progress_ms }) =>
+        (window as any).__clientTest.emit({
+          type: "playback",
+          changed: true,
+          observed_at: Date.now(),
+          playback: {
+            is_playing,
+            progress_ms,
+            shuffle_state: false,
+            repeat_state: "track",
+            device: {
+              name: "Lyssna (test)",
+              id: "local-device",
+              is_active: true,
+            },
+            item: {
+              id: "0123456789abcdefghijkl",
+              uri: "spotify:track:0123456789abcdefghijkl",
+              name: "Come & Go (with Marshmello)",
+              artists: [{ id: "a", name: "Juice WRLD" }],
+              album: { id: "0123456789abcdefghijkl", name: "Album", images: [] },
+              duration_ms: 180000,
+            },
+          },
+        }),
+      { is_playing, progress_ms },
+    );
+  const before = (await requests()).length;
+  await emit(true, 179_000);
+  await expect
+    .poll(async () => (await requests()).slice(before))
+    .toContainEqual(expect.objectContaining({ command: "pause" }));
+  // It stays at the end rather than going back to the start.
+  expect(
+    (await requests())
+      .slice(before)
+      .some((request: any) => request.command === "seek"),
+  ).toBe(false);
+  await emit(false, 179_800);
+  const paused = (await requests()).length;
+  await emit(true, 179_800);
+  await expect
+    .poll(async () => (await requests()).slice(paused))
+    .toContainEqual(expect.objectContaining({ command: "seek", positionMs: 0 }));
+});
+
 test("TTML Creator Sync follows the playing line", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page, false);

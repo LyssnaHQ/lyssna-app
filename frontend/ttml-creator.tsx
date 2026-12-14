@@ -252,8 +252,9 @@ import "./ttml-creator.css";
 
 const MIN_SPEED = 0.25;
 const MAX_SPEED = 1.5;
-// Covers the time Soloist takes to act on a pause.
-const SOLOIST_END_LEAD_MS = 250;
+// Covers the time each player takes to act on a pause.
+const SOLOIST_END_LEAD_MS = 500;
+const OWN_END_LEAD_MS = 200;
 const clampSpeed = (value: number) =>
   Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(value * 20) / 20));
 const SPLITS_KEY = "lyssna.ttml-splits";
@@ -1190,6 +1191,18 @@ export function TtmlCreator({
     };
   }, [here]);
 
+  // The creator repeats the song so Spotify never moves on, which would
+  // start it over at its end; it stops just before instead and stays there
+  // until the listener plays it again.
+  const endLead = soloist ? SOLOIST_END_LEAD_MS : OWN_END_LEAD_MS;
+  const endedAt = useRef<number | undefined>(undefined);
+  const stopAtEnd = useCallback(
+    (duration: number) => {
+      endedAt.current = Math.max(0, duration - endLead);
+      onPlayer({ command: "pause" });
+    },
+    [endLead, onPlayer],
+  );
   const lastPosition = useRef(0);
   useEffect(() => {
     const duration = track?.duration_ms ?? 0;
@@ -1202,27 +1215,41 @@ export function TtmlCreator({
       position < 2000;
     lastPosition.current = position;
     if (!wrapped) return;
-    onPlayer({ command: "pause" });
-    onPlayer({ command: "seek", positionMs: 0 });
-  }, [position, here, audioFile, isPlaying, track, onPlayer]);
-  // Soloist reports a wrap only after its start has already sounded again,
-  // so it stops just before its end instead.
-  const soloistEnds = here && !local && !audioFile && soloist && isPlaying;
+    // A stop that came too late: back to the end, not the start.
+    stopAtEnd(duration);
+    onPlayer({ command: "seek", positionMs: Math.max(0, duration - endLead) });
+  }, [
+    position,
+    here,
+    audioFile,
+    isPlaying,
+    track,
+    onPlayer,
+    stopAtEnd,
+    endLead,
+  ]);
+  const ends = here && !local && !audioFile && isPlaying;
   useEffect(() => {
     const duration = track?.duration_ms ?? 0;
-    if (!soloistEnds || duration <= 5000) return;
-    const at = readClock();
-    if (at >= duration) return;
-    const wait = Math.max(
-      0,
-      (duration - SOLOIST_END_LEAD_MS - at) / Math.max(rate, 0.1),
-    );
-    const timer = window.setTimeout(() => {
-      onPlayer({ command: "pause" });
-      onPlayer({ command: "seek", positionMs: 0 });
-    }, wait);
+    if (!ends || duration <= 5000) return;
+    // Soloist's audio runs this far from its reports.
+    const at = readClock() + (soloShiftRef.current || 0);
+    if (!Number.isFinite(at) || at >= duration) return;
+    const wait = Math.max(0, (duration - endLead - at) / Math.max(rate, 0.1));
+    const timer = window.setTimeout(() => stopAtEnd(duration), wait);
     return () => window.clearTimeout(timer);
-  }, [soloistEnds, track, readClock, rate, onPlayer]);
+  }, [ends, track, readClock, rate, endLead, stopAtEnd]);
+  // Play from the end starts the song again, as the listener asked.
+  const wasPlaying = useRef(isPlaying);
+  useEffect(() => {
+    const started = isPlaying && !wasPlaying.current;
+    wasPlaying.current = isPlaying;
+    if (!started || local || audioFile) return;
+    const ended = endedAt.current;
+    endedAt.current = undefined;
+    if (ended !== undefined && readClock() >= ended - 1000)
+      onPlayer({ command: "seek", positionMs: 0 });
+  }, [isPlaying, local, audioFile, readClock, onPlayer]);
 
   const setLines = useCallback(
     (next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[])) => {
