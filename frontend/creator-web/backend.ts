@@ -80,8 +80,9 @@ function emit(payload: unknown) {
   );
 }
 
+let speed = 1;
 const now = () =>
-  playing ? position + (performance.now() - positionAt) : position;
+  playing ? position + (performance.now() - positionAt) * speed : position;
 
 function playback(): Playback {
   return {
@@ -518,7 +519,7 @@ async function playSong(fromMs: number) {
     music.load();
   }
   music.volume = gain(volume);
-  music.playbackRate = 1;
+  music.playbackRate = speed;
   if (music.readyState < HTMLMediaElement.HAVE_METADATA)
     await new Promise((done) =>
       music.addEventListener("loadedmetadata", done, { once: true }),
@@ -535,11 +536,17 @@ async function playSong(fromMs: number) {
 
 // The app's clock for this computer moves only about half a second past
 // each report, as Lyssna's own player reports several times a second.
+const DRIFT_MS = 60;
 setInterval(() => {
   if (!playing) return;
+  // currentTime moves in uneven steps, so the clock runs on its own and
+  // follows the audio only when the two really part.
   if (!files.size && !music.paused && music.src === song?.url) {
-    position = music.currentTime * 1000;
-    positionAt = performance.now();
+    const heard = music.currentTime * 1000;
+    if (Math.abs(heard - now()) > DRIFT_MS) {
+      position = heard;
+      positionAt = performance.now();
+    }
   }
   report();
 }, 250);
@@ -688,6 +695,14 @@ async function invoke(command: string, args: any = {}) {
       return snapshot();
     case "player":
       return player(args.request ?? {});
+    case "playback_speed": {
+      position = now();
+      positionAt = performance.now();
+      speed = Math.max(25, Math.min(200, Number(args.percent) || 100)) / 100;
+      if (!files.size && music.src === song?.url) music.playbackRate = speed;
+      report(true);
+      return Math.round(speed * 100);
+    }
     case "open_link":
       window.open(args.url, "_blank", "noopener");
       return;
