@@ -6,6 +6,7 @@ import { GENIUS_SIGN_IN } from "../genius";
 import { emptyState } from "../state";
 import type { Playback, Profile, Snapshot, Track } from "../types";
 import { engine } from "./engine";
+import { fill, google, pairLines } from "./translate";
 
 type Handler = { event: string; handler: number };
 
@@ -584,6 +585,21 @@ async function invoke(command: string, args: any = {}) {
       return engine("parse", [args.filename, args.contents, args.durationMs]);
     case "lyssna_account":
       return account();
+    case "translate_english": {
+      // Genius's translation goes through Lyssna, so only when signed in.
+      const song = args.track ?? track;
+      const found = song?.name
+        ? await lyssna(
+            `/v1/genius/translation?${new URLSearchParams(songQuery(song))}`,
+          ).catch(() => null)
+        : null;
+      const known =
+        typeof found?.original === "string" &&
+        typeof found?.english === "string"
+          ? pairLines(found.original, found.english)
+          : new Map<string, string>();
+      return fill(args.lines ?? [], known, google);
+    }
     case "local_track_isrc":
       if (matched?.uri === args.track?.uri) return matched?.isrcs[0] ?? null;
       return args.track?.is_local

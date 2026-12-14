@@ -49,7 +49,6 @@ const APP_ONLY = new Set([
   "Start from current lyrics",
   "Current lyrics",
   "Auto romanize",
-  "Auto translate",
 ]);
 const TITLE = document.title;
 function hideAppOnly() {
