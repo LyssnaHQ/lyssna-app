@@ -381,12 +381,12 @@ export function TtmlSpectrogram({
   );
   const [pitchScale, setPitchScale] = useStored<PitchScale>(
     "lyssna.ttml-spectrum-pitch-scale",
-    "linear",
+    "log",
     validScale,
   );
   const [volumeScale, setVolumeScale] = useStored<VolumeScale>(
     "lyssna.ttml-spectrum-volume-scale",
-    "linear",
+    "log",
     validScale,
   );
   const [zoom, setZoom] = useState(() =>

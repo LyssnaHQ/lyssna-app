@@ -20020,6 +20020,10 @@ test("TTML Creator names sections from Genius without touching timings", async (
 test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("lyssna.ttml-spectrum-pitch-scale", '"linear"');
+    localStorage.setItem("lyssna.ttml-spectrum-volume-scale", '"linear"');
+  });
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -20184,21 +20188,16 @@ test("TTML Creator spectrogram switches between linear and logarithmic scales", 
   const volumeToggle = panel.getByRole("button", {
     name: "Logarithmic volume",
   });
-  await expect(pitchToggle).toHaveAttribute("aria-pressed", "false");
-  await expect(volumeToggle).toHaveAttribute("aria-pressed", "false");
-
-  await pitchToggle.click();
   await expect(pitchToggle).toHaveAttribute("aria-pressed", "true");
-  expect(
-    await page.evaluate(() =>
-      localStorage.getItem("lyssna.ttml-spectrum-pitch-scale"),
-    ),
-  ).toBe('"log"');
+  await expect(volumeToggle).toHaveAttribute("aria-pressed", "true");
   await expect(panel.locator(".ttml-spectrum-scale")).toContainText("100");
   await expect(panel.locator(".ttml-spectrum-scale")).toContainText("1k");
   await expect
     .poll(async () =>
-      (await asked()).some((args: any) => args.pitchScale === "log"),
+      (await asked()).some(
+        (args: any) =>
+          args.pitchScale === "log" && args.volumeScale === "log",
+      ),
     )
     .toBe(true);
 
@@ -20213,18 +20212,20 @@ test("TTML Creator spectrogram switches between linear and logarithmic scales", 
     /^00:01\.000 \(5\d Hz \/ [A-G]#?\d+\)$/,
   );
 
+  await pitchToggle.click();
   await volumeToggle.click();
-  await expect(volumeToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(pitchToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(volumeToggle).toHaveAttribute("aria-pressed", "false");
   expect(
-    await page.evaluate(() =>
+    await page.evaluate(() => [
+      localStorage.getItem("lyssna.ttml-spectrum-pitch-scale"),
       localStorage.getItem("lyssna.ttml-spectrum-volume-scale"),
-    ),
-  ).toBe('"log"');
+    ]),
+  ).toEqual(['"linear"', '"linear"']);
   await expect
     .poll(async () =>
       (await asked()).some(
-        (args: any) =>
-          args.pitchScale === "log" && args.volumeScale === "log",
+        (args: any) => !args.pitchScale && !args.volumeScale,
       ),
     )
     .toBe(true);
