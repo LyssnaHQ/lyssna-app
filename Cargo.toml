@@ -17,7 +17,7 @@ name = "lyssna-release"
 path = "src/bin/lyssna-release.rs"
 
 [workspace]
-members = ["vendor/librespot-core", "vendor/librespot-playback", "vendor/librespot-connect", "crates/lyric-engine", "crates/lyric-romanize", "crates/creator-web"]
+members = ["vendor/librespot-core", "vendor/librespot-playback", "vendor/librespot-connect", "crates/lyric-engine", "crates/lyric-romanize", "crates/creator-web", "crates/romanize-web"]
 default-members = ["."]
 
 [features]

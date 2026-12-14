@@ -6,6 +6,7 @@ import { GENIUS_SIGN_IN } from "../genius";
 import { emptyState } from "../state";
 import type { Playback, Profile, Snapshot, Track } from "../types";
 import { engine } from "./engine";
+import { romanizeLines } from "./romanize";
 import { fill, google, pairLines } from "./translate";
 
 type Handler = { event: string; handler: number };
@@ -585,6 +586,8 @@ async function invoke(command: string, args: any = {}) {
       return engine("parse", [args.filename, args.contents, args.durationMs]);
     case "lyssna_account":
       return account();
+    case "romanize_lyrics":
+      return romanizeLines(args.lines, args.options);
     case "translate_english": {
       // Genius's translation goes through Lyssna, so only when signed in.
       const song = args.track ?? track;

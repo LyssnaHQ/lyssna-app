@@ -48,7 +48,6 @@ const APP_ONLY = new Set([
   "Reset to source",
   "Start from current lyrics",
   "Current lyrics",
-  "Auto romanize",
 ]);
 const TITLE = document.title;
 function hideAppOnly() {
