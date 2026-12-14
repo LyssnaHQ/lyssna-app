@@ -957,10 +957,14 @@ pub(crate) fn sync(
     let back = start
         .as_ref()
         .map(|start| (start.position_at(unix_now()).max(0.0), start.playing));
+    let before = recording.snapshot();
     let result = match start {
         Some(start) => pass(recording, send, &start),
         None => Err("play this song on Spotify Soloist first.".into()),
     };
+    if result.is_err() {
+        recording.restore(before);
+    }
     if let Ok(mut tape) = TAPE.lock() {
         *tape = None;
     }
@@ -999,8 +1003,12 @@ fn pass(
     }
     let began = Instant::now();
     let mut grew = (Instant::now(), 0);
+    // Shown as it plays, placed by its first sound until the checks settle it.
+    recording.reset();
+    let mut shown = 0;
     loop {
         wait(50)?;
+        shown = show_tape(recording, shown);
         let (frames, broken) = taped();
         if broken {
             return Err(DROPPED.into());
@@ -1124,6 +1132,21 @@ fn arm(limit_ms: f64) {
             limit: frame_at(limit_ms),
             ..Tape::default()
         });
+    }
+}
+
+/// Copies what the tape gained since frame `from` into `recording`.
+fn show_tape(recording: &Recording, from: usize) -> usize {
+    let added = TAPE.lock().ok().and_then(|tape| {
+        let tape = tape.as_ref()?;
+        Some(tape.stereo.get(from * 2..)?.to_vec())
+    });
+    match added {
+        Some(added) if !added.is_empty() => {
+            recording.write(from as i64, &added);
+            from + added.len() / 2
+        }
+        _ => from,
     }
 }
 

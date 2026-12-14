@@ -187,6 +187,30 @@ impl Recording {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
+    /// What is recorded now, to put back with [`Self::restore`].
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            samples: self.samples().clone(),
+            covered: self.covered_ranges(),
+            shift_ms: self.shift_ms(),
+        }
+    }
+
+    pub(crate) fn restore(&self, snapshot: Snapshot) {
+        *self
+            .samples
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot.samples;
+        if let Ok(mut covered) = self.covered.lock() {
+            *covered = snapshot.covered;
+        }
+        self.shift_ms.store(snapshot.shift_ms, Ordering::Release);
+        self.shown_shift_ms
+            .store(snapshot.shift_ms, Ordering::Release);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
@@ -220,6 +244,12 @@ impl Recording {
             })
             .unwrap_or_default()
     }
+}
+
+pub(crate) struct Snapshot {
+    samples: Vec<f32>,
+    covered: Vec<Range<usize>>,
+    shift_ms: i64,
 }
 
 pub(crate) fn frame_at(ms: f64) -> usize {
@@ -309,5 +339,18 @@ mod tests {
         assert_eq!(covered, vec![0..300, 10_000..10_100]);
         merge(&mut covered, 5000..5100);
         assert_eq!(covered, vec![0..300, 5000..5100, 10_000..10_100]);
+    }
+
+    #[test]
+    fn a_restored_snapshot_brings_back_what_was_recorded() {
+        let recording = Recording::new("spotify:track:x".into(), 1000.0);
+        recording.write(100, &[0.5; 200]);
+        let before = recording.snapshot();
+        recording.reset();
+        recording.write(300, &[0.25; 50]);
+        recording.restore(before);
+        assert_eq!(recording.covered_frames(&(0..1000)), 100);
+        assert_eq!(recording.samples()[200], 0.5);
+        assert_eq!(recording.samples()[600], 0.0);
     }
 }
