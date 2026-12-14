@@ -230,6 +230,7 @@ fn set_soloist(inner: &Inner, wanted: bool) {
         if let Ok(snapshot) = inner.snapshot.lock() {
             crate::soloist::set_crossfade(soloist_crossfade(&snapshot.settings));
             apply_quality(&snapshot.settings);
+            crate::soloist_link::remember_volume(snapshot.settings.volume_percent);
         }
         *slot = Some(crate::soloist::Supervisor::start());
         if let (Ok(data), Ok(mut link)) = (crate::soloist::data_dir(), inner.soloist_link.lock()) {
@@ -3035,6 +3036,7 @@ impl Desktop {
                                 if let Some(volume) = volume {
                                     snapshot.settings.volume_percent = volume;
                                     snapshot.playback.device.volume_percent = Some(volume);
+                                    crate::soloist_link::remember_volume(volume);
                                     crate::video_audio::set_volume(volume);
                                     save_volume_soon(&pump);
                                 }
@@ -5292,6 +5294,7 @@ fn player(
                         .send_command(if v > 0 { "unmute" } else { "mute" }, vec![]);
                     snapshot.settings.volume_percent = v;
                     snapshot.playback.device.volume_percent = Some(v);
+                    crate::soloist_link::remember_volume(v);
                     let _ = snapshot.settings.save();
                     let _ = app.emit(
                         "lyssna",
@@ -5502,6 +5505,7 @@ fn player(
                 PlayerAction::Volume(vol) => {
                     snapshot.settings.volume_percent = vol.min(100);
                     snapshot.playback.device.volume_percent = Some(vol.min(100));
+                    crate::soloist_link::remember_volume(vol);
                     let _ = snapshot.settings.save();
                 }
                 // The window shows the new mode at once, so the next press of
@@ -5891,6 +5895,7 @@ fn player(
             if let PlayerAction::Volume(volume) = action {
                 snapshot.settings.volume_percent = volume;
                 snapshot.playback.device.volume_percent = Some(volume);
+                crate::soloist_link::remember_volume(volume);
                 save_volume_soon(&state.0);
                 let _ = app.emit(
                     "lyssna",

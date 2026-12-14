@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc,
     },
     thread,
@@ -147,6 +147,24 @@ pub struct Link {
 
 enum LinkCommand {
     Control(Value),
+}
+
+// Lyssna's volume, sent after every play: Soloist can start a song at its
+// own last volume instead of the app's.
+static VOLUME: AtomicU8 = AtomicU8::new(u8::MAX);
+
+pub fn remember_volume(volume: u8) {
+    VOLUME.store(volume.min(100), Ordering::Release);
+}
+
+fn with_volume(outgoing: Value) -> Vec<Value> {
+    let volume = VOLUME.load(Ordering::Acquire);
+    let plays = outgoing["command"].as_str() == Some("play");
+    let mut sent = vec![outgoing];
+    if plays && volume <= 100 {
+        sent.push(command("set_volume", json!({"volume": volume})));
+    }
+    sent
 }
 
 fn send_control(commands: &mpsc::Sender<LinkCommand>, command: Value) -> bool {
@@ -354,8 +372,10 @@ fn run(
     while !stop.load(Ordering::Acquire) {
         while let Ok(request) = commands.try_recv() {
             let LinkCommand::Control(outgoing) = request;
-            if socket.send(Message::text(outgoing.to_string())).is_err() {
-                return;
+            for outgoing in with_volume(outgoing) {
+                if socket.send(Message::text(outgoing.to_string())).is_err() {
+                    return;
+                }
             }
         }
         match socket.read() {
@@ -508,6 +528,7 @@ fn commands(action: &PlayerAction) -> Vec<Value> {
         PlayerAction::Previous => vec![command("skip_prev", json!({}))],
         PlayerAction::Seek(position) => vec![command("seek", json!({"position_ms": position}))],
         PlayerAction::Volume(volume) => {
+            remember_volume(*volume);
             vec![command("set_volume", json!({"volume": (*volume).min(100)}))]
         }
         PlayerAction::Shuffle(enabled) => {
@@ -912,6 +933,16 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_play_carries_the_volume() {
+        remember_volume(42);
+        let sent = with_volume(command("play", json!({"uri": "spotify:track:x"})));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["command"], "set_volume");
+        assert_eq!(sent[1]["volume"], 42);
+        assert_eq!(with_volume(command("pause", json!({}))).len(), 1);
+    }
 
     #[test]
     fn a_list_without_a_listed_context_starts_only_the_pick() {
