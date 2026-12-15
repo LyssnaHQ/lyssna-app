@@ -2982,6 +2982,10 @@ async fn run(
         *shared = Some(session.clone());
     }
     ready.store(true, Ordering::Release);
+    // Pausing the carried song during the reconnect takes it out of the slot.
+    let mut audio_playing = reconnected
+        && carried_on.load(Ordering::Acquire)
+        && carried.lock().is_ok_and(|slot| slot.is_some());
     if let Ok(mut slot) = carried.lock() {
         *slot = None;
     }
@@ -2990,10 +2994,6 @@ async fn run(
     let mut active = false;
     let mut modes = PlayModes::saved();
     let mut ordered = false;
-    // Pausing the carried song during the reconnect takes it out of the slot.
-    let mut audio_playing = reconnected
-        && carried_on.load(Ordering::Acquire)
-        && carried.lock().is_ok_and(|slot| slot.is_some());
     let mut intent = crate::playback_intent::PlaybackIntent::default();
     // While following a Jam its host decides play and pause; songs it loads
     // must not be resumed as if the listener had picked them.
@@ -3045,7 +3045,7 @@ async fn run(
             // Spotify can close an idle session without the Connect task
             // noticing until the next command, so Play would wait on a reconnect.
             _ = session_watch.tick(), if session.is_invalid() => {
-                diagnostic("audio session closed by Spotify while idle");
+                diagnostic(if audio_playing { "audio session closed by Spotify mid-song" } else { "audio session closed by Spotify while idle" });
                 let _ = spirc.shutdown();
                 let _ = tokio::time::timeout(Duration::from_secs(2), &mut task).await;
                 connection_lost = true;
