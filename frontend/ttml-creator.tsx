@@ -1204,6 +1204,7 @@ export function TtmlCreator({
     [endLead, onPlayer],
   );
   const lastPosition = useRef(0);
+  const restartedAt = useRef(-Infinity);
   useEffect(() => {
     const duration = track?.duration_ms ?? 0;
     const wrapped =
@@ -1212,7 +1213,8 @@ export function TtmlCreator({
       isPlaying &&
       duration > 5000 &&
       lastPosition.current > duration - 2500 &&
-      position < 2000;
+      position < 2000 &&
+      performance.now() - restartedAt.current > 3000;
     lastPosition.current = position;
     if (!wrapped) return;
     // A stop that came too late: back to the end, not the start.
@@ -1232,11 +1234,18 @@ export function TtmlCreator({
   useEffect(() => {
     const duration = track?.duration_ms ?? 0;
     if (!ends || duration <= 5000) return;
-    // Soloist's audio runs this far from its reports.
-    const at = readClock() + (soloShiftRef.current || 0);
-    if (!Number.isFinite(at) || at >= duration) return;
-    const wait = Math.max(0, (duration - endLead - at) / Math.max(rate, 0.1));
-    const timer = window.setTimeout(() => stopAtEnd(duration), wait);
+    let timer = 0;
+    // Checked again at least every second: a seek back would otherwise leave
+    // the stop due where the song was before it.
+    const arm = () => {
+      // Soloist's audio runs this far from its reports.
+      const at = readClock() + (soloShiftRef.current || 0);
+      if (!Number.isFinite(at) || at >= duration) return;
+      const left = (duration - endLead - at) / Math.max(rate, 0.1);
+      if (left <= 20) stopAtEnd(duration);
+      else timer = window.setTimeout(arm, Math.min(left, 1000));
+    };
+    arm();
     return () => window.clearTimeout(timer);
   }, [ends, track, readClock, rate, endLead, stopAtEnd]);
   // Play from the end starts the song again, as the listener asked.
@@ -1247,8 +1256,10 @@ export function TtmlCreator({
     if (!started || local || audioFile) return;
     const ended = endedAt.current;
     endedAt.current = undefined;
-    if (ended !== undefined && readClock() >= ended - 1000)
+    if (ended !== undefined && readClock() >= ended - 1000) {
+      restartedAt.current = performance.now();
       onPlayer({ command: "seek", positionMs: 0 });
+    }
   }, [isPlaying, local, audioFile, readClock, onPlayer]);
 
   const setLines = useCallback(
