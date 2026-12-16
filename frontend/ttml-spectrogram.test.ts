@@ -1,11 +1,14 @@
 import { expect, test } from "vitest";
 import {
   colourIndex,
+  fillSpectrogramPixels,
   noteName,
   paletteTable,
+  paletteTable32,
   pitchHzAt,
   pitchPosition,
   pitchTicks,
+  renderWindow,
   rulerStep,
   vocalLanes,
 } from "./ttml-spectrogram";
@@ -115,4 +118,57 @@ test("a line sung in another line's gap stays on the top row", () => {
     line([[2200, 2600]]),
   ]);
   expect(lanes.map((each) => each.lane)).toEqual([0, 0, 1]);
+});
+
+test("fillSpectrogramPixels matches colourIndex across linear and log scales", () => {
+  const table = paletteTable("icy");
+  const palette32 = paletteTable32(table);
+  const levels = Float32Array.from([
+    -0.05, 0, 0.0001, 0.02, 0.1, 0.25, 0.42, 0.65, 0.88, 1, 1.5,
+  ]);
+  for (const volumeScale of ["linear", "log"] as const) {
+    for (const gain of [0.5, 1, 3, 5.5, 8]) {
+      const actual = new Uint8ClampedArray(levels.length * 4);
+      fillSpectrogramPixels(
+        levels,
+        new Uint32Array(actual.buffer),
+        palette32,
+        gain,
+        volumeScale,
+      );
+      const expected = new Uint8ClampedArray(levels.length * 4);
+      for (let index = 0; index < levels.length; index++) {
+        const at = colourIndex(levels[index], gain, volumeScale) * 4;
+        expected.set(table.subarray(at, at + 4), index * 4);
+      }
+      expect(actual).toEqual(expected);
+    }
+  }
+});
+
+test("renderWindow holds a 3x viewport window steady during continuous scroll", () => {
+  const width = 1000;
+  const span = 20000;
+  let win = renderWindow(0, width, span, null);
+  expect(win).toBe(0);
+
+  let shifts = 0;
+  for (let scroll = 0; scroll <= 19000; scroll += 10) {
+    const next = renderWindow(scroll, width, span, win);
+    if (next !== win) {
+      shifts++;
+      win = next;
+    }
+    expect(scroll).toBeGreaterThanOrEqual(win);
+    expect(scroll + width).toBeLessThanOrEqual(win + width * 3);
+  }
+  // Traveling 19 viewports should only shift the 3x window ~23 times (every ~0.75x width),
+  // instead of on every single scroll tick (~1900 times).
+  expect(shifts).toBeGreaterThan(10);
+  expect(shifts).toBeLessThan(30);
+
+  // Short songs that fit inside 3 viewports never shift.
+  expect(renderWindow(500, 1000, 2500, 0)).toBe(0);
+  // Zooming out clamps an out-of-range previous window back into bounds.
+  expect(renderWindow(200, 1000, 5000, 15000)).toBe(0);
 });

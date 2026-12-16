@@ -34,7 +34,8 @@
     background 0.15s,
     box-shadow 0.15s;
 }
-.ttml-creator button:hover:not(:disabled, :where(.ttml-unit.live, .ttml-preview *)) {
+.ttml-creator
+  button:hover:not(:disabled, :where(.ttml-unit.live, .ttml-preview *)) {
   background: #ffffff21;
 }
 .ttml-creator button:disabled:not(:where(.ttml-preview *)) {
@@ -1664,6 +1665,7 @@
   border-bottom: 1px solid #ffffff14;
   background: #0b0d1a;
   cursor: pointer;
+  contain: layout paint style;
 }
 .ttml-spectrum-ruler canvas {
   position: absolute;
@@ -1677,10 +1679,12 @@
   flex: 1;
   overflow: hidden;
   cursor: crosshair;
+  contain: layout paint style;
 }
 .ttml-spectrum-content {
   position: absolute;
   inset: 0 auto 0 0;
+  contain: layout style;
   will-change: transform;
 }
 .ttml-spectrum-tile {
@@ -1689,15 +1693,25 @@
   height: 100%;
   image-rendering: auto;
 }
+.ttml-spectrum-beats {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
 .ttml-spectrum-playhead,
 .ttml-spectrum-hover {
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 2px;
   margin-left: -1px;
   background: #fff;
   pointer-events: none;
+  will-change: transform;
 }
 .ttml-spectrum-playhead {
   z-index: 3;
@@ -1726,6 +1740,7 @@
   box-shadow: 0 0 10px 2px #ff5f8fcc;
 }
 .ttml-spectrum-hover {
+  z-index: 2;
   width: 1px;
   margin-left: 0;
   background: #ffffff73;
@@ -1733,6 +1748,7 @@
 .ttml-spectrum-tip {
   position: absolute;
   top: 4px;
+  left: 0;
   z-index: 4;
   padding: 2px 7px;
   border-radius: 6px;
@@ -1743,6 +1759,7 @@
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
+  will-change: transform;
 }
 .ttml-spectrum-empty {
   position: absolute;
