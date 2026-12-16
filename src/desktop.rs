@@ -7867,6 +7867,8 @@ async fn lyssna_request_lyrics(track: Track) -> std::result::Result<i64, String>
 }
 #[tauri::command]
 fn lyssna_published(track: Track, state: State<'_, Desktop>) {
+    // A loaded TTML outranks every source, so it would hide what was approved.
+    let _ = state.0.lyrics.send(LyricCommand::Forget(track.clone()));
     lyssna_changed(&state, &track);
 }
 #[tauri::command]

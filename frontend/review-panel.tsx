@@ -1029,6 +1029,7 @@ function ReviewDetail({
       if (withEdits) {
         onChanged();
         await submitFix();
+        void reviewPublished(submission);
         return;
       }
       if (action === "approve") void reviewPublished(submission);

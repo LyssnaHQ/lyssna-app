@@ -1,4 +1,5 @@
 import { rpc } from "./bridge";
+import { dismissDraft } from "./ttml-working";
 import type { ReviewLock } from "./review-lock";
 import type { Line, Lyrics, ProviderId, Track } from "./types";
 
@@ -275,7 +276,9 @@ export function reviewSong(submission: ReviewSubmission, recording?: ReviewRecor
 /** Approved lyrics go live, so the app drops its saved answers for the song. */
 export async function reviewPublished(submission: ReviewSubmission) {
   const track = await reviewSong(submission);
-  if (track) await rpc("lyssna_published", { track }).catch(() => {});
+  if (!track) return;
+  dismissDraft(track.uri);
+  await rpc("lyssna_published", { track }).catch(() => {});
 }
 
 export const REVIEWER_ROLES = ["reviewer", "moderator", "admin"];
