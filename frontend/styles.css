@@ -4051,15 +4051,29 @@ small {
   transform-origin: right 75%;
 }
 /* Right-to-left lines keep their side; only the reading order flips, so
-   the sweep runs right to left and the words on each margin swap ends. */
-.lyric-paint:dir(rtl) {
+   the sweep runs right to left and the words on each margin swap ends.
+   Keyed off the dir attribute because the build target rewrites the dir
+   pseudo-class into a :lang() list that never matches these lines. The
+   [dir="ltr"] rules restore left-to-right text nested in such a line. */
+[dir="rtl"] .lyric-paint {
   --sweep-angle: 270deg;
 }
-.lyric-line .lyric-syllable.joined-start:dir(rtl) {
+[dir="rtl"] [dir="ltr"] .lyric-paint {
+  --sweep-angle: 90deg;
+}
+.lyric-line [dir="rtl"] .lyric-syllable.joined-start,
+.lyric-line[dir="rtl"] .lyric-syllable.joined-start {
   transform-origin: left 75%;
 }
-.lyric-line .lyric-syllable.joined-end:dir(rtl) {
+.lyric-line [dir="rtl"] .lyric-syllable.joined-end,
+.lyric-line[dir="rtl"] .lyric-syllable.joined-end {
   transform-origin: right 75%;
+}
+.lyric-line[dir="rtl"] [dir="ltr"] .lyric-syllable.joined-start {
+  transform-origin: right 75%;
+}
+.lyric-line[dir="rtl"] [dir="ltr"] .lyric-syllable.joined-end {
+  transform-origin: left 75%;
 }
 .lyric-line[dir="rtl"]:not(.opposite)
   .lyric-main
@@ -8094,8 +8108,11 @@ button.contributor-avatar {
   pointer-events: none;
   content: "";
 }
-.highlighter-piece:dir(rtl) {
+[dir="rtl"] .highlighter-piece {
   --sync-ink-clip: inset(0 0 0 calc(100% - var(--sync-ink, 0%)));
+}
+[dir="rtl"] [dir="ltr"] .highlighter-piece {
+  --sync-ink-clip: initial;
 }
 .lyric-line.active .highlighter-piece {
   -webkit-text-fill-color: light-dark(#000, #fff);
@@ -8113,8 +8130,11 @@ button.contributor-avatar {
   z-index: 0;
   pointer-events: none;
 }
-.highlighter-ink:dir(rtl) {
+[dir="rtl"] .highlighter-ink {
   scale: -1 1;
+}
+[dir="rtl"] [dir="ltr"] .highlighter-ink {
+  scale: none;
 }
 .highlighter-stroke,
 .highlighter-tip {
