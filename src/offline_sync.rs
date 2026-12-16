@@ -19,6 +19,7 @@ struct Loaded {
     account: String,
     store: Store,
     manifest: Manifest,
+    unsealed_keys: HashMap<String, [u8; 16]>,
 }
 
 static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
@@ -71,7 +72,7 @@ fn note_refusal(track: &str) {
     }
 }
 
-fn with<R>(account: &str, change: impl FnOnce(&Store, &mut Manifest) -> R) -> Result<R> {
+fn with_loaded<R>(account: &str, change: impl FnOnce(&mut Loaded) -> R) -> Result<R> {
     let mut loaded = LOADED
         .lock()
         .map_err(|_| anyhow::anyhow!("Downloads unavailable"))?;
@@ -82,10 +83,15 @@ fn with<R>(account: &str, change: impl FnOnce(&Store, &mut Manifest) -> R) -> Re
             account: account.to_owned(),
             store,
             manifest,
+            unsealed_keys: HashMap::new(),
         });
     }
     let kept = loaded.as_mut().context("Downloads unavailable")?;
-    Ok(change(&kept.store, &mut kept.manifest))
+    Ok(change(kept))
+}
+
+fn with<R>(account: &str, change: impl FnOnce(&Store, &mut Manifest) -> R) -> Result<R> {
+    with_loaded(account, |kept| change(&kept.store, &mut kept.manifest))
 }
 
 fn format_name(format: AudioFileFormat) -> String {
@@ -102,17 +108,31 @@ fn format_named(name: &str) -> Option<AudioFileFormat> {
 /// Hands the player every song it may play from disk right now.
 pub fn publish(account: &str) {
     let now = crate::offline::now();
-    let Ok((playable, tracks)) = with(account, |store, manifest| {
+    let Ok((playable, tracks)) = with_loaded(account, |kept| {
         let mut playable = HashMap::new();
         let mut tracks = HashMap::new();
-        if !manifest.locked(now) {
-            for (uri, download) in &manifest.tracks {
-                let (Ok(id), Some(path), Some(format), Ok(key)) = (
+        if !kept.manifest.locked(now) {
+            kept.unsealed_keys.retain(|sealed, _| {
+                kept.manifest
+                    .tracks
+                    .values()
+                    .any(|download| download.sealed_key == *sealed)
+            });
+            for (uri, download) in &kept.manifest.tracks {
+                let (Ok(id), Some(path), Some(format)) = (
                     SpotifyUri::from_uri(uri),
-                    store.file_path(&download.file_id),
+                    kept.store.file_path(&download.file_id),
                     format_named(&download.format),
-                    crate::offline::open_key(&download.sealed_key),
                 ) else {
+                    continue;
+                };
+                let key = if let Some(&cached) = kept.unsealed_keys.get(&download.sealed_key) {
+                    cached
+                } else if let Ok(opened) = crate::offline::open_key(&download.sealed_key) {
+                    kept.unsealed_keys
+                        .insert(download.sealed_key.clone(), opened);
+                    opened
+                } else {
                     continue;
                 };
                 playable.insert(

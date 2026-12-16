@@ -6,9 +6,9 @@ use librespot_metadata::audio::{AudioFileFormat, AudioFiles, AudioItem};
 use librespot_metadata::track::Tracks;
 use librespot_playback::decoder::{AudioDecoder, AudioPacket, SymphoniaDecoder};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io::{Cursor, Read},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 use symphonia::core::probe::Hint;
@@ -84,6 +84,9 @@ fn remembered(key: String, make: impl FnOnce() -> Result<Vec<u8>>) -> Result<Arc
 pub(crate) fn track_peaks(session: &Session, uri: &str, buckets: usize) -> Result<Arc<Vec<u8>>> {
     let buckets = buckets.clamp(1, 8000);
     remembered(format!("{uri} peaks {buckets}"), || {
+        if let Some(samples) = cached_pcm(uri) {
+            return Ok(pcm_peaks(&samples, buckets));
+        }
         let (decoder, duration_ms) = open_track(session, uri)?;
         peaks_of(decoder, duration_ms.max(1), buckets)
     })
@@ -91,21 +94,56 @@ pub(crate) fn track_peaks(session: &Session, uri: &str, buckets: usize) -> Resul
 
 // Interleaved stereo, 16-bit to keep two whole songs small.
 type KeptPcm = (String, Arc<Vec<i16>>);
-// Held while decoding so tiles asked for together share one decode.
 static PCM: Mutex<VecDeque<KeptPcm>> = Mutex::new(VecDeque::new());
+// Per-URI singleflight locks so cached URIs never block on another song's decode.
+static PCM_INFLIGHT: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
+fn cached_pcm(uri: &str) -> Option<Arc<Vec<i16>>> {
+    PCM.lock()
+        .ok()
+        .and_then(|kept| kept.iter().find(|(u, _)| u == uri).map(|(_, s)| s.clone()))
+}
 
 pub(crate) fn track_pcm(session: &Session, uri: &str) -> Result<Arc<Vec<i16>>> {
-    let mut kept = PCM
+    if let Some(samples) = cached_pcm(uri) {
+        return Ok(samples);
+    }
+    let gate = {
+        let mut inflight = PCM_INFLIGHT
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Spectrogram cache unavailable"))?;
+        inflight
+            .entry(uri.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _guard = gate
         .lock()
         .map_err(|_| anyhow::anyhow!("Spectrogram cache unavailable"))?;
-    if let Some((_, samples)) = kept.iter().find(|(kept, _)| kept == uri) {
-        return Ok(samples.clone());
+    if let Some(samples) = cached_pcm(uri) {
+        return Ok(samples);
     }
-    let (decoder, _) = open_track(session, uri)?;
-    let samples = Arc::new(stereo_of(decoder)?);
-    kept.push_front((uri.to_owned(), samples.clone()));
-    kept.truncate(KEPT_PCM);
-    Ok(samples)
+    let result = (|| -> Result<Arc<Vec<i16>>> {
+        let (decoder, duration_ms) = open_track(session, uri)?;
+        let samples = Arc::new(stereo_of_hint(decoder, duration_ms)?);
+        let mut kept = PCM
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Spectrogram cache unavailable"))?;
+        kept.retain(|(u, _)| u != uri);
+        kept.push_front((uri.to_owned(), samples.clone()));
+        kept.truncate(KEPT_PCM);
+        Ok(samples)
+    })();
+    if let Ok(mut inflight) = PCM_INFLIGHT.lock()
+        && inflight
+            .get(uri)
+            .is_some_and(|entry| Arc::ptr_eq(entry, &gate))
+        && Arc::strong_count(&gate) <= 2
+    {
+        inflight.remove(uri);
+    }
+    result
 }
 
 /// `log10(1 + magnitude)` levels from 1 bin above 0 Hz at the bottom row to
@@ -197,8 +235,20 @@ pub(crate) fn track_clip(
     Ok(pcm_clip(stereo.as_slice(), from_ms, to_ms))
 }
 
-fn stereo_of(mut decoder: impl AudioDecoder) -> Result<Vec<i16>> {
-    let mut stereo = Vec::new();
+fn stereo_of(decoder: impl AudioDecoder) -> Result<Vec<i16>> {
+    stereo_of_hint(decoder, 0)
+}
+
+fn stereo_of_hint(mut decoder: impl AudioDecoder, duration_ms: u32) -> Result<Vec<i16>> {
+    let estimated = if duration_ms > 0 {
+        let frames = (u64::from(duration_ms) * u64::from(SAMPLE_RATE) / 1000) as usize;
+        frames
+            .saturating_mul(CHANNELS)
+            .min(60 * 60 * SAMPLE_RATE as usize * CHANNELS)
+    } else {
+        0
+    };
+    let mut stereo = Vec::with_capacity(estimated);
     while let Some((_, packet)) = decoder.next_packet()? {
         let AudioPacket::Samples(samples) = packet else {
             continue;

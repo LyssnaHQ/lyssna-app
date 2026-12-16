@@ -119,9 +119,17 @@ pub fn complete_saved(saved: &mut [SavedLyrics], tracks: &[Track]) {
     let Ok(directory) = data_dir().map(|dir| dir.join("lyrics").join("local")) else {
         return;
     };
-    complete_unknown(&directory, saved, |key| {
-        tracks.iter().find(|track| track_key(track) == key).cloned()
-    });
+    if !saved
+        .iter()
+        .any(|item| item.name.is_empty() || item.image.is_empty())
+    {
+        return;
+    }
+    let by_key: std::collections::HashMap<String, &Track> = tracks
+        .iter()
+        .map(|track| (track_key(track), track))
+        .collect();
+    complete_unknown(&directory, saved, |key| by_key.get(key).copied().cloned());
 }
 
 fn complete_unknown(
@@ -204,10 +212,13 @@ pub fn saved_file(key: &str) -> Result<(String, String)> {
         "Lyric file exceeds 2 MB"
     );
     let contents = fs::read_to_string(&path)?;
-    let meta = saved_in(&directory)
-        .into_iter()
-        .find(|item| item.key == key)
+    let mut meta = fs::read(directory.join(format!("{key}.meta.json")))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<SavedLyrics>(&bytes).ok())
         .unwrap_or_default();
+    if meta.key.is_empty() {
+        meta.key = key.to_owned();
+    }
     Ok((download_name(&meta, kind), contents))
 }
 
@@ -557,14 +568,21 @@ fn fetch_sources(
                 });
         return crate::lyric_sources::fetch_best_timing(&order, fetch);
     }
+    let pick_sources = |order: &[String]| {
+        if network {
+            crate::lyric_sources::fetch_best(order, fetch.clone())
+        } else {
+            crate::lyric_sources::fetch_best_local(order, fetch.clone())
+        }
+    };
     // A source chosen for this song wins whenever it has lyrics; without
     // them the usual order answers.
     if let Some(chosen) = song_source
-        && let Ok(lyrics) = crate::lyric_sources::fetch_best(&[chosen], fetch.clone())
+        && let Ok(lyrics) = pick_sources(&[chosen])
     {
         return Ok(lyrics);
     }
-    crate::lyric_sources::fetch_best(&sources, fetch)
+    pick_sources(&sources)
 }
 
 /// One song's per-source lyrics cache.

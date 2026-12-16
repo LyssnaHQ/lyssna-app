@@ -248,6 +248,21 @@ pub fn fetch_best(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
     pick_best(sources, &results)
 }
 
+/// Checks local cached sources sequentially on the caller's thread without
+/// spawning OS threads, returning as soon as an early pick is settled.
+pub fn fetch_best_local(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
+    let mut results: Vec<Option<Result<Lyrics>>> = sources.iter().map(|_| None).collect();
+    for (index, source) in sources.iter().enumerate() {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(source)))
+            .unwrap_or_else(|_| Err(anyhow!("Lyrics source failed")));
+        results[index] = Some(result);
+        if let Some(pick) = early_pick(sources, &results) {
+            return Ok(pick);
+        }
+    }
+    pick_best(sources, &results)
+}
+
 /// For the TTML Creator: waits for every source, then takes the first in
 /// order with word timing, else the first timed by line, else plain text.
 pub fn fetch_best_timing(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {

@@ -6548,9 +6548,17 @@ async fn track_spectrogram(
     if let Some(id) = audio_id {
         let pcm = state.0.creator_files.pcm(id).map_err(error)?;
         return tauri::async_runtime::spawn_blocking(move || {
-            crate::waveform::with_pcm!(&pcm, |stereo| {
-                crate::waveform::pcm_spectrogram(stereo, from_ms, to_ms, columns, rows, scales)
-            })
+            // Copy only the 5s mono slice while holding Recording's read lock
+            // so live Soloist capture writes are not stalled by FFT work.
+            let mono = crate::waveform::with_pcm!(&pcm, |stereo| {
+                crate::waveform::pcm_spectrogram_slice(stereo, from_ms, to_ms)
+            });
+            crate::waveform::spectrogram_tile_scaled(
+                &mono,
+                columns.clamp(1, 8192),
+                rows.clamp(8, 1024),
+                scales,
+            )
         })
         .await
         .map(tauri::ipc::Response::new)
@@ -6797,24 +6805,29 @@ fn creator_output(
 }
 
 #[tauri::command]
-fn creator_record_soloist(
+async fn creator_record_soloist(
     uri: String,
     duration_ms: f64,
     state: State<'_, Desktop>,
 ) -> std::result::Result<CreatorFile, String> {
     #[cfg(windows)]
     {
-        let recording = crate::recording::kept(&uri, duration_ms);
-        let files = &state.0.creator_files;
-        let audio_id = files.next_id.fetch_add(1, Ordering::Relaxed);
-        lock(&files.samples)
-            .map_err(error)?
-            .insert(audio_id, crate::waveform::Pcm::Recorded(recording.clone()));
-        crate::soloist_capture::record(Some(recording));
-        Ok(CreatorFile {
-            audio_id,
-            duration_ms,
+        let inner = state.0.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<CreatorFile> {
+            let recording = crate::recording::kept(&uri, duration_ms);
+            let files = &inner.creator_files;
+            let audio_id = files.next_id.fetch_add(1, Ordering::Relaxed);
+            lock(&files.samples)?
+                .insert(audio_id, crate::waveform::Pcm::Recorded(recording.clone()));
+            crate::soloist_capture::record(Some(recording));
+            Ok(CreatorFile {
+                audio_id,
+                duration_ms,
+            })
         })
+        .await
+        .map_err(|_| "Recording worker unavailable".to_owned())?
+        .map_err(error)
     }
     #[cfg(not(windows))]
     {
@@ -9708,8 +9721,11 @@ async fn saved_lyrics(
 }
 /// A saved lyric file and its download name.
 #[tauri::command]
-fn saved_lyrics_file(key: String) -> std::result::Result<(String, String), String> {
-    crate::lyrics::saved_file(&key).map_err(error)
+async fn saved_lyrics_file(key: String) -> std::result::Result<(String, String), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::lyrics::saved_file(&key))
+        .await
+        .map_err(|_| "Saved lyrics are unavailable".to_owned())?
+        .map_err(error)
 }
 #[tauri::command]
 fn delete_saved_lyrics(key: String, state: State<'_, Desktop>) -> std::result::Result<(), String> {
@@ -12507,15 +12523,26 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     // Space Gravity lyrics react to the window being dragged.
                     if let tauri::WindowEvent::Moved(position) = event {
-                        let scale = activity.scale_factor().unwrap_or(1.0);
-                        let _ = activity.emit(
-                            "lyssna",
-                            json!({
-                                "type": "window_moved",
-                                "x": f64::from(position.x) / scale,
-                                "y": f64::from(position.y) / scale,
-                            }),
-                        );
+                        static LAST_MOVE: std::sync::Mutex<Option<Instant>> =
+                            std::sync::Mutex::new(None);
+                        let due = LAST_MOVE.lock().is_ok_and(|mut last| {
+                            let ok = last.is_none_or(|at| at.elapsed() >= Duration::from_millis(16));
+                            if ok {
+                                *last = Some(Instant::now());
+                            }
+                            ok
+                        });
+                        if due {
+                            let scale = activity.scale_factor().unwrap_or(1.0);
+                            let _ = activity.emit(
+                                "lyssna",
+                                json!({
+                                    "type": "window_moved",
+                                    "x": f64::from(position.x) / scale,
+                                    "y": f64::from(position.y) / scale,
+                                }),
+                            );
+                        }
                     }
                     if matches!(
                         event,

@@ -671,51 +671,104 @@ fn spectrum_wanted() -> bool {
 fn spectrum_bars(samples: &[f32]) -> [u8; SPECTRUM_BARS] {
     static FFT: std::sync::LazyLock<crate::waveform::Fft> =
         std::sync::LazyLock::new(|| crate::waveform::Fft::new(SPECTRUM_FRAMES));
+    static HANN: std::sync::LazyLock<[f64; SPECTRUM_FRAMES]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|index| {
+            0.5 - 0.5 * (std::f64::consts::TAU * index as f64 / SPECTRUM_FRAMES as f64).cos()
+        })
+    });
+    static BAR_SPECS: std::sync::LazyLock<[(usize, usize, f64); SPECTRUM_BARS]> =
+        std::sync::LazyLock::new(|| {
+            let hz_per_bin = f64::from(SAMPLE_RATE) / SPECTRUM_FRAMES as f64;
+            let (low, high) = (40f64, 16_000f64);
+            let bins = SPECTRUM_FRAMES / 2;
+            let edge = |at: usize| low * (high / low).powf(at as f64 / SPECTRUM_BARS as f64);
+            std::array::from_fn(|index| {
+                let lo_hz = edge(index);
+                let from = ((lo_hz / hz_per_bin) as usize).max(1);
+                let to = ((edge(index + 1) / hz_per_bin).ceil() as usize).clamp(from + 1, bins);
+                let tilt = 3.0 * (lo_hz / low).log2();
+                (from.min(bins - 1), to, tilt)
+            })
+        });
+    struct SpectrumScratch {
+        window: Vec<f64>,
+        re: Vec<f64>,
+        im: Vec<f64>,
+        power: Vec<f64>,
+    }
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<SpectrumScratch> =
+            std::cell::RefCell::new(SpectrumScratch {
+                window: Vec::with_capacity(SPECTRUM_FRAMES),
+                re: Vec::with_capacity(SPECTRUM_FRAMES),
+                im: Vec::with_capacity(SPECTRUM_FRAMES),
+                power: Vec::with_capacity(SPECTRUM_FRAMES / 2),
+            });
+    }
     let frames = (samples.len() / usize::from(CHANNELS)).min(SPECTRUM_FRAMES);
     let mut bars = [0u8; SPECTRUM_BARS];
     if frames < 64 {
         return bars;
     }
-    let window: Vec<f64> = samples
-        .chunks_exact(usize::from(CHANNELS))
-        .take(frames)
-        .enumerate()
-        .map(|(index, frame)| {
-            let hann = 0.5 - 0.5 * (std::f64::consts::TAU * index as f64 / frames as f64).cos();
-            f64::from(frame.iter().sum::<f32>() / f32::from(CHANNELS)) * hann
-        })
-        .collect();
-    let power = FFT.power(&window);
-    // A full-scale sine through a Hann window peaks at frames / 4.
-    let full = (frames as f64 / 4.0).powi(2);
-    let hz_per_bin = f64::from(SAMPLE_RATE) / SPECTRUM_FRAMES as f64;
-    let (low, high) = (40f64, 16_000f64);
-    for (index, bar) in bars.iter_mut().enumerate() {
-        let edge = |at: usize| low * (high / low).powf(at as f64 / SPECTRUM_BARS as f64);
-        let from = ((edge(index) / hz_per_bin) as usize).max(1);
-        let to = ((edge(index + 1) / hz_per_bin).ceil() as usize).clamp(from + 1, power.len());
-        let peak = power[from.min(power.len() - 1)..to]
-            .iter()
-            .copied()
-            .fold(0f64, f64::max);
-        // Music has far less energy up high; tilting by 3 dB an octave lets
-        // the treble bars move about as much as the bass.
-        let octaves = (edge(index) / low).log2();
-        let db = 10.0 * (peak / full).max(1e-12).log10() + 3.0 * octaves;
-        // Top of the range sits above what mastered music reaches, so loud
-        // songs keep their shape instead of clipping at 255.
-        *bar = (((db + 72.0) / 80.0).clamp(0.0, 1.0) * 255.0) as u8;
-    }
+    SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        let SpectrumScratch {
+            window,
+            re,
+            im,
+            power,
+        } = &mut *scratch;
+        window.clear();
+        if frames == SPECTRUM_FRAMES {
+            for (frame, &hann) in samples
+                .chunks_exact(usize::from(CHANNELS))
+                .take(frames)
+                .zip(HANN.iter())
+            {
+                window.push(f64::from(frame.iter().sum::<f32>() / f32::from(CHANNELS)) * hann);
+            }
+        } else {
+            let inv = std::f64::consts::TAU / frames as f64;
+            for (index, frame) in samples
+                .chunks_exact(usize::from(CHANNELS))
+                .take(frames)
+                .enumerate()
+            {
+                let hann = 0.5 - 0.5 * (inv * index as f64).cos();
+                window.push(f64::from(frame.iter().sum::<f32>() / f32::from(CHANNELS)) * hann);
+            }
+        }
+        FFT.power_into(window, re, im, power);
+        // A full-scale sine through a Hann window peaks at frames / 4.
+        let inv_full = 1.0 / (frames as f64 / 4.0).powi(2);
+        for (bar, &(from, to, tilt)) in bars.iter_mut().zip(BAR_SPECS.iter()) {
+            let peak = power[from..to].iter().copied().fold(0f64, f64::max);
+            let db = 10.0 * (peak * inv_full).max(1e-12).log10() + tilt;
+            // Top of the range sits above what mastered music reaches, so loud
+            // songs keep their shape instead of clipping at 255.
+            *bar = (((db + 72.0) / 80.0).clamp(0.0, 1.0) * 255.0) as u8;
+        }
+    });
     bars
 }
 
 /// Bass, mid and treble loudness of the chunk now leaving the speakers,
 /// one byte each.
 static LEVELS: AtomicU32 = AtomicU32::new(0);
+static LEVELS_ASKED: AtomicU64 = AtomicU64::new(0);
 
 pub fn levels() -> [u8; 3] {
+    LEVELS_ASKED.store(
+        SPECTRUM_EPOCH.elapsed().as_millis() as u64 + 1,
+        Ordering::Relaxed,
+    );
     let [low, mid, high, _] = LEVELS.load(Ordering::Relaxed).to_le_bytes();
     [low, mid, high]
+}
+
+fn levels_wanted() -> bool {
+    let asked = LEVELS_ASKED.load(Ordering::Relaxed);
+    asked != 0 && (SPECTRUM_EPOCH.elapsed().as_millis() as u64 + 1).saturating_sub(asked) < 1_000
 }
 
 /// Feeds externally analysed audio meters (for example, from the YouTube Music
@@ -735,7 +788,9 @@ pub fn set_external_meters(levels: [u8; 3], spectrum: [u8; SPECTRUM_BARS]) {
 /// so the song's samples stand in for the meters.
 pub const METER_FRAMES: usize = SPECTRUM_FRAMES;
 pub fn meter_samples(stereo: &[f32]) {
-    LEVELS.store(band_levels(stereo), Ordering::Relaxed);
+    if levels_wanted() {
+        LEVELS.store(band_levels(stereo), Ordering::Relaxed);
+    }
     if spectrum_wanted()
         && let Ok(mut bars) = SPECTRUM.lock()
     {
@@ -802,6 +857,8 @@ struct QueuedPacket {
     temporary_volume: Option<Arc<AtomicU32>>,
     samples: std::vec::IntoIter<f32>,
     queued: Arc<AtomicUsize>,
+    unreported: usize,
+    first_pulled: bool,
     duration: Duration,
 }
 impl QueuedPacket {
@@ -811,7 +868,11 @@ impl QueuedPacket {
         narration: bool,
         volume: Box<dyn VolumeGetter + Send>,
     ) -> Self {
-        let levels = band_levels(&samples);
+        let levels = if narration || levels_wanted() {
+            band_levels(&samples)
+        } else {
+            0
+        };
         let spectrum = (!narration && spectrum_wanted()).then(|| spectrum_bars(&samples));
         let mut packet = Self::new(samples, buffer.queued);
         packet.levels = levels;
@@ -847,6 +908,8 @@ impl QueuedPacket {
             temporary_volume: None,
             samples: samples.into_iter(),
             queued,
+            unreported: 0,
+            first_pulled: false,
             duration,
         }
     }
@@ -854,7 +917,7 @@ impl QueuedPacket {
 impl Iterator for QueuedPacket {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        let sample = self.samples.next();
+        let sample = self.samples.next()?;
         let current =
             self.active_generation
                 .as_ref()
@@ -862,48 +925,50 @@ impl Iterator for QueuedPacket {
                 || self.fading_generation.as_ref().is_some_and(|generation| {
                     generation.load(Ordering::Acquire) == self.generation
                 });
-        if sample.is_some() {
-            if !self.marker_applied && current {
-                #[cfg(test)]
-                if let Some(started) = &self.output_started
-                    && let Ok(mut started) = started.lock()
-                {
-                    started.get_or_insert_with(std::time::Instant::now);
-                }
-                if let Some((marker, narration)) = &self.marker {
-                    marker.store(*narration, Ordering::Release);
-                }
-                LEVELS.store(self.levels, Ordering::Relaxed);
-                if let Some(bars) = self.spectrum.take()
-                    && let Ok(mut shown) = SPECTRUM.try_lock()
-                {
-                    *shown = bars;
-                }
-                self.marker_applied = true;
+        if !self.marker_applied && current {
+            #[cfg(test)]
+            if let Some(started) = &self.output_started
+                && let Ok(mut started) = started.lock()
+            {
+                started.get_or_insert_with(std::time::Instant::now);
             }
-            self.queued.fetch_sub(1, Ordering::Relaxed);
+            if let Some((marker, narration)) = &self.marker {
+                marker.store(*narration, Ordering::Release);
+            }
+            LEVELS.store(self.levels, Ordering::Relaxed);
+            if let Some(bars) = self.spectrum.take()
+                && let Ok(mut shown) = SPECTRUM.try_lock()
+            {
+                *shown = bars;
+            }
+            self.marker_applied = true;
         }
-        sample.map(|value| {
-            if current {
-                let temporary = self
-                    .temporary_volume
-                    .as_ref()
-                    .map_or(0, |volume| volume.load(Ordering::Relaxed));
-                let factor = if temporary == 0 {
-                    self.volume.attenuation_factor() as f32
-                } else {
-                    (temporary - 1) as f32 / 100.0
-                };
-                value * factor
+        self.unreported += 1;
+        if !self.first_pulled || self.unreported >= 256 || self.samples.len() == 0 {
+            self.first_pulled = true;
+            self.queued.fetch_sub(self.unreported, Ordering::Relaxed);
+            self.unreported = 0;
+        }
+        Some(if current {
+            let temporary = self
+                .temporary_volume
+                .as_ref()
+                .map_or(0, |volume| volume.load(Ordering::Relaxed));
+            let factor = if temporary == 0 {
+                self.volume.attenuation_factor() as f32
             } else {
-                0.0
-            }
+                (temporary - 1) as f32 / 100.0
+            };
+            sample * factor
+        } else {
+            0.0
         })
     }
 }
 impl Drop for QueuedPacket {
     fn drop(&mut self) {
-        if self.queued.fetch_sub(self.samples.len(), Ordering::AcqRel) == self.samples.len()
+        let total = self.samples.len() + self.unreported;
+        if self.queued.fetch_sub(total, Ordering::AcqRel) == total
             && let Some((marker, _)) = &self.marker
         {
             marker.store(false, Ordering::Release);

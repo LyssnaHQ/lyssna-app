@@ -1,4 +1,4 @@
-use std::{f64::consts::TAU, ops::Range};
+use std::{f64::consts::TAU, ops::Range, sync::LazyLock};
 
 /// Creator audio is always 44.1 kHz interleaved stereo, the rate librespot decodes at.
 pub(crate) const SAMPLE_RATE: u32 = 44_100;
@@ -52,6 +52,16 @@ impl Sample for f32 {
     }
 }
 
+pub(crate) fn pcm_spectrogram_slice<S: Sample>(stereo: &[S], from_ms: f64, to_ms: f64) -> Vec<f32> {
+    let mut mono = mono_of(&stereo[frames(stereo, from_ms, to_ms)]);
+    // Keep the last file tile on the same time scale as the full tiles.
+    let tile_ms = (to_ms - from_ms).clamp(0.0, 5000.0);
+    let tile_frames = (tile_ms * f64::from(SAMPLE_RATE) / 1000.0).round();
+    mono.resize(mono.len().max(tile_frames as usize), 0.0);
+    mono
+}
+
+#[allow(dead_code)]
 pub(crate) fn pcm_spectrogram<S: Sample>(
     stereo: &[S],
     from_ms: f64,
@@ -60,11 +70,7 @@ pub(crate) fn pcm_spectrogram<S: Sample>(
     rows: usize,
     scales: SpectrogramScales,
 ) -> Vec<u8> {
-    let mut mono = mono_of(&stereo[frames(stereo, from_ms, to_ms)]);
-    // Keep the last file tile on the same time scale as the full tiles.
-    let tile_ms = (to_ms - from_ms).clamp(0.0, 5000.0);
-    let tile_frames = (tile_ms * f64::from(SAMPLE_RATE) / 1000.0).round();
-    mono.resize(mono.len().max(tile_frames as usize), 0.0);
+    let mono = pcm_spectrogram_slice(stereo, from_ms, to_ms);
     spectrogram_tile_scaled(&mono, columns.clamp(1, 8192), rows.clamp(8, 1024), scales)
 }
 
@@ -154,6 +160,17 @@ pub(crate) fn spectrogram_tile(slice: &[f32], columns: usize, rows: usize) -> Ve
     spectrogram_tile_scaled(slice, columns, rows, SpectrogramScales::default())
 }
 
+static FFT_1024: LazyLock<Fft> = LazyLock::new(|| Fft::new(WINDOW));
+static FFT_2048: LazyLock<Fft> = LazyLock::new(|| Fft::new(LOG_WINDOW));
+static HANN_1024: LazyLock<Vec<f64>> = LazyLock::new(|| build_hann(WINDOW));
+static HANN_2048: LazyLock<Vec<f64>> = LazyLock::new(|| build_hann(LOG_WINDOW));
+
+fn build_hann(size: usize) -> Vec<f64> {
+    (0..size)
+        .map(|index| 0.5 - 0.5 * (TAU * index as f64 / size as f64).cos())
+        .collect()
+}
+
 pub(crate) fn spectrogram_tile_scaled(
     slice: &[f32],
     columns: usize,
@@ -163,11 +180,8 @@ pub(crate) fn spectrogram_tile_scaled(
     let SpectrogramScales { pitch, volume } = scales;
     let rate = f64::from(SAMPLE_RATE);
     let mut tile = vec![0u8; columns * rows * 4];
-    let win_size = if pitch == PitchScale::Log && slice.len() >= LOG_WINDOW {
-        LOG_WINDOW
-    } else {
-        WINDOW
-    };
+    let use_log_window = pitch == PitchScale::Log && slice.len() >= LOG_WINDOW;
+    let win_size = if use_log_window { LOG_WINDOW } else { WINDOW };
     if slice.len() < win_size || columns == 0 || rows == 0 {
         return tile;
     }
@@ -178,14 +192,17 @@ pub(crate) fn spectrogram_tile_scaled(
         PitchScale::Log => ((TOP_HZ / bin_hz).ceil() as usize + 1).min(win_size / 2),
     };
     let use_hann = pitch == PitchScale::Log || volume == VolumeScale::Log;
-    let hann: Option<Vec<f64>> = use_hann.then(|| {
-        (0..win_size)
-            .map(|index| 0.5 - 0.5 * (TAU * index as f64 / win_size as f64).cos())
-            .collect()
+    let hann: Option<&[f64]> = use_hann.then(|| {
+        if use_log_window {
+            HANN_2048.as_slice()
+        } else {
+            HANN_1024.as_slice()
+        }
     });
     let coherent = if use_hann { 2.0 } else { 1.0 };
     let linear_scale = coherent * 9.0 / (2.0 * win_size as f64).sqrt();
     let db_norm = 4.0 / win_size as f64;
+    let db_norm_sq = db_norm * db_norm;
     let log_rows: Option<Vec<(f64, f64, f64)>> = (pitch == PitchScale::Log).then(|| {
         let hz_at = |u: f64| LOG_MIN_HZ * (TOP_HZ / LOG_MIN_HZ).powf(u);
         let bin_of = |u: f64| (hz_at(u) / bin_hz).clamp(1.0, (bins - 1) as f64);
@@ -199,9 +216,25 @@ pub(crate) fn spectrogram_tile_scaled(
             })
             .collect()
     });
-    let bin_at = |row: usize| row as f64 / rows as f64 * (bins - 1) as f64 + 1.0;
-    let fft = Fft::new(win_size);
+    let linear_rows: Option<Vec<(usize, usize)>> = (pitch == PitchScale::Linear).then(|| {
+        let bin_at = |row: usize| row as f64 / rows as f64 * (bins - 1) as f64 + 1.0;
+        (0..rows)
+            .map(|row| {
+                (
+                    (bin_at(row) as usize).min(bins - 1),
+                    (bin_at(row + 1) as usize).min(bins),
+                )
+            })
+            .collect()
+    });
+    let fft: &Fft = if use_log_window { &FFT_2048 } else { &FFT_1024 };
     let mut window = vec![0f64; win_size];
+    let mut re = vec![0f64; win_size];
+    let mut im = vec![0f64; win_size];
+    let mut power = vec![0f64; win_size / 2];
+    let mut levels = vec![0f64; bins];
+    let mut prev_col = vec![[0u8; 4]; rows];
+    let mut prev_first: Option<usize> = None;
     let time_step = (times - 1) as f64 / columns as f64;
     let interp = |levels: &[f64], b: f64| -> f64 {
         let lo = (b.floor() as usize).min(levels.len() - 1);
@@ -211,7 +244,15 @@ pub(crate) fn spectrogram_tile_scaled(
     };
     for column in 0..columns {
         let first = (column as f64 * time_step + 0.5) as usize * HOP;
-        if let Some(hann) = &hann {
+        if prev_first == Some(first) {
+            for (row, bytes) in prev_col.iter().enumerate() {
+                let at = ((rows - 1 - row) * columns + column) * 4;
+                tile[at..at + 4].copy_from_slice(bytes);
+            }
+            continue;
+        }
+        prev_first = Some(first);
+        if let Some(hann) = hann {
             for ((slot, &sample), &weight) in window
                 .iter_mut()
                 .zip(&slice[first..first + win_size])
@@ -224,21 +265,25 @@ pub(crate) fn spectrogram_tile_scaled(
                 *slot = f64::from(sample);
             }
         }
-        let levels: Vec<f64> = fft.power(&window)[..bins]
-            .iter()
-            .map(|power| match volume {
-                VolumeScale::Linear => (power.sqrt() * linear_scale + 1.0).log10() / LEVEL_SPAN,
-                VolumeScale::Log => {
-                    let amp = power.sqrt() * db_norm;
-                    if amp <= 1e-5 {
+        fft.power_into(&window, &mut re, &mut im, &mut power);
+        match volume {
+            VolumeScale::Linear => {
+                for (dst, &p) in levels.iter_mut().zip(&power[..bins]) {
+                    *dst = (p.sqrt() * linear_scale + 1.0).log10() / LEVEL_SPAN;
+                }
+            }
+            VolumeScale::Log => {
+                for (dst, &p) in levels.iter_mut().zip(&power[..bins]) {
+                    let sq = p * db_norm_sq;
+                    *dst = if sq <= 1e-10 {
                         0.0
                     } else {
-                        let db = 20.0 * amp.log10();
+                        let db = 10.0 * sq.log10();
                         ((db + LOG_DB_RANGE) / LOG_DB_RANGE).clamp(0.0, 1.0)
-                    }
+                    };
                 }
-            })
-            .collect();
+            }
+        }
         if let Some(log_rows) = &log_rows {
             for (row, &(b0, b1, bc)) in log_rows.iter().enumerate() {
                 let level = if b1 - b0 <= 1.0 {
@@ -254,20 +299,22 @@ pub(crate) fn spectrogram_tile_scaled(
                     }
                     peak
                 };
+                let bytes = (level.max(0.0) as f32).to_le_bytes();
+                prev_col[row] = bytes;
                 let at = ((rows - 1 - row) * columns + column) * 4;
-                tile[at..at + 4].copy_from_slice(&(level.max(0.0) as f32).to_le_bytes());
+                tile[at..at + 4].copy_from_slice(&bytes);
             }
-        } else {
-            for row in 0..rows {
-                let from = (bin_at(row) as usize).min(bins - 1);
-                let to = (bin_at(row + 1) as usize).min(bins);
+        } else if let Some(linear_rows) = &linear_rows {
+            for (row, &(from, to)) in linear_rows.iter().enumerate() {
                 let level = if from >= to {
                     levels[from]
                 } else {
                     levels[from..to].iter().copied().fold(0f64, f64::max)
                 };
+                let bytes = (level.max(0.0) as f32).to_le_bytes();
+                prev_col[row] = bytes;
                 let at = ((rows - 1 - row) * columns + column) * 4;
-                tile[at..at + 4].copy_from_slice(&(level.max(0.0) as f32).to_le_bytes());
+                tile[at..at + 4].copy_from_slice(&bytes);
             }
         }
     }
@@ -276,25 +323,12 @@ pub(crate) fn spectrogram_tile_scaled(
 
 pub(crate) struct Fft {
     twiddles: Vec<(f64, f64)>,
+    bit_rev: Vec<(usize, usize)>,
 }
 
 impl Fft {
     pub(crate) fn new(size: usize) -> Self {
-        Self {
-            twiddles: (0..size / 2)
-                .map(|index| {
-                    let (sin, cos) = (-TAU * index as f64 / size as f64).sin_cos();
-                    (cos, sin)
-                })
-                .collect(),
-        }
-    }
-
-    pub(crate) fn power(&self, samples: &[f64]) -> Vec<f64> {
-        let size = self.twiddles.len() * 2;
-        let mut re = samples.to_vec();
-        re.resize(size, 0.0);
-        let mut im = vec![0f64; size];
+        let mut bit_rev = Vec::new();
         let mut swap = 0;
         for index in 1..size {
             let mut bit = size >> 1;
@@ -304,17 +338,45 @@ impl Fft {
             }
             swap |= bit;
             if index < swap {
-                re.swap(index, swap);
-                im.swap(index, swap);
+                bit_rev.push((index, swap));
             }
+        }
+        Self {
+            twiddles: (0..size / 2)
+                .map(|index| {
+                    let (sin, cos) = (-TAU * index as f64 / size as f64).sin_cos();
+                    (cos, sin)
+                })
+                .collect(),
+            bit_rev,
+        }
+    }
+
+    pub(crate) fn power_into(
+        &self,
+        samples: &[f64],
+        re: &mut Vec<f64>,
+        im: &mut Vec<f64>,
+        out: &mut Vec<f64>,
+    ) {
+        let size = self.twiddles.len() * 2;
+        re.clear();
+        let take = samples.len().min(size);
+        re.extend_from_slice(&samples[..take]);
+        re.resize(size, 0.0);
+        im.clear();
+        im.resize(size, 0.0);
+        for &(a, b) in &self.bit_rev {
+            re.swap(a, b);
         }
         let mut span = 2;
         while span <= size {
+            let half = span / 2;
             let stride = size / span;
             for start in (0..size).step_by(span) {
-                for offset in 0..span / 2 {
+                for offset in 0..half {
                     let (cos, sin) = self.twiddles[offset * stride];
-                    let (a, b) = (start + offset, start + offset + span / 2);
+                    let (a, b) = (start + offset, start + offset + half);
                     let turned_re = re[b] * cos - im[b] * sin;
                     let turned_im = re[b] * sin + im[b] * cos;
                     re[b] = re[a] - turned_re;
@@ -325,10 +387,22 @@ impl Fft {
             }
             span <<= 1;
         }
-        re.iter()
-            .zip(&im)
-            .take(size / 2)
-            .map(|(re, im)| re * re + im * im)
-            .collect()
+        out.clear();
+        out.extend(
+            re.iter()
+                .zip(im.iter())
+                .take(size / 2)
+                .map(|(r, i)| r * r + i * i),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn power(&self, samples: &[f64]) -> Vec<f64> {
+        let size = self.twiddles.len() * 2;
+        let mut re = Vec::with_capacity(size);
+        let mut im = Vec::with_capacity(size);
+        let mut out = Vec::with_capacity(size / 2);
+        self.power_into(samples, &mut re, &mut im, &mut out);
+        out
     }
 }
