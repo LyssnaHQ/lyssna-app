@@ -1861,6 +1861,15 @@ function App() {
       live = false;
     };
   }, [state.profile?.id, state.native_ready]);
+  // A song played on its own, like one under review, has nothing after it and
+  // sits paused at its end; Play there would only reach the end again.
+  const resume = useCallback(() => {
+    const { is_playing, item, progress_ms } = stateRef.current.playback;
+    const duration = item?.duration_ms ?? 0;
+    if (!is_playing && duration > 5000 && (progress_ms ?? 0) >= duration - 1500)
+      play({ command: "seek", positionMs: 0 });
+    play({ command: "play" });
+  }, [play]);
   const toggle = useCallback(() => {
     if (creatorTransport.current) {
       creatorTransport.current.toggle();
@@ -1871,8 +1880,9 @@ function App() {
       toggleIntent.current,
       performance.now(),
     );
-    play({ command: intent.wanted ? "play" : "pause" });
-  }, [play]);
+    if (intent.wanted) resume();
+    else play({ command: "pause" });
+  }, [play, resume]);
   useEffect(() => {
     if (!state.dj_pending) return;
     const timer = setTimeout(
@@ -3161,12 +3171,13 @@ function App() {
   // list, so what it lists is what works.
   const seekBy = (ms: number) =>
     play({ command: "seek", positionMs: Math.max(0, songPosition() + ms) });
-  const playReviewSong = (uri: string, positionMs?: number) =>
-    play(
-      positionMs !== undefined && stateRef.current.playback.item?.uri === uri
-        ? { command: "seek", positionMs }
-        : { command: "play", uri, positionMs },
-    );
+  const playReviewSong = (uri: string, positionMs?: number) => {
+    const current = stateRef.current.playback;
+    if (current.item?.uri !== uri)
+      return play({ command: "play", uri, positionMs });
+    if (positionMs !== undefined) play({ command: "seek", positionMs });
+    else if (!current.is_playing) resume();
+  };
   const libraryChip = (key: string) => () => {
     if (state.settings.compact_library)
       updateSettings({ compact_library: false });

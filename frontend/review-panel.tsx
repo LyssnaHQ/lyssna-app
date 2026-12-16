@@ -1194,9 +1194,11 @@ function ReviewDetail({
           onClick={() => {
             if (!playback) return;
             // Playing a submission opens it, unless it already is open.
-            if (ttml && !editing && !instrumental && !fixPending)
+            if (ttml && !editing && !instrumental && !fixPending) {
               onOpen({ submission, ...playback, ttml });
-            else onPlay(playback.uri);
+              // Opening only starts a song that isn't loaded already.
+              if (playingIt) onPlay(playback.uri);
+            } else onPlay(playback.uri);
           }}
         >
           <Play size={14} />
