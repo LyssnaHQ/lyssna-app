@@ -55,7 +55,7 @@ import {
   matchingWordQuote,
   type ReviewQuoteWord,
 } from "./review-quotes";
-import { Cover, usePlaybackClock } from "./components";
+import { Cover, lyricSourceName, usePlaybackClock } from "./components";
 import type { AppState } from "./state";
 import type {
   AppleOriginal,
@@ -2777,7 +2777,9 @@ export function TtmlCreator({
       setMetadata(undefined);
       setAppleOriginal(lyrics.apple_original);
       setCursor(cursorAt(seeded, read()));
-      notify(`Reset to ${lyrics.source}. ${MODIFIER}+Z brings the lines back.`);
+      notify(
+        `Reset to ${lyricSourceName(lyrics.source)}. ${MODIFIER}+Z brings the lines back.`,
+      );
     } catch {
       if (current.current.uri === uri)
         notify("Couldn't load source lyrics. Try again.");

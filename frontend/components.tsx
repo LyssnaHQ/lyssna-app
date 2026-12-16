@@ -1525,6 +1525,27 @@ function LyssnaContributors({
   );
 }
 
+const LYRIC_SOURCE_NAMES: Record<string, string> = {
+  lyssna: "Lyssna",
+  spicy_lyrics: "Spicy Lyrics",
+  apple_music: "Apple Music",
+  apple: "Apple Music",
+  spotify: "Spotify",
+  ytmusic: "YouTube Music",
+  youtube_music: "YouTube Music",
+  lrclib: "LRCLIB",
+  lrcred: "lrc.red",
+  "lrc.red": "lrc.red",
+};
+
+export function lyricSourceName(source: string): string {
+  return (
+    LYRIC_SOURCE_NAMES[source] ??
+    LYRIC_SOURCE_NAMES[source.toLowerCase()] ??
+    (source ? source[0].toUpperCase() + source.slice(1) : source)
+  );
+}
+
 const LyricCredits = memo(function LyricCredits({
   lyrics,
   expanded = false,
@@ -1554,15 +1575,7 @@ const LyricCredits = memo(function LyricCredits({
       return person.username;
     return found || person.username || person.id;
   };
-  const source =
-    (
-      {
-        lyssna: "Lyssna",
-        spicy_lyrics: "Spicy Lyrics",
-        apple_music: "Apple Music",
-        spotify: "Spotify",
-      } as Record<string, string>
-    )[lyrics.source] ?? lyrics.source;
+  const source = lyricSourceName(lyrics.source);
   const openCreator = useCreatorProfile();
   // Spicy Lyrics' developer terms require every community credit to link
   // the person's profile, preferring the url from the response.
