@@ -171,15 +171,15 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
       observer.disconnect();
       clearTimeout(timer);
       cancelAnimationFrame(frame);
-      if (motion) motion.current = null;
+      if (motion && motion.current === surface) motion.current = null;
     };
   }, [motion]);
   return (
     <canvas
       ref={canvas}
       className="lyrics-visualiser"
-      style={{ opacity }}
       aria-hidden="true"
+      style={{ opacity: opacity / 100 }}
     />
   );
 });
