@@ -173,6 +173,12 @@ impl YtmWebView {
         if let Ok(mut visible) = self.login_visible.lock() {
             *visible = show_for_login;
         }
+        #[cfg(windows)]
+        if !show_for_login {
+            let _ = window.with_webview(|webview| unsafe {
+                let _ = webview.controller().SetIsVisible(false);
+            });
+        }
 
         // Closing the login window hides it rather than destroying the hidden audio engine.
         let win_for_close = window.clone();
@@ -208,8 +214,13 @@ impl YtmWebView {
             *visible = true;
         }
         #[cfg(windows)]
-        if let Ok(raw) = window.hwnd() {
-            set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), false);
+        {
+            let _ = window.with_webview(|webview| unsafe {
+                let _ = webview.controller().SetIsVisible(true);
+            });
+            if let Ok(raw) = window.hwnd() {
+                set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), false);
+            }
         }
         let _ = window.set_skip_taskbar(false);
         let _ = window.show();
@@ -235,8 +246,13 @@ impl YtmWebView {
             return;
         };
         #[cfg(windows)]
-        if let Ok(raw) = window.hwnd() {
-            set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), on);
+        {
+            let _ = window.with_webview(move |webview| unsafe {
+                let _ = webview.controller().SetIsVisible(on);
+            });
+            if let Ok(raw) = window.hwnd() {
+                set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), on);
+            }
         }
         #[cfg(not(windows))]
         let _ = (window, on);
@@ -248,6 +264,10 @@ impl YtmWebView {
             *visible = false;
         }
         if let Some(window) = self.app.get_webview_window(YTM_WINDOW_LABEL) {
+            #[cfg(windows)]
+            let _ = window.with_webview(|webview| unsafe {
+                let _ = webview.controller().SetIsVisible(false);
+            });
             let _ = window.set_skip_taskbar(true);
             let _ = window.hide();
         }

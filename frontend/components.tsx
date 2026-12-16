@@ -87,6 +87,7 @@ import {
   useCreatorProfile,
 } from "./creator-profile";
 import {
+  COUNTDOWN_TAIL_MS,
   linesOf,
   vocalGaps,
   type VocalGap,
@@ -675,14 +676,12 @@ export function usePlaybackClock(
 /** Lyrics render again at least this often while a song plays, so a held
  *  word never looks like a jump in song time. */
 const LYRIC_RENDER_MS = 250;
-/** How often a countdown between lines moves. */
-const COUNTDOWN_RENDER_MS = 33;
 
 /**
- * When lyrics must render again as the song plays: as a line or word
- * starts or ends, through a countdown, and a few times a second. The
- * animator moves words between those on its own. Undefined where every
- * frame is needed, as for the highlighter's pen.
+ * When lyrics must render again as the song plays: as a line, word, or vocal
+ * gap starts or ends, and a few times a second. The animator and countdown
+ * move between those on their own. Undefined where every frame is needed, as
+ * for the highlighter's pen.
  */
 export function lyricMoments(
   lyrics: Lyrics | null | undefined,
@@ -703,6 +702,13 @@ export function lyricMoments(
       marks.add(word.end_ms);
     }
   }
+  for (const item of vocalGaps(lyrics.lines)) {
+    marks.add(item.start);
+    marks.add(item.end);
+    marks.add(item.end - COUNTDOWN_TAIL_MS);
+  }
+  const first = lyrics.lines[0];
+  if (first) marks.add(first.start_ms - COUNTDOWN_TAIL_MS);
   const sorted = Float64Array.from(marks).sort();
   return (time) => {
     let low = 0,
@@ -712,10 +718,7 @@ export function lyricMoments(
       if (sorted[middle] <= time) low = middle + 1;
       else high = middle;
     }
-    const step = vocalGap(lyrics.lines, time)
-      ? Math.floor(time / COUNTDOWN_RENDER_MS)
-      : Math.floor(time / LYRIC_RENDER_MS);
-    return `${low}:${step}`;
+    return `${low}:${Math.floor(time / LYRIC_RENDER_MS)}`;
   };
 }
 
@@ -935,6 +938,8 @@ export function LyricsDisplay({
         // Song time only matters near the pause; held still elsewhere, a
         // countdown far off does not render again every frame.
         time={engine.countdownTime(item.start, item.end, positionMs)}
+        readTime={visible ? readTime : undefined}
+        playing={playing}
         reduceMotion={settings.reduce_motion}
         visible={visible}
       />
@@ -3065,6 +3070,8 @@ function SongLyricsPage({
               <SpaceGravityLyrics
                 lyrics={lyrics}
                 time={current}
+                readTime={wait ? undefined : readTime}
+                playing={state.playback.is_playing}
                 reduceMotion={!motionAllowed}
                 wordDensity={state.settings.gravity_word_density ?? 100}
                 visualiser={visualiserFrame}

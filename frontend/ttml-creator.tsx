@@ -56,7 +56,7 @@ import {
   type ReviewQuoteWord,
 } from "./review-quotes";
 import { Cover, lyricSourceName, usePlaybackClock } from "./components";
-import { frameDue } from "./frame-cap";
+import { onWindowActivity, windowActivity } from "./window-activity";
 import type { AppState } from "./state";
 import type {
   AppleOriginal,
@@ -511,6 +511,73 @@ const IGNORED_GENIUS = "lyssna.ttml.genius-ignored";
 const ignoreKey = (each: { text: string; genius: string }) =>
   `${each.text}\u0000${each.genius}`;
 
+function upperBound(sorted: Float64Array, value: number) {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (sorted[mid] <= value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+const CreatorTime = memo(function CreatorTime({
+  position,
+  read,
+  playing,
+}: {
+  position: number;
+  read: () => number;
+  playing: boolean;
+}) {
+  const spanRef = useRef<HTMLSpanElement>(null);
+  const readRef = useRef(read);
+  readRef.current = read;
+  useEffect(() => {
+    if (!playing) return;
+    let frame = 0;
+    let last = 0;
+    let shown = "";
+    const tick = (now: number) => {
+      frame = 0;
+      if (document.hidden || windowActivity().minimized) return;
+      if (now - last >= 50) {
+        last = now;
+        const next = formatTime(readRef.current());
+        if (next !== shown && spanRef.current) {
+          shown = next;
+          spanRef.current.textContent = next;
+        }
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    const sync = () => {
+      if (document.hidden || windowActivity().minimized) {
+        if (frame) {
+          window.cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      } else if (!frame) {
+        frame = window.requestAnimationFrame(tick);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    const stopActivity = onWindowActivity(sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      stopActivity();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [playing]);
+  return (
+    <span className="ttml-time" ref={spanRef}>
+      {formatTime(playing ? read() : position)}
+    </span>
+  );
+});
+
 export function TtmlCreator({
   state,
   onPlayer,
@@ -585,10 +652,49 @@ export function TtmlCreator({
   const [offset, setOffset] = useState(
     () => Number(readStorage(OFFSET_KEY)) || 0,
   );
-  const clock = usePlaybackClock(state);
   // The Lyrics page shifts by the listener's timing offset to match what
   // they hear; the creator follows suit so taps and its preview agree.
   const heard = state.settings.lyric_offset_ms ?? 0;
+  const heardRef = useRef(heard);
+  heardRef.current = heard;
+  const soloShiftRef = useRef(0);
+  // Only re-render TtmlCreator when playback crosses a timed lyric boundary or
+  // track loop threshold; continuous playhead visuals read `readShown` directly.
+  const creatorMarks = useMemo(() => {
+    const marks = new Set<number>();
+    const duration = track?.duration_ms ?? 0;
+    if (duration > 5000) {
+      marks.add(2000);
+      marks.add(duration - 2500);
+    }
+    for (const line of lines) {
+      const span = lineSpan(line);
+      if (span) {
+        marks.add(span.start);
+        marks.add(span.end);
+      }
+      for (const unit of line.units) {
+        if (unit.start !== undefined) marks.add(unit.start);
+        if (unit.end !== undefined) marks.add(unit.end);
+        for (const piece of romanPieces(unit)) {
+          if (piece.start !== undefined) marks.add(piece.start);
+          if (piece.end !== undefined) marks.add(piece.end);
+        }
+      }
+    }
+    return Float64Array.from(marks).sort();
+  }, [lines, track?.duration_ms]);
+  const creatorMarksRef = useRef(creatorMarks);
+  creatorMarksRef.current = creatorMarks;
+  const creatorClockKey = useCallback(
+    (rawPos: number) =>
+      upperBound(
+        creatorMarksRef.current,
+        rawPos + soloShiftRef.current + heardRef.current,
+      ),
+    [],
+  );
+  const clock = usePlaybackClock(state, 0, creatorClockKey);
   const native =
     state.playback.device.name === state.local_device_name ||
     state.playback.device.id === "ytm";
@@ -688,10 +794,7 @@ export function TtmlCreator({
         revision: number;
         covered: [number, number][];
         shift_ms: number;
-      }>(
-        "creator_recording",
-        { audioId: recordingId },
-      )
+      }>("creator_recording", { audioId: recordingId })
         .then((found) => {
           if (!current) return;
           setRecorded((previous) =>
@@ -751,6 +854,7 @@ export function TtmlCreator({
     audioId: audioId ?? (recordingOver ? recordingId : undefined),
     durationMs: audioDuration,
     volume: state.settings.volume_percent ?? 100,
+    keyOf: creatorClockKey,
     onFailed: (error) => {
       if (audioFile) {
         notify(`Couldn't play the audio file: ${error}`, true);
@@ -793,10 +897,8 @@ export function TtmlCreator({
     local || !recordingOver
       ? 0
       : (liveShift ?? (coverage ? coverage.shift_ms : 0));
-  const soloShiftRef = useRef(soloShift);
   soloShiftRef.current = soloShift;
-  const position =
-    (local ? own.position : clock.position + soloShift) + heard;
+  const position = (local ? own.position : clock.position + soloShift) + heard;
   const readClock = local ? own.read : clock.read;
   const read = useCallback(
     (at?: number) => readClock(at) + soloShift + heard,
@@ -2960,7 +3062,8 @@ export function TtmlCreator({
     end: number;
     began: number;
   } | null>(null);
-  const [clipNow, setClipNow] = useState(0);
+  const clippingRef = useRef(clipping);
+  clippingRef.current = clipping;
   const loadAudio = async (selected: File, uri: string) => {
     const request = ++audioRequest.current;
     setLoadingAudio(true);
@@ -2987,32 +3090,30 @@ export function TtmlCreator({
   };
   useEffect(() => {
     if (!clipping) return;
-    let frame = 0;
-    let shown = 0;
-    const tick = (time: number) => {
-      if (frameDue(shown, time)) {
-        shown = time;
-        setClipNow(time);
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
     // The song waits where the word ends, as the playhead does.
     const done = window.setTimeout(() => {
       seek(clipping.end);
       setClipping(null);
     }, clipping.end - clipping.start);
     return () => {
-      cancelAnimationFrame(frame);
       clearTimeout(done);
     };
   }, [clipping, seek]);
-  const shownPosition = clipping
-    ? Math.min(
-        clipping.end,
-        clipping.start + Math.max(0, clipNow - clipping.began),
-      )
-    : position;
+  const readShown = useCallback(
+    (at?: number) => {
+      const activeClip = clippingRef.current;
+      if (activeClip) {
+        const now = at ?? performance.now();
+        return Math.min(
+          activeClip.end,
+          activeClip.start + Math.max(0, now - activeClip.began),
+        );
+      }
+      return read(at);
+    },
+    [read],
+  );
+  const shownPosition = clipping ? clipping.start : position;
   const playUnit = useCallback(
     (at: Cursor) => {
       const unit = lines[at.line]?.units[at.unit];
@@ -3045,7 +3146,6 @@ export function TtmlCreator({
         .then(() => {
           if (asked !== clipAsked.current) return;
           const began = performance.now();
-          setClipNow(began);
           setClipping({ ...range, began });
         })
         .catch((error) => notify(`Couldn't play the word: ${error}`, true));
@@ -3737,7 +3837,7 @@ export function TtmlCreator({
   // Clicking a line in the preview seeks there, so coming back from it
   // picks up at the line and word the song is on.
   const selectPlaying = () => {
-    if (playingLine >= 0) setCursor(cursorAt(lines, position));
+    if (playingLine >= 0) setCursor(cursorAt(lines, read()));
   };
   const scrolledAt = useRef(0);
   const typingInCreator = () => {
@@ -3820,7 +3920,8 @@ export function TtmlCreator({
   const issues = useMemo(() => problems(lines), [lines]);
   const { done, total, lineTimed } = useMemo(() => progress(lines), [lines]);
   const toggleBeatSnap = useCallback(
-    (on: boolean) => setAssistance({ ...assistance, mode: on ? "beat" : "off" }),
+    (on: boolean) =>
+      setAssistance({ ...assistance, mode: on ? "beat" : "off" }),
     [assistance, setAssistance],
   );
   const entries = useMemo(
@@ -3850,11 +3951,14 @@ export function TtmlCreator({
     if (!pendingReview) return;
     if (playing?.uri !== pendingReview.uri)
       onPlayer({ command: "play", uri: pendingReview.uri });
-    const timeout = window.setTimeout(() => {
-      if (reviewEditor.request() !== pendingReview) return;
-      reviewEditor.cancel(pendingReview);
-      notify("Couldn't open the submission. Try playing it again.", true);
-    }, (__LYSSNA_WEB__ ? 600 : 12) * 1000);
+    const timeout = window.setTimeout(
+      () => {
+        if (reviewEditor.request() !== pendingReview) return;
+        reviewEditor.cancel(pendingReview);
+        notify("Couldn't open the submission. Try playing it again.", true);
+      },
+      (__LYSSNA_WEB__ ? 600 : 12) * 1000,
+    );
     return () => window.clearTimeout(timeout);
   }, [pendingReview]);
   // A submission opens once its song plays, so the editor holds that song;
@@ -4617,7 +4721,11 @@ export function TtmlCreator({
                   <Play size={16} fill="currentColor" />
                 )}
               </button>
-              <span className="ttml-time">{formatTime(position)}</span>
+              <CreatorTime
+                position={shownPosition}
+                read={readShown}
+                playing={isPlaying || !!clipping}
+              />
               <label
                 className="ttml-offset"
                 title="Shift every tap by this much. Negative taps earlier."
@@ -5608,11 +5716,9 @@ export function TtmlCreator({
           divide={divide}
           onDivide={setDivide}
           assistance={assistance}
-          onSnap={
-            assistance.mode === "spectrum" ? undefined : toggleBeatSnap
-          }
+          onSnap={assistance.mode === "spectrum" ? undefined : toggleBeatSnap}
           heard={heard}
-          read={read}
+          read={readShown}
           rate={rate}
           volume={barVolume / 100}
         />
@@ -5830,6 +5936,8 @@ export function TtmlCreator({
         createPortal(
           <TtmlWave
             position={shownPosition}
+            read={readShown}
+            playing={isPlaying || !!clipping}
             duration={audioDuration}
             peaks={peaks && peaks.key === waveformKey ? peaks.values : null}
             spans={barSpans}

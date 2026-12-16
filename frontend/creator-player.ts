@@ -46,6 +46,7 @@ export function useCreatorPlayer({
   durationMs,
   volume,
   onFailed,
+  keyOf,
 }: {
   active: boolean;
   uri?: string;
@@ -53,7 +54,11 @@ export function useCreatorPlayer({
   durationMs: number;
   volume: number;
   onFailed: (error: unknown) => void;
+  /** Renders again only when this changes with song time, instead of on every frame. */
+  keyOf?: (position: number) => unknown;
 }): CreatorPlayer {
+  const keyed = useRef(keyOf);
+  keyed.current = keyOf;
   const [anchor, setAnchorState] = useState<Anchor>({
     position: 0,
     at: 0,
@@ -94,13 +99,24 @@ export function useCreatorPlayer({
   const on = active && !!uri && (audioId !== undefined || ready === uri);
   const [now, setNow] = useState(() => performance.now());
   useEffect(() => {
+    setNow(performance.now());
     if (!anchor.playing) return;
     let frame = 0;
     let shown = 0;
+    let key: unknown;
     const tick = (time: number) => {
-      if (!document.hidden && !windowActivity().minimized && frameDue(shown, time)) {
-        shown = time;
-        setNow(time);
+      if (!document.hidden && !windowActivity().minimized) {
+        const keyFn = keyed.current;
+        if (keyFn) {
+          const next = keyFn(anchorRead(anchorRef.current, time));
+          if (next !== key) {
+            key = next;
+            setNow(time);
+          }
+        } else if (frameDue(shown, time)) {
+          shown = time;
+          setNow(time);
+        }
       }
       frame = requestAnimationFrame(tick);
     };

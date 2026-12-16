@@ -19,6 +19,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { rpc } from "./bridge";
+import { frameDue } from "./frame-cap";
+import { onWindowActivity, windowActivity } from "./window-activity";
 import {
   COLOR_STOPS_KEY,
   DEFAULT_STOPS,
@@ -410,115 +412,52 @@ function useStored<T>(
 const isNumber = (value: unknown) => typeof value === "number";
 const isBoolean = (value: unknown) => typeof value === "boolean";
 
-const Tile = memo(function Tile({
-  data,
-  columns,
-  left,
-  width,
-  palette32,
-  gain,
-  volumeScale,
-}: {
-  data: Float32Array;
+interface PaintedTile {
+  canvas: HTMLCanvasElement;
   columns: number;
-  left: number;
-  width: number;
   palette32: Uint32Array;
   gain: number;
   volumeScale: VolumeScale;
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const imageRef = useRef<{
-    columns: number;
-    image: ImageData;
-    pixels32: Uint32Array;
-  } | null>(null);
-  useLayoutEffect(() => {
-    const context = canvas.current?.getContext("2d");
-    if (!context) return;
-    let buffer = imageRef.current;
-    if (!buffer || buffer.columns !== columns) {
-      const image = context.createImageData(columns, ROWS);
-      buffer = {
-        columns,
-        image,
-        pixels32: new Uint32Array(image.data.buffer),
-      };
-      imageRef.current = buffer;
-    }
-    fillSpectrogramPixels(data, buffer.pixels32, palette32, gain, volumeScale);
-    context.putImageData(buffer.image, 0, 0);
-  }, [data, columns, palette32, gain, volumeScale]);
-  return (
-    <canvas
-      ref={canvas}
-      className="ttml-spectrum-tile"
-      width={columns}
-      height={ROWS}
-      style={{ left, width }}
-    />
-  );
-});
+  image: ImageData;
+  pixels32: Uint32Array;
+}
 
-const BeatCanvas = memo(function BeatCanvas({
-  windowLeft,
-  windowSpan,
-  zoom,
-  duration,
-  beat,
-  divide,
-  heard,
-  preview,
-}: {
-  windowLeft: number;
-  windowSpan: number;
-  zoom: number;
-  duration: number;
-  beat: Beat | undefined;
-  divide: number;
-  heard: number;
-  preview: boolean;
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    const element = canvas.current;
-    const context = element?.getContext("2d");
-    if (!element || !context || !beat || windowSpan <= 0) return;
-    const dpr = devicePixelRatio || 1;
-    const scale = Math.min(dpr, 16384 / Math.max(1, windowSpan));
-    const pixelWidth = Math.max(1, Math.round(windowSpan * scale));
-    if (element.width !== pixelWidth) element.width = pixelWidth;
-    if (element.height !== 1) element.height = 1;
-    element.style.width = `${windowSpan}px`;
-    context.clearRect(0, 0, pixelWidth, 1);
-    const step = gridStep(beat, divide);
-    let stride = 1;
-    while ((step * stride * zoom) / 1000 < 6 && stride < 1 << 16) stride *= 2;
-    const fromMs = (windowLeft / zoom) * 1000;
-    const toMs = ((windowLeft + windowSpan) / zoom) * 1000;
-    const anchor = beat.offsetMs + heard;
-    const first =
-      Math.ceil((Math.max(fromMs, 0) - anchor) / (step * stride)) * stride;
-    const end = Math.min(toMs, duration);
-    const lineWidth = Math.max(1, Math.round(scale));
-    for (let index = first; anchor + index * step <= end; index += stride) {
-      const x = Math.round(
-        (((anchor + index * step) / 1000) * zoom - windowLeft) * scale,
-      );
-      if (x < 0 || x >= pixelWidth) continue;
-      context.fillStyle = preview
-        ? "#7fd3ff66"
-        : index % (divide * 4) === 0
-          ? "#ffe4a780"
-          : index % divide === 0
-            ? "#ffe4a74a"
-            : "#ffe4a725";
-      context.fillRect(x, 0, lineWidth, 1);
-    }
-  }, [windowLeft, windowSpan, zoom, duration, beat, divide, heard, preview]);
-  if (!beat || windowSpan <= 0) return null;
-  return <canvas ref={canvas} className="ttml-spectrum-beats" height={1} />;
-});
+const paintedTiles = new WeakMap<Float32Array, PaintedTile>();
+
+function tileCanvasFor(
+  data: Float32Array,
+  columns: number,
+  palette32: Uint32Array,
+  gain: number,
+  volumeScale: VolumeScale,
+): HTMLCanvasElement | null {
+  let entry = paintedTiles.get(data);
+  if (
+    entry &&
+    entry.columns === columns &&
+    entry.palette32 === palette32 &&
+    entry.gain === gain &&
+    entry.volumeScale === volumeScale
+  ) {
+    return entry.canvas;
+  }
+  const canvas = entry?.canvas ?? document.createElement("canvas");
+  if (canvas.width !== columns) canvas.width = columns;
+  if (canvas.height !== ROWS) canvas.height = ROWS;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  let image = entry?.image;
+  let pixels32 = entry?.pixels32;
+  if (!image || !pixels32 || entry?.columns !== columns) {
+    image = context.createImageData(columns, ROWS);
+    pixels32 = new Uint32Array(image.data.buffer);
+  }
+  fillSpectrogramPixels(data, pixels32, palette32, gain, volumeScale);
+  context.putImageData(image, 0, 0);
+  entry = { canvas, columns, palette32, gain, volumeScale, image, pixels32 };
+  paintedTiles.set(data, entry);
+  return canvas;
+}
 
 interface BandItem {
   key: number;
@@ -549,39 +488,15 @@ interface VisibleTile {
 }
 
 const SpectrogramStage = memo(function SpectrogramStage({
-  visible,
-  tilePx,
   windowLeft,
-  windowSpan,
   zoom,
-  duration,
-  palette32,
-  gain,
-  volumeScale,
-  gridBeat,
-  beatPreview,
-  divide,
-  heard,
-  bands,
   segments,
   onSelectWord,
   onGrab,
   onPlayUnit,
 }: {
-  visible: VisibleTile[];
-  tilePx: number;
   windowLeft: number;
-  windowSpan: number;
   zoom: number;
-  duration: number;
-  palette32: Uint32Array;
-  gain: number;
-  volumeScale: VolumeScale;
-  gridBeat: Beat | undefined;
-  beatPreview: boolean;
-  divide: number;
-  heard: number;
-  bands: BandItem[];
   segments: SegmentItem[];
   onSelectWord: (event: React.PointerEvent, at: Cursor, whole: boolean) => void;
   onGrab: (event: React.PointerEvent, at: Cursor, edge: Drag["edge"]) => void;
@@ -590,38 +505,6 @@ const SpectrogramStage = memo(function SpectrogramStage({
   const ms = (time: number) => (time / 1000) * zoom;
   return (
     <>
-      {visible.map((tile) => (
-        <Tile
-          key={tile.index}
-          data={tile.data}
-          columns={tile.columns}
-          left={tile.index * tilePx - windowLeft}
-          width={tilePx}
-          palette32={palette32}
-          gain={gain}
-          volumeScale={volumeScale}
-        />
-      ))}
-      <BeatCanvas
-        windowLeft={windowLeft}
-        windowSpan={windowSpan}
-        zoom={zoom}
-        duration={duration}
-        beat={gridBeat}
-        divide={divide}
-        heard={heard}
-        preview={beatPreview}
-      />
-      {bands.map((band) => (
-        <div
-          key={band.key}
-          className={`ttml-spectrum-line${band.chosen ? " chosen" : ""}${band.background ? " background" : ""}`}
-          style={{
-            left: ms(band.start) - windowLeft,
-            width: Math.max(1, ms(band.end) - ms(band.start)),
-          }}
-        />
-      ))}
       {segments.map((segment) => (
         <div
           key={segment.key}
@@ -819,6 +702,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const [failed, setFailed] = useState<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const areaRectRef = useRef<DOMRect | null>(null);
+  const plotCanvasRef = useRef<HTMLCanvasElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
   const hoverLineRef = useRef<HTMLDivElement>(null);
@@ -827,6 +711,33 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const hoverTextRef = useRef("");
   const hoverEnvRef = useRef({ height, pitchScale });
   hoverEnvRef.current = { height, pitchScale };
+  const readRef = useRef(read);
+  readRef.current = read;
+  const followRef = useRef(follow);
+  followRef.current = follow;
+  const plotEnvRef = useRef<{
+    visible: VisibleTile[];
+    bands: BandItem[];
+    gridBeat: Beat | undefined;
+    beatPreview: boolean;
+    divide: number;
+    heard: number;
+    palette32: Uint32Array | null;
+    gain: number;
+    volumeScale: VolumeScale;
+    plotHeight: number;
+  }>({
+    visible: [],
+    bands: [],
+    gridBeat: undefined,
+    beatPreview: false,
+    divide,
+    heard,
+    palette32: null,
+    gain,
+    volumeScale,
+    plotHeight: height - RULER,
+  });
   const ruler = useRef<HTMLCanvasElement>(null);
   const rulerDrawn = useRef<{
     left: number;
@@ -838,8 +749,9 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const scrollRef = useRef(0);
   const windowLeftRef = useRef(windowLeft);
   windowLeftRef.current = windowLeft;
-  const positionRef = useRef(position);
-  positionRef.current = position;
+  const livePosition = playing ? read() : position;
+  const positionRef = useRef(livePosition);
+  positionRef.current = livePosition;
   const target = useRef({ zoom, scroll: 0 });
   const live = useRef({ zoom, scroll: 0, width, duration });
   live.current = { zoom, scroll: scrollRef.current, width, duration };
@@ -943,9 +855,95 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     }
   };
 
-  const syncVisuals = (nextScroll: number, nextZoom: number) => {
+  const drawPlot = (nextScroll: number, nextZoom: number) => {
+    const element = plotCanvasRef.current;
+    const context = element?.getContext("2d", { alpha: false });
+    const { width: viewWidth, duration: viewDuration } = live.current;
+    const env = plotEnvRef.current;
+    if (!element || !context || viewWidth <= 0 || env.plotHeight <= 0) return;
+    const scale = devicePixelRatio || 1;
+    const pixelWidth = Math.max(1, Math.round(viewWidth * scale));
+    const pixelHeight = Math.max(1, Math.round(env.plotHeight * scale));
+    if (element.width !== pixelWidth) element.width = pixelWidth;
+    if (element.height !== pixelHeight) element.height = pixelHeight;
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.fillStyle = "#05060f";
+    context.fillRect(0, 0, viewWidth, env.plotHeight);
+    const currentTilePx = (TILE_MS / 1000) * nextZoom;
+    if (env.palette32 && currentTilePx > 0) {
+      context.imageSmoothingEnabled = true;
+      for (let i = 0; i < env.visible.length; i++) {
+        const tile = env.visible[i];
+        const left = tile.index * currentTilePx - nextScroll;
+        if (left + currentTilePx <= 0 || left >= viewWidth) continue;
+        const bitmap = tileCanvasFor(
+          tile.data,
+          tile.columns,
+          env.palette32,
+          env.gain,
+          env.volumeScale,
+        );
+        if (bitmap) {
+          context.drawImage(bitmap, left, 0, currentTilePx, env.plotHeight);
+        }
+      }
+    }
+    const gridBeat = env.gridBeat;
+    if (gridBeat && nextZoom > 0) {
+      const step = gridStep(gridBeat, env.divide);
+      let stride = 1;
+      while ((step * stride * nextZoom) / 1000 < 6 && stride < 1 << 16)
+        stride *= 2;
+      const fromMs = (nextScroll / nextZoom) * 1000;
+      const toMs = ((nextScroll + viewWidth) / nextZoom) * 1000;
+      const anchor = gridBeat.offsetMs + env.heard;
+      const first =
+        Math.ceil((Math.max(fromMs, 0) - anchor) / (step * stride)) * stride;
+      const end = Math.min(toMs, viewDuration);
+      const lineWidth = 1 / scale;
+      for (let index = first; anchor + index * step <= end; index += stride) {
+        const x =
+          Math.round(
+            (((anchor + index * step) / 1000) * nextZoom - nextScroll) * scale,
+          ) / scale;
+        if (x < 0 || x >= viewWidth) continue;
+        context.fillStyle = env.beatPreview
+          ? "#7fd3ff66"
+          : index % (env.divide * 4) === 0
+            ? "#ffe4a780"
+            : index % env.divide === 0
+              ? "#ffe4a74a"
+              : "#ffe4a725";
+        context.fillRect(x, 0, lineWidth, env.plotHeight);
+      }
+    }
+    const bands = env.bands;
+    for (let i = 0; i < bands.length; i++) {
+      const band = bands[i];
+      const left = (band.start / 1000) * nextZoom - nextScroll;
+      const bandWidth = Math.max(
+        1,
+        ((band.end - band.start) / 1000) * nextZoom,
+      );
+      if (left + bandWidth <= 0 || left >= viewWidth) continue;
+      if (band.background) context.globalAlpha = 0.6;
+      context.fillStyle = band.chosen ? "#1ed7601a" : "#ffffff0f";
+      context.fillRect(left, 0, bandWidth, env.plotHeight);
+      context.fillStyle = band.chosen ? "#1ed76099" : "#ffffff4d";
+      context.fillRect(left, 0, bandWidth, 1);
+      context.fillRect(left, env.plotHeight - 1, bandWidth, 1);
+      if (band.background) context.globalAlpha = 1;
+    }
+  };
+
+  const syncVisuals = (
+    nextScroll: number,
+    nextZoom: number,
+    nowMs?: number,
+  ) => {
     const scale = devicePixelRatio || 1;
     const snapPx = (value: number) => Math.round(value * scale) / scale;
+    drawPlot(nextScroll, nextZoom);
     const content = contentRef.current;
     if (content) {
       const shift = snapPx(nextScroll - windowLeftRef.current);
@@ -954,7 +952,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     syncRuler(nextScroll, nextZoom);
     const playhead = playheadRef.current;
     if (playhead) {
-      const playMs = scrubMsRef.current ?? positionRef.current;
+      const playMs = scrubMsRef.current ?? nowMs ?? positionRef.current;
       const playX = snapPx((playMs / 1000) * nextZoom - nextScroll);
       playhead.style.transform = `translate3d(${playX}px, 0, 0)`;
     }
@@ -1084,8 +1082,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     placed.current = false;
   }, [uri]);
 
-  const shown = position;
-  const last = useRef(position);
+  const shown = livePosition;
+  const last = useRef(livePosition);
   // Scrolling away while the song plays holds the view for a while before
   // following the playhead again.
   const browsed = useRef(-Infinity);
@@ -1147,6 +1145,74 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     maybeShiftWindow(clamped, zoom);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [windowLeft, zoom, width, duration]);
+
+  // Drive continuous playhead / Center-playhead scrolling on its own rAF loop
+  // so TtmlCreator doesn't re-render every frame during playback.
+  useEffect(() => {
+    if (!playing || !width) return;
+    let playFrame = 0;
+    let lastFrame = 0;
+    const step = (now: number) => {
+      playFrame = 0;
+      if (document.hidden || windowActivity().minimized) return;
+      if (frameDue(lastFrame, now)) {
+        lastFrame = now;
+        const nowMs = readRef.current();
+        positionRef.current = nowMs;
+        const currentZoom = live.current.zoom;
+        const viewWidth = live.current.width;
+        if (dragRef.current || scrubbing.current) {
+          syncVisuals(scrollRef.current, currentZoom, nowMs);
+        } else if (centred.current.center) {
+          const goal = clampScroll(
+            (nowMs / 1000) * currentZoom - viewWidth / 2,
+            currentZoom,
+          );
+          const targetGoal = clampScroll(
+            (nowMs / 1000) * target.current.zoom - viewWidth / 2,
+            target.current.zoom,
+          );
+          const zooming = Math.abs(target.current.zoom - currentZoom) >= 1;
+          target.current = { ...target.current, scroll: targetGoal };
+          if (!zooming) {
+            scrollRef.current = goal;
+            live.current = { ...live.current, scroll: goal };
+            syncVisuals(goal, currentZoom, nowMs);
+            maybeShiftWindow(goal, currentZoom);
+          }
+        } else {
+          syncVisuals(scrollRef.current, currentZoom, nowMs);
+          const x = (nowMs / 1000) * target.current.zoom;
+          const view = target.current.scroll;
+          const outside = x < view || x > view + viewWidth - 24;
+          const resting = now - browsed.current >= FOLLOW_AFTER_MS;
+          if (outside && followRef.current && resting) {
+            jump(x - viewWidth * 0.1);
+          }
+        }
+      }
+      playFrame = window.requestAnimationFrame(step);
+    };
+    const sync = () => {
+      if (document.hidden || windowActivity().minimized) {
+        if (playFrame) {
+          window.cancelAnimationFrame(playFrame);
+          playFrame = 0;
+        }
+      } else if (!playFrame) {
+        playFrame = window.requestAnimationFrame(step);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    const stopActivity = onWindowActivity(sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      stopActivity();
+      if (playFrame) window.cancelAnimationFrame(playFrame);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, width]);
 
   useLayoutEffect(() => {
     syncHover(scrollRef.current, zoom);
@@ -1413,7 +1479,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       const {
         lines,
         zoom,
-        position,
         beat,
         divide,
         snap,
@@ -1430,8 +1495,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
         // Shift places the edge freely.
       } else if (snap && beat)
         time = snapTime(beat, divide, time, heard, duration) ?? time;
-      else if (Math.abs(((time - position) / 1000) * zoom) < SNAP_PX)
-        time = position;
+      else if (Math.abs(((time - positionRef.current) / 1000) * zoom) < SNAP_PX)
+        time = positionRef.current;
       else if (assistance.mode === "spectrum" && drag.edge !== "word") {
         const found = assistSpectrumTiming(
           shownTiles.current.map((tile) => ({ ...tile, rows: ROWS })),
@@ -1567,6 +1632,36 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   );
 
   const gridBeat = beatPreview ?? beat;
+  const plotHeight = height - RULER;
+  plotEnvRef.current = {
+    visible,
+    bands,
+    gridBeat,
+    beatPreview: Boolean(beatPreview),
+    divide,
+    heard,
+    palette32,
+    gain,
+    volumeScale,
+    plotHeight,
+  };
+  useLayoutEffect(() => {
+    drawPlot(scrollRef.current, live.current.zoom);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    visible,
+    bands,
+    gridBeat,
+    beatPreview,
+    divide,
+    heard,
+    palette32,
+    gain,
+    volumeScale,
+    plotHeight,
+    width,
+    duration,
+  ]);
 
   const resize = (event: React.PointerEvent) => {
     event.preventDefault();
@@ -1593,7 +1688,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     window.addEventListener("pointerup", up, { once: true });
   };
 
-  const plotHeight = height - RULER;
   const gainFill = ((gain - 0.5) / 7.5) * 100;
   const gainDb = (gain - 3) * 6;
   const totalSpan = Math.ceil(span(zoom));
@@ -1683,26 +1777,15 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
             <canvas ref={ruler} />
           </div>
           <div className="ttml-spectrum-plot" onPointerDown={scrub}>
+            <canvas ref={plotCanvasRef} className="ttml-spectrum-canvas" />
             <div
               ref={contentRef}
               className="ttml-spectrum-content"
               style={{ width: contentWidth }}
             >
               <SpectrogramStage
-                visible={visible}
-                tilePx={tilePx}
                 windowLeft={windowLeft}
-                windowSpan={windowSpan}
                 zoom={zoom}
-                duration={duration}
-                palette32={palette32}
-                gain={gain}
-                volumeScale={volumeScale}
-                gridBeat={gridBeat}
-                beatPreview={Boolean(beatPreview)}
-                divide={divide}
-                heard={heard}
-                bands={bands}
                 segments={segments}
                 onSelectWord={selectWord}
                 onGrab={grab}

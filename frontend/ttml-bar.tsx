@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Gauge } from "lucide-react";
+import { frameDue } from "./frame-cap";
 import { formatTime } from "./ttml-creator-model";
+import { windowActivity } from "./window-activity";
 
 export interface BarSpan {
   start: number;
@@ -12,12 +14,16 @@ export interface BarSpan {
  *  click or drag to seek. */
 export const TtmlWave = memo(function TtmlWave({
   position,
+  read,
+  playing = false,
   duration,
   peaks,
   spans,
   onSeek,
 }: {
   position: number;
+  read?: () => number;
+  playing?: boolean;
   duration: number;
   peaks: Uint8Array | null;
   spans: BarSpan[];
@@ -35,9 +41,17 @@ export const TtmlWave = memo(function TtmlWave({
   const rectRef = useRef<DOMRect | null>(null);
   const draggingRef = useRef<number | null>(null);
   const hoverRef = useRef<number | null>(null);
-  const live = useRef({ position, duration, peaks, spans, width: 0 });
+  const live = useRef({
+    position,
+    read,
+    playing,
+    duration,
+    peaks,
+    spans,
+    width: 0,
+  });
   const [width, setWidth] = useState(0);
-  live.current = { position, duration, peaks, spans, width };
+  live.current = { position, read, playing, duration, peaks, spans, width };
 
   const draw = useCallback(() => {
     const element = canvas.current;
@@ -48,6 +62,8 @@ export const TtmlWave = memo(function TtmlWave({
       peaks: curPeaks,
       spans: curSpans,
       position: curPos,
+      read: curRead,
+      playing: curPlaying,
     } = live.current;
     if (!element || !context || !viewWidth) return;
     const scale = devicePixelRatio || 1;
@@ -130,7 +146,8 @@ export const TtmlWave = memo(function TtmlWave({
     context.drawImage(cached.canvas, 0, 0);
     context.setTransform(scale, 0, 0, scale, 0, 0);
 
-    const shown = draggingRef.current ?? curPos;
+    const livePos = curPlaying && curRead ? curRead() : curPos;
+    const shown = draggingRef.current ?? livePos;
     const span = Math.max(1, dur);
     const x = (ms: number) =>
       (Math.min(span, Math.max(0, ms)) / span) * viewWidth;
@@ -181,7 +198,26 @@ export const TtmlWave = memo(function TtmlWave({
 
   useEffect(() => {
     draw();
-  }, [width, peaks, spans, position, duration, draw]);
+  }, [width, peaks, spans, position, duration, playing, draw]);
+
+  useEffect(() => {
+    if (!playing || !read) return;
+    let frame = 0;
+    let shown = 0;
+    const tick = (time: number) => {
+      if (
+        !document.hidden &&
+        !windowActivity().minimized &&
+        frameDue(shown, time)
+      ) {
+        shown = time;
+        draw();
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, read, draw]);
 
   const getRect = () => {
     const element = canvas.current!;

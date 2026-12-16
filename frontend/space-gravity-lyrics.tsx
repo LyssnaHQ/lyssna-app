@@ -46,11 +46,23 @@ import {
 import { windowPosition } from "./window-activity";
 import { resolveSongVoices } from "./voice-colors";
 import type { Line, Lyrics } from "./types";
-import { HighlighterWords, highlighterAnchors, nextMarkerStarts, type InkAnchor } from "./highlighter";
+import {
+  HighlighterWords,
+  highlighterAnchors,
+  nextMarkerStarts,
+  type InkAnchor,
+} from "./highlighter";
 import { frameDue } from "./frame-cap";
 import { trackGravityStage } from "./gravity-frame";
-import { collideWithVisualiser, type VisualiserFrame } from "./visualiser-frame";
-import { cubicCommand, GravityLinkTrail, interpolatePoint } from "./gravity-link-trail";
+import {
+  collideWithVisualiser,
+  type VisualiserFrame,
+} from "./visualiser-frame";
+import {
+  cubicCommand,
+  GravityLinkTrail,
+  interpolatePoint,
+} from "./gravity-link-trail";
 
 const LINK_LEAD_MS = 28;
 const MAX_LINK_TRAVEL_MS = 680;
@@ -116,7 +128,9 @@ export function prepareGravity(lyrics: Lyrics) {
         count: 0,
       });
     const lead = leads.length - 1;
-    const pieces = wordGroups(line.words).flatMap(gravityPieces).filter((piece) => piece.text);
+    const pieces = wordGroups(line.words)
+      .flatMap(gravityPieces)
+      .filter((piece) => piece.text);
     const speed = speedMultiplier(line.words.map((word) => word.start_ms));
     let previousInPhrase: Entity | undefined;
     for (const [slot, piece] of pieces.entries()) {
@@ -141,7 +155,9 @@ export function prepareGravity(lyrics: Lyrics) {
           text: words.map((word) => word.text).join(""),
           words,
         },
-        followingStart: pieces[slot + 1]?.start ?? (background ? undefined : following[lineIndex]),
+        followingStart:
+          pieces[slot + 1]?.start ??
+          (background ? undefined : following[lineIndex]),
         previous: background ? previousInPhrase : previousLead,
         phraseStart: line.start_ms,
         phraseEnd: line.end_ms,
@@ -230,7 +246,8 @@ export function visibleGravity(
     (entity) =>
       (entity.background &&
         (lines.has(entity.lead) ||
-          (entity.phraseStart <= time + MAX_LINK_TRAVEL_MS + LINK_LEAD_MS && time < entity.phraseEnd))) ||
+          (entity.phraseStart <= time + MAX_LINK_TRAVEL_MS + LINK_LEAD_MS &&
+            time < entity.phraseEnd))) ||
       entity.lead === anchor.line ||
       (!!range && entity.index >= range.first && entity.index <= range.last),
   );
@@ -275,7 +292,10 @@ const contains = (outer: Rect | undefined, inner: Rect | undefined) =>
  * below the title. Lines start laid out in the lyrics column. */
 type GravityField = Field & { bars?: Rect };
 
-function measureField(stage: HTMLElement, visualiser?: HTMLCanvasElement): GravityField {
+function measureField(
+  stage: HTMLElement,
+  visualiser?: HTMLCanvasElement,
+): GravityField {
   const box = stage.getBoundingClientRect();
   const page = stage.closest(".lyrics-page");
   const bounds = { width: stage.clientWidth, height: stage.clientHeight };
@@ -309,10 +329,15 @@ function measureField(stage: HTMLElement, visualiser?: HTMLCanvasElement): Gravi
       );
   return {
     bounds,
-    bars: bars && box.width && box.height ? {
-      left: bars.left * bounds.width / box.width, right: bars.right * bounds.width / box.width,
-      top: bars.top * bounds.height / box.height, bottom: bars.bottom * bounds.height / box.height,
-    } : undefined,
+    bars:
+      bars && box.width && box.height
+        ? {
+            left: (bars.left * bounds.width) / box.width,
+            right: (bars.right * bounds.width) / box.width,
+            top: (bars.top * bounds.height) / box.height,
+            bottom: (bars.bottom * bounds.height) / box.height,
+          }
+        : undefined,
     area,
     layout: column && {
       ...column,
@@ -357,14 +382,18 @@ interface TrailLink {
   offset?: string;
 }
 
-const sheets = new WeakMap<SVGSVGElement, {
-  links: Map<string, TrailLink>;
-  connected: Set<string>;
-}>();
+const sheets = new WeakMap<
+  SVGSVGElement,
+  {
+    links: Map<string, TrailLink>;
+    connected: Set<string>;
+  }
+>();
 
 function wordPose(body: GravityBody, word: HTMLElement): TrailPose {
-  const angle = body.angle * Math.PI / 180;
-  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const angle = (body.angle * Math.PI) / 180;
+  const cos = Math.cos(angle),
+    sin = Math.sin(angle);
   const ink = highlighterAnchors.get(word);
   const reach = body.width / 2 - Math.min(body.width / 4, body.height * 0.2);
   const project = (anchor: InkAnchor | undefined, side: -1 | 1) => {
@@ -380,36 +409,68 @@ function wordPose(body: GravityBody, word: HTMLElement): TrailPose {
   };
 }
 
-function timeLink(from: Entity, to: Entity, a: TrailPose, b: TrailPose): TrailLink {
+function timeLink(
+  from: Entity,
+  to: Entity,
+  a: TrailPose,
+  b: TrailPose,
+): TrailLink {
   const distance = Math.hypot(b.entry.x - a.exit.x, b.entry.y - a.exit.y);
-  const travel = Math.min(MAX_LINK_TRAVEL_MS, Math.max(135, 90 + distance * 1.1));
+  const travel = Math.min(
+    MAX_LINK_TRAVEL_MS,
+    Math.max(135, 90 + distance * 1.1),
+  );
   const finish = Math.max(from.start + 16, to.start - LINK_LEAD_MS);
-  const depart = Math.min(from.start + Math.min(90, (from.end - from.start) * 0.28),
-    Math.max(from.start, finish - 70));
+  const depart = Math.min(
+    from.start + Math.min(90, (from.end - from.start) * 0.28),
+    Math.max(from.start, finish - 70),
+  );
   const wordLength = Math.hypot(b.exit.x - b.entry.x, b.exit.y - b.entry.y);
   const curveLength = Math.max(1, distance * 1.2);
   return {
-    from, to, finish,
+    from,
+    to,
+    finish,
     begin: Math.max(depart, finish - travel),
-    wordAt: Math.min(0.9, Math.max(0.45, curveLength / (curveLength + wordLength))),
+    wordAt: Math.min(
+      0.9,
+      Math.max(0.45, curveLength / (curveLength + wordLength)),
+    ),
   };
 }
 
 const coordinates = (point: { x: number; y: number }) =>
   `${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
 
-function trailCurve(link: TrailLink, a: TrailPose, b: TrailPose, fraction: number, dt?: number) {
-  const start = a.exit, end = b.entry;
-  const reach = Math.min(160, Math.hypot(end.x - start.x, end.y - start.y) * 0.45);
-  const swing = ((link.from.seed % 200) / 100 - 1) * Math.PI / 12;
-  const out = a.angle, into = b.angle;
-  const first = { x: start.x + Math.cos(out + swing) * reach, y: start.y + Math.sin(out + swing) * reach };
-  const second = { x: end.x - Math.cos(into - swing) * reach, y: end.y - Math.sin(into - swing) * reach };
+function trailCurve(
+  link: TrailLink,
+  a: TrailPose,
+  b: TrailPose,
+  fraction: number,
+  dt?: number,
+) {
+  const start = a.exit,
+    end = b.entry;
+  const reach = Math.min(
+    160,
+    Math.hypot(end.x - start.x, end.y - start.y) * 0.45,
+  );
+  const swing = (((link.from.seed % 200) / 100 - 1) * Math.PI) / 12;
+  const out = a.angle,
+    into = b.angle;
+  const first = {
+    x: start.x + Math.cos(out + swing) * reach,
+    y: start.y + Math.sin(out + swing) * reach,
+  };
+  const second = {
+    x: end.x - Math.cos(into - swing) * reach,
+    y: end.y - Math.sin(into - swing) * reach,
+  };
   if (dt === undefined) {
     link.trail = undefined;
     return cubicCommand(start, first, second, end, fraction);
   }
-  const trail = link.trail ??= new GravityLinkTrail();
+  const trail = (link.trail ??= new GravityLinkTrail());
   return trail.draw(start, first, second, end, out, into, dt, fraction);
 }
 
@@ -417,20 +478,32 @@ const TRAIL_DELAY_MS = 2280;
 const MAX_TRAIL_WORDS = 10;
 
 function linkReveal(link: TrailLink, time: number) {
-  const progress = Math.min(1, Math.max(0, (time - link.begin) / (link.finish - link.begin)));
+  const progress = Math.min(
+    1,
+    Math.max(0, (time - link.begin) / (link.finish - link.begin)),
+  );
   return progress * progress * (3 - 2 * progress);
 }
 
 function tailTrim(link: TrailLink, time: number) {
   const begin = Math.max(link.finish, link.from.start + TRAIL_DELAY_MS);
   const end = Math.max(link.finish, link.to.start) + TRAIL_DELAY_MS;
-  const progress = Math.max(0, Math.min(1, (time - begin) / Math.max(1, end - begin)));
+  const progress = Math.max(
+    0,
+    Math.min(1, (time - begin) / Math.max(1, end - begin)),
+  );
   return progress * progress * (3 - 2 * progress);
 }
 
 /** Split adjacent passes at the same point and tangent under the word.
  *  Separate passes can multiply at crossings without doubling at the joins. */
-function paintPass(sheet: SVGSVGElement, link: TrailLink, geometry: string, width: number, trim: number) {
+function paintPass(
+  sheet: SVGSVGElement,
+  link: TrailLink,
+  geometry: string,
+  width: number,
+  trim: number,
+) {
   let path = link.path;
   if (!path) {
     path = sheet.ownerDocument.createElementNS(SVG, "path");
@@ -462,12 +535,14 @@ function drawLinks(
   dt?: number,
 ) {
   let state = sheets.get(sheet);
-  if (!state) sheets.set(sheet, state = { links: new Map(), connected: new Set() });
+  if (!state)
+    sheets.set(sheet, (state = { links: new Map(), connected: new Set() }));
   const poses = new Map<string, TrailPose>();
   const pose = (key: string) => {
     const cached = poses.get(key);
     if (cached) return cached;
-    const body = bodies.get(key), word = elements.get(key);
+    const body = bodies.get(key),
+      word = elements.get(key);
     if (!body?.spawned || !word) return;
     const next = wordPose(body, word);
     poses.set(key, next);
@@ -478,10 +553,14 @@ function drawLinks(
   const incoming = new Set<string>();
   if (width > 0) {
     for (const word of elements.keys()) {
-      const to = entities.get(word), from = to?.previous;
-      if (!to || !from || to.start - time > MAX_LINK_TRAVEL_MS + LINK_LEAD_MS) continue;
-      if (time >= Math.max(to.start, from.start + 16) + TRAIL_DELAY_MS) continue;
-      const a = pose(from.key), b = pose(to.key);
+      const to = entities.get(word),
+        from = to?.previous;
+      if (!to || !from || to.start - time > MAX_LINK_TRAVEL_MS + LINK_LEAD_MS)
+        continue;
+      if (time >= Math.max(to.start, from.start + 16) + TRAIL_DELAY_MS)
+        continue;
+      const a = pose(from.key),
+        b = pose(to.key);
       if (!a || !b) continue;
       const link = state.links.get(from.key) ?? timeLink(from, to, a, b);
       if (time < link.begin || tailTrim(link, time) >= 1) continue;
@@ -495,7 +574,11 @@ function drawLinks(
   for (const [head, first] of next) {
     if (incoming.has(head)) continue;
     const run: { link: TrailLink; reveal: number }[] = [];
-    for (let link: TrailLink | undefined = first; link; link = next.get(link.to.key)) {
+    for (
+      let link: TrailLink | undefined = first;
+      link;
+      link = next.get(link.to.key)
+    ) {
       const reveal = linkReveal(link, time);
       run.push({ link, reveal });
       if (reveal < 1) break;
@@ -503,7 +586,9 @@ function drawLinks(
     for (const [index, { link, reveal }] of run.entries()) {
       // Retract the oldest link as the tip approaches the eleventh word.
       const replacement = run[index + MAX_TRAIL_WORDS - 1];
-      const countTrim = replacement ? Math.min(1, replacement.reveal / replacement.link.wordAt) : 0;
+      const countTrim = replacement
+        ? Math.min(1, replacement.reveal / replacement.link.wordAt)
+        : 0;
       const trim = Math.max(tailTrim(link, time), countTrim);
       if (trim >= 1) continue;
       const a = pose(link.from.key)!;
@@ -514,7 +599,11 @@ function drawLinks(
       if (reveal >= link.wordAt) {
         const throughWord = (reveal - link.wordAt) / (1 - link.wordAt);
         const joinsNext = index + 1 < run.length;
-        const tip = interpolatePoint(b.entry, b.exit, joinsNext ? 0.5 : throughWord);
+        const tip = interpolatePoint(
+          b.entry,
+          b.exit,
+          joinsNext ? 0.5 : throughWord,
+        );
         geometry += `L${coordinates(tip)}`;
         connected.add(link.to.key);
       }
@@ -528,11 +617,13 @@ function drawLinks(
   }
   state.links = drawn;
   for (const key of state.connected) {
-    if (!connected.has(key)) elements.get(key)?.removeAttribute("data-marker-connected");
+    if (!connected.has(key))
+      elements.get(key)?.removeAttribute("data-marker-connected");
   }
   for (const key of connected) {
     const word = elements.get(key);
-    if (word && !word.hasAttribute("data-marker-connected")) word.setAttribute("data-marker-connected", "");
+    if (word && !word.hasAttribute("data-marker-connected"))
+      word.setAttribute("data-marker-connected", "");
   }
   state.connected = connected;
 }
@@ -566,7 +657,11 @@ const GravityWord = memo(function GravityWord({
       tabIndex={exiting ? -1 : 0}
     >
       {highlighter ? (
-        <HighlighterWords line={entity.ink} time={inkTime} followingStart={entity.followingStart} />
+        <HighlighterWords
+          line={entity.ink}
+          time={inkTime}
+          followingStart={entity.followingStart}
+        />
       ) : (
         <LyricWord words={entity.words} />
       )}
@@ -578,6 +673,8 @@ const GravityWord = memo(function GravityWord({
 export function SpaceGravityLyrics({
   lyrics,
   time,
+  readTime,
+  playing = true,
   reduceMotion,
   tuning,
   onSeek,
@@ -590,6 +687,8 @@ export function SpaceGravityLyrics({
 }: {
   lyrics: Lyrics;
   time: number;
+  readTime?: () => number;
+  playing?: boolean;
   reduceMotion: boolean;
   wordDensity: number;
   showTranslations?: boolean;
@@ -617,14 +716,18 @@ export function SpaceGravityLyrics({
   const waitKey = gap ? `wait:${gap.start}:${gap.end}` : "";
   const stage = useRef<HTMLDivElement>(null);
   // Lead words that fit the free play area; measured by the frame loop.
-  const [baselineCount, setBaselineCount] = useState<number>(GRAVITY.minVisibleWords);
-  const count = Math.round(baselineCount * wordDensity / 100);
+  const [baselineCount, setBaselineCount] = useState<number>(
+    GRAVITY.minVisibleWords,
+  );
+  const count = Math.round((baselineCount * wordDensity) / 100);
   const visible = visibleGravity(prepared, time, count);
   const visibleKeys = visible.map((entity) => entity.key).join("|");
   // Each departing batch keeps its own fade, even when more words leave.
   const [leaving, setLeaving] = useState(() => new Map<Entity, number>());
   const fadeTimers = useRef(new Set<number>());
-  const previous = useRef<{ prepared: typeof prepared; visible: Entity[] }>(undefined);
+  const previous = useRef<{ prepared: typeof prepared; visible: Entity[] }>(
+    undefined,
+  );
   useEffect(() => {
     const timers = fadeTimers.current;
     return () => {
@@ -636,7 +739,7 @@ export function SpaceGravityLyrics({
     const before = previous.current;
     previous.current = { prepared, visible };
     if (before?.prepared !== prepared) {
-      setLeaving((current) => current.size ? new Map() : current);
+      setLeaving((current) => (current.size ? new Map() : current));
       return;
     }
     const now = new Set(visible);
@@ -663,9 +766,15 @@ export function SpaceGravityLyrics({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prepared, visibleKeys]);
   const anchorLine = gravityAnchor(prepared, time).line;
-  const shown = previous.current?.prepared === prepared
-    ? [...visible, ...Array.from(leaving.keys()).filter((entity) => !visible.includes(entity))]
-    : visible;
+  const shown =
+    previous.current?.prepared === prepared
+      ? [
+          ...visible,
+          ...Array.from(leaving.keys()).filter(
+            (entity) => !visible.includes(entity),
+          ),
+        ]
+      : visible;
 
   const elements = useRef(new Map<string, HTMLElement>());
   const stageView = useRef<ReturnType<typeof trackGravityStage>>(undefined);
@@ -698,7 +807,8 @@ export function SpaceGravityLyrics({
   };
   const links = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
-    for (const word of elements.current.values()) word.removeAttribute("data-marker-connected");
+    for (const word of elements.current.values())
+      word.removeAttribute("data-marker-connected");
   }, [highlighter, signature]);
   // A stable seek handler, so floating words skip re-rendering.
   const seekTo = useRef(onSeek);
@@ -742,7 +852,7 @@ export function SpaceGravityLyrics({
     const element = stage.current;
     if (!element) return;
     const frameWindow = element.ownerDocument.defaultView ?? window;
-    const view = stageView.current = trackGravityStage(element);
+    const view = (stageView.current = trackGravityStage(element));
     for (const node of elements.current.values()) view.add(node);
     let frame = 0,
       renderFrame = 0,
@@ -763,7 +873,12 @@ export function SpaceGravityLyrics({
       let measured = false;
       const visualiser = live.current.visualiser?.current;
       const canvas = visualiser?.canvas;
-      if (view.takeStageResize() || !field || canvas !== lastCanvas || now - fieldAt > 250) {
+      if (
+        view.takeStageResize() ||
+        !field ||
+        canvas !== lastCanvas ||
+        now - fieldAt > 250
+      ) {
         fieldAt = now;
         measured = true;
         lastCanvas = canvas;
@@ -811,7 +926,8 @@ export function SpaceGravityLyrics({
       const lines = new Map<string, string[]>();
       for (const key of shownKeys) {
         const node = elements.current.get(key);
-        if (!node || !view.size(node)?.width || !bodies.current.has(key)) continue;
+        if (!node || !view.size(node)?.width || !bodies.current.has(key))
+          continue;
         const line = key === waitKey ? key : String(byKey.get(key)?.line);
         lines.set(line, [...(lines.get(line) ?? []), key]);
       }
@@ -882,13 +998,17 @@ export function SpaceGravityLyrics({
       } else {
         trackWindow(
           motion,
-          (frameWindow === window ? windowPosition() : undefined) ?? { x: frameWindow.screenX, y: frameWindow.screenY },
+          (frameWindow === window ? windowPosition() : undefined) ?? {
+            x: frameWindow.screenX,
+            y: frameWindow.screenY,
+          },
           dt,
         );
         step(active, dt, field, motion, exiting);
         if (visualiser && field.bars) {
           for (const body of active) {
-            if (body.entryFrame !== renderFrame) collideWithVisualiser(body, visualiser, field.bars);
+            if (body.entryFrame !== renderFrame)
+              collideWithVisualiser(body, visualiser, field.bars);
           }
         }
       }
@@ -898,7 +1018,10 @@ export function SpaceGravityLyrics({
       for (const [key, node] of elements.current) {
         const body = bodies.current.get(key);
         if (!body?.spawned) continue;
-        view.move(node, `translate3d(${body.x - body.width / 2}px, ${body.y - body.height / 2}px, 0) rotate(${body.angle}deg) scale(${body.scale})`);
+        view.move(
+          node,
+          `translate3d(${body.x - body.width / 2}px, ${body.y - body.height / 2}px, 0) rotate(${body.angle}deg) scale(${body.scale})`,
+        );
       }
       if (links.current)
         drawLinks(
@@ -969,7 +1092,12 @@ export function SpaceGravityLyrics({
         aria-label="Space Gravity lyrics"
       >
         {highlighter && (
-          <svg key={signature} className="gravity-links" ref={links} aria-hidden="true" />
+          <svg
+            key={signature}
+            className="gravity-links"
+            ref={links}
+            aria-hidden="true"
+          />
         )}
         {groupByLine(shown).map(([index, entities]) => {
           const line = lyrics.lines[index];
@@ -1032,25 +1160,28 @@ export function SpaceGravityLyrics({
             className="gravity-wait"
             gap={gap}
             time={time}
+            readTime={readTime}
+            playing={playing}
             reduceMotion={reduceMotion}
           />
         )}
       </div>
       <div className="gravity-credits">
-        {showTranslations && activeLines(lyrics.lines, time).map(index => {
-          const translation = lyrics.lines[index].translation;
-          return (
-            translation && (
-              <div
-                key={index}
-                className="lyric-translation gravity-translation"
-                dir={textDirection(translation)}
-              >
-                {translation}
-              </div>
-            )
-          );
-        })}
+        {showTranslations &&
+          activeLines(lyrics.lines, time).map((index) => {
+            const translation = lyrics.lines[index].translation;
+            return (
+              translation && (
+                <div
+                  key={index}
+                  className="lyric-translation gravity-translation"
+                  dir={textDirection(translation)}
+                >
+                  {translation}
+                </div>
+              )
+            );
+          })}
         {credits}
       </div>
     </div>
