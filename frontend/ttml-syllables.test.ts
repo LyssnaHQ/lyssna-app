@@ -32,6 +32,7 @@ describe("TTML syllable splitting", () => {
 
   it("splits English words by dictionary or speech rules", () => {
     expect(split("everybody")).toEqual(["e", "very", "bo", "dy"]);
+    expect(split("Whatever")).toEqual(["What", "e", "ver"]);
     expect(split("here")).toEqual(["here"]);
     expect(split("hamburger").length).toBeGreaterThan(1);
     expect(split("hamburger").join("")).toBe("hamburger");
