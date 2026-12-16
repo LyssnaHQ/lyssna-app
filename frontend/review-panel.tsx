@@ -69,6 +69,7 @@ import {
   type ReviewDecisionDraft,
 } from "./review-draft-storage";
 import { ReviewThread } from "./review-thread";
+import { ProfileName } from "./profile-name";
 import {
   holderName,
   useQueueLocks,
@@ -1168,8 +1169,15 @@ function ReviewDetail({
           : submission.kind === "edit"
             ? "Edit"
             : "New lyrics"}{" "}
-        by {who(submission)} · Tier {submission.submitter_tier} ·{" "}
-        {ago(submission.submitted_at)}
+        by{" "}
+        {submission.submitter_name ? (
+          <ProfileName user={submission.submitter_name}>
+            {who(submission)}
+          </ProfileName>
+        ) : (
+          who(submission)
+        )}{" "}
+        · Tier {submission.submitter_tier} · {ago(submission.submitted_at)}
       </p>
       {submission.status === "pending" && !fixPending && (
         <ReviewLockBar view={lock} />

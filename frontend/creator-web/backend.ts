@@ -847,6 +847,13 @@ async function invoke(command: string, args: any = {}) {
         "noopener",
       );
       return;
+    case "open_profile_page":
+      window.open(
+        `/${encodeURIComponent(String(args.user))}`,
+        "_blank",
+        "noopener",
+      );
+      return;
     case "local_track_isrc":
       if (matched?.uri === args.track?.uri) return matched?.isrcs[0] ?? null;
       return args.track?.is_local

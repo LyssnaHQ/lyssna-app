@@ -10741,6 +10741,17 @@ fn place_sheet(
     ))?;
     Ok(())
 }
+fn profile_page_url(user: &str) -> Result<url::Url> {
+    let name = user.trim().trim_start_matches('@');
+    let path = format!("/{name}");
+    ensure!(is_profile_path(&path) && name != "me", "Invalid profile");
+    let opened = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    Ok(url::Url::parse(&format!(
+        "https://lyssna.org{path}?embed&opened={opened}"
+    ))?)
+}
 fn song_page_url(song_id: &str) -> Result<url::Url> {
     ensure!(
         song_id.len() == 36 && song_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
@@ -10895,9 +10906,25 @@ async fn open_song_page(
     caller: tauri::WebviewWindow,
     song_id: String,
 ) -> std::result::Result<(), String> {
+    open_site_sheet(app, caller, song_page_url(&song_id))
+}
+/// A Lyssna account's lyssna.org profile in the same sheet as song pages.
+#[tauri::command]
+async fn open_profile_page(
+    app: tauri::AppHandle,
+    caller: tauri::WebviewWindow,
+    user: String,
+) -> std::result::Result<(), String> {
+    open_site_sheet(app, caller, profile_page_url(&user))
+}
+fn open_site_sheet(
+    app: tauri::AppHandle,
+    caller: tauri::WebviewWindow,
+    url: Result<url::Url>,
+) -> std::result::Result<(), String> {
     const LABEL: &str = "song-page";
     let result = || -> Result<()> {
-        let url = song_page_url(&song_id)?;
+        let url = url?;
         if let Some(window) = app.get_webview_window(LABEL) {
             let _ = window.close();
         }
@@ -12746,6 +12773,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             open_review_link,
             open_creator_profile,
             open_song_page,
+        open_profile_page,
             resolve_album,
             resolve_track,
             resolve_review_youtube_music,
@@ -13038,6 +13066,18 @@ mod tests {
         );
         assert!(song_page_url("../../account").is_err());
         assert!(song_page_url("0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c4/").is_err());
+    }
+    #[test]
+    fn profile_pages_take_only_usernames() {
+        assert!(
+            profile_page_url("@Mandest")
+                .unwrap()
+                .as_str()
+                .starts_with("https://lyssna.org/Mandest?embed&opened=")
+        );
+        for bad in ["", "admin", "me", "../account", "a/b", "x", "name?q=1"] {
+            assert!(profile_page_url(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

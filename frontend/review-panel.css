@@ -367,6 +367,19 @@
   font-variant-numeric: tabular-nums;
   text-decoration: underline;
 }
+.review-panel button.profile-name {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border-radius: 2px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+}
+.review-panel button.profile-name:hover {
+  background: transparent;
+  text-decoration: underline;
+}
 .review-reply {
   display: flex;
   gap: 6px;

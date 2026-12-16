@@ -8,6 +8,7 @@ import {
 } from "./review-api";
 import { TimestampText } from "./review-timestamps";
 import { readReviewer } from "./submission-feedback";
+import { ProfileName } from "./profile-name";
 
 type Message = {
   key: string;
@@ -169,11 +170,13 @@ export function ReviewThread({
                   <div className="review-thread-content">
                     <div className="review-thread-byline">
                       <strong>
-                        {username
-                          ? `@${username}`
-                          : decision
-                            ? "Reviewer"
-                            : "Deleted user"}
+                        {username ? (
+                          <ProfileName user={username}>@{username}</ProfileName>
+                        ) : decision ? (
+                          "Reviewer"
+                        ) : (
+                          "Deleted user"
+                        )}
                       </strong>
                       {Number.isFinite(millis) && (
                         <time className="review-meta" dateTime={at}>
