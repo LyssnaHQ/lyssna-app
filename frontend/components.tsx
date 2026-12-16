@@ -538,6 +538,7 @@ export const TrackTitle = memo(function TrackTitle({
     >
       <button
         className="text-link song-title"
+        dir="auto"
         data-context-route={track.id ? `track:${track.id}` : undefined}
         onClick={() => onAlbum(track.album)}
       >
@@ -1236,7 +1237,7 @@ export function LyricsDisplay({
     [lyrics, showSections],
   );
   const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
-  const flipDuet = !!settings.lyrics_flip_duet || rightToLeft;
+  const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
   if (lyrics.instrumental) return null;
   return (
     <div

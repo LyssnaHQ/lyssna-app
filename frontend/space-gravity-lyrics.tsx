@@ -20,6 +20,7 @@ import type { AnimatorSettings } from "./animator-tuning";
 import { LyricAnimator } from "./lyric-animator";
 import { presetOf } from "./animator-tuning";
 import { LyricWord } from "./lyric-word";
+import { lineDirection, textDirection } from "./text-direction";
 import { LyricCountdown } from "./lyric-countdown";
 import { activeLines } from "./state";
 import {
@@ -987,6 +988,7 @@ export function SpaceGravityLyrics({
             <div
               key={index}
               className={`gravity-line lyric-line ${state} ${line.background ? "background-vocal" : ""} ${voices[index]?.lineRgb ? "gravity-voiced" : ""}`}
+              dir={lineDirection(line)}
               data-line={index}
               style={
                 {
@@ -1037,7 +1039,17 @@ export function SpaceGravityLyrics({
       <div className="gravity-credits">
         {showTranslations && activeLines(lyrics.lines, time).map(index => {
           const translation = lyrics.lines[index].translation;
-          return translation && <div key={index} className="lyric-translation gravity-translation">{translation}</div>;
+          return (
+            translation && (
+              <div
+                key={index}
+                className="lyric-translation gravity-translation"
+                dir={textDirection(translation)}
+              >
+                {translation}
+              </div>
+            )
+          );
         })}
         {credits}
       </div>

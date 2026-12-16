@@ -8089,10 +8089,13 @@ button.contributor-avatar {
   z-index: -1;
   border-radius: 0.08em;
   background: color-mix(in srgb, var(--highlighter-ink) 76%, #fff 24%);
-  clip-path: inset(0 calc(100% - var(--sync-ink, 0%)) 0 0);
+  clip-path: var(--sync-ink-clip, inset(0 calc(100% - var(--sync-ink, 0%)) 0 0));
   opacity: var(--sync-layer-opacity, 0.32);
   pointer-events: none;
   content: "";
+}
+.highlighter-piece:dir(rtl) {
+  --sync-ink-clip: inset(0 0 0 calc(100% - var(--sync-ink, 0%)));
 }
 .lyric-line.active .highlighter-piece {
   -webkit-text-fill-color: light-dark(#000, #fff);
@@ -8109,6 +8112,9 @@ button.contributor-avatar {
   inset: 0;
   z-index: 0;
   pointer-events: none;
+}
+.highlighter-ink:dir(rtl) {
+  scale: -1 1;
 }
 .highlighter-stroke,
 .highlighter-tip {

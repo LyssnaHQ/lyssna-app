@@ -118,7 +118,9 @@ export function LyricsPopout() {
         <X size={18} />
       </button>
       <header className="lyrics-popout-title" data-tauri-drag-region>
-        <strong>{track?.name ?? "Nothing playing"}</strong>
+        <strong>
+          <bdi>{track?.name ?? "Nothing playing"}</bdi>
+        </strong>
         {track && (
           <span>
             {year && `${year} · `}

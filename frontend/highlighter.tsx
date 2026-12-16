@@ -156,15 +156,22 @@ interface Layout {
   em: number;
   spans: HTMLElement[];
   inkOrigin?: { x: number; y: number };
+  rtl: boolean;
+  rowWidth: number;
 }
 
 /** Measures the unanimated rows and pieces once per layout. The ink can
  *  follow syllable transforms without measuring the text again. */
 function measure(root: HTMLElement, pieces: Piece[], floating: boolean): Layout {
   const spans = [...root.querySelectorAll<HTMLElement>(".highlighter-piece")];
-  const em = parseFloat(getComputedStyle(root).fontSize) || 16;
+  const style = getComputedStyle(root);
+  const em = parseFloat(style.fontSize) || 16;
+  const rtl = style.direction === "rtl";
+  const rowWidth = rtl ? root.clientWidth : 0;
   const stretches: Stretch[] = spans.map((span, index) => {
-    const left = span.offsetLeft, right = left + span.offsetWidth;
+    const width = span.offsetWidth;
+    const left = rtl ? rowWidth - span.offsetLeft - width : span.offsetLeft;
+    const right = left + width;
     return {
       index,
       left,
@@ -199,7 +206,7 @@ function measure(root: HTMLElement, pieces: Piece[], floating: boolean): Layout 
     length += lane.right - lane.left;
   }
   const inkOrigin = floating ? { x: root.offsetLeft, y: root.offsetTop } : undefined;
-  return { lanes, length, em, spans, inkOrigin };
+  return { lanes, length, em, spans, inkOrigin, rtl, rowWidth };
 }
 
 /** How far along the pen's path the tip is at `time`. */
@@ -349,8 +356,9 @@ function fullInkAnchor(layout: Layout, lane: Lane, seed: number, entry: boolean)
   const angle = Number(laneTilt(seed)) * Math.PI / 180;
   const motion = stretchMotion(layout, entry ? lane.stretches[0] : lane.stretches.at(-1)!);
   const scale = motion?.scale ?? 1;
+  const localX = (left + Math.cos(angle) * x - Math.sin(angle) * y) * scale + (motion?.x ?? 0);
   return {
-    x: (inkOrigin?.x ?? 0) + (left + Math.cos(angle) * x - Math.sin(angle) * y) * scale + (motion?.x ?? 0),
+    x: (inkOrigin?.x ?? 0) + (layout.rtl ? layout.rowWidth - localX : localX),
     y: (inkOrigin?.y ?? 0) + (lane.top + (lane.bottom - lane.top) * 0.09 + Math.sin(angle) * x + Math.cos(angle) * y) * scale + (motion?.y ?? 0),
   };
 }

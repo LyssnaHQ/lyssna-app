@@ -14804,43 +14804,164 @@ test("Persian duet lines read right to left on both sides", async ({
         ? word.left < before.left
         : word.top > before.top;
     });
+  await expect(display).toHaveClass(/lyrics-flip-duet/);
   const lead = await layout(0);
   expect(lead.direction).toBe("rtl");
   expect(lead.order.length).toBe(5);
   expect(rightToLeft(lead.order)).toBe(true);
-  expect(lead.left).toBeLessThan(2);
+  expect(lead.right).toBeLessThan(2);
   for (const index of [1, 2]) {
     const duet = await layout(index);
     expect(duet.direction).toBe("rtl");
     expect(duet.order.length).toBeGreaterThan(1);
     expect(rightToLeft(duet.order)).toBe(true);
-    expect(duet.right).toBeLessThan(2);
+    expect(duet.left).toBeLessThan(2);
   }
   const plain = await layout(3);
   expect(plain.direction).toBe("rtl");
-  expect(plain.right).toBeLessThan(2);
+  expect(plain.left).toBeLessThan(2);
   const english = await layout(4);
   expect(english.direction).toBe("ltr");
-  expect(english.right).toBeLessThan(2);
+  expect(english.left).toBeLessThan(2);
   await expect(
     lines.nth(1).locator(".lyric-paint").first(),
   ).toHaveCSS("--sweep-angle", "270deg");
   const sections = display.locator(".lyric-section");
   await expect(sections.nth(0)).toHaveCSS("direction", "rtl");
-  await expect(sections.nth(0)).toHaveCSS("text-align", "left");
+  await expect(sections.nth(0)).toHaveCSS("text-align", "right");
   await expect(sections.nth(1)).toHaveCSS("direction", "rtl");
-  await expect(sections.nth(1)).toHaveCSS("text-align", "right");
+  await expect(sections.nth(1)).toHaveCSS("text-align", "left");
   await openSettings(page, "Lyrics");
   await page.getByRole("switch", { name: "Flip duet sides" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
-  await expect(display).toHaveClass(/lyrics-flip-duet/);
+  await expect(display).not.toHaveClass(/lyrics-flip-duet/);
   const flipped = await layout(1);
   expect(flipped.direction).toBe("rtl");
   expect(rightToLeft(flipped.order)).toBe(true);
-  expect(flipped.left).toBeLessThan(2);
+  expect(flipped.right).toBeLessThan(2);
   const flippedLead = await layout(0);
   expect(rightToLeft(flippedLead.order)).toBe(true);
-  expect(flippedLead.right).toBeLessThan(2);
+  expect(flippedLead.left).toBeLessThan(2);
+});
+
+test("Hebrew lyrics read right to left in Highlighter and Space Gravity", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.evaluate(
+    ({ baseTrack, basePlayback, settings }) => {
+      const api = (window as any).__clientTest;
+      const ytmTrack = {
+        ...baseTrack,
+        uri: "ytm:track:hebrew-test",
+        name: "יש בי אהבה (ישראל בידור) (feat. עדן בן זקן)",
+      };
+      api.emit({
+        type: "playback",
+        playback: {
+          ...basePlayback,
+          item: ytmTrack,
+          is_playing: false,
+          progress_ms: 1400,
+          device: { id: "ytm", name: "YouTube Music", is_active: true },
+        },
+        observed_at: Date.now(),
+      });
+      api.emit({
+        type: "lyrics",
+        uri: ytmTrack.uri,
+        lyrics: {
+          source: "lrc.red",
+          synced: true,
+          instrumental: false,
+          lines: [
+            {
+              text: "בין האתמול לעתיד",
+              start_ms: 1000,
+              end_ms: 3000,
+              translation: "בין האתמול לעתיד",
+              romanization: "",
+              background: false,
+              opposite: false,
+              words: [
+                { text: "בין", start_ms: 1000, end_ms: 1600 },
+                { text: " האתמול", start_ms: 1600, end_ms: 2300 },
+                { text: " לעתיד", start_ms: 2300, end_ms: 3000 },
+              ],
+            },
+            {
+              text: "ומחכים לבואה",
+              start_ms: 3200,
+              end_ms: 5200,
+              translation: "",
+              romanization: "",
+              background: false,
+              opposite: false,
+              words: [
+                { text: "ומחכים", start_ms: 3200, end_ms: 4200 },
+                { text: " לבואה", start_ms: 4200, end_ms: 5200 },
+              ],
+            },
+          ],
+        },
+      });
+      api.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_highlighter: true },
+      });
+    },
+    {
+      baseTrack: track,
+      basePlayback: emptyState.playback,
+      settings: emptyState.settings,
+    },
+  );
+  const title = page.locator(".lyrics-title .song-title");
+  await expect(title).toHaveAttribute("dir", "auto");
+  await expect(title).toHaveCSS("direction", "rtl");
+
+  const firstLine = page.locator(".lyrics-display .lyric-line").first();
+  await expect(firstLine).toHaveAttribute("dir", "rtl");
+  await expect(firstLine.locator(".highlighter-ink")).toHaveCSS(
+    "scale",
+    "-1 1",
+  );
+  await expect(firstLine.locator(".highlighter-tip").first()).toBeVisible();
+  const highlighterCheck = await firstLine.evaluate((line) => {
+    const pieces = [...line.querySelectorAll<HTMLElement>(".highlighter-piece")];
+    const tip = line.querySelector<HTMLElement>(".highlighter-tip")!;
+    const firstWord = pieces[0].getBoundingClientRect();
+    const lastWord = pieces[pieces.length - 1].getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    const tipCenter = (tipRect.left + tipRect.right) / 2;
+    return {
+      firstRightOfLast: firstWord.left > lastWord.left,
+      tipOnFirstWord:
+        tipCenter >= firstWord.left - 8 && tipCenter <= firstWord.right + 8,
+    };
+  });
+  expect(highlighterCheck.firstRightOfLast).toBe(true);
+  expect(highlighterCheck.tipOnFirstWord).toBe(true);
+
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: {
+          ...settings,
+          lyrics_highlighter: false,
+          space_gravity: true,
+        },
+      }),
+    emptyState.settings,
+  );
+  const gravityLine = page.locator(".gravity-line").first();
+  await expect(gravityLine).toHaveAttribute("dir", "rtl");
+  await expect(gravityLine.locator(".lyric-paint").first()).toHaveCSS(
+    "--sweep-angle",
+    "270deg",
+  );
 });
 
 test("a Persian word split into syllables keeps its letters joined", async ({
