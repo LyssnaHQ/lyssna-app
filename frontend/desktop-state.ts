@@ -3,12 +3,22 @@ import { rpc, subscribe } from "./bridge";
 import { setBackgroundFrameCap, setFrameCap } from "./frame-cap";
 import { emptyState, reducer, type AppState } from "./state";
 import type { PlayerRequest, Snapshot } from "./types";
+import { setWindowActivity, setWindowPosition } from "./window-activity";
 
 /** App state for a secondary window (the lyrics popout or Cinema): the
  *  desktop's snapshot, then the same events the main window follows. */
 export function useDesktopState() {
   const [state, dispatch] = useReducer(reducer, emptyState);
   useEffect(() => {
+    const syncActivity = () =>
+      setWindowActivity({
+        minimized: document.hidden,
+        focused: document.hasFocus(),
+      });
+    syncActivity();
+    window.addEventListener("focus", syncActivity);
+    window.addEventListener("blur", syncActivity);
+    document.addEventListener("visibilitychange", syncActivity);
     let disposed = false,
       unlisten: (() => void) | undefined;
     const pending: Parameters<typeof dispatch>[0][] = [];
@@ -16,6 +26,14 @@ export function useDesktopState() {
     void (async () => {
       unlisten = await subscribe((event) => {
         if (disposed) return;
+        if (event.type === "window_moved") {
+          setWindowPosition(event.x, event.y);
+          return;
+        }
+        if (event.type === "window_activity") {
+          syncActivity();
+          return;
+        }
         if (bootstrapped) dispatch(event);
         else pending.push(event);
       });
@@ -28,6 +46,9 @@ export function useDesktopState() {
     return () => {
       disposed = true;
       unlisten?.();
+      window.removeEventListener("focus", syncActivity);
+      window.removeEventListener("blur", syncActivity);
+      document.removeEventListener("visibilitychange", syncActivity);
     };
   }, []);
   useEffect(() => {

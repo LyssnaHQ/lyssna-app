@@ -2,6 +2,7 @@ import type { Lyrics } from "./types";
 import * as engine from "./lyric-engine";
 import { goalsOf, vocalEnd, type SyllableGoal } from "./lyric-motion";
 import { frameDue } from "./frame-cap";
+import { onWindowActivity, windowActivity } from "./window-activity";
 
 /** Simple lyrics mode: no scale or glow, a wider soft edge
  *  starting further back, and a small steady rise across each word. */
@@ -22,16 +23,11 @@ interface Syllable {
   motion: engine.Syllable;
   pieces: Piece[];
 }
-const LAYERED_LINES = 8;
+const LAYERED_LINES = 3;
 /** Values per piece from the engine: fill, scale, lift, glow radius and
  * glow opacity. */
 const VALUES = 5;
-const MOTION_STYLES = [
-  "scale",
-  "translate",
-  "--gradient-position",
-  "--gradient-ratio",
-];
+const MOTION_STYLES = ["scale", "translate", "--gradient-ratio"];
 function write(target: Piece, property: string, value: string) {
   if (target.written.get(property) === value) return;
   target.written.set(property, value);
@@ -50,7 +46,6 @@ function show(target: Piece, values: Float64Array, at: number) {
     radius = values[at + 3],
     opacity = values[at + 4];
   if (!Number.isNaN(fill)) {
-    write(target, "--gradient-position", `${fill}%`);
     write(target, "--gradient-ratio", `${fill / 100}`);
   }
   if (!Number.isNaN(scale)) write(target, "scale", scale.toFixed(4));
@@ -79,6 +74,7 @@ export class LyricAnimator {
   /** Song time while playing, read each frame so lyrics need not render
    *  again for words to move. */
   private clock?: () => number;
+  private stopActivity?: () => void;
   constructor(
     private lyrics: Lyrics,
     private line: (index: number) => HTMLElement | null,
@@ -86,6 +82,27 @@ export class LyricAnimator {
     private simple = false,
   ) {
     this.ends = lyrics.lines.map(vocalEnd);
+    const wake = () => {
+      if (
+        !document.hidden &&
+        !windowActivity().minimized &&
+        (this.clock || this.live.size > 0) &&
+        !this.frame
+      ) {
+        this.last = performance.now();
+        this.frame = requestAnimationFrame(this.run);
+      }
+    };
+    const offActivity = onWindowActivity(wake);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", wake);
+    }
+    this.stopActivity = () => {
+      offActivity();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", wake);
+      }
+    };
   }
   /** Sets song time and steps. Keeps stepping on its own while springs
    * settle, such as after a pause or a seek. */
@@ -119,17 +136,29 @@ export class LyricAnimator {
     const value = `${position.toFixed(2)}%`;
     if (this.wiping.get(index) === value) return;
     element?.style.setProperty("--line-wipe", value);
-    element?.style.setProperty("--line-wipe-ratio", (position / 100).toFixed(4));
+    element?.style.setProperty(
+      "--line-wipe-ratio",
+      (position / 100).toFixed(4),
+    );
     this.wiping.set(index, value);
   }
 
   dispose() {
     this.clock = undefined;
     cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.stopActivity?.();
+    this.stopActivity = undefined;
     this.reset();
   }
   private run = () => {
     cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    if (
+      (typeof document !== "undefined" && document.hidden) ||
+      windowActivity().minimized
+    )
+      return;
     const now = performance.now();
     // Under a frame rate cap, wait for the next allowed frame.
     if (!frameDue(this.last, now)) {
@@ -196,7 +225,9 @@ export class LyricAnimator {
       const span = joinedWords.get(word);
       joinedWords.set(
         word,
-        span ? [Math.min(span[0], start), Math.max(span[1], end)] : [start, end],
+        span
+          ? [Math.min(span[0], start), Math.max(span[1], end)]
+          : [start, end],
       );
     });
     // Joined syllables are inline, so their word's box carries the motion.

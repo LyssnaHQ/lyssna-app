@@ -82,6 +82,8 @@ export function LyricsSnowfall({
     let last = -Infinity;
     let clock = 0;
     let previous: number | undefined;
+    let colour = "";
+    let colourChecked = 0;
     const draw = () => {
       const scale = Math.min(
         window.devicePixelRatio || 1,
@@ -102,7 +104,12 @@ export function LyricsSnowfall({
         22,
         Math.min(flakes.length, Math.round((width * height) / 19_000)),
       );
-      context.strokeStyle = getComputedStyle(canvas).color || "#e9f5ff";
+      const now = performance.now();
+      if (!colour || now - colourChecked > 500) {
+        colour = getComputedStyle(canvas).color || "#e9f5ff";
+        colourChecked = now;
+      }
+      context.strokeStyle = colour;
       context.lineCap = "round";
       context.lineJoin = "round";
       for (const flake of flakes.slice(0, count)) {

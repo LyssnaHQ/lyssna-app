@@ -278,11 +278,7 @@ import {
   markTemporaryLoad,
   reviewerSettings,
 } from "./ttml-reviewer";
-import {
-  canMarkInstrumental,
-  canReview,
-  reviewQueue,
-} from "./review-api";
+import { canMarkInstrumental, canReview, reviewQueue } from "./review-api";
 import { libraryTree, type LibraryEntry } from "./library-tree";
 import {
   entryAdded,
@@ -396,7 +392,8 @@ function splitRoute(route: string): [string, string] {
 function entityIdFromUri(uri: string | undefined): string {
   if (!uri) return "";
   const parts = uri.split(":");
-  if (parts[0] === "ytm" && parts.length >= 3) return `ytm:${parts.slice(2).join(":")}`;
+  if (parts[0] === "ytm" && parts.length >= 3)
+    return `ytm:${parts.slice(2).join(":")}`;
   return parts[2] ?? "";
 }
 
@@ -404,7 +401,10 @@ function isOwnedPlaylist(playlist: Playlist, state: AppState): boolean {
   if (playlist.owner.id === state.profile?.id) return true;
   return Boolean(
     state.connected_providers?.some(
-      (p) => p.state === "connected" && p.profile?.id && p.profile.id === playlist.owner.id,
+      (p) =>
+        p.state === "connected" &&
+        p.profile?.id &&
+        p.profile.id === playlist.owner.id,
     ),
   );
 }
@@ -451,7 +451,9 @@ function App() {
       ...rawState,
       canvas_url: songVideoUrl,
       playback,
-      observed_at: songVideoClock ? songVideoClock.observedAt : rawState.observed_at,
+      observed_at: songVideoClock
+        ? songVideoClock.observedAt
+        : rawState.observed_at,
       clock_revision: rawState.clock_revision + songVideoRevision,
       settings,
     };
@@ -530,9 +532,9 @@ function App() {
   const setSidebar = (open: boolean) =>
     updateSettings({ now_playing_open: open });
   // The right panel shows Now playing, the queue or, for reviewers, review.
-  const [panel, setPanel] = useState<
-    "now" | "queue" | "review" | "whats-new"
-  >("now");
+  const [panel, setPanel] = useState<"now" | "queue" | "review" | "whats-new">(
+    "now",
+  );
   // The Spotify Jam this computer is in, shown above the queue.
   const [jam, setJam] = useState<Jam | null>(null);
   const [jamInvite, setJamInvite] = useState(false);
@@ -939,7 +941,9 @@ function App() {
             ([priority, backlog]) =>
               live &&
               setWaitingIds(
-                [...(priority ?? []), ...(backlog ?? [])].map((item) => item.id),
+                [...(priority ?? []), ...(backlog ?? [])].map(
+                  (item) => item.id,
+                ),
               ),
           );
         })
@@ -1151,10 +1155,7 @@ function App() {
     state.soloist?.state,
     soloistSupported,
   ]);
-  const loadAccounts = useCallback(
-    () => rpc<Profile[]>("saved_accounts"),
-    [],
-  );
+  const loadAccounts = useCallback(() => rpc<Profile[]>("saved_accounts"), []);
   const removeAccount = useCallback(
     (id: string) =>
       rpc("remove_account", { id }).then(
@@ -1446,7 +1447,8 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.animator = animatorPreset;
   }, [animatorPreset]);
-  const browsing = state.route === "browse" || state.route.startsWith("browse:");
+  const browsing =
+    state.route === "browse" || state.route.startsWith("browse:");
   const theme = state.settings.theme ?? "dark";
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -1492,9 +1494,7 @@ function App() {
   }, [notify, updateSettings]);
   const songMenuElement = useRef<HTMLDivElement>(null);
   const entityMenuElement = useRef<HTMLDivElement>(null);
-  const [privacy, setPrivacy] = useState<Record<string, PlaylistPrivacy>>(
-    {},
-  );
+  const [privacy, setPrivacy] = useState<Record<string, PlaylistPrivacy>>({});
   const ownPlaylistId = (id: string | undefined) =>
     id &&
     !id.startsWith("ytm:") &&
@@ -1648,8 +1648,7 @@ function App() {
         if (!stateRef.current.settings.ttml_creator)
           updateSettings({ ttml_creator: true });
         setCenter("ttml");
-      }
-      else if (payload.kind === "database") setTtmlOpen("database");
+      } else if (payload.kind === "database") setTtmlOpen("database");
       else if (payload.kind === "animator") manageAnimator.current();
       else
         setSettingsTab(
@@ -2866,8 +2865,7 @@ function App() {
   // Your Top Songs and similar lists carry the listener's own play counts,
   // shown beside the artists like Spotify does instead of everyone's plays.
   const listenerPlays =
-    !!collection &&
-    state.tracks.some((track) => track.listener_plays != null);
+    !!collection && state.tracks.some((track) => track.listener_plays != null);
   // YouTube Music's view counts make a column only in lists of its own
   // songs; Spotify's Liked Songs and playlists have none.
   const hasTrackPlays =
@@ -2909,23 +2907,43 @@ function App() {
   const offline = state.native_status.startsWith("Offline");
   const notDownloaded = (track: Track) =>
     offline && !track.is_local && !downloads.songs.has(track.uri);
-  const pageTracks = entity?.artist
-    ? (entity.overview?.popular.map((item) => item.track) ?? [])
-    : collection
-      ? collectionTracks(state.tracks, state.facts, {
-          query: songQuery,
-          genre: "",
-          age: songAge,
-          length: songLength,
-          sort: songSort,
-          seed: shuffleSeed,
-        })
-      : state.tracks;
-  const displayTracks = offline
-    ? pageTracks.map((track) =>
-        notDownloaded(track) ? { ...track, unavailable: true } : track,
-      )
-    : pageTracks;
+  const pageTracks = useMemo(
+    () =>
+      entity?.artist
+        ? (entity.overview?.popular.map((item) => item.track) ?? [])
+        : collection
+          ? collectionTracks(state.tracks, state.facts, {
+              query: songQuery,
+              genre: "",
+              age: songAge,
+              length: songLength,
+              sort: songSort,
+              seed: shuffleSeed,
+            })
+          : state.tracks,
+    [
+      entity,
+      collection,
+      state.tracks,
+      state.facts,
+      songQuery,
+      songAge,
+      songLength,
+      songSort,
+      shuffleSeed,
+    ],
+  );
+  const displayTracks = useMemo(
+    () =>
+      offline
+        ? pageTracks.map((track) =>
+            !track.is_local && !downloads.songs.has(track.uri)
+              ? { ...track, unavailable: true }
+              : track,
+          )
+        : pageTracks,
+    [offline, pageTracks, downloads.songs],
+  );
   const playTrack = useCallback(
     (track: Track, index?: number) => {
       if (!playable(track)) return;
@@ -3012,23 +3030,38 @@ function App() {
     !browseService ||
     (browseService === "youtube_music") ===
       (!!id?.startsWith("ytm:") || !!uri?.startsWith("ytm:"));
-  const visibleLibrary = libraryItems(state)
-    .filter((playlist) => !hideDJ || playlist.id !== DJ_ID)
-    .filter(
-      (playlist) => playlist.id === LOCAL_FILES || inBrowse(playlist.id),
-    )
-    .filter((playlist) =>
-      playlist.name.toLowerCase().includes(libraryQuery.toLowerCase()),
-    )
-    .filter((playlist) =>
-      libraryFilter === "owned"
-        ? playlist.owner.id === state.profile?.id
-        : libraryFilter === "downloaded"
-          ? inDownloads(downloads.status, `spotify:playlist:${playlist.id}`)
-          : libraryFilter === "collaborative"
-          ? playlist.collaborative
-          : libraryFilter === "" || libraryFilter === "playlists",
-    );
+  const visibleLibrary = useMemo(() => {
+    const query = libraryQuery.toLowerCase();
+    return libraryItems(state)
+      .filter((playlist) => !hideDJ || playlist.id !== DJ_ID)
+      .filter(
+        (playlist) =>
+          playlist.id === LOCAL_FILES ||
+          !browseService ||
+          (browseService === "youtube_music") ===
+            playlist.id.startsWith("ytm:"),
+      )
+      .filter((playlist) => playlist.name.toLowerCase().includes(query))
+      .filter((playlist) =>
+        libraryFilter === "owned"
+          ? playlist.owner.id === state.profile?.id
+          : libraryFilter === "downloaded"
+            ? inDownloads(downloads.status, `spotify:playlist:${playlist.id}`)
+            : libraryFilter === "collaborative"
+              ? playlist.collaborative
+              : libraryFilter === "" || libraryFilter === "playlists",
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    state.playlists,
+    state.settings.library_order,
+    state.profile?.id,
+    hideDJ,
+    browseService,
+    libraryQuery,
+    libraryFilter,
+    downloads.status,
+  ]);
   const showingPlaylists = [
     "",
     "playlists",
@@ -3046,8 +3079,7 @@ function App() {
       : /^(playlist|album):/.test(state.route)
         ? `spotify:${state.route}`
         : "";
-  const routeDownloaded =
-    !!routeUri && inDownloads(downloads.status, routeUri);
+  const routeDownloaded = !!routeUri && inDownloads(downloads.status, routeUri);
   // Opening a downloaded list catches up with changes made since, as
   // Spotify keeps downloaded playlists in step.
   useEffect(() => {
@@ -3055,10 +3087,29 @@ function App() {
       void rpc("offline_refresh", { uri: routeUri }).catch(() => undefined);
   }, [routeUri, routeDownloaded, state.native_ready]);
   // Saving or following elsewhere changes what these chips list.
-  const collectionKey = Object.keys(state.saved)
-    .filter((uri) => state.saved[uri] && /^spotify:(album|artist):/.test(uri))
-    .sort()
-    .join();
+  const collectionKey = useMemo(
+    () =>
+      Object.keys(state.saved)
+        .filter(
+          (uri) => state.saved[uri] && /^spotify:(album|artist):/.test(uri),
+        )
+        .sort()
+        .join(),
+    [state.saved],
+  );
+  const homeData = useMemo(
+    () => (hideDJ ? withoutDJ(state.home) : state.home),
+    [hideDJ, state.home],
+  );
+  const openWrapped = useCallback(() => setCenter("wrapped"), [setCenter]);
+  const handleHomeSave = useCallback(
+    (item: { uri: string }) => {
+      const saved = !stateRef.current.saved[item.uri];
+      dispatch({ type: "saved", uri: item.uri, saved });
+      void call("save_item", { uri: item.uri, saved });
+    },
+    [call],
+  );
   // Loaded with every view: its play times order playlists too. A new
   // context reloads it so Spotify's play history moves what was played.
   useEffect(() => {
@@ -3229,7 +3280,12 @@ function App() {
       whileTyping: true,
       run: () => setShortcutsOpen((open) => !open),
     },
-    { keys: "Space", label: "Play or pause", section: "Playback", listed: true },
+    {
+      keys: "Space",
+      label: "Play or pause",
+      section: "Playback",
+      listed: true,
+    },
     {
       keys: keys("Alt+Shift+B"),
       label: "Like or unlike the song",
@@ -3304,8 +3360,7 @@ function App() {
       label: "Lower volume",
       section: "Playback",
       disabled: !signedIn,
-      run: () =>
-        play({ command: "volume", volume: Math.max(0, volume - 10) }),
+      run: () => play({ command: "volume", volume: Math.max(0, volume - 10) }),
     },
     {
       keys: keys("Alt+Shift+H"),
@@ -3398,8 +3453,18 @@ function App() {
     },
     { keys: "F11", label: "Full screen", section: "Layout", listed: true },
     { keys: keys("Ctrl+="), label: "Zoom in", section: "Layout", listed: true },
-    { keys: keys("Ctrl+-"), label: "Zoom out", section: "Layout", listed: true },
-    { keys: keys("Ctrl+0"), label: "Reset zoom", section: "Layout", listed: true },
+    {
+      keys: keys("Ctrl+-"),
+      label: "Zoom out",
+      section: "Layout",
+      listed: true,
+    },
+    {
+      keys: keys("Ctrl+0"),
+      label: "Reset zoom",
+      section: "Layout",
+      listed: true,
+    },
     { keys: "F5", label: "Refresh", section: "Layout", listed: true },
   ];
   const shortcutList = useRef(shortcuts);
@@ -3432,17 +3497,19 @@ function App() {
       // TTML Creator seeks and moves its own cursor with these keys.
       if (
         !found ||
-        (found.section === "Playback" && document.querySelector(".ttml-creator"))
+        (found.section === "Playback" &&
+          document.querySelector(".ttml-creator"))
       )
         return;
       // Even when it cannot run, the webview must not reload, print or
       // save the page on Ctrl+R, Ctrl+P and Ctrl+S.
       event.preventDefault();
-      const repeats = found.label.startsWith("Seek") || /volume/.test(found.label);
+      const repeats =
+        found.label.startsWith("Seek") || /volume/.test(found.label);
       if (
         found.disabled ||
         (event.repeat && !repeats) ||
-        (document.querySelector("dialog[open], [aria-modal=\"true\"]") &&
+        (document.querySelector('dialog[open], [aria-modal="true"]') &&
           found.label !== "Keyboard shortcuts")
       )
         return;
@@ -3598,8 +3665,7 @@ function App() {
     }
   // Spotify remembers each folder's sort; a folder starts in its own order.
   const folderSort = openFolder
-    ? (state.settings.library_folder_sorts?.[openFolder.folder.id] ??
-      "custom")
+    ? (state.settings.library_folder_sorts?.[openFolder.folder.id] ?? "custom")
     : librarySort;
   const collectionEntry = ({
     kind,
@@ -4148,10 +4214,7 @@ function App() {
               }}
               onKeyDown={(event) => {
                 if (event.key === "Escape") event.currentTarget.blur();
-                if (
-                  !suggestionsClosed &&
-                  suggestionKeys.current?.handle(event)
-                )
+                if (!suggestionsClosed && suggestionKeys.current?.handle(event))
                   return;
                 if (event.key === "Enter" && query.trim()) {
                   event.preventDefault();
@@ -4339,7 +4402,8 @@ function App() {
           {(followingNightly || installingNightly) && (
             <NightlyButton
               status={
-                !installingNightly && state.update_version?.startsWith("Nightly ")
+                !installingNightly &&
+                state.update_version?.startsWith("Nightly ")
                   ? state.update_status
                   : ""
               }
@@ -4593,10 +4657,9 @@ function App() {
                 <div>
                   <strong>Liked Songs</strong>
                   <small>
-                    {isDownloaded(
-                      downloads.status,
-                        likedUri,
-                    ) && <DownloadedMark />}
+                    {isDownloaded(downloads.status, likedUri) && (
+                      <DownloadedMark />
+                    )}
                     Playlist · Pinned
                   </small>
                 </div>
@@ -4767,27 +4830,24 @@ function App() {
                 if (!reviewing) toggleSide("review");
               }}
               renderPreview={(lyrics, live) => (
-                <ReviewQuoteArea
-                  uri={state.playback.item?.uri}
-                  lyrics={lyrics}
-                >
-                <LyricsPage
-                  state={{
-                    ...state,
-                    ...live,
-                    settings: draftSettings,
-                    lyrics,
-                    lyric_error: "",
-                  }}
-                  onCanvasActive={setCanvasInLyrics}
-                  immersive={immersive}
-                  onPlayer={play}
-                  onAlbum={openAlbum}
-                  onArtist={openArtist}
-                  onImport={() => {}}
-                  onRetry={() => {}}
-                  onSave={save}
-                />
+                <ReviewQuoteArea uri={state.playback.item?.uri} lyrics={lyrics}>
+                  <LyricsPage
+                    state={{
+                      ...state,
+                      ...live,
+                      settings: draftSettings,
+                      lyrics,
+                      lyric_error: "",
+                    }}
+                    onCanvasActive={setCanvasInLyrics}
+                    immersive={immersive}
+                    onPlayer={play}
+                    onAlbum={openAlbum}
+                    onArtist={openArtist}
+                    onImport={() => {}}
+                    onRetry={() => {}}
+                    onSave={save}
+                  />
                 </ReviewQuoteArea>
               )}
               notify={notify}
@@ -4820,215 +4880,215 @@ function App() {
               uri={state.playback.item?.uri}
               lyrics={draftLyrics ?? state.lyrics}
             >
-            <LyricsPage
-              state={
-                draftLyrics
-                  ? {
-                      ...state,
-                      settings: lyricsSettings,
-                      lyrics: draftLyrics,
-                      lyric_error: "",
-                    }
-                  : lyricsSettings === state.settings
-                    ? state
-                    : { ...state, settings: lyricsSettings }
-              }
-              onCanvasActive={setCanvasInLyrics}
-              immersive={immersive}
-              onPlayer={play}
-              onAlbum={openAlbum}
-              onArtist={openArtist}
-              onImport={() => setTtmlOpen("load")}
-              onRetry={() => void call("retry_lyrics")}
-              notify={notify}
-              marksInstrumental={marksInstrumental}
-              onCreate={() => {
-                if (!state.settings.ttml_creator)
-                  updateSettings({ ttml_creator: true });
-                setCenter("ttml");
-              }}
-              onSave={save}
-              queueOpen={sidebar && panel === "queue"}
-            >
-              {/* The website reaches the Lyrics page only from the
+              <LyricsPage
+                state={
+                  draftLyrics
+                    ? {
+                        ...state,
+                        settings: lyricsSettings,
+                        lyrics: draftLyrics,
+                        lyric_error: "",
+                      }
+                    : lyricsSettings === state.settings
+                      ? state
+                      : { ...state, settings: lyricsSettings }
+                }
+                onCanvasActive={setCanvasInLyrics}
+                immersive={immersive}
+                onPlayer={play}
+                onAlbum={openAlbum}
+                onArtist={openArtist}
+                onImport={() => setTtmlOpen("load")}
+                onRetry={() => void call("retry_lyrics")}
+                notify={notify}
+                marksInstrumental={marksInstrumental}
+                onCreate={() => {
+                  if (!state.settings.ttml_creator)
+                    updateSettings({ ttml_creator: true });
+                  setCenter("ttml");
+                }}
+                onSave={save}
+                queueOpen={sidebar && panel === "queue"}
+              >
+                {/* The website reaches the Lyrics page only from the
                   creator, so the way back always shows there. */}
-              {(draftLyrics || __LYSSNA_WEB__) && playingUri && (
-                <div className="ttml-draft-banner" role="status">
-                  <span>Showing your TTML draft</span>
-                  <button onClick={() => setCenter("ttml")}>
-                    Back to Creator
-                  </button>
-                  {!__LYSSNA_WEB__ && (
+                {(draftLyrics || __LYSSNA_WEB__) && playingUri && (
+                  <div className="ttml-draft-banner" role="status">
+                    <span>Showing your TTML draft</span>
+                    <button onClick={() => setCenter("ttml")}>
+                      Back to Creator
+                    </button>
+                    {!__LYSSNA_WEB__ && (
+                      <button
+                        onClick={() => {
+                          dismissDraft(playingUri);
+                          setDraftDismissed((count) => count + 1);
+                        }}
+                      >
+                        Original lyrics
+                      </button>
+                    )}
                     <button
-                      onClick={() => {
-                        dismissDraft(playingUri);
-                        setDraftDismissed((count) => count + 1);
+                      aria-pressed={draftReviewer}
+                      title="Show the draft with the TTML Reviewer's settings"
+                      onClick={() => setReviewerOverride(!draftReviewer)}
+                    >
+                      Reviewer mode
+                    </button>
+                  </div>
+                )}
+                <div
+                  className="lyrics-toolbar"
+                  role="toolbar"
+                  aria-label="Lyrics"
+                >
+                  {(
+                    [
+                      ["romanized", "Romanization", TranslateIcon],
+                      [
+                        "experimental_word_sync",
+                        "Experimental word sync",
+                        WordSyncIcon,
+                      ],
+                      ["lyrics_compact", "Compact lyrics", CompactIcon],
+                      ["lyrics_hide_artwork", "Hide artwork", HideArtworkIcon],
+                      [
+                        "lyrics_artwork_right",
+                        "Artwork on the right",
+                        SwapSidesIcon,
+                      ],
+                    ] as const
+                  ).map(([key, label, Icon]) => {
+                    const on = !!state.settings[key];
+                    return (
+                      <button
+                        key={key}
+                        className={`icon-button ${on ? "active" : ""}`}
+                        data-icon={key}
+                        title={label}
+                        aria-pressed={on}
+                        onClick={() =>
+                          // Layout toggles glide to their new place.
+                          key === "lyrics_artwork_right" ||
+                          key === "lyrics_hide_artwork" ||
+                          key === "lyrics_compact"
+                            ? animateLayout(
+                                () => updateSettings({ [key]: !on }),
+                                "lyrics",
+                                state.settings.reduce_motion,
+                              )
+                            : updateSettings({ [key]: !on })
+                        }
+                      >
+                        <Icon />
+                      </button>
+                    );
+                  })}
+                  {(state.settings.pinned_lyric_effects ?? []).map((key) => {
+                    const effect = PINNABLE_EFFECTS[key];
+                    if (!effect) return null;
+                    const on = !!state.settings[key];
+                    return (
+                      <button
+                        key={key}
+                        className={`icon-button ${on ? "active" : ""}`}
+                        data-icon={key}
+                        title={effect.label}
+                        aria-pressed={on}
+                        onClick={() => updateSettings({ [key]: !on })}
+                      >
+                        <effect.Icon />
+                      </button>
+                    );
+                  })}
+                  <span className="toolbar-divider" aria-hidden="true" />
+                  <button
+                    className={`icon-button ${songSource || sourceMenu ? "active" : ""}`}
+                    title="Lyrics source"
+                    data-icon="source"
+                    aria-haspopup="menu"
+                    aria-expanded={!!sourceMenu}
+                    onClick={(event) => {
+                      if (sourceMenu) return setSourceMenu(null);
+                      const box = event.currentTarget.getBoundingClientRect();
+                      setSourceMenu({ x: box.left, y: box.bottom + 8 });
+                      if (songSourceUri)
+                        void rpc<string | null>("lyrics_song_source", {
+                          uri: songSourceUri,
+                        }).then(
+                          (source) => setSongSource(source ?? null),
+                          () => {},
+                        );
+                    }}
+                  >
+                    <SourceIcon />
+                  </button>
+                  {ytmTimingUri && (
+                    <button
+                      className={`icon-button ${timingMenu || (songVideo.video ? songVideo.draft !== null : state.settings.lyric_song_offsets?.[ytmTimingUri]) ? "active" : ""}`}
+                      title="YouTube Music timing"
+                      data-icon="timing"
+                      aria-haspopup="dialog"
+                      aria-expanded={!!timingMenu}
+                      onClick={(event) => {
+                        if (timingMenu) return setTimingMenu(null);
+                        const box = event.currentTarget.getBoundingClientRect();
+                        setTimingMenu({ x: box.left, y: box.bottom + 8 });
                       }}
                     >
-                      Original lyrics
+                      <TimingIcon />
                     </button>
                   )}
                   <button
-                    aria-pressed={draftReviewer}
-                    title="Show the draft with the TTML Reviewer's settings"
-                    onClick={() => setReviewerOverride(!draftReviewer)}
+                    className="icon-button"
+                    title="Load TTML"
+                    data-icon="upload"
+                    onClick={() => setTtmlOpen("load")}
                   >
-                    Reviewer mode
+                    <UploadIcon />
                   </button>
-                </div>
-              )}
-              <div
-                className="lyrics-toolbar"
-                role="toolbar"
-                aria-label="Lyrics"
-              >
-                {(
-                  [
-                    ["romanized", "Romanization", TranslateIcon],
-                    [
-                      "experimental_word_sync",
-                      "Experimental word sync",
-                      WordSyncIcon,
-                    ],
-                    ["lyrics_compact", "Compact lyrics", CompactIcon],
-                    ["lyrics_hide_artwork", "Hide artwork", HideArtworkIcon],
-                    [
-                      "lyrics_artwork_right",
-                      "Artwork on the right",
-                      SwapSidesIcon,
-                    ],
-                  ] as const
-                ).map(([key, label, Icon]) => {
-                  const on = !!state.settings[key];
-                  return (
+                  {state.settings.lyrics_cache_button !== false && (
                     <button
-                      key={key}
-                      className={`icon-button ${on ? "active" : ""}`}
-                      data-icon={key}
-                      title={label}
-                      aria-pressed={on}
+                      className="icon-button"
+                      title={CACHE_ACTIONS[cacheAction].title}
+                      data-icon="retry"
                       onClick={() =>
-                        // Layout toggles glide to their new place.
-                        key === "lyrics_artwork_right" ||
-                        key === "lyrics_hide_artwork" ||
-                        key === "lyrics_compact"
-                          ? animateLayout(
-                              () => updateSettings({ [key]: !on }),
-                              "lyrics",
-                              state.settings.reduce_motion,
-                            )
-                          : updateSettings({ [key]: !on })
+                        void (
+                          cacheAction === "all"
+                            ? call("clear_lyrics_cache")
+                            : call("refresh_lyrics", {
+                                keepSaved: cacheAction === "reload",
+                              })
+                        ).then(() => notify("Fetching fresh lyrics…"))
                       }
                     >
-                      <Icon />
+                      <RetryIcon />
                     </button>
-                  );
-                })}
-                {(state.settings.pinned_lyric_effects ?? []).map((key) => {
-                  const effect = PINNABLE_EFFECTS[key];
-                  if (!effect) return null;
-                  const on = !!state.settings[key];
-                  return (
-                    <button
-                      key={key}
-                      className={`icon-button ${on ? "active" : ""}`}
-                      data-icon={key}
-                      title={effect.label}
-                      aria-pressed={on}
-                      onClick={() => updateSettings({ [key]: !on })}
-                    >
-                      <effect.Icon />
-                    </button>
-                  );
-                })}
-                <span className="toolbar-divider" aria-hidden="true" />
-                <button
-                  className={`icon-button ${songSource || sourceMenu ? "active" : ""}`}
-                  title="Lyrics source"
-                  data-icon="source"
-                  aria-haspopup="menu"
-                  aria-expanded={!!sourceMenu}
-                  onClick={(event) => {
-                    if (sourceMenu) return setSourceMenu(null);
-                    const box = event.currentTarget.getBoundingClientRect();
-                    setSourceMenu({ x: box.left, y: box.bottom + 8 });
-                    if (songSourceUri)
-                      void rpc<string | null>("lyrics_song_source", {
-                        uri: songSourceUri,
-                      }).then(
-                        (source) => setSongSource(source ?? null),
-                        () => {},
-                      );
-                  }}
-                >
-                  <SourceIcon />
-                </button>
-                {ytmTimingUri && (
-                  <button
-                    className={`icon-button ${timingMenu || (songVideo.video ? songVideo.draft !== null : state.settings.lyric_song_offsets?.[ytmTimingUri]) ? "active" : ""}`}
-                    title="YouTube Music timing"
-                    data-icon="timing"
-                    aria-haspopup="dialog"
-                    aria-expanded={!!timingMenu}
-                    onClick={(event) => {
-                      if (timingMenu) return setTimingMenu(null);
-                      const box = event.currentTarget.getBoundingClientRect();
-                      setTimingMenu({ x: box.left, y: box.bottom + 8 });
-                    }}
-                  >
-                    <TimingIcon />
-                  </button>
-                )}
-                <button
-                  className="icon-button"
-                  title="Load TTML"
-                  data-icon="upload"
-                  onClick={() => setTtmlOpen("load")}
-                >
-                  <UploadIcon />
-                </button>
-                {state.settings.lyrics_cache_button !== false && (
+                  )}
                   <button
                     className="icon-button"
-                    title={CACHE_ACTIONS[cacheAction].title}
-                    data-icon="retry"
+                    title="Full screen"
+                    data-icon="fullscreen"
+                    onClick={() => void fullscreen()}
+                  >
+                    <FullScreenIcon />
+                  </button>
+                  <button
+                    className="icon-button"
+                    title="Lyssna settings"
+                    data-icon="settings"
                     onClick={() =>
-                      void (
-                        cacheAction === "all"
-                          ? call("clear_lyrics_cache")
-                          : call("refresh_lyrics", {
-                              keepSaved: cacheAction === "reload",
-                            })
-                      ).then(() => notify("Fetching fresh lyrics…"))
+                      setSettingsTab(
+                        lastSettingsTab(
+                          state.settings.settings_remember_place !== false,
+                        ),
+                      )
                     }
                   >
-                    <RetryIcon />
+                    <SettingsIcon size={18} />
                   </button>
-                )}
-                <button
-                  className="icon-button"
-                  title="Full screen"
-                  data-icon="fullscreen"
-                  onClick={() => void fullscreen()}
-                >
-                  <FullScreenIcon />
-                </button>
-                <button
-                  className="icon-button"
-                  title="Lyssna settings"
-                  data-icon="settings"
-                  onClick={() =>
-                    setSettingsTab(
-                      lastSettingsTab(
-                        state.settings.settings_remember_place !== false,
-                      ),
-                    )
-                  }
-                >
-                  <SettingsIcon size={18} />
-                </button>
-              </div>
-            </LyricsPage>
+                </div>
+              </LyricsPage>
             </ReviewQuoteArea>
           ) : center === "profile" ? (
             profileView && (
@@ -5148,7 +5208,7 @@ function App() {
             <div className="browse-scroll" ref={mainScroll}>
               {state.route === "home" ? (
                 <HomePage
-                  data={hideDJ ? withoutDJ(state.home) : state.home}
+                  data={homeData}
                   playlists={state.playlists}
                   loading={state.home_loading}
                   error={state.home_error}
@@ -5156,14 +5216,10 @@ function App() {
                   navigate={homeNavigate}
                   play={homePlay}
                   dj={hideDJ ? undefined : startDJ}
-                  wrapped={hasWrapped ? () => setCenter("wrapped") : undefined}
+                  wrapped={hasWrapped ? openWrapped : undefined}
                   refresh={refreshHome}
                   saved={state.saved}
-                  onSave={(item) => {
-                    const saved = !state.saved[item.uri];
-                    dispatch({ type: "saved", uri: item.uri, saved });
-                    void call("save_item", { uri: item.uri, saved });
-                  }}
+                  onSave={handleHomeSave}
                 />
               ) : (
                 <>
@@ -5533,7 +5589,9 @@ function App() {
                                     aria-label="Clear search"
                                     title="Clear search"
                                     // Keeps the input focused so the box stays open for a new search.
-                                    onMouseDown={(event) => event.preventDefault()}
+                                    onMouseDown={(event) =>
+                                      event.preventDefault()
+                                    }
                                     onClick={() => setSongQuery("")}
                                   >
                                     <X size={14} />
@@ -6869,7 +6927,8 @@ function App() {
                     Copy,
                     () =>
                       copyText(
-                        songMenu.track.id || entityIdFromUri(songMenu.track.uri),
+                        songMenu.track.id ||
+                          entityIdFromUri(songMenu.track.uri),
                         "Song ID copied.",
                       ),
                   ],
@@ -6991,10 +7050,15 @@ function App() {
               });
             if (saved) {
               const own = isOwnedPlaylist(saved, current);
-              const known = own && !saved.id.startsWith("ytm:") ? privacy[saved.id] : undefined;
+              const known =
+                own && !saved.id.startsWith("ytm:")
+                  ? privacy[saved.id]
+                  : undefined;
               if (known && !known.private)
                 actions.push({
-                  label: known.on_profile ? "Remove from profile" : "Add to profile",
+                  label: known.on_profile
+                    ? "Remove from profile"
+                    : "Add to profile",
                   run: () =>
                     void changePrivacy(
                       "set_playlist_on_profile",
@@ -7526,7 +7590,7 @@ function App() {
                   ? "Only Uploaders and above can submit from here"
                   : !state.playback.item
                     ? "Play the song you want to submit lyrics for"
-                    : youtubeMusicUploadBlock(state.playback.item) ?? null
+                    : (youtubeMusicUploadBlock(state.playback.item) ?? null)
           }
           onReset={() => {
             clearTemporaryLoad(state.playback.item?.uri);
@@ -8012,7 +8076,9 @@ function SeekRow({
             max={duration}
             value={progress}
             disabled
-            style={{ "--range": `${(progress / duration) * 100}%` } as CSSProperties}
+            style={
+              { "--range": `${(progress / duration) * 100}%` } as CSSProperties
+            }
           />
         </div>
         <time>{formatTime(ad.duration_ms || 0)}</time>
@@ -8129,9 +8195,7 @@ function PlayerBar({
 }) {
   const track = state.playback.item;
   const [volume, setVolume] = useState(
-    state.playback.device.volume_percent ??
-      state.settings.volume_percent ??
-      70,
+    state.playback.device.volume_percent ?? state.settings.volume_percent ?? 70,
   );
   const volumeCallback = useRef(onPlayer);
   volumeCallback.current = onPlayer;
@@ -8578,7 +8642,10 @@ function Setup({
           </div>
         )}
         {!state.login_pending && !developerMode && accounts.length > 0 && (
-          <div className="setup-accounts" aria-label="Accounts on this computer">
+          <div
+            className="setup-accounts"
+            aria-label="Accounts on this computer"
+          >
             {accounts.map((account) => (
               <button
                 key={account.id}

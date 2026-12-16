@@ -1,12 +1,14 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { memo, useEffect, useRef, type RefObject } from "react";
 import { rpc } from "./bridge";
+import { frameDue } from "./frame-cap";
 import { shape } from "./level-bars";
 import { VISUALISER_BAR_FILL, type VisualiserFrame } from "./visualiser-frame";
+import { onWindowActivity, windowActivity } from "./window-activity";
 
 /** Frequency bars behind the lyrics, following what this computer plays and
  * tinted by the cover colour. Spectrum data is only computed while this
  * polls. */
-export function LyricsVisualiser({
+export const LyricsVisualiser = memo(function LyricsVisualiser({
   playing,
   opacity,
   motion,
@@ -19,13 +21,37 @@ export function LyricsVisualiser({
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef(playing);
   live.current = playing;
+  const wakeRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (playing) wakeRef.current?.();
+  }, [playing]);
   useEffect(() => {
     let targets: number[] = [];
     let shown: number[] = [];
     let peaks: number[] = [];
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    let cssWidth = 0;
+    let cssHeight = 0;
+    const hidden = () => document.hidden || windowActivity().minimized;
+    const element = canvas.current;
+    const observer = new ResizeObserver(([entry]) => {
+      cssWidth = entry.contentRect.width;
+      cssHeight = entry.contentRect.height;
+    });
+    if (element) {
+      cssWidth = element.clientWidth;
+      cssHeight = element.clientHeight;
+      observer.observe(element);
+    }
     const poll = async () => {
+      timer = undefined;
+      if (stopped || hidden()) return;
+      if (!live.current) {
+        targets = targets.map(() => 0);
+        return;
+      }
       try {
         const bytes = await rpc<number[]>("audio_spectrum");
         if (Array.isArray(bytes)) {
@@ -46,27 +72,36 @@ export function LyricsVisualiser({
         // Not running natively; the bars settle.
         targets = targets.map(() => 0);
       }
-      if (!stopped) timer = setTimeout(poll, 33);
+      if (!stopped && !hidden() && live.current) timer = setTimeout(poll, 33);
     };
-    void poll();
     let colour = "";
     let checked = 0;
     let drawnAt = 0;
     let surface: VisualiserFrame | undefined;
-    let frame = requestAnimationFrame(function draw(time) {
-      const element = canvas.current;
-      if (element) {
+    const draw = (time: number) => {
+      frame = 0;
+      if (stopped || hidden()) return;
+      if (!frameDue(drawnAt, time)) {
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+      const el = canvas.current;
+      let active = live.current;
+      if (el && cssWidth > 0 && cssHeight > 0) {
         const ratio = window.devicePixelRatio || 1;
-        const width = Math.round(element.clientWidth * ratio);
-        const height = Math.round(element.clientHeight * ratio);
-        const resized = element.width !== width || element.height !== height;
+        const width = Math.round(cssWidth * ratio);
+        const height = Math.round(cssHeight * ratio);
+        const resized = el.width !== width || el.height !== height;
         if (resized) {
-          element.width = width;
-          element.height = height;
+          el.width = width;
+          el.height = height;
         }
-        if (motion && (surface?.canvas !== element || surface.heights.length !== shown.length)) {
+        if (
+          motion &&
+          (surface?.canvas !== el || surface.heights.length !== shown.length)
+        ) {
           surface = {
-            canvas: element,
+            canvas: el,
             heights: new Float32Array(shown.length),
             rise: new Float32Array(shown.length),
           };
@@ -77,18 +112,23 @@ export function LyricsVisualiser({
         drawnAt = time;
         // The cover colour changes with the song, not every frame.
         if (!colour || time - checked > 500) {
-          colour = getComputedStyle(element).color;
+          colour = getComputedStyle(el).color;
           checked = time;
         }
-        const context = element.getContext("2d");
+        const context = el.getContext("2d");
         if (context && shown.length) {
           context.clearRect(0, 0, width, height);
           context.fillStyle = colour;
+          context.beginPath();
           const slot = width / shown.length;
           const bar = Math.max(1, slot * VISUALISER_BAR_FILL);
-          shown.forEach((value, index) => {
-            const gap = (targets[index] ?? 0) - value;
-            shown[index] = value + gap * (gap > 0 ? 0.5 : 0.12);
+          const wide = Math.round(bar);
+          for (let index = 0; index < shown.length; index++) {
+            const target = live.current ? (targets[index] ?? 0) : 0;
+            const gap = target - shown[index];
+            shown[index] += gap * (gap > 0 ? 0.5 : 0.12);
+            if (shown[index] > 0.002) active = true;
+            else shown[index] = 0;
             const tall = Math.round(shown[index] * height);
             if (surface && height) {
               const fraction = tall / height;
@@ -97,10 +137,8 @@ export function LyricsVisualiser({
                 : 0;
               surface.heights[index] = fraction;
             }
-            if (tall < 1) return;
-            const wide = Math.round(bar);
+            if (tall < 1) continue;
             const round = Math.min(wide * 0.3, 4 * ratio, tall / 2);
-            context.beginPath();
             context.roundRect(
               Math.round(index * slot + (slot - bar) / 2),
               height - tall,
@@ -108,25 +146,40 @@ export function LyricsVisualiser({
               tall,
               [round, round, 0, 0],
             );
-            context.fill();
-          });
+          }
+          context.fill();
         }
+      } else {
+        drawnAt = time;
       }
-      frame = requestAnimationFrame(draw);
-    });
+      if (active) frame = requestAnimationFrame(draw);
+    };
+    const wake = () => {
+      if (stopped || hidden()) return;
+      if (live.current && timer === undefined) void poll();
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
+    wakeRef.current = wake;
+    const offActivity = onWindowActivity(wake);
+    document.addEventListener("visibilitychange", wake);
+    wake();
     return () => {
       stopped = true;
+      wakeRef.current = null;
+      offActivity();
+      document.removeEventListener("visibilitychange", wake);
+      observer.disconnect();
       clearTimeout(timer);
       cancelAnimationFrame(frame);
-      if (motion && motion.current === surface) motion.current = null;
+      if (motion) motion.current = null;
     };
   }, [motion]);
   return (
     <canvas
       ref={canvas}
       className="lyrics-visualiser"
+      style={{ opacity }}
       aria-hidden="true"
-      style={{ opacity: opacity / 100 }}
     />
   );
-}
+});

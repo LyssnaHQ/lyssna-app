@@ -24,6 +24,7 @@ import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
+import { onWindowActivity, windowActivity } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import {
   Music2,
@@ -137,7 +138,7 @@ export const titleSize = (title: string) =>
 export const coverFade = (settings: Settings) =>
   settings.cover_animation !== false && !settings.reduce_motion;
 
-export function Cover({
+export const Cover = memo(function Cover({
   images,
   className = "",
   onClick,
@@ -256,7 +257,7 @@ export function Cover({
       {inner}
     </div>
   );
-}
+});
 import { Ambience } from "./ambience";
 import { LyricsVisualiser } from "./lyrics-visualiser";
 import { LyricsSnowfall } from "./lyrics-snowfall";
@@ -309,7 +310,7 @@ export function MotionVideo({ url }: { url: string }) {
   );
 }
 
-export function Marquee({
+export const Marquee = memo(function Marquee({
   children,
   text,
   className = "",
@@ -354,7 +355,7 @@ export function Marquee({
       </div>
     </div>
   );
-}
+});
 // Load a page while the pointer rests on its link so opening it is instant.
 // One background load at a time so it never delays a real click.
 let hoverTimer: ReturnType<typeof setTimeout> | undefined;
@@ -597,14 +598,15 @@ export function usePlaybackClock(
 ) {
   const keyed = useRef(keyOf);
   keyed.current = keyOf;
-  const clock = useRef(new PlaybackClock());
+  const clockRef = useRef<PlaybackClock | null>(null);
+  const clock = (clockRef.current ??= new PlaybackClock());
   const [time, setTime] = useState(performance.now());
   const native =
     (state.local_device_name
       ? state.playback.device.name === state.local_device_name
       : true) || state.playback.device.id === "ytm";
   const now = performance.now();
-  clock.current.observe(
+  clock.observe(
     state.playback,
     state.observed_at,
     state.clock_revision,
@@ -620,35 +622,52 @@ export function usePlaybackClock(
       shown = 0,
       step = -1,
       key: unknown;
+    const paused = () =>
+      (typeof document !== "undefined" && document.hidden) ||
+      windowActivity().minimized;
     const tick = (time: number) => {
+      frame = 0;
+      if (paused()) return;
       const keyOf = keyed.current;
-      const next = keyOf ? keyOf(clock.current.read(time)) : undefined;
+      const next = keyOf ? keyOf(clock.read(time)) : undefined;
       const due = keyOf
         ? next !== key
         : stepMs
-          ? Math.floor(clock.current.read(time) / stepMs) !== step
+          ? Math.floor(clock.read(time) / stepMs) !== step
           : frameDue(shown, time);
       if (due) {
         shown = time;
         key = next;
-        if (stepMs) step = Math.floor(clock.current.read(time) / stepMs);
+        if (stepMs) step = Math.floor(clock.read(time) / stepMs);
         setTime(time);
       }
       frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [state.playback.is_playing, stepMs]);
-  const read = useCallback((at?: number) => {
-    const now = performance.now();
-    return at === undefined
-      ? clock.current.read(now)
-      : clock.current.readAgo(now, now - at);
-  }, []);
+    const wake = () => {
+      if (!paused() && !frame) frame = requestAnimationFrame(tick);
+    };
+    const offActivity = onWindowActivity(wake);
+    if (typeof document !== "undefined")
+      document.addEventListener("visibilitychange", wake);
+    wake();
+    return () => {
+      offActivity();
+      if (typeof document !== "undefined")
+        document.removeEventListener("visibilitychange", wake);
+      cancelAnimationFrame(frame);
+    };
+  }, [state.playback.is_playing, stepMs, clock]);
+  const read = useCallback(
+    (at?: number) => {
+      const now = performance.now();
+      return at === undefined ? clock.read(now) : clock.readAgo(now, now - at);
+    },
+    [clock],
+  );
   const shown = Math.max(time, now);
   return {
-    position: clock.current.read(shown),
-    wait: clock.current.wait(shown),
+    position: clock.read(shown),
+    wait: clock.wait(shown),
     read,
   };
 }
@@ -878,7 +897,9 @@ export function LyricsDisplay({
   const introFrom = Math.min(0, songStartMs);
   const gaps = useMemo(() => {
     const list = vocalGaps(lyrics.lines).map((item) =>
-      item.after === -1 ? { ...item, start: Math.min(item.start, introFrom) } : item,
+      item.after === -1
+        ? { ...item, start: Math.min(item.start, introFrom) }
+        : item,
     );
     const first = lyrics.lines[0];
     if (
@@ -998,7 +1019,8 @@ export function LyricsDisplay({
         gap.after >= 0 &&
         !lyrics.lines[primary]?.background &&
         !!lyrics.lines[gap.after + 1]?.background,
-      line = gap && !waitInBackground ? waiting.current : lines.current[primary];
+      line =
+        gap && !waitInBackground ? waiting.current : lines.current[primary];
     if (!container || !line || !lyrics.synced) {
       scroller.velocity = 0;
       return;
@@ -1133,7 +1155,7 @@ export function LyricsDisplay({
           zoomedScrollScale()
             ? onPixelGrid(scroller.target)
             : container.scrollTop +
-              onPixelGrid(scroller.target - container.scrollTop),
+                onPixelGrid(scroller.target - container.scrollTop),
         ),
       );
       if (!following) {
@@ -2177,9 +2199,7 @@ function AdLyricsPage({
             Skip ad
           </button>
         ) : ad.skip_in_sec != null && ad.skip_in_sec > 0 ? (
-          <span className="player-ad-countdown">
-            Skip in {ad.skip_in_sec}s
-          </span>
+          <span className="player-ad-countdown">Skip in {ad.skip_in_sec}s</span>
         ) : null}
       </div>
     </section>
@@ -2222,7 +2242,11 @@ function zoomedScrollScale() {
     if (frame) {
       const zoom = parseFloat(getComputedStyle(frame).zoom);
       const parentDpr = window.parent?.devicePixelRatio || dpr;
-      if (zoom > 0 && Math.abs(zoom - 1) > 0.001 && Math.abs(dpr - parentDpr) < 0.01)
+      if (
+        zoom > 0 &&
+        Math.abs(zoom - 1) > 0.001 &&
+        Math.abs(dpr - parentDpr) < 0.01
+      )
         return dpr * zoom;
     }
   } catch {}
@@ -2372,18 +2396,24 @@ function UpNext({
 }
 /** The song after this one, with details the queue report may lack filled
  *  from songs Lyssna already knows. */
+const needsTrackDetails = (item?: Track) =>
+  !!item && (!item.name || !item.artists.length || !item.album.images.length);
+
 function useUpNext(state: AppState) {
   const next = state.details.queue[0];
+  const needsFill = needsTrackDetails(next);
   const known = useMemo(
     () =>
-      knownTracks([
-        state.tracks,
-        ...Object.values(state.pages).map((page) => page.tracks),
-      ]),
-    [state.tracks, state.pages],
+      needsFill
+        ? knownTracks([
+            state.tracks,
+            ...Object.values(state.pages).map((page) => page.tracks),
+          ])
+        : null,
+    [needsFill, state.tracks, state.pages],
   );
   const filled = useMemo(
-    () => next && fillFromKnown(next, known),
+    () => (next && known ? fillFromKnown(next, known) : next),
     [next, known],
   );
   return state.settings.lyrics_up_next === false ||
@@ -3086,10 +3116,16 @@ function SongLyricsPage({
                 readTime={wait ? undefined : readTime}
                 playing={state.playback.is_playing}
                 settings={state.settings}
-                songStartMs={lyricOffset(state.settings, state.playback.item?.uri)}
+                songStartMs={lyricOffset(
+                  state.settings,
+                  state.playback.item?.uri,
+                )}
                 upNext={upNextCard}
                 onSeek={(ms) =>
-                  onPlayer({ command: "seek", positionMs: lyricSeek(state, ms) })
+                  onPlayer({
+                    command: "seek",
+                    positionMs: lyricSeek(state, ms),
+                  })
                 }
               />
             ) : !state.lyric_error &&
@@ -3609,17 +3645,18 @@ export function NowPlaying({
     <aside
       className={`now-playing ${canvas ? "has-canvas" : ""} ${lyricsExpanded ? "lyrics-expanded" : ""}`}
     >
-      {state.settings.npv_ambience !== false && (
-        <Ambience
-          track={track}
-          motion={motion}
-          reduceMotion={state.settings.reduce_motion}
-          animate={state.playback.is_playing}
-          // Only while Now playing shows the Canvas itself; with it on the
-          // lyrics page, the panel keeps the album artwork's ambience.
-          followCanvas={canvas}
-        />
-      )}
+      {state.settings.npv_ambience !== false &&
+        !state.settings.liquid_glass && (
+          <Ambience
+            track={track}
+            motion={motion}
+            reduceMotion={state.settings.reduce_motion}
+            animate={state.playback.is_playing}
+            // Only while Now playing shows the Canvas itself; with it on the
+            // lyrics page, the panel keeps the album artwork's ambience.
+            followCanvas={canvas}
+          />
+        )}
       <div className="now-playing-scroll">
         {!canvas && heading}
         {track ? (
@@ -3701,15 +3738,17 @@ export function NowPlaying({
             {!track.uri.startsWith("ytm:") && !track.is_local && (
               <SongVideoSwitch />
             )}
-            {showLyricsPreview && state.lyrics && !state.lyrics.instrumental && (
-              <LyricsCard
-                state={state}
-                onPlayer={onPlayer}
-                onLyrics={onLyrics}
-                onExpand={setLyricsExpanded}
-                folded={foldLyrics}
-              />
-            )}
+            {showLyricsPreview &&
+              state.lyrics &&
+              !state.lyrics.instrumental && (
+                <LyricsCard
+                  state={state}
+                  onPlayer={onPlayer}
+                  onLyrics={onLyrics}
+                  onExpand={setLyricsExpanded}
+                  folded={foldLyrics}
+                />
+              )}
             {artist && (
               <article className="now-card artist-card">
                 {(() => {
@@ -3972,16 +4011,25 @@ export function QueuePanel({
     track,
     state.settings.animated_covers !== false && !state.settings.reduce_motion,
   );
+  const needsFill = useMemo(
+    () => state.details.queue.some(needsTrackDetails),
+    [state.details.queue],
+  );
   const known = useMemo(
     () =>
-      knownTracks([
-        state.tracks,
-        ...Object.values(state.pages).map((page) => page.tracks),
-      ]),
-    [state.tracks, state.pages],
+      needsFill
+        ? knownTracks([
+            state.tracks,
+            ...Object.values(state.pages).map((page) => page.tracks),
+          ])
+        : null,
+    [needsFill, state.tracks, state.pages],
   );
   const raw = useMemo(
-    () => state.details.queue.map((item) => fillFromKnown(item, known)),
+    () =>
+      known
+        ? state.details.queue.map((item) => fillFromKnown(item, known))
+        : state.details.queue,
     [state.details.queue, known],
   );
   // Spotify can report the advanced queue a moment before the song changes.
@@ -4055,36 +4103,45 @@ export function QueuePanel({
     const origin = box.getBoundingClientRect().top - box.scrollTop;
     const previous = tops.current;
     const animate = previous.size > 0 && !state.settings.reduce_motion;
+    const entries = [...rows.current.entries()];
+    // Pass 1: read current visual positions and collect active animations.
+    const shownTops = entries.map(
+      ([, element]) => element.getBoundingClientRect().top - origin,
+    );
+    const animations = entries.map(([, element]) => element.getAnimations());
+    // Pass 2: cancel running animations in one write batch.
+    for (const list of animations) {
+      for (const animation of list) animation.cancel();
+    }
+    // Pass 3: read resting layout positions and heights in one read batch.
     const next = new Map<string, number>();
-    const moves: [HTMLElement, number | undefined, number][] = [];
-    for (const [key, element] of rows.current) {
-      // A row still sliding is measured where it shows, then at rest, so a
-      // new move continues from its place on screen instead of jumping.
-      const shown = element.getBoundingClientRect().top - origin;
-      for (const animation of element.getAnimations()) animation.cancel();
+    const moves: [HTMLElement, number | undefined, number, number][] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const [key, element] = entries[i];
       const top = element.getBoundingClientRect().top - origin;
       next.set(key, top);
       const rest = previous.get(key);
-      const before = rest === undefined ? undefined : rest + shown - top;
+      const before = rest === undefined ? undefined : rest + shownTops[i] - top;
       if (animate && (before === undefined || Math.abs(before - top) > 0.5))
-        moves.push([element, before, top]);
+        moves.push([element, before, top, element.offsetHeight]);
     }
     // Skip and Previous move the list by one place: rows slide that step
     // and songs joining the end fade in. Any other change (a reshuffle, a
     // new list) shows at once, since sliding or fading a whole list read as
     // the queue blanking and jumping.
     const moved = moves.filter(([, before]) => before !== undefined);
-    const step = (element: HTMLElement, before: number, top: number) =>
-      Math.abs(before - top) <= element.offsetHeight * 1.5;
-    const stepped = moved.filter(([element, before, top]) =>
-      step(element, before!, top),
+    const step = (before: number, top: number, height: number) =>
+      Math.abs(before - top) <= height * 1.5;
+    const stepped = moved.filter(([, before, top, height]) =>
+      step(before!, top, height),
     );
     const shifted = moved.length
       ? stepped.length >= moved.length * 0.8
       : moves.length <= 3;
+    // Pass 4: start WAAPI animations in one write batch.
     if (shifted)
-      for (const [element, before, top] of moves) {
-        if (before !== undefined && !step(element, before, top)) continue;
+      for (const [element, before, top, height] of moves) {
+        if (before !== undefined && !step(before, top, height)) continue;
         element.animate(
           before !== undefined
             ? [

@@ -39,6 +39,12 @@ export function collectionQueue(
  * Spotify's "Date added" text: relative under four weeks ("3 days ago"),
  * otherwise the date ("Mar 13, 2024"). Empty when unknown.
  */
+const ADDED_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export function addedLabel(added: string | undefined, now = Date.now()) {
   const time = Date.parse(added || "");
   if (!Number.isFinite(time)) return "";
@@ -55,11 +61,7 @@ export function addedLabel(added: string | undefined, now = Date.now()) {
     if (value < size) return `${value} ${unit}${value === 1 ? "" : "s"} ago`;
     value = Math.floor(value / size);
   }
-  return new Date(time).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  return ADDED_DATE_FORMAT.format(time);
 }
 const MINUTE = 60000;
 export const LENGTHS: Record<string, [number, number]> = {
@@ -98,6 +100,15 @@ export function collectionTracks(
   now = Date.now(),
 ) {
   if (!tracks.length) return [];
+  if (
+    !filters.query.trim() &&
+    !filters.genre &&
+    !filters.age &&
+    !filters.length &&
+    filters.sort === "order"
+  ) {
+    return tracks;
+  }
   const rows = tracks.map((track) => {
     const release = Date.parse(
       track.album.release_date || facts[track.uri]?.release_date || "",
