@@ -2067,18 +2067,29 @@ export function cursorAt(lines: CreatorLine[], ms: number): Cursor {
 export function lineSpan(line: CreatorLine, onlyTimed = false) {
   const lineTiming = lineTimingOnly(line);
   if (lineTiming) return lineTiming;
-  const units = onlyTimed ? line.units.filter(timed) : line.units;
-  const starts = units.flatMap((unit) =>
-    unit.start === undefined ? [] : [unit.start],
-  );
-  const ends = units.flatMap((unit) =>
-    unit.end === undefined ? [] : [unit.end],
-  );
-  if (!starts.length) return null;
-  return {
-    start: Math.min(...starts),
-    end: Math.max(...(ends.length ? ends : starts)),
-  };
+  let start = Infinity;
+  let end = -Infinity;
+  let hasStart = false;
+  let hasEnd = false;
+  for (let i = 0; i < line.units.length; i++) {
+    const unit = line.units[i];
+    if (onlyTimed && !timed(unit)) continue;
+    if (unit.start !== undefined) {
+      hasStart = true;
+      if (unit.start < start) start = unit.start;
+      if (!hasEnd && unit.start > end) end = unit.start;
+    }
+    if (unit.end !== undefined) {
+      if (!hasEnd) {
+        hasEnd = true;
+        end = unit.end;
+      } else if (unit.end > end) {
+        end = unit.end;
+      }
+    }
+  }
+  if (!hasStart) return null;
+  return { start, end };
 }
 
 /** Lines and words sung at `position`; overlapping lines sing together. */

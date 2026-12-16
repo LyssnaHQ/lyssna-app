@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AudioLines, Timer, X } from "lucide-react";
 import { rpc } from "./bridge";
 import { analyseOnsets, minimumTempoMs } from "./beat-analysis";
@@ -111,7 +111,7 @@ function NumberField({
   );
 }
 
-export function BeatControls({
+export const BeatControls = memo(function BeatControls({
   uri,
   audioId,
   beat,
@@ -435,4 +435,4 @@ export function BeatControls({
       )}
     </div>
   );
-}
+});

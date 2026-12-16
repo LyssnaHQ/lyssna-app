@@ -283,6 +283,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 2px;
+  contain: layout style;
 }
 /* Room to scroll the last line up; as padding it would stop the list
    shrinking for the spectrogram. */
@@ -359,6 +360,7 @@
   border-left: 3px solid #ffffff2e;
   border-radius: 8px;
   background: #ffffff08;
+  contain: layout style;
 }
 .ttml-card.ttml-line {
   grid-template-columns: 44px minmax(0, 1fr) auto auto;
@@ -1819,7 +1821,7 @@
   z-index: var(--lane, 0);
   padding-top: 4px;
 }
-.ttml-spectrum-word:has(small) {
+.ttml-spectrum-word.has-roman {
   --row: 38px;
 }
 .ttml-spectrum-head {

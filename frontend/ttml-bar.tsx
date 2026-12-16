@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Gauge } from "lucide-react";
 import { formatTime } from "./ttml-creator-model";
 
@@ -10,7 +10,7 @@ export interface BarSpan {
 
 /** The song's loudness with the played part and the picked lines shaded;
  *  click or drag to seek. */
-export function TtmlWave({
+export const TtmlWave = memo(function TtmlWave({
   position,
   duration,
   peaks,
@@ -24,78 +24,120 @@ export function TtmlWave({
   onSeek: (ms: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const timeEl = useRef<HTMLSpanElement>(null);
+  const waveCache = useRef<{
+    canvas: HTMLCanvasElement;
+    width: number;
+    height: number;
+    scale: number;
+    peaks: Uint8Array | null;
+  } | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const draggingRef = useRef<number | null>(null);
+  const hoverRef = useRef<number | null>(null);
+  const live = useRef({ position, duration, peaks, spans, width: 0 });
   const [width, setWidth] = useState(0);
-  const [dragging, setDragging] = useState<number | null>(null);
-  const [hover, setHover] = useState<number | null>(null);
-  useEffect(() => {
-    const element = canvas.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setWidth(entry.contentRect.width),
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  const shown = dragging ?? position;
-  useEffect(() => {
+  live.current = { position, duration, peaks, spans, width };
+
+  const draw = useCallback(() => {
     const element = canvas.current;
     const context = element?.getContext("2d");
-    if (!element || !context || !width) return;
-    const scale = devicePixelRatio;
+    const {
+      width: viewWidth,
+      duration: dur,
+      peaks: curPeaks,
+      spans: curSpans,
+      position: curPos,
+    } = live.current;
+    if (!element || !context || !viewWidth) return;
+    const scale = devicePixelRatio || 1;
     const height = element.clientHeight;
-    // Resizing the backing store every frame is costly; only on change.
-    if (element.width !== Math.round(width * scale))
-      element.width = Math.round(width * scale);
-    if (element.height !== Math.round(height * scale))
-      element.height = Math.round(height * scale);
-    context.setTransform(scale, 0, 0, scale, 0, 0);
-    context.clearRect(0, 0, width, height);
-    const span = Math.max(1, duration);
-    const x = (ms: number) => (Math.min(span, Math.max(0, ms)) / span) * width;
-    // A filled envelope with the played part tinted and the current line
-    // shaded, after the AMLL TTML Tool's timeline.
-    const played = x(shown);
-    const middle = height / 2;
-    const reach = middle - 4;
-    const columns = Math.ceil(width);
-    const level = new Float32Array(columns + 1);
-    for (let left = 0; left <= columns; left++) {
-      let loud = 0;
-      if (peaks?.length) {
-        const from = Math.floor((left / width) * peaks.length);
-        const to = Math.max(
-          from + 1,
-          Math.floor(((left + 1) / width) * peaks.length),
-        );
-        for (let index = from; index < to && index < peaks.length; index++)
-          loud = Math.max(loud, peaks[index] / 255);
+    if (!height) return;
+    const pixelW = Math.round(viewWidth * scale);
+    const pixelH = Math.round(height * scale);
+    if (element.width !== pixelW) element.width = pixelW;
+    if (element.height !== pixelH) element.height = pixelH;
+
+    let cached = waveCache.current;
+    if (
+      !cached ||
+      cached.width !== viewWidth ||
+      cached.height !== height ||
+      cached.scale !== scale ||
+      cached.peaks !== curPeaks
+    ) {
+      const off = cached?.canvas ?? document.createElement("canvas");
+      off.width = pixelW;
+      off.height = pixelH;
+      const offCtx = off.getContext("2d");
+      if (offCtx) {
+        offCtx.setTransform(scale, 0, 0, scale, 0, 0);
+        offCtx.clearRect(0, 0, viewWidth, height);
+        const middle = height / 2;
+        const reach = middle - 4;
+        const columns = Math.ceil(viewWidth);
+        const level = new Float32Array(columns + 1);
+        if (curPeaks?.length) {
+          const peakLen = curPeaks.length;
+          for (let left = 0; left <= columns; left++) {
+            const from = Math.floor((left / viewWidth) * peakLen);
+            const to = Math.max(
+              from + 1,
+              Math.floor(((left + 1) / viewWidth) * peakLen),
+            );
+            let loud = 0;
+            for (let index = from; index < to && index < peakLen; index++) {
+              const v = curPeaks[index] / 255;
+              if (v > loud) loud = v;
+            }
+            level[left] = loud;
+          }
+        }
+        offCtx.beginPath();
+        offCtx.moveTo(0, middle);
+        for (let left = 0; left <= columns; left++) {
+          const near =
+            (level[left > 0 ? left - 1 : 0] +
+              level[left] * 2 +
+              level[left < columns ? left + 1 : columns]) *
+            0.25;
+          offCtx.lineTo(left, middle - Math.max(0.5, near * reach));
+        }
+        for (let left = columns; left >= 0; left--) {
+          const near =
+            (level[left > 0 ? left - 1 : 0] +
+              level[left] * 2 +
+              level[left < columns ? left + 1 : columns]) *
+            0.25;
+          offCtx.lineTo(left, middle + Math.max(0.5, near * reach));
+        }
+        offCtx.closePath();
+        offCtx.fillStyle = "#1ed76066";
+        offCtx.fill();
       }
-      level[left] = loud;
+      cached = {
+        canvas: off,
+        width: viewWidth,
+        height,
+        scale,
+        peaks: curPeaks,
+      };
+      waveCache.current = cached;
     }
-    context.beginPath();
-    context.moveTo(0, middle);
-    for (let left = 0; left <= columns; left++) {
-      const near =
-        (level[Math.max(0, left - 1)] +
-          level[left] * 2 +
-          level[Math.min(columns, left + 1)]) /
-        4;
-      context.lineTo(left, middle - Math.max(0.5, near * reach));
-    }
-    for (let left = columns; left >= 0; left--) {
-      const near =
-        (level[Math.max(0, left - 1)] +
-          level[left] * 2 +
-          level[Math.min(columns, left + 1)]) /
-        4;
-      context.lineTo(left, middle + Math.max(0.5, near * reach));
-    }
-    context.closePath();
-    context.fillStyle = "#1ed76066";
-    context.fill();
+
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, pixelW, pixelH);
+    context.drawImage(cached.canvas, 0, 0);
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+
+    const shown = draggingRef.current ?? curPos;
+    const span = Math.max(1, dur);
+    const x = (ms: number) =>
+      (Math.min(span, Math.max(0, ms)) / span) * viewWidth;
+    const played = x(shown);
     context.fillStyle = "#1ed7601f";
     context.fillRect(0, 0, played, height);
-    for (const line of spans) {
+    for (const line of curSpans) {
       if (!line.current) continue;
       const left = x(line.start);
       const right = Math.max(left + 1, x(line.end));
@@ -105,13 +147,14 @@ export function TtmlWave({
       context.fillRect(left, 0, 1, height);
       context.fillRect(right - 1, 0, 1, height);
     }
-    if (hover !== null && dragging === null) {
+    const hover = hoverRef.current;
+    if (hover !== null && draggingRef.current === null) {
       context.fillStyle = "#1ed760a6";
       context.fillRect(Math.round(hover), 0, 1, height);
-      const label = formatTime((hover / width) * span);
+      const label = formatTime((hover / viewWidth) * span);
       context.font = '11px "Cascadia Mono", Consolas, monospace';
       const box = context.measureText(label).width + 10;
-      const at = hover + box + 4 > width ? hover - box - 4 : hover + 4;
+      const at = hover + box + 4 > viewWidth ? hover - box - 4 : hover + 4;
       context.fillStyle = "#000000b3";
       context.beginPath();
       context.roundRect(at, 4, box, 16, 4);
@@ -122,18 +165,43 @@ export function TtmlWave({
     }
     context.fillStyle = "#1ed760";
     context.fillRect(Math.round(played) - 1, 0, 2, height);
-  }, [width, peaks, spans, shown, duration, hover, dragging]);
+    if (timeEl.current) timeEl.current.textContent = formatTime(shown);
+  }, []);
 
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      rectRef.current = null;
+      setWidth(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    draw();
+  }, [width, peaks, spans, position, duration, draw]);
+
+  const getRect = () => {
+    const element = canvas.current!;
+    return (
+      rectRef.current ?? (rectRef.current = element.getBoundingClientRect())
+    );
+  };
   const timeAt = (clientX: number) => {
-    const box = canvas.current!.getBoundingClientRect();
+    const box = getRect();
     return (
       (Math.min(box.width, Math.max(0, clientX - box.left)) / box.width) *
       duration
     );
   };
+  const shown = draggingRef.current ?? position;
   return (
     <>
-      <span className="ttml-bar-time">{formatTime(shown)}</span>
+      <span ref={timeEl} className="ttml-bar-time">
+        {formatTime(shown)}
+      </span>
       <canvas
         ref={canvas}
         className={`ttml-bar-wave${peaks ? "" : " loading"}`}
@@ -141,25 +209,39 @@ export function TtmlWave({
         aria-label="Song position"
         aria-valuemin={0}
         aria-valuemax={duration}
-        aria-valuenow={Math.round(shown)}
+        aria-valuenow={Math.round(shown / 1000) * 1000}
         tabIndex={0}
+        onPointerEnter={(event) => {
+          rectRef.current = event.currentTarget.getBoundingClientRect();
+        }}
         onPointerDown={(event) => {
+          rectRef.current = event.currentTarget.getBoundingClientRect();
           event.currentTarget.setPointerCapture(event.pointerId);
-          setDragging(timeAt(event.clientX));
+          draggingRef.current = timeAt(event.clientX);
+          draw();
         }}
         onPointerMove={(event) => {
-          setHover(
-            event.clientX - event.currentTarget.getBoundingClientRect().left,
-          );
-          if (dragging !== null) setDragging(timeAt(event.clientX));
+          const box = getRect();
+          hoverRef.current = event.clientX - box.left;
+          if (draggingRef.current !== null)
+            draggingRef.current = timeAt(event.clientX);
+          draw();
         }}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={() => {
+          rectRef.current = null;
+          hoverRef.current = null;
+          draw();
+        }}
         onPointerUp={(event) => {
-          if (dragging === null) return;
+          if (draggingRef.current === null) return;
           onSeek(timeAt(event.clientX));
-          setDragging(null);
+          draggingRef.current = null;
+          draw();
         }}
-        onPointerCancel={() => setDragging(null)}
+        onPointerCancel={() => {
+          draggingRef.current = null;
+          draw();
+        }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
@@ -170,10 +252,10 @@ export function TtmlWave({
       <span className="ttml-bar-time">{formatTime(duration)}</span>
     </>
   );
-}
+});
 
 /** Playback speed beside the song in the player bar while the creator is open. */
-export function CreatorSpeed({
+export const CreatorSpeed = memo(function CreatorSpeed({
   speed,
   min,
   max,
@@ -222,4 +304,4 @@ export function CreatorSpeed({
       <output>{speed.toFixed(2)}×</output>
     </div>
   );
-}
+});

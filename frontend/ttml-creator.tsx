@@ -56,6 +56,7 @@ import {
   type ReviewQuoteWord,
 } from "./review-quotes";
 import { Cover, lyricSourceName, usePlaybackClock } from "./components";
+import { frameDue } from "./frame-cap";
 import type { AppState } from "./state";
 import type {
   AppleOriginal,
@@ -158,6 +159,7 @@ import {
   songArtists,
   lineVoice,
   lineSinger,
+  togetherOf,
   unitVoice,
   unitSinger,
   setLineVoice,
@@ -385,7 +387,15 @@ const LineAdder = memo(function LineAdder({
   );
 });
 
-function TimePill({ ms, end }: { ms?: number; end?: boolean }) {
+const EMPTY_COVERED: [number, number][] = [];
+
+const TimePill = memo(function TimePill({
+  ms,
+  end,
+}: {
+  ms?: number;
+  end?: boolean;
+}) {
   const pill = useRef<HTMLSpanElement>(null);
   const shown = useRef(ms);
   useEffect(() => {
@@ -405,7 +415,7 @@ function TimePill({ ms, end }: { ms?: number; end?: boolean }) {
       {ms === undefined ? "--:--.---" : formatTime(ms)}
     </span>
   );
-}
+});
 
 // The submission in the editor and how it opened, kept while the creator is
 // closed so fixes are still told apart from the original afterwards.
@@ -759,9 +769,10 @@ export function TtmlCreator({
   useEffect(() => {
     setSlowed(false);
   }, [recordingId]);
+  const { rate: ownRate, setRate: ownSetRate, play: ownPlay } = own;
   useEffect(() => {
-    if (!local && !slowed && recordingOver && own.rate !== 1) own.setRate(1);
-  }, [local, slowed, recordingOver, own]);
+    if (!local && !slowed && recordingOver && ownRate !== 1) ownSetRate(1);
+  }, [local, slowed, recordingOver, ownRate, ownSetRate]);
   // Slowed playback reaches audio Soloist hasn't played yet; Soloist plays
   // it at 1× instead, which records it.
   useEffect(() => {
@@ -883,10 +894,17 @@ export function TtmlCreator({
   // Discord shows what's being synced, if the listener turned it on.
   const presence = !!state.settings.ttml_discord_presence;
   const presenceSince = useRef<{ uri: string; at: number }>(undefined);
-  const leads = lines.filter((line) => !line.background && line.units.length);
-  const timedLines = leads.filter((line) =>
-    line.units.some((unit) => unit.start !== undefined),
-  ).length;
+  const { leads, timedLines } = useMemo(() => {
+    const leadLines = lines.filter(
+      (line) => !line.background && line.units.length,
+    );
+    let timedCount = 0;
+    for (let i = 0; i < leadLines.length; i++) {
+      if (leadLines[i].units.some((unit) => unit.start !== undefined))
+        timedCount++;
+    }
+    return { leads: leadLines, timedLines: timedCount };
+  }, [lines]);
   useEffect(() => {
     if (!presence || !track) {
       void rpc("ttml_presence", { presence: null }).catch(() => {});
@@ -978,39 +996,109 @@ export function TtmlCreator({
     metadata,
   ]);
 
+  const lastDraftInputs = useRef<{
+    uri: string;
+    lines: CreatorLine[];
+    text: string;
+    metadata: MetaEntry[] | undefined;
+    appleOriginal: AppleOriginal | undefined;
+  } | null>(null);
+  const pendingDraft = useRef<{
+    uri: string;
+    payload: NonNullable<Parameters<typeof writeDraft>[1]>;
+    timer: number;
+  } | null>(null);
+  const lastSavedStamp = useRef(0);
+  const flushDraft = useCallback(() => {
+    const pending = pendingDraft.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingDraft.current = null;
+    writeDraft(pending.uri, pending.payload);
+  }, []);
+  useEffect(() => {
+    window.addEventListener("pagehide", flushDraft);
+    return () => {
+      window.removeEventListener("pagehide", flushDraft);
+      flushDraft();
+    };
+  }, [flushDraft]);
   useEffect(() => {
     if (!track) return;
     current.current = { uri: track.uri, lines, text, metadata };
     // The load above ran in this same commit; these are the previous song's.
     if (saved.current.loading) {
+      flushDraft();
       saved.current.loading = false;
+      lastDraftInputs.current = {
+        uri: track.uri,
+        lines,
+        text,
+        metadata,
+        appleOriginal,
+      };
       return;
     }
-    const content = contentOf(lines, text, metadata);
-    if (saved.current.uri !== track.uri || saved.current.content === content)
+    if (saved.current.uri !== track.uri) return;
+    const prev = lastDraftInputs.current;
+    if (
+      prev &&
+      prev.uri === track.uri &&
+      prev.lines === lines &&
+      prev.text === text &&
+      prev.metadata === metadata &&
+      prev.appleOriginal === appleOriginal
+    )
       return;
-    saved.current.content = content;
+    lastDraftInputs.current = {
+      uri: track.uri,
+      lines,
+      text,
+      metadata,
+      appleOriginal,
+    };
     versions.current.changed = true;
     if (!lines.length && !text.trim()) {
+      if (pendingDraft.current) {
+        window.clearTimeout(pendingDraft.current.timer);
+        pendingDraft.current = null;
+      }
       writeDraft(track.uri, null);
       forgetWorking(track.uri);
+      lastSavedStamp.current = 0;
       setSavedAt(undefined);
       setAppleOriginal(undefined);
       return;
     }
     const now = Date.now();
-    writeDraft(track.uri, {
+    const payload = {
       lines,
       text,
       metadata,
       savedAt: now,
       song: track,
       appleOriginal,
-    });
-    setSavedAt(now);
+    };
     markWorking(track.uri);
-    snapshot(false);
-  }, [track, lines, text, metadata, snapshot, appleOriginal]);
+    if (
+      lastSavedStamp.current === 0 ||
+      now - lastSavedStamp.current >= 15_000
+    ) {
+      lastSavedStamp.current = now;
+      setSavedAt(now);
+    }
+    if (pendingDraft.current) {
+      if (pendingDraft.current.uri !== track.uri) flushDraft();
+      else window.clearTimeout(pendingDraft.current.timer);
+    }
+    const uri = track.uri;
+    const timer = window.setTimeout(() => {
+      pendingDraft.current = null;
+      writeDraft(uri, payload);
+      snapshot(false);
+    }, 400);
+    pendingDraft.current = { uri, payload, timer };
+  }, [track, lines, text, metadata, snapshot, appleOriginal, flushDraft]);
 
   useEffect(() => () => void onSpeed(1), [onSpeed]);
 
@@ -2188,11 +2276,50 @@ export function TtmlCreator({
   const dropClass = (key: string) =>
     drop.startsWith(`${key}:`) ? ` drop-${drop.slice(key.length + 1)}` : "";
   // Each singer's colour, as the lyrics view gives it.
-  const voiceColours = resolveSongVoices(
-    lines.map((line, index) => {
-      const voice = lineVoice(lines, index);
-      const sungFor = (at: number) =>
-        at === TOGETHER ? "together" : at >= 0 ? voiceStyleFor(at) : undefined;
+  const {
+    lineVoices,
+    unitVoices,
+    voiceColours,
+    lineSpans,
+    lineHasSplitReading,
+  } = useMemo(() => {
+    const lv: number[] = new Array(lines.length);
+    const uv: number[][] = new Array(lines.length);
+    const spans: ReturnType<typeof lineSpan>[] = new Array(lines.length);
+    const hasSplit: boolean[] = new Array(lines.length);
+    let voices: string[] = [];
+    let together: string | undefined;
+    const sungFor = (at: number) =>
+      at === TOGETHER ? "together" : at >= 0 ? voiceStyleFor(at) : undefined;
+    const resolvedInput = lines.map((line, index) => {
+      if (line.part) {
+        const parsed = line.singer ? voicesOf(line.singer) : [];
+        voices = parsed.length > 1 ? parsed : [];
+        together = voices.length ? togetherOf(voices) : undefined;
+      }
+      const voice =
+        line.sungBy && line.sungBy === together
+          ? TOGETHER
+          : voices.length
+            ? Math.max(0, voices.indexOf(line.sungBy ?? ""))
+            : -1;
+      lv[index] = voice;
+      spans[index] = lineSpan(line);
+      let splitAny = false;
+      const rowVoices: number[] = new Array(line.units.length);
+      const words = line.units.map((unit, u) => {
+        if (!splitAny && romanParts(unit).length > 1) splitAny = true;
+        const unitV =
+          unit.sungBy && unit.sungBy === together
+            ? TOGETHER
+            : unit.sungBy
+              ? voices.indexOf(unit.sungBy)
+              : -1;
+        rowVoices[u] = unitV;
+        return { sung_by: sungFor(unitV) };
+      });
+      uv[index] = rowVoices;
+      hasSplit[index] = splitAny;
       return {
         section: line.part,
         section_singer: line.singer,
@@ -2202,19 +2329,23 @@ export function TtmlCreator({
             : voice > 0
               ? voiceStyleFor(voice)
               : undefined,
-        words: line.units.map((_, unit) => {
-          const own = unitVoice(lines, { line: index, unit });
-          return { sung_by: sungFor(own) };
-        }),
+        words,
       } as Line;
-    }),
-  );
+    });
+    return {
+      lineVoices: lv,
+      unitVoices: uv,
+      voiceColours: resolveSongVoices(resolvedInput),
+      lineSpans: spans,
+      lineHasSplitReading: hasSplit,
+    };
+  }, [lines]);
   const voiceStyle = (rgb?: string) =>
     rgb ? ({ "--voice-rgb": rgb } as CSSProperties) : undefined;
   const wordRgb = (at: Cursor) => {
     const { lineRgb, voiceRgbs } = voiceColours[at.line] ?? {};
     if (!voiceRgbs) return lineRgb;
-    const own = unitVoice(lines, at);
+    const own = unitVoices[at.line]?.[at.unit] ?? -1;
     return own === TOGETHER
       ? voiceRgbs.at(-1)
       : own >= 0
@@ -2728,7 +2859,13 @@ export function TtmlCreator({
     restructure(next);
     notify(`Split Japanese words per symbol. ${MODIFIER}+Z undoes it.`);
   };
-  const splitJapaneseButton = hasJapanese(lines) && (
+  const containsJapanese = useMemo(() => hasJapanese(lines), [lines]);
+  const hasAnyWordRoman = useMemo(() => lines.some(hasWordRoman), [lines]);
+  const savedAtText = useMemo(
+    () => (savedAt ? `Saved ${savedLabel(savedAt)}` : "Not saved yet"),
+    [savedAt],
+  );
+  const splitJapaneseButton = containsJapanese && (
     <button
       onClick={splitSymbols}
       title="Split every Japanese word into one piece per symbol. Small kana stay with the sound before them; words with a reading stay whole."
@@ -2851,8 +2988,12 @@ export function TtmlCreator({
   useEffect(() => {
     if (!clipping) return;
     let frame = 0;
+    let shown = 0;
     const tick = (time: number) => {
-      setClipNow(time);
+      if (frameDue(shown, time)) {
+        shown = time;
+        setClipNow(time);
+      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -2882,7 +3023,7 @@ export function TtmlCreator({
       if (!track || !range || range.end <= range.start) return;
       setCursor(at);
       if (local) {
-        own.play(range.start, range.end);
+        ownPlay(range.start, range.end);
         return;
       }
       if (recordingOver && !recordedOver(range.start, range.end)) {
@@ -2917,7 +3058,7 @@ export function TtmlCreator({
       onPlayer,
       notify,
       local,
-      own,
+      ownPlay,
       recordingOver,
       recordingId,
       recordedOver,
@@ -2936,38 +3077,55 @@ export function TtmlCreator({
     },
     [],
   );
+  const clockRead = clock.read;
   const changeSpeed = useCallback(
     (next: number) => {
       if (recordingOver) {
         if (next === 1) {
           if (local) setSlowed(false);
-          else own.setRate(1);
+          else ownSetRate(1);
           return;
         }
-        if (!local && !recordedOver(clock.read())) {
+        if (!local && !recordedOver(clockRead())) {
           notify(
             "Soloist hasn't played this part yet. Play it at 1× once, then slow it down.",
           );
           return;
         }
-        own.setRate(next);
+        ownSetRate(next);
         setSlowed(true);
-      } else if (local) own.setRate(next);
+      } else if (local) ownSetRate(next);
       else if (native)
         void onSpeed(next).catch((error) => notify(String(error), true));
     },
-    [onSpeed, notify, local, native, own, recordingOver, recordedOver, clock],
+    [
+      onSpeed,
+      notify,
+      local,
+      native,
+      ownSetRate,
+      recordingOver,
+      recordedOver,
+      clockRead,
+    ],
   );
   const [speedDraft, setSpeedDraft] = useState<number | null>(null);
   const speedTimer = useRef(0);
-  const slideSpeed = (value: number) => {
-    setSpeedDraft(value);
-    clearTimeout(speedTimer.current);
-    speedTimer.current = window.setTimeout(() => {
-      changeSpeed(value);
-      speedTimer.current = window.setTimeout(() => setSpeedDraft(null), 1000);
-    }, 120);
-  };
+  const slideSpeed = useCallback(
+    (value: number) => {
+      setSpeedDraft(value);
+      clearTimeout(speedTimer.current);
+      speedTimer.current = window.setTimeout(() => {
+        changeSpeed(value);
+        speedTimer.current = window.setTimeout(() => setSpeedDraft(null), 1000);
+      }, 120);
+    },
+    [changeSpeed],
+  );
+  const handleCreatorSpeed = useCallback(
+    (value: number) => slideSpeed(clampSpeed(value)),
+    [slideSpeed],
+  );
   useEffect(() => () => clearTimeout(speedTimer.current), []);
   const shownSpeed = speedDraft ?? rate;
   const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
@@ -3660,7 +3818,11 @@ export function TtmlCreator({
   }, [touring]);
 
   const issues = useMemo(() => problems(lines), [lines]);
-  const { done, total, lineTimed } = progress(lines);
+  const { done, total, lineTimed } = useMemo(() => progress(lines), [lines]);
+  const toggleBeatSnap = useCallback(
+    (on: boolean) => setAssistance({ ...assistance, mode: on ? "beat" : "off" }),
+    [assistance, setAssistance],
+  );
   const entries = useMemo(
     () =>
       track
@@ -4188,9 +4350,7 @@ export function TtmlCreator({
           </div>
         )}
         <div className="ttml-actions">
-          <span className="ttml-saved">
-            {savedAt ? `Saved ${savedLabel(savedAt)}` : "Not saved yet"}
-          </span>
+          <span className="ttml-saved">{savedAtText}</span>
           <button onClick={openSaves} title="Saves and earlier versions">
             <History size={15} />
             <span className="ttml-label">Saves</span>
@@ -4482,13 +4642,13 @@ export function TtmlCreator({
               <button
                 className={`ttml-roman-toggle${syncRoman ? " active" : ""}`}
                 aria-pressed={syncRoman}
-                disabled={!lines.some(hasWordRoman)}
+                disabled={!hasAnyWordRoman}
                 onClick={() => {
                   setSyncRoman(!syncRoman);
                   writeStorage(SYNC_ROMAN_KEY, syncRoman ? null : "1");
                 }}
                 title={
-                  lines.some(hasWordRoman)
+                  hasAnyWordRoman
                     ? "Show each word's romanization instead of its text"
                     : "Fill in word readings or use Auto romanize first"
                 }
@@ -4857,7 +5017,7 @@ export function TtmlCreator({
                     data-line={lineIndex}
                     {...pickProps(lineIndex)}
                     onContextMenu={(event) => openLineMenu(event, lineIndex)}
-                    className={`ttml-card ttml-line${voiceClass(VOICE_CLASS, lineVoice(lines, lineIndex))}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${cursor.line === lineIndex ? " current" : ""}${line.units.length ? "" : " empty"}${playingLine === lineIndex || liveWords.singing.has(lineIndex) ? " playing" : ""}${picked.has(lineIndex) ? " picked" : ""}${drag?.kind === "line" && drag.selected.has(lineIndex) ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
+                    className={`ttml-card ttml-line${voiceClass(VOICE_CLASS, lineVoices[lineIndex] ?? -1)}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${cursor.line === lineIndex ? " current" : ""}${line.units.length ? "" : " empty"}${playingLine === lineIndex || liveWords.singing.has(lineIndex) ? " playing" : ""}${picked.has(lineIndex) ? " picked" : ""}${drag?.kind === "line" && drag.selected.has(lineIndex) ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
                     onClick={(event) => {
                       const target = event.target as Element;
                       if (
@@ -5328,7 +5488,7 @@ export function TtmlCreator({
                             >
                               <TimePill ms={unit.start} />
                               <span
-                                className={`ttml-word${voiceClass(WORD_VOICE_CLASS, unitVoice(lines, at))}${wordRgb(at) ? " voiced" : ""}`}
+                                className={`ttml-word${voiceClass(WORD_VOICE_CLASS, unitVoices[lineIndex]?.[unitIndex] ?? -1)}${wordRgb(at) ? " voiced" : ""}`}
                                 style={voiceStyle(wordRgb(at))}
                                 title={
                                   syncRoman && unit.roman
@@ -5344,12 +5504,7 @@ export function TtmlCreator({
                               </span>
                               {!syncRoman &&
                                 (parts.length > 1 ||
-                                  // Every word of a line with split readings
-                                  // keeps the row, blank unless split, so
-                                  // the end times line up.
-                                  all.some(
-                                    (each) => romanParts(each).length > 1,
-                                  )) &&
+                                  lineHasSplitReading[lineIndex]) &&
                                 (parts.length > 1 ? (
                                   pieces
                                 ) : (
@@ -5370,12 +5525,12 @@ export function TtmlCreator({
                     )}
                     {!writing && (
                       <div className="ttml-line-side">
-                        <TimePill ms={lineSpan(line)?.start} />
+                        <TimePill ms={lineSpans[lineIndex]?.start} />
                         <TimePill
                           ms={
                             lineTimingOnly(line) ||
                             line.units.some((unit) => unit.end !== undefined)
-                              ? lineSpan(line)?.end
+                              ? lineSpans[lineIndex]?.end
                               : undefined
                           }
                           end
@@ -5435,7 +5590,7 @@ export function TtmlCreator({
           audioId={shownAudioId}
           covered={
             audioId === undefined && recordingOver
-              ? (coverage?.covered ?? [])
+              ? (coverage?.covered ?? EMPTY_COVERED)
               : undefined
           }
           duration={audioDuration}
@@ -5454,13 +5609,7 @@ export function TtmlCreator({
           onDivide={setDivide}
           assistance={assistance}
           onSnap={
-            assistance.mode === "spectrum"
-              ? undefined
-              : (on) =>
-                  setAssistance({
-                    ...assistance,
-                    mode: on ? "beat" : "off",
-                  })
+            assistance.mode === "spectrum" ? undefined : toggleBeatSnap
           }
           heard={heard}
           read={read}
@@ -5695,7 +5844,7 @@ export function TtmlCreator({
             min={MIN_SPEED}
             max={MAX_SPEED}
             enabled={native || local || recordingOver}
-            onSpeed={(value) => slideSpeed(clampSpeed(value))}
+            onSpeed={handleCreatorSpeed}
           />,
           playbar.speed,
         )}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rpc } from "./bridge";
+import { frameDue } from "./frame-cap";
+import { windowActivity } from "./window-activity";
 import type { PlayerRequest } from "./types";
 
 type Anchor = {
@@ -94,8 +96,12 @@ export function useCreatorPlayer({
   useEffect(() => {
     if (!anchor.playing) return;
     let frame = 0;
+    let shown = 0;
     const tick = (time: number) => {
-      setNow(time);
+      if (!document.hidden && !windowActivity().minimized && frameDue(shown, time)) {
+        shown = time;
+        setNow(time);
+      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);

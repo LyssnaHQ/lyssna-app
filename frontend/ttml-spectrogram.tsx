@@ -66,6 +66,7 @@ const SNAP_PX = 7;
 const MIN_ZOOM = 50;
 const MAX_ZOOM = 10000;
 const KEPT_TILES = 80;
+const MAX_TILE_BYTES = 96 * 1024 * 1024;
 const NOTES = "C C# D D# E F F# G G# A A# B".split(" ");
 
 export type { PitchScale };
@@ -208,49 +209,107 @@ export type VocalKind = "main" | "overlap" | "background";
 export function vocalLanes(
   lines: CreatorLine[],
 ): { lane: number; kind: VocalKind }[] {
-  const words = lines.map((line) => {
-    const timed = line.units.flatMap((unit) =>
-      unit.start !== undefined &&
-      unit.end !== undefined &&
-      unit.end > unit.start
-        ? [{ start: unit.start, end: unit.end }]
-        : [],
-    );
-    const span = timed.length ? null : lineSpan(line);
-    return span && span.end > span.start ? [span] : timed;
-  });
-  const clash = (a: number, b: number) =>
-    words[a].some((one) =>
-      words[b].some((two) => one.start < two.end && two.start < one.end),
-    );
+  const words: { start: number; end: number }[][] = new Array(lines.length);
+  const minStart = new Float64Array(lines.length);
+  const maxEnd = new Float64Array(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const timed: { start: number; end: number }[] = [];
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let u = 0; u < line.units.length; u++) {
+      const unit = line.units[u];
+      if (
+        unit.start !== undefined &&
+        unit.end !== undefined &&
+        unit.end > unit.start
+      ) {
+        timed.push({ start: unit.start, end: unit.end });
+        if (unit.start < lo) lo = unit.start;
+        if (unit.end > hi) hi = unit.end;
+      }
+    }
+    if (!timed.length) {
+      const span = lineSpan(line);
+      if (span && span.end > span.start) {
+        timed.push(span);
+        lo = span.start;
+        hi = span.end;
+      }
+    }
+    words[i] = timed;
+    minStart[i] = lo;
+    maxEnd[i] = hi;
+  }
+  const clash = (a: number, b: number) => {
+    if (maxEnd[a] <= minStart[b] || maxEnd[b] <= minStart[a]) return false;
+    const wa = words[a];
+    const wb = words[b];
+    for (let i = 0; i < wa.length; i++) {
+      const one = wa[i];
+      for (let j = 0; j < wb.length; j++) {
+        const two = wb[j];
+        if (one.start < two.end && two.start < one.end) return true;
+      }
+    }
+    return false;
+  };
   const lanes = lines.map(() => ({ lane: 0, kind: "main" as VocalKind }));
-  const order = (background: boolean) =>
-    lines
-      .map((line, index) => index)
-      .filter(
-        (index) =>
-          lines[index].background === background && words[index].length,
-      )
-      .sort((a, b) => words[a][0].start - words[b][0].start);
-  const place = (rows: number[][], index: number, from: number) => {
+  const order = (background: boolean) => {
+    const indices: number[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].background === background && words[i].length)
+        indices.push(i);
+    }
+    indices.sort((a, b) => minStart[a] - minStart[b]);
+    return indices;
+  };
+  const place = (
+    rows: number[][],
+    rowEnd: number[],
+    index: number,
+    from: number,
+  ) => {
     let lane = from;
-    while (rows[lane]?.some((other) => clash(index, other))) lane++;
+    const start = minStart[index];
+    while (true) {
+      const members = rows[lane];
+      if (!members || start >= rowEnd[lane]) break;
+      let hit = false;
+      for (let i = members.length - 1; i >= 0; i--) {
+        if (clash(index, members[i])) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) break;
+      lane++;
+    }
     (rows[lane] ??= []).push(index);
+    if (maxEnd[index] > (rowEnd[lane] ?? -Infinity))
+      rowEnd[lane] = maxEnd[index];
     return lane;
   };
   const leads = order(false);
   const leadRows: number[][] = [];
+  const leadRowEnd: number[] = [];
   for (const index of leads) {
-    const lane = place(leadRows, index, 0);
+    const lane = place(leadRows, leadRowEnd, index, 0);
     lanes[index] = { lane, kind: lane ? "overlap" : "main" };
   }
   const backingRows: number[][] = [];
+  const backingRowEnd: number[] = [];
   for (const index of order(true)) {
-    const under = leads
-      .filter((other) => clash(index, other))
-      .reduce((deepest, other) => Math.max(deepest, lanes[other].lane), 0);
+    let under = 0;
+    const end = maxEnd[index];
+    for (let i = 0; i < leads.length; i++) {
+      const other = leads[i];
+      if (minStart[other] >= end) break;
+      if (clash(index, other) && lanes[other].lane > under)
+        under = lanes[other].lane;
+    }
     lanes[index] = {
-      lane: place(backingRows, index, under + 1),
+      lane: place(backingRows, backingRowEnd, index, under + 1),
       kind: "background",
     };
   }
@@ -266,17 +325,43 @@ export function rulerStep(zoom: number) {
 }
 
 const tiles = new Map<string, Float32Array>();
+let tileBytes = 0;
 // A recording's newest tile at each place, shown while the next one loads.
 const latest = new Map<string, { data: Float32Array; columns: number }>();
+let latestBytes = 0;
 const asked = new Set<string>();
 function keep(key: string, data: Float32Array, place?: string, columns = 0) {
-  tiles.delete(key);
+  const old = tiles.get(key);
+  if (old) {
+    tileBytes -= old.byteLength;
+    tiles.delete(key);
+  }
   tiles.set(key, data);
-  while (tiles.size > KEPT_TILES) tiles.delete(tiles.keys().next().value!);
+  tileBytes += data.byteLength;
+  while (
+    tiles.size > 1 &&
+    (tiles.size > KEPT_TILES || tileBytes > MAX_TILE_BYTES)
+  ) {
+    const firstKey = tiles.keys().next().value!;
+    tileBytes -= tiles.get(firstKey)!.byteLength;
+    tiles.delete(firstKey);
+  }
   if (place === undefined) return;
-  latest.delete(place);
+  const oldLatest = latest.get(place);
+  if (oldLatest) {
+    latestBytes -= oldLatest.data.byteLength;
+    latest.delete(place);
+  }
   latest.set(place, { data, columns });
-  while (latest.size > KEPT_TILES) latest.delete(latest.keys().next().value!);
+  latestBytes += data.byteLength;
+  while (
+    latest.size > 1 &&
+    (latest.size > KEPT_TILES || latestBytes > MAX_TILE_BYTES)
+  ) {
+    const firstKey = latest.keys().next().value!;
+    latestBytes -= latest.get(firstKey)!.data.byteLength;
+    latest.delete(firstKey);
+  }
 }
 
 function coveredIn(covered: [number, number][], index: number) {
@@ -540,7 +625,7 @@ const SpectrogramStage = memo(function SpectrogramStage({
       {segments.map((segment) => (
         <div
           key={segment.key}
-          className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${segment.current ? " current" : ""}`}
+          className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${segment.current ? " current" : ""}${segment.roman ? " has-roman" : ""}`}
           style={
             {
               left: ms(segment.start) - windowLeft,
@@ -589,7 +674,7 @@ interface Drag {
   x: number;
 }
 
-export function TtmlSpectrogram({
+export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   uri,
   audioId,
   covered,
@@ -733,6 +818,7 @@ export function TtmlSpectrogram({
   const [loaded, setLoaded] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
+  const areaRectRef = useRef<DOMRect | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
   const hoverLineRef = useRef<HTMLDivElement>(null);
@@ -945,9 +1031,10 @@ export function TtmlSpectrogram({
   useEffect(() => {
     const element = area.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setWidth(entry.contentRect.width),
-    );
+    const observer = new ResizeObserver(([entry]) => {
+      areaRectRef.current = null;
+      setWidth(entry.contentRect.width);
+    });
     observer.observe(element);
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
@@ -1320,7 +1407,9 @@ export function TtmlSpectrogram({
     if (!drag) return;
     let latest: CreatorLine[] | null = null;
     let moved = false;
-    const move = (event: PointerEvent) => {
+    let pending: PointerEvent | null = null;
+    let dragFrame = 0;
+    const apply = (event: PointerEvent) => {
       const {
         lines,
         zoom,
@@ -1361,7 +1450,25 @@ export function TtmlSpectrogram({
           : moveEdge(lines, drag.at, drag.edge, time, event.altKey);
       setPreview(latest);
     };
+    const move = (event: PointerEvent) => {
+      pending = event;
+      if (dragFrame) return;
+      dragFrame = requestAnimationFrame(() => {
+        dragFrame = 0;
+        const nextEvent = pending;
+        pending = null;
+        if (nextEvent) apply(nextEvent);
+      });
+    };
     const up = () => {
+      if (dragFrame) {
+        cancelAnimationFrame(dragFrame);
+        dragFrame = 0;
+      }
+      if (pending) {
+        apply(pending);
+        pending = null;
+      }
       const { lines, onLines } = dragging.current;
       if (latest && latest !== lines) onLines(latest);
       setDrag(null);
@@ -1370,6 +1477,7 @@ export function TtmlSpectrogram({
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
     return () => {
+      if (dragFrame) cancelAnimationFrame(dragFrame);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
@@ -1542,8 +1650,14 @@ export function TtmlSpectrogram({
         <div
           ref={area}
           className="ttml-spectrum-main"
+          onPointerEnter={(event) => {
+            areaRectRef.current = event.currentTarget.getBoundingClientRect();
+          }}
           onPointerMove={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
+            const box =
+              areaRectRef.current ??
+              (areaRectRef.current =
+                event.currentTarget.getBoundingClientRect());
             hoverRef.current = {
               x: event.clientX - box.left,
               y: event.clientY - box.top,
@@ -1551,6 +1665,7 @@ export function TtmlSpectrogram({
             syncHover(scrollRef.current, live.current.zoom);
           }}
           onPointerLeave={() => {
+            areaRectRef.current = null;
             hoverRef.current = null;
             syncHover(scrollRef.current, live.current.zoom);
           }}
@@ -1805,4 +1920,4 @@ export function TtmlSpectrogram({
       </div>
     </section>
   );
-}
+});
