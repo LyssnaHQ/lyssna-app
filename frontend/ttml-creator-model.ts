@@ -1279,6 +1279,13 @@ export function appendWords(
   // A leading | continues the last word as a syllable, as does anything
   // after a word left open with a hyphen.
   const last = line.units[line.units.length - 1];
+  // A new line, such as a backing vocal, starts like the lines before it.
+  const above = lines
+    .slice(0, lineIndex)
+    .reverse()
+    .find((each) => each.units.length)?.units[0];
+  if (added.length && !line.units.length && capitalised(above))
+    added[0] = cased(added[0], true);
   if (added.length)
     added[0] = {
       ...added[0],

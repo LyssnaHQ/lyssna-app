@@ -879,6 +879,15 @@ describe("TTML Creator card editing", () => {
     expect(words(appendWords(lines, 1, "new"))[1]).toBe("new");
   });
 
+  it("capitalises a new line when the lines above it are", () => {
+    const capped = insertBlankLine(parseText("It's been so long"), 0);
+    expect(words(appendWords(capped, 1, "live"))[1]).toBe("Live");
+    const lower = insertBlankLine(parseText("it's been so long"), 0);
+    expect(words(appendWords(lower, 1, "live"))[1]).toBe("live");
+    const typed = appendWords(capped, 1, "live");
+    expect(words(appendWords(typed, 1, " on"))[1]).toBe("Live on");
+  });
+
   it("lights overlapping lines and words together", () => {
     const lines = parseText("whats my\n(whats my)\nnext");
     const time = (line: number, unit: number, start: number, end: number) =>
