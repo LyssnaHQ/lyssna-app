@@ -4249,22 +4249,24 @@ export function TtmlCreator({
                 notify={notify}
               />
             )}
-          <button
-            onClick={() => void submit()}
-            disabled={!done || !submittable || submitting}
-            aria-busy={submitting}
-            title={
-              uploadBlock ??
-              (submittable
-                ? "Send these lyrics to Lyssna so everyone gets them"
-                : track?.is_local
-                  ? "Match this local file to an ISRC first"
-                  : "Choose a Spotify or YouTube Music song")
-            }
-          >
-            <Send size={15} />
-            <span className="ttml-label">Submit to Lyssna</span>
-          </button>
+          {reviewTtml === undefined && (
+            <button
+              onClick={() => void submit()}
+              disabled={!done || !submittable || submitting}
+              aria-busy={submitting}
+              title={
+                uploadBlock ??
+                (submittable
+                  ? "Send these lyrics to Lyssna so everyone gets them"
+                  : track?.is_local
+                    ? "Match this local file to an ISRC first"
+                    : "Choose a Spotify or YouTube Music song")
+              }
+            >
+              <Send size={15} />
+              <span className="ttml-label">Submit to Lyssna</span>
+            </button>
+          )}
           <button
             className="primary"
             onClick={apply}
