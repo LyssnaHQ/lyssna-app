@@ -335,3 +335,32 @@ fn readings_timed_piece_by_piece_keep_each_pieces_timing() {
         ]
     );
 }
+
+#[test]
+fn pointed_hebrew_reads_from_its_vowel_points() {
+    let readers = Readers::default();
+    assert_eq!(joined(&["הָבָה נָגִילָה"], readers), "Hava nagila");
+    assert_eq!(joined(&["וְנִשְׂמְחָה"], readers), "Venismecha");
+    assert_eq!(joined(&["הָבָה נְרַנְּנָה"], readers), "Hava neranena");
+    assert_eq!(joined(&["שָׁלוֹם"], readers), "Shalom");
+    assert_eq!(joined(&["רוּחַ"], readers), "Ruach");
+    assert_eq!(joined(&["אַהֲבָה"], readers), "Ahava");
+}
+
+#[test]
+fn hebrew_split_over_syllables_keeps_each_reading_on_its_syllable() {
+    assert_eq!(
+        romanize_pieces(&["נָגִי", "לָה"], Readers::default()),
+        ["Nagi", "la"]
+    );
+}
+
+#[test]
+fn unpointed_hebrew_never_shows_transliteration_symbols() {
+    let reading = joined(&["יש בי אהבה"], Readers::default());
+    assert!(
+        reading.chars().all(|c| c.is_ascii_alphabetic() || c == ' '),
+        "{reading}"
+    );
+    assert_eq!(joined(&["עוד אומרים"], Readers::default()), "Od omrim");
+}

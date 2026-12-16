@@ -12,6 +12,7 @@
 //! script reads the line as one text so words split over syllables keep their
 //! reading, and the readings go back to the syllable each one starts in.
 
+mod hebrew;
 mod hepburn;
 pub mod japanese;
 
@@ -701,6 +702,7 @@ pub fn romanize_pieces(pieces: &[&str], readers: Readers) -> Vec<String> {
     read_korean(&mut cells);
     read_cyrillic(&mut cells, readers.ukrainian);
     read_greek(&mut cells);
+    hebrew::read(&mut cells);
     let mut out = vec![String::new(); pieces.len()];
     let mut emitted_ends_word = false;
     let mut emitted: Option<char> = None;
