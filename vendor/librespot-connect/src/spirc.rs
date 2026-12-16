@@ -1427,9 +1427,16 @@ impl SpircTask {
             provider: t.provider.clone(),
         });
 
+        // As in Spotify, a Jam guest sees only queued songs, not a DJ host's picks.
+        let hide_picks = self.connect_state.following_jam
+            && state_player
+                .context_metadata
+                .keys()
+                .any(|key| key.starts_with("dj."));
         let next_tracks: Vec<_> = state_player
             .next_tracks
             .iter()
+            .filter(|t| !hide_picks || t.is_queue())
             .map(|t| QueueTrack {
                 uri: t.uri.clone(),
                 provider: t.provider.clone(),
@@ -3898,6 +3905,44 @@ mod shuffle_tests {
             upcoming(&task)
         );
         assert!(!task.connect_state.repeat_track());
+        task.player.stop();
+    }
+
+    #[tokio::test]
+    async fn a_jam_guest_sees_only_queued_songs_from_a_dj_host() {
+        let mut task = task();
+        let now = task.server_now_ms();
+        let mut request = with_host_queue(
+            jam_transfer(3, 40_000, false, now),
+            &[(tracks()[9].clone(), "q9")],
+            false,
+        );
+        let Command::Transfer(transfer) = &mut request.command else {
+            unreachable!()
+        };
+        let context = transfer
+            .data
+            .as_mut()
+            .unwrap()
+            .current_session
+            .mut_or_insert_default()
+            .context
+            .mut_or_insert_default();
+        context
+            .metadata
+            .insert("dj.interactivity.localized_cta".into(), "Tap".into());
+        task.handle_request(request).await.unwrap();
+        assert!(
+            upcoming(&task).len() > 1,
+            "the guest still plays the DJ's picks"
+        );
+        let mut published = None;
+        while let Ok(event) = task.player_events.as_mut().unwrap().try_recv() {
+            if let PlayerEvent::SetQueue { next_tracks, .. } = event {
+                published = Some(next_tracks.into_iter().map(|t| t.uri).collect::<Vec<_>>());
+            }
+        }
+        assert_eq!(published, Some(vec![tracks()[9].clone()]));
         task.player.stop();
     }
 
