@@ -2256,6 +2256,7 @@ impl SpircTask {
     }
 
     fn set_jam_phase(&mut self, phase: JamPhase) {
+        self.connect_state.following_jam = phase == JamPhase::Following;
         if self.devices.set_jam_phase(phase) {
             info!("Jam: {phase:?}");
             self.player
@@ -2401,7 +2402,7 @@ impl SpircTask {
         // A queued song plays between list songs: the list stays where it was,
         // not lined up after an entry for the same song.
         if queue_changed || (loads && (!host_plays_queued || !has_queue)) {
-            self.line_up_jam_queue()?;
+            self.line_up_jam_queue(host_uid.as_deref())?;
         }
         // Songs the host added to the queue come apart from the Jam's list.
         let queued_changed = match host_queue {
@@ -2477,19 +2478,29 @@ impl SpircTask {
     }
 
     /// Lines the Jam's queue up after the current song, wherever it sits in it.
-    fn line_up_jam_queue(&mut self) -> Result<(), Error> {
+    fn line_up_jam_queue(&mut self, host_uid: Option<&str>) -> Result<(), Error> {
         let (uri, uid) = self
             .connect_state
             .current_track(|t| (t.uri.clone(), t.uid.clone()));
         let Ok(context) = self.connect_state.get_context(ContextType::Default) else {
             return Ok(());
         };
-        let index = ConnectState::find_index_in_context(context, |t| t.uid == uid)
-            .or_else(|_| ConnectState::find_index_in_context(context, |t| t.uri == uri));
+        let index = host_uid
+            .filter(|host| !host.is_empty())
+            .and_then(|host| ConnectState::find_index_in_context(context, |t| t.uid == host).ok())
+            .map_or_else(
+                || {
+                    ConnectState::find_index_in_context(context, |t| t.uid == uid)
+                        .or_else(|_| ConnectState::find_index_in_context(context, |t| t.uri == uri))
+                },
+                Ok,
+            );
         match index {
-            Ok(index) => self.connect_state.reset_playback_to_position(Some(index)),
-            Err(_) => self.connect_state.reset_next_tracks_to_context_start(),
+            Ok(index) => self.connect_state.reset_playback_to_position(Some(index))?,
+            Err(_) => self.connect_state.reset_next_tracks_to_context_start()?,
         }
+        // A DJ host's list can hold the playing song twice in a row.
+        self.connect_state.skip_next_copies_of_current()
     }
 
     async fn handle_disconnect(&mut self) -> Result<(), Error> {
@@ -3308,6 +3319,7 @@ impl SpircTask {
                 self.jam_has_guests = guests;
                 self.update_state = true;
             }
+            self.connect_state.following_jam = phase == JamPhase::Following;
             if self.devices.set_jam_phase(phase) {
                 info!("Jam: {phase:?} after {reason:?}");
             }
@@ -3403,6 +3415,7 @@ impl SpircTask {
     /// moment it starts. Guests keep the Jam name Spotify sends them.
     fn mark_jam_state(&mut self) {
         let following = self.devices.jam_phase() == JamPhase::Following;
+        self.connect_state.following_jam = following;
         let jam_on = following || (self.jam_host.is_some() && self.jam_has_guests);
         self.connect_state
             .set_mode("jam".into(), if jam_on { "on" } else { "off" }.into());
@@ -3803,6 +3816,88 @@ mod shuffle_tests {
             SpircPlayStatus::LoadingPlay { .. }
         ));
         assert_eq!(upcoming(&task), tracks()[5..]);
+        task.player.stop();
+    }
+
+    /// A DJ host's Jam list can hold the playing song more than once.
+    fn with_list(mut request: Request, list: &[(usize, &str)], host_uid: &str) -> Request {
+        use crate::protocol::{context_page::ContextPage, context_track::ContextTrack};
+        let Command::Transfer(transfer) = &mut request.command else {
+            unreachable!()
+        };
+        let state = transfer.data.as_mut().unwrap();
+        let tracks: Vec<_> = list
+            .iter()
+            .map(|(index, uid)| ContextTrack {
+                uri: Some(tracks()[*index].clone()),
+                uid: Some((*uid).into()),
+                ..Default::default()
+            })
+            .collect();
+        let session = state.current_session.mut_or_insert_default();
+        session.current_uid = Some(host_uid.into());
+        session.context.mut_or_insert_default().pages = vec![ContextPage {
+            tracks,
+            ..Default::default()
+        }];
+        let current = state
+            .playback
+            .mut_or_insert_default()
+            .current_track
+            .mut_or_insert_default();
+        current.uid = Some(host_uid.into());
+        request
+    }
+
+    #[tokio::test]
+    async fn a_jam_guest_never_plays_the_hosts_song_again_next() {
+        let list = [(2, "a"), (3, "b"), (3, "c"), (4, "d"), (5, "e")];
+        let mut guest = task();
+        let now = guest.server_now_ms();
+        guest
+            .handle_request(with_list(jam_transfer(3, 40_000, false, now), &list, "c"))
+            .await
+            .unwrap();
+        assert_eq!(upcoming(&guest)[..2], tracks()[4..6]);
+        guest.player.stop();
+
+        // Joined while already playing the song, with no uid to place it by.
+        let mut task = task();
+        let now = task.server_now_ms();
+        task.handle_request(jam_transfer(3, 40_000, false, now))
+            .await
+            .unwrap();
+        task.play_status = SpircPlayStatus::Playing {
+            nominal_start_time: task.now_ms() - 40_000,
+            preloading_of_next_track_triggered: false,
+        };
+        let list = [(9, "x"), (3, "y"), (3, "z"), (6, "w")];
+        let request = with_list(jam_transfer(3, 40_300, false, now), &list, "");
+        task.handle_request(request).await.unwrap();
+        assert_eq!(task.connect_state.context_uri(), JAM);
+        assert_eq!(upcoming(&task).first(), Some(&tracks()[6]));
+        task.player.stop();
+    }
+
+    #[tokio::test]
+    async fn a_jam_guest_with_repeat_on_waits_for_the_hosts_next_song() {
+        let mut task = task();
+        task.connect_state.set_repeat_context(true);
+        task.connect_state.set_repeat_track(true);
+        let now = task.server_now_ms();
+        task.handle_request(with_list(
+            jam_transfer(3, 40_000, false, now),
+            &[(3, "a")],
+            "a",
+        ))
+        .await
+        .unwrap();
+        assert!(
+            upcoming(&task).iter().all(|uri| uri != &tracks()[3]),
+            "{:?}",
+            upcoming(&task)
+        );
+        assert!(!task.connect_state.repeat_track());
         task.player.stop();
     }
 

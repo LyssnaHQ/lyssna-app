@@ -140,6 +140,9 @@ pub(super) struct ConnectState {
 
     /// The volume adjustment per step when handling individual volume adjustments.
     pub volume_step_size: u16,
+
+    /// Following a Jam, the host picks every song: repeat doesn't wrap its list.
+    pub following_jam: bool,
 }
 
 impl ConnectState {

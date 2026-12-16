@@ -68,6 +68,23 @@ impl<'ct> ConnectState {
         &self.player().next_tracks
     }
 
+    /// Drops list entries for the playing song from the head of the upcoming tracks.
+    pub fn skip_next_copies_of_current(&mut self) -> Result<(), Error> {
+        let uri = self.current_track(|t| t.uri.clone());
+        let before = self.next_tracks().len();
+        while self
+            .next_tracks()
+            .first()
+            .is_some_and(|t| t.uri == uri && !t.is_queue())
+        {
+            self.next_tracks_mut().remove(0);
+        }
+        if self.next_tracks().len() != before {
+            self.fill_up_next_tracks()?;
+        }
+        Ok(())
+    }
+
     /// Whether `uri` is among the upcoming tracks.
     pub fn has_next_track(&self, uri: &str) -> bool {
         self.next_tracks().iter().any(|track| track.uri == uri)

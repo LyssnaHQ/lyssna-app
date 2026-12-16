@@ -112,10 +112,10 @@ impl ConnectState {
     }
 
     pub fn repeat_context(&self) -> bool {
-        self.player().options.repeating_context
+        !self.following_jam && self.player().options.repeating_context
     }
 
     pub fn repeat_track(&self) -> bool {
-        self.player().options.repeating_track
+        !self.following_jam && self.player().options.repeating_track
     }
 }
