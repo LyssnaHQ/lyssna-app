@@ -239,7 +239,7 @@ import { GlassRefractionFilter } from "./glass-refraction";
 import { RecentsPage } from "./recents-page";
 import { WhatsNewPanel } from "./whats-new-panel";
 import { ReviewQuoteArea } from "./review-quote-menu";
-import { startNotifications } from "./lyssna-notifications";
+import { startNotifications, useNotifications } from "./lyssna-notifications";
 import { DiscographyPage } from "./discography-page";
 import { AlternatePicker } from "./alternate-picker";
 import {
@@ -880,6 +880,9 @@ function App() {
     ignoredReviews.all,
   );
   const reviewWaiting = waitingIds.filter((id) => !ignoredReview[id]).length;
+  const unreadNotices = useNotifications().filter(
+    (entry) => !entry.read,
+  ).length;
   const [reviewCheck, setReviewCheck] = useState(0);
   useEffect(() => {
     if (!reviewer && panel === "review") setPanel("now");
@@ -4444,13 +4447,26 @@ function App() {
             </button>
           )}
           <button
-            className={`icon-button whats-new-button ${whatsNewOpen ? "active" : ""}`}
-            title="What's New"
-            aria-label="What's New"
+            className={`icon-button review-button whats-new-button ${whatsNewOpen ? "active" : ""}`}
+            title={
+              unreadNotices
+                ? `What's New, ${unreadNotices} unread Lyssna notification${unreadNotices === 1 ? "" : "s"}`
+                : "What's New"
+            }
+            aria-label={
+              unreadNotices
+                ? `What's New, ${unreadNotices} unread`
+                : "What's New"
+            }
             aria-pressed={whatsNewOpen}
             onClick={() => toggleSide("whats-new")}
           >
             <Bell size={20} />
+            {unreadNotices > 0 && (
+              <span className="review-count">
+                {unreadNotices > 99 ? "99+" : unreadNotices}
+              </span>
+            )}
           </button>
           <ProfileMenu
             name={profileName}
