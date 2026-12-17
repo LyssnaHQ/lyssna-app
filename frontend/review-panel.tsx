@@ -263,6 +263,16 @@ function ReviewQueue({
     },
     [],
   );
+  // History stays mounted behind an open submission, so coming back to it
+  // fetches it again rather than showing it as it was.
+  const shownBefore = useRef(active);
+  useEffect(() => {
+    const was = shownBefore.current;
+    shownBefore.current = active;
+    if (!history || !active || was) return;
+    resetList();
+    setRefresh((count) => count + 1);
+  }, [active, history]);
   const shownCount = shown?.length ?? 0;
   const autoPaging = paging.quiet < 3;
   const loadOlder = (next: number) => {
