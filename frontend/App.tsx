@@ -189,7 +189,7 @@ import {
 } from "./library-order";
 import { useAppFonts } from "./custom-fonts";
 import { UpdatePrompt } from "./update-prompt";
-import { ReviewPanel } from "./review-panel";
+import { openInReview, ReviewPanel } from "./review-panel";
 import { reviewEditor } from "./review-editor";
 import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
@@ -6548,6 +6548,10 @@ function App() {
                   onOpen={(route) => navigate(route)}
                   onPlay={(uri) => play({ command: "play_home", context: uri })}
                   onPlaySong={playReviewSong}
+                  onReview={(submission) => {
+                    openInReview(submission);
+                    toggleSide("review");
+                  }}
                   onSave={(uri, saved) => {
                     dispatch({ type: "saved", uri, saved });
                     void call("save_item", { uri, saved });

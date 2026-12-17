@@ -9,6 +9,7 @@ export interface LyssnaNotification {
     song_id?: string;
     song?: string;
     name?: string;
+    resubmitted?: boolean;
   };
   read: boolean;
   created_at: string;

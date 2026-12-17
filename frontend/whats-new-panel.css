@@ -174,20 +174,45 @@
   display: grid;
   gap: 10px;
 }
+.whats-new-group-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin: 0 4px 6px;
+}
+.whats-new-group-heading h4 {
+  margin: 0;
+}
+.whats-new-feedback-list > li {
+  border-radius: 8px;
+}
+.whats-new-feedback-list > li:hover,
+.whats-new-feedback-list > li:focus-within {
+  background: var(--review-fill);
+}
 .whats-new-panel .review-list .whats-new-feedback-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
   width: 100%;
   padding: 10px 8px;
   background: transparent;
   text-align: start;
 }
-.whats-new-panel .review-list .whats-new-feedback-row:hover:not(:disabled) {
-  background: var(--review-fill);
+.whats-new-panel
+  .review-list
+  :is(.whats-new-feedback-row, .whats-new-notification-title):hover:not(
+    :disabled
+  ),
+.whats-new-panel .review-list .whats-new-notification-title[aria-busy="true"] {
+  background: light-dark(#0000001a, #ffffff24);
 }
-.whats-new-feedback-row > svg {
-  color: var(--review-muted);
+.review-cover-pending {
+  display: block;
+  background: light-dark(#00000014, #ffffff14);
 }
 .review-list > .whats-new-notification-row {
   gap: 6px;
@@ -198,12 +223,18 @@
   min-width: 0;
 }
 .whats-new-panel .review-list .whats-new-notification-title {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 6px;
   background: transparent;
   text-align: start;
 }
-.whats-new-panel .review-list .whats-new-notification-row > button:last-child {
+.whats-new-panel
+  :is(
+    .review-list .whats-new-notification-row > button.whats-new-mark-read,
+    .whats-new-group-heading .whats-new-mark-read
+  ) {
   flex: none;
   width: auto;
   padding: 6px 12px;

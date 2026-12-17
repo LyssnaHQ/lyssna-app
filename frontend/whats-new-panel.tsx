@@ -11,7 +11,6 @@ import {
   CirclePlus,
   Disc3,
   ExternalLink,
-  MessageSquare,
   Play,
   RefreshCw,
   SquarePen,
@@ -26,10 +25,17 @@ import {
   useNotifications,
   type LyssnaNotification,
 } from "./lyssna-notifications";
-import { decisionLabel, revisionTtml, reviewSong } from "./review-api";
+import {
+  decisionLabel,
+  reviewSubmission,
+  revisionTtml,
+  reviewSong,
+  type ReviewSubmission,
+} from "./review-api";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
 import { TimestampText } from "./review-timestamps";
 import {
+  isReviewerNotification,
   listFeedback,
   mergeNotifications,
   notificationLabel,
@@ -371,11 +377,68 @@ function ReviewerNote({
 }
 
 const SECTIONS = [
+  ["to_review", "To review"],
   ["changes_requested", "Changes requested"],
   ["other", "Other feedback"],
   ["approved", "Approved"],
 ] as const;
 type Detail = Awaited<ReturnType<typeof readFeedback>>;
+
+const submissionCache = new Map<
+  string,
+  Promise<ReviewSubmission | undefined>
+>();
+const submissionById = (id: string) => {
+  let found = submissionCache.get(id);
+  if (!found) {
+    found = reviewSubmission(id).catch(() => {
+      submissionCache.delete(id);
+      return undefined;
+    });
+    submissionCache.set(id, found);
+  }
+  return found;
+};
+
+/** The song's artwork, looked up once the row scrolls into view. */
+function FeedbackCover({
+  submission,
+  submissionId,
+}: {
+  submission?: ReviewSubmission;
+  submissionId?: string;
+}) {
+  const target = useRef<HTMLSpanElement>(null);
+  const [track, setTrack] = useState<Track | null>();
+  useEffect(() => {
+    const element = target.current;
+    if (!element || (!submission && !submissionId)) return;
+    let live = true;
+    const observer = new IntersectionObserver((seen) => {
+      if (!seen.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      void (
+        submission ? Promise.resolve(submission) : submissionById(submissionId!)
+      )
+        .then((found) => (found ? reviewSong(found) : undefined))
+        .then((song) => live && setTrack(song ?? null));
+    });
+    observer.observe(element);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [submission, submissionId]);
+  return (
+    <span ref={target} aria-hidden="true">
+      {track === undefined && (submission || submissionId) ? (
+        <span className="review-cover review-cover-pending" />
+      ) : (
+        <Cover images={track?.album.images ?? []} className="review-cover" />
+      )}
+    </span>
+  );
+}
 
 function SyncFeedback({
   active,
@@ -385,7 +448,9 @@ function SyncFeedback({
   onEdit,
   onOpen,
   onMenu,
+  onReview,
 }: {
+  onReview: (submission: ReviewSubmission) => void;
   active: boolean;
   onOpen: (route: string) => void;
   onMenu: ReleaseMenu;
@@ -481,17 +546,63 @@ function SyncFeedback({
     }
   };
 
+  // A change request stays unread until the lyrics are resent, and reviewer
+  // notices clear once the review opens.
+  const canMarkRead = (entry: LyssnaNotification) => {
+    if (isReviewerNotification(entry)) return false;
+    const id = entry.payload?.submission_id;
+    const submission =
+      id && detail?.submission.id === id
+        ? detail.submission
+        : id
+          ? list?.owned.get(id)
+          : undefined;
+    return (
+      entry.kind !== "submission.changes_requested" &&
+      submission?.status !== "changes_requested"
+    );
+  };
   const unread = entries.filter((entry) => !entry.read);
   const detailUnread = detailId
     ? unread
-        .filter((entry) => entry.payload?.submission_id === detailId)
+        .filter(
+          (entry) =>
+            entry.payload?.submission_id === detailId && canMarkRead(entry),
+        )
         .map((entry) => entry.id)
     : [];
   const unreadSubmissions = new Set(
     unread
-      .filter((entry) => entry.kind !== "submission.reply")
+      .filter((entry) => !isReviewerNotification(entry))
       .map((entry) => entry.payload?.submission_id),
   );
+  const isApproval = (entry: LyssnaNotification) =>
+    entry.kind === "submission.approved" &&
+    canMarkRead(entry) &&
+    notificationSection(entry, list) === "approved";
+  const [openingReview, setOpeningReview] = useState<string>();
+  const openReview = async (id: string) => {
+    if (openingReview) return;
+    setOpeningReview(id);
+    try {
+      const submission = await submissionById(id);
+      if (!submission)
+        throw new Error("This submission is no longer available.");
+      const notices = unread
+        .filter(
+          (entry) =>
+            isReviewerNotification(entry) &&
+            entry.payload?.submission_id === id,
+        )
+        .map((entry) => entry.id);
+      void acknowledgeNotifications(notices).catch(() => {});
+      onReview(submission);
+    } catch (error) {
+      setListError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpeningReview(undefined);
+    }
+  };
   const items = list
     ? mergeNotifications(list, entries).filter(
         (item) => !unreadSubmissions.has(item.id),
@@ -507,7 +618,10 @@ function SyncFeedback({
           className="whats-new-feedback-row"
           onClick={() => void openDetail(item.id)}
         >
-          <MessageSquare size={18} aria-hidden="true" />
+          <FeedbackCover
+            submission={list?.owned.get(item.id)}
+            submissionId={item.id}
+          />
           <span className="review-song">
             <strong>{item.title}</strong>
             <small>
@@ -522,16 +636,31 @@ function SyncFeedback({
   const notificationRow = (entry: LyssnaNotification) => {
     const label = notificationLabel(entry);
     const { submission_id: submission, song_id: song } = entry.payload ?? {};
-    const title = entry.payload?.song || entry.payload?.name || label;
+    const forReviewer = isReviewerNotification(entry);
+    const tierChanged = entry.kind === "tier.changed";
+    const title = tierChanged
+      ? label
+      : entry.payload?.song || entry.payload?.name || label;
+    const description =
+      tierChanged && entry.payload?.name
+        ? `New tier: ${entry.payload.name}`
+        : title !== label
+          ? label
+          : undefined;
     const date = newsDate(entry.created_at);
     const content = (
-      <span className="review-song">
-        <strong>{title}</strong>
-        <small>
-          {title !== label && `${label} · `}
-          {date}
-        </small>
-      </span>
+      <>
+        {submission && (
+          <FeedbackCover
+            submission={list?.owned.get(submission)}
+            submissionId={submission}
+          />
+        )}
+        <span className="review-song">
+          <strong>{title}</strong>
+          <small>{[description, date].filter(Boolean).join(" · ")}</small>
+        </span>
+      </>
     );
     const site = submission
       ? `https://lyssna.org/submission?id=${encodeURIComponent(submission)}`
@@ -540,11 +669,17 @@ function SyncFeedback({
         : undefined;
     return (
       <li key={entry.id} className="whats-new-notification-row">
-        {submission && entry.kind !== "submission.reply" ? (
+        {submission ? (
           <button
             type="button"
             className="whats-new-notification-title"
-            onClick={() => void openDetail(submission)}
+            disabled={forReviewer && !!openingReview}
+            aria-busy={forReviewer && openingReview === submission}
+            onClick={() =>
+              void (forReviewer
+                ? openReview(submission)
+                : openDetail(submission))
+            }
           >
             {content}
           </button>
@@ -557,16 +692,19 @@ function SyncFeedback({
             {content}
           </button>
         ) : (
-          content
+          <div className="whats-new-notification-title">{content}</div>
         )}
-        <button
-          type="button"
-          disabled={acknowledging}
-          onClick={() => void acknowledge([entry.id])}
-          aria-label={`Acknowledge ${label.toLowerCase()} for ${title}`}
-        >
-          Acknowledge
-        </button>
+        {canMarkRead(entry) && (
+          <button
+            type="button"
+            className="whats-new-mark-read"
+            disabled={acknowledging}
+            onClick={() => void acknowledge([entry.id])}
+            aria-label={`Mark ${title} as read`}
+          >
+            Mark as read
+          </button>
+        )}
       </li>
     );
   };
@@ -719,7 +857,7 @@ function SyncFeedback({
                     disabled={acknowledging}
                     onClick={() => void acknowledge(detailUnread)}
                   >
-                    Acknowledge
+                    Mark as read
                   </button>
                 )}
               </div>
@@ -776,7 +914,7 @@ function SyncFeedback({
       ) : (
         <>
           <div className="whats-new-controls">
-            <h4>Feedback on your submissions</h4>
+            <h4>Submission feedback</h4>
             <button
               type="button"
               className="review-icon"
@@ -795,15 +933,33 @@ function SyncFeedback({
             const submissions = items.filter(
               (item) => item.section === section,
             );
-            if (!pending.length && !submissions.length) return null;
+            const markAll = section === "approved" && unread.some(isApproval);
+            if (!pending.length && !submissions.length && !markAll) return null;
             return (
               <section
                 key={section}
                 className="whats-new-group"
                 aria-label={label}
               >
-                <h4>{label}</h4>
-                <ul className="review-list">
+                <div className="whats-new-group-heading">
+                  <h4>{label}</h4>
+                  {markAll && (
+                    <button
+                      type="button"
+                      className="whats-new-mark-read"
+                      aria-label="Mark all approval notifications as read"
+                      disabled={acknowledging || loading}
+                      onClick={() =>
+                        void acknowledge(
+                          unread.filter(isApproval).map((entry) => entry.id),
+                        )
+                      }
+                    >
+                      Mark all as read
+                    </button>
+                  )}
+                </div>
+                <ul className="review-list whats-new-feedback-list">
                   {pending.map(notificationRow)}
                   {submissions.map(feedbackRow)}
                 </ul>
@@ -830,6 +986,9 @@ function SyncFeedback({
   );
 }
 
+const TAB_KEY = "lyssna:whats-new-tab";
+type WhatsNewTab = "releases" | "feedback";
+
 /** Spotify's What's New and Lyssna's feedback on your syncs, docked in the
  *  right sidebar in place of Now playing. */
 export function WhatsNewPanel({
@@ -842,10 +1001,13 @@ export function WhatsNewPanel({
   onSave,
   onMenu,
   onEdit,
+  onReview,
   onClose,
 }: {
   onMenu: ReleaseMenu;
   onEdit: (open: ReviewOpen) => void;
+  /** Opens a submission this account reviews in the review panel. */
+  onReview: (submission: ReviewSubmission) => void;
   account?: string;
   ready: boolean;
   saved: Record<string, boolean>;
@@ -855,7 +1017,22 @@ export function WhatsNewPanel({
   onSave: (uri: string, saved: boolean) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"releases" | "feedback">("releases");
+  const [tab, setTab] = useState<WhatsNewTab>(() => {
+    try {
+      if (localStorage.getItem(TAB_KEY) === "feedback") return "feedback";
+    } catch {
+      // The releases tab is the default.
+    }
+    return "releases";
+  });
+  const selectTab = (next: WhatsNewTab) => {
+    setTab(next);
+    try {
+      localStorage.setItem(TAB_KEY, next);
+    } catch {
+      // Kept for this visit only.
+    }
+  };
   const entries = useNotifications();
   useEffect(() => {
     void refreshNotifications().catch(() => {});
@@ -893,7 +1070,7 @@ export function WhatsNewPanel({
           className={tab === "releases" ? "active" : ""}
           aria-pressed={tab === "releases"}
           onClick={() => {
-            setTab("releases");
+            selectTab("releases");
             resetScroll();
           }}
         >
@@ -904,7 +1081,7 @@ export function WhatsNewPanel({
           className={tab === "feedback" ? "active" : ""}
           aria-pressed={tab === "feedback"}
           onClick={() => {
-            setTab("feedback");
+            selectTab("feedback");
             resetScroll();
           }}
         >
@@ -928,6 +1105,7 @@ export function WhatsNewPanel({
         resetScroll={resetScroll}
         onPlay={onPlaySong}
         onEdit={onEdit}
+        onReview={onReview}
         onOpen={onOpen}
         onMenu={onMenu}
       />

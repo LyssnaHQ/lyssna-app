@@ -90,6 +90,11 @@ const REVIEW_TABS: [ReviewTab, string][] = [
 const remembered: { picked?: ReviewSubmission; tab: ReviewTab } = {
   tab: "priority",
 };
+/** Opens `submission` the next time the review panel shows. */
+export function openInReview(submission: ReviewSubmission) {
+  remembered.picked = submission;
+  saveOpen(submission.id);
+}
 // The submission left open, so a restart reopens it.
 const OPEN_KEY = "lyssna:review-open";
 function savedOpen() {

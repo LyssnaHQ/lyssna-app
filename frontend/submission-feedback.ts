@@ -6,13 +6,14 @@ import {
   type ReviewSubmission,
 } from "./review-api";
 
-type Section = "changes_requested" | "approved" | "other";
+type Section = "to_review" | "changes_requested" | "approved" | "other";
 export interface FeedbackItem {
   id: string;
   title: string;
   label: string;
   date: string;
   section: Section;
+  songId?: string;
 }
 export interface FeedbackList {
   items: FeedbackItem[];
@@ -62,6 +63,7 @@ export async function listFeedback(): Promise<FeedbackList> {
         label: decisionLabel(submission.status) ?? "Reviewer note",
         date: submission.decided_at ?? submission.submitted_at,
         section: sectionFor(submission.status),
+        songId: submission.song_id,
       }))
       .sort(newestFirst),
     owned: new Map(
@@ -84,17 +86,26 @@ const LABELS = new Map([
   ["tier.changed", "Lyssna tier changed"],
 ]);
 export const notificationLabel = (notification: LyssnaNotification) =>
-  LABELS.get(notification.kind) ?? "Lyssna update";
+  notification.kind === "submission.edited" && notification.payload?.resubmitted
+    ? "Resubmitted for review"
+    : (LABELS.get(notification.kind) ?? "Lyssna update");
+
+/** About someone else's submission that this account reviews. */
+export const isReviewerNotification = (notification: LyssnaNotification) =>
+  notification.kind === "submission.reply" ||
+  (notification.kind === "submission.edited" &&
+    notification.payload?.resubmitted === true);
 
 const submissionNotice = (notification: LyssnaNotification) =>
   notification.kind.startsWith("submission.") &&
-  notification.kind !== "submission.reply";
+  !isReviewerNotification(notification);
 
 export function notificationSection(
   notification: LyssnaNotification,
   list?: FeedbackList,
 ): Section {
   const id = notification.payload?.submission_id;
+  if (id && isReviewerNotification(notification)) return "to_review";
   if (!id || !submissionNotice(notification)) return "other";
   const submission = list?.owned.get(id);
   if (submission && selfApproved(submission)) return "other";
@@ -132,6 +143,7 @@ export function mergeNotifications(
         notificationLabel(notification),
       date: notification.created_at,
       section: notificationSection(notification, list),
+      songId: submission?.song_id ?? notification.payload?.song_id,
     });
   }
   return [...items.values()].sort(newestFirst);
