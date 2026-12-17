@@ -1,5 +1,7 @@
 const REVEAL_DISTANCE = 280;
 const MIN_THUMB_HEIGHT = 24;
+const MAX_THUMB_HEIGHT = 180;
+const MAX_THUMB_RATIO = 0.4;
 const EDGE_FADE_HEIGHT = 12;
 
 const SCROLLERS =
@@ -153,11 +155,18 @@ export function bindOverlayScrollbar(
       rail.hidden = true;
       return;
     }
+    const maxThumb = Math.max(
+      MIN_THUMB_HEIGHT,
+      Math.min(height * MAX_THUMB_RATIO, MAX_THUMB_HEIGHT),
+    );
     thumbHeight = Math.min(
       height,
-      Math.max(
-        MIN_THUMB_HEIGHT,
-        (height * node.clientHeight) / node.scrollHeight,
+      Math.min(
+        maxThumb,
+        Math.max(
+          MIN_THUMB_HEIGHT,
+          (height * node.clientHeight) / node.scrollHeight,
+        ),
       ),
     );
     rail.style.setProperty("--overlay-scroll-thumb-height", `${thumbHeight}px`);

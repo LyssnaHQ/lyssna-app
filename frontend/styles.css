@@ -6762,9 +6762,9 @@ input[type="range"]:not(.overlay-scrollbar):hover {
   display: none;
 }
 .overlay-scrollbar {
-  --overlay-scroll-thumb-width: 6px;
-  --overlay-scroll-thumb-gap: 4px;
-  --overlay-scroll-inset: 6px;
+  --overlay-scroll-thumb-width: 5px;
+  --overlay-scroll-thumb-gap: 6px;
+  --overlay-scroll-inset: 12px;
   position: absolute;
   top: calc(var(--overlay-scroll-top, 0px) + var(--overlay-scroll-inset));
   right: var(--overlay-scroll-right, 0px);
@@ -6787,8 +6787,10 @@ input[type="range"]:not(.overlay-scrollbar):hover {
 }
 .lyrics-page > .overlay-scrollbar,
 .lyrics-popout > .overlay-scrollbar {
-  --overlay-scroll-thumb-gap: 12px;
-  --overlay-scroll-inset: 8px;
+  --overlay-scroll-thumb-gap: 10px;
+}
+.liquid-glass .overlay-scrollbar {
+  --overlay-scroll-inset: 16px;
 }
 .overlay-scrollbar:is(
   [data-near-edge],
@@ -6826,17 +6828,17 @@ input[type="range"]:not(.overlay-scrollbar):hover {
     )
   );
   border-radius: 999px;
-  background-color: light-dark(#0006, #fff6);
-}
-.overlay-scrollbar:is(:hover, :focus-visible)::-webkit-slider-thumb {
-  background-color: light-dark(#000c, #fffd);
-}
-.overlay-scrollbar:is([data-dragging], :active)::-webkit-slider-thumb {
   background-color: light-dark(#0005, #fff5);
 }
+.overlay-scrollbar:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  background-color: light-dark(#000a, #fffb);
+}
+.overlay-scrollbar:is([data-dragging], :active)::-webkit-slider-thumb {
+  background-color: light-dark(#0004, #fff4);
+}
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   background: transparent;
 }
 ::-webkit-scrollbar-button {
@@ -6850,10 +6852,13 @@ input[type="range"]:not(.overlay-scrollbar):hover {
 }
 ::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: light-dark(#0004, #fff4);
+  background: light-dark(#0005, #fff5);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: light-dark(#0007, #fff7);
+  background: light-dark(#000a, #fffb);
+}
+::-webkit-scrollbar-thumb:active {
+  background: light-dark(#0004, #fff4);
 }
 @media (min-width: 1800px) {
   .library-panel {
