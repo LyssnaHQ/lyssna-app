@@ -145,8 +145,16 @@ struct ApiError {
     message: Option<String>,
 }
 
+struct TokenCache {
+    loaded: bool,
+    value: Option<Tokens>,
+}
+
 // Refresh tokens rotate on use, so two refreshes racing would sign the user out.
-static TOKENS: Mutex<()> = Mutex::new(());
+static TOKENS: Mutex<TokenCache> = Mutex::new(TokenCache {
+    loaded: false,
+    value: None,
+});
 
 fn now() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
@@ -156,23 +164,36 @@ fn entry() -> Result<Entry> {
     Entry::new(CREDENTIAL_SERVICE, CREDENTIAL_USER).context("Credential store unavailable")
 }
 
-fn load() -> Result<Option<Tokens>> {
-    match entry()?.get_password() {
-        Ok(text) => Ok(serde_json::from_str(&text).ok()),
-        Err(CredentialError::NoEntry) => Ok(None),
-        Err(error) => Err(anyhow::anyhow!("Cannot read saved Lyssna sign-in: {error}")),
+fn load_cached(cache: &mut TokenCache) -> Result<Option<Tokens>> {
+    if cache.loaded {
+        return Ok(cache.value.clone());
     }
+    let found = match entry()?.get_password() {
+        Ok(text) => serde_json::from_str(&text).ok(),
+        Err(CredentialError::NoEntry) => None,
+        Err(error) => return Err(anyhow::anyhow!("Cannot read saved Lyssna sign-in: {error}")),
+    };
+    cache.value = found.clone();
+    cache.loaded = true;
+    Ok(found)
 }
 
-fn save(tokens: &Tokens) -> Result<()> {
+fn save_cached(cache: &mut TokenCache, tokens: &Tokens) -> Result<()> {
     entry()?
         .set_password(&serde_json::to_string(tokens)?)
-        .context("Cannot save Lyssna sign-in")
+        .context("Cannot save Lyssna sign-in")?;
+    cache.value = Some(tokens.clone());
+    cache.loaded = true;
+    Ok(())
 }
 
-fn forget() -> Result<()> {
+fn forget_cached(cache: &mut TokenCache) -> Result<()> {
     match entry()?.delete_credential() {
-        Ok(()) | Err(CredentialError::NoEntry) => Ok(()),
+        Ok(()) | Err(CredentialError::NoEntry) => {
+            cache.value = None;
+            cache.loaded = true;
+            Ok(())
+        }
         Err(error) => Err(anyhow::anyhow!(
             "Cannot remove saved Lyssna sign-in: {error}"
         )),
@@ -355,8 +376,8 @@ pub fn sign_in(client: &Client, cancelled: &AtomicBool) -> Result<Account> {
         }),
     )?;
     {
-        let _guard = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
-        save(&tokens)?;
+        let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+        save_cached(&mut cache, &tokens)?;
     }
     account(client)?.context("Lyssna did not accept the new sign-in")
 }
@@ -364,15 +385,15 @@ pub fn sign_in(client: &Client, cancelled: &AtomicBool) -> Result<Account> {
 /// A usable access token, refreshing it first when it is about to expire.
 /// `None` when signed out or the saved sign-in is no longer accepted.
 fn access_token(client: &Client) -> Result<Option<String>> {
-    let _guard = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
-    let Some(tokens) = load()? else {
+    let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+    let Some(tokens) = load_cached(&mut cache)? else {
         return Ok(None);
     };
     if tokens.access_expires_at - now() > 60 {
         return Ok(Some(tokens.access_token));
     }
     if tokens.refresh_expires_at <= now() {
-        forget()?;
+        forget_cached(&mut cache)?;
         return Ok(None);
     }
     let response = keyed(client.post(format!("{API}/v1/auth/token")))
@@ -391,13 +412,13 @@ fn access_token(client: &Client) -> Result<Option<String>> {
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
         ) && rejected.code.as_deref() != Some("invalid_key");
         if sign_in_refused {
-            forget()?;
+            forget_cached(&mut cache)?;
             return Ok(None);
         }
         return Err(rejected.into_error());
     }
     let fresh: Tokens = response.json::<TokenPair>()?.try_into()?;
-    save(&fresh)?;
+    save_cached(&mut cache, &fresh)?;
     Ok(Some(fresh.access_token))
 }
 
@@ -415,8 +436,8 @@ pub fn account(client: &Client) -> Result<Option<Account>> {
         if rejected.status == StatusCode::UNAUTHORIZED
             && rejected.code.as_deref() != Some("invalid_key")
         {
-            let _guard = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
-            forget()?;
+            let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+            forget_cached(&mut cache)?;
             return Ok(None);
         }
         return Err(rejected.into_error());
@@ -1440,20 +1461,21 @@ pub fn find_act_as(client: &Client, query: &str) -> Result<Vec<ActAsMatch>> {
 }
 
 pub fn signed_in() -> bool {
-    matches!(load(), Ok(Some(_)))
+    let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+    matches!(load_cached(&mut cache), Ok(Some(_)))
 }
 
 pub fn sign_out(client: &Client) -> Result<()> {
     clear_act_as();
-    let _guard = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(tokens) = load()? {
+    let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(tokens) = load_cached(&mut cache)? {
         // Best effort: the server session also expires on its own.
         let _ = keyed(client.post(format!("{API}/v1/auth/logout")))
             .bearer_auth(&tokens.access_token)
             .json(&serde_json::json!({}))
             .send();
     }
-    forget()
+    forget_cached(&mut cache)
 }
 
 /// Lyssna found no Genius song for the title and artist asked for.
@@ -1507,8 +1529,8 @@ fn genius_call(client: &Client, request: RequestBuilder) -> Result<serde_json::V
         if rejected.status == StatusCode::UNAUTHORIZED
             && rejected.code.as_deref() != Some("invalid_key")
         {
-            let _guard = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
-            forget()?;
+            let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+            forget_cached(&mut cache)?;
         }
         return Err(genius_failure(rejected));
     }

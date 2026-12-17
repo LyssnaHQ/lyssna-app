@@ -18,10 +18,13 @@ export interface LyssnaNotification {
 const EMPTY: readonly LyssnaNotification[] = [];
 let entries = EMPTY;
 let account: string | undefined;
+let knownAccount: string | null | undefined;
+let accountInFlight: Promise<string | null> | undefined;
 let changedAt = 0;
 let generation = 0;
 let inFlight: Promise<void> | undefined;
 const listeners = new Set<() => void>();
+const accountListeners = new Set<() => void>();
 
 const publish = (next: readonly LyssnaNotification[]) => {
   if (entries === next) return;
@@ -29,10 +32,36 @@ const publish = (next: readonly LyssnaNotification[]) => {
   listeners.forEach((listener) => listener());
 };
 
-const signedIn = () =>
-  rpc<{ id: string } | null>("lyssna_account")
-    .then((value) => value?.id)
-    .catch(() => undefined);
+export const peekLyssnaAccountId = () => knownAccount;
+
+export function onLyssnaAccountChange(listener: () => void) {
+  accountListeners.add(listener);
+  return () => {
+    accountListeners.delete(listener);
+  };
+}
+
+/** Cached signed-in Lyssna account ID, cleared on sign-in / sign-out events. */
+export function cachedLyssnaAccountId(force = false): Promise<string | null> {
+  if (!force && knownAccount !== undefined)
+    return Promise.resolve(knownAccount);
+  if (accountInFlight) return accountInFlight;
+  const current = generation;
+  const request = rpc<{ id: string } | null>("lyssna_account")
+    .then((value) => {
+      const id = value?.id ?? null;
+      if (current === generation) knownAccount = id;
+      return id;
+    })
+    .catch(() => knownAccount ?? null)
+    .finally(() => {
+      if (accountInFlight === request) accountInFlight = undefined;
+    });
+  accountInFlight = request;
+  return request;
+}
+
+const signedIn = () => cachedLyssnaAccountId().then((id) => id ?? undefined);
 
 export async function refreshNotifications(force = false) {
   if (inFlight) return inFlight;
@@ -97,7 +126,10 @@ export function startNotifications() {
     if (event.type !== "lyssna_account") return;
     generation++;
     inFlight = undefined;
+    knownAccount = undefined;
+    accountInFlight = undefined;
     changedAt = 0;
+    accountListeners.forEach((listener) => listener());
     refresh();
   });
   const timer = window.setInterval(refresh, 5 * 60_000);

@@ -171,13 +171,14 @@ export async function readFeedback(id: string, account: string) {
   const note = submission.decision_note?.trim();
   // Changes requested keeps its note on the submission and the reviewer on
   // the timeline.
-  const events =
+  const [events, comments] = await Promise.all([
     note && !submission.decided_by
-      ? await get<{ events: FeedbackEvent[] }>(`${path}/timeline`)
+      ? get<{ events: FeedbackEvent[] }>(`${path}/timeline`)
           .then((value) => value.events)
           .catch(() => undefined)
-      : undefined;
-  const comments = await get<ReviewComment[]>(`${path}/comments`);
+      : Promise.resolve(undefined),
+    get<ReviewComment[]>(`${path}/comments`),
+  ]);
   const decision = note
     ? [...(events ?? [])]
         .reverse()

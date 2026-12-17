@@ -21,12 +21,18 @@ import { rpc } from "./bridge";
 import { Cover } from "./components";
 import {
   acknowledgeNotifications,
+  cachedLyssnaAccountId,
+  onLyssnaAccountChange,
+  peekLyssnaAccountId,
   refreshNotifications,
   useNotifications,
   type LyssnaNotification,
 } from "./lyssna-notifications";
 import {
   decisionLabel,
+  peekReviewCover,
+  rememberSubmissionSong,
+  reviewCover,
   reviewSubmission,
   revisionTtml,
   reviewSong,
@@ -384,57 +390,70 @@ const SECTIONS = [
 ] as const;
 type Detail = Awaited<ReturnType<typeof readFeedback>>;
 
-const submissionCache = new Map<
-  string,
-  Promise<ReviewSubmission | undefined>
->();
-const submissionById = (id: string) => {
-  let found = submissionCache.get(id);
-  if (!found) {
-    found = reviewSubmission(id).catch(() => {
-      submissionCache.delete(id);
-      return undefined;
-    });
-    submissionCache.set(id, found);
-  }
-  return found;
-};
+// Keeps Sync feedback warm across panel closes so reopening doesn't flash
+// "Loading feedback…" or re-fetch from scratch every time.
+const feedbackCache: {
+  account?: string | null;
+  list?: FeedbackList;
+  loadedAt: number;
+} = { loadedAt: 0 };
 
 /** The song's artwork, looked up once the row scrolls into view. */
 function FeedbackCover({
   submission,
   submissionId,
+  songId,
 }: {
   submission?: ReviewSubmission;
   submissionId?: string;
+  songId?: string;
 }) {
   const target = useRef<HTMLSpanElement>(null);
-  const [track, setTrack] = useState<Track | null>();
+  const resolvedSongId = songId ?? submission?.song_id;
+  const resolvedSubId = submission?.id ?? submissionId;
+  const submissionRef = useRef(submission);
+  submissionRef.current = submission;
+  const cached = peekReviewCover({
+    submission,
+    submissionId: resolvedSubId,
+    songId: resolvedSongId,
+  });
+  const [images, setImages] = useState<Artwork[] | null | undefined>(cached);
   useEffect(() => {
+    const hit = peekReviewCover({
+      submission: submissionRef.current,
+      submissionId: resolvedSubId,
+      songId: resolvedSongId,
+    });
+    if (hit !== undefined) {
+      setImages(hit);
+      return;
+    }
     const element = target.current;
-    if (!element || (!submission && !submissionId)) return;
+    if (!element || (!resolvedSubId && !resolvedSongId)) return;
     let live = true;
     const observer = new IntersectionObserver((seen) => {
       if (!seen.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
-      void (
-        submission ? Promise.resolve(submission) : submissionById(submissionId!)
-      )
-        .then((found) => (found ? reviewSong(found) : undefined))
-        .then((song) => live && setTrack(song ?? null));
+      void reviewCover({
+        submission: submissionRef.current,
+        submissionId: resolvedSubId,
+        songId: resolvedSongId,
+      }).then((found) => live && setImages(found));
     });
     observer.observe(element);
     return () => {
       live = false;
       observer.disconnect();
     };
-  }, [submission, submissionId]);
+  }, [resolvedSubId, resolvedSongId]);
+  const shown = cached ?? images;
   return (
     <span ref={target} aria-hidden="true">
-      {track === undefined && (submission || submissionId) ? (
+      {shown === undefined && (resolvedSubId || resolvedSongId) ? (
         <span className="review-cover review-cover-pending" />
       ) : (
-        <Cover images={track?.album.images ?? []} className="review-cover" />
+        <Cover images={shown ?? []} className="review-cover" />
       )}
     </span>
   );
@@ -464,8 +483,12 @@ function SyncFeedback({
     reviewEditor.draft,
   );
   const [opening, setOpening] = useState(false);
-  const [account, setAccount] = useState<string | null>();
-  const [list, setList] = useState<FeedbackList>();
+  const [account, setAccount] = useState<string | null | undefined>(
+    () => feedbackCache.account ?? peekLyssnaAccountId(),
+  );
+  const [list, setList] = useState<FeedbackList | undefined>(
+    () => feedbackCache.list,
+  );
   const [listError, setListError] = useState("");
   const [loading, setLoading] = useState(false);
   const [detailId, setDetailId] = useState<string>();
@@ -475,24 +498,61 @@ function SyncFeedback({
   const [acknowledging, setAcknowledging] = useState(false);
   const listRequest = useRef(0);
   const detailRequest = useRef(0);
-  const loadedAt = useRef(0);
+
+  useEffect(
+    () =>
+      onLyssnaAccountChange(() => {
+        feedbackCache.account = undefined;
+        feedbackCache.list = undefined;
+        feedbackCache.loadedAt = 0;
+        listRequest.current++;
+        setAccount(undefined);
+        setList(undefined);
+        setListError("");
+      }),
+    [],
+  );
 
   const refresh = useCallback(async (force = false) => {
     const request = ++listRequest.current;
     setLoading(true);
     setListError("");
+    // Kick off notifications in parallel without blocking the submissions list.
+    void refreshNotifications(force).catch(() => {});
     try {
-      const signedIn = await rpc<{ id: string } | null>("lyssna_account");
-      if (request !== listRequest.current) return;
-      setAccount(signedIn?.id ?? null);
-      if (!signedIn) return;
-      const [next] = await Promise.all([
-        listFeedback(),
-        refreshNotifications(force).catch(() => {}),
+      const known = force ? undefined : peekLyssnaAccountId();
+      if (known === null) {
+        feedbackCache.account = null;
+        feedbackCache.list = undefined;
+        setAccount(null);
+        setList(undefined);
+        return;
+      }
+      const accountPromise = cachedLyssnaAccountId(force);
+      const listPromise = listFeedback();
+      const [signedIn, listResult] = await Promise.all([
+        accountPromise,
+        listPromise.then(
+          (value) => ({ ok: true as const, value }),
+          (error: unknown) => ({ ok: false as const, error }),
+        ),
       ]);
       if (request !== listRequest.current) return;
-      loadedAt.current = Date.now();
-      setList(next);
+      feedbackCache.account = signedIn;
+      setAccount(signedIn);
+      if (!signedIn) {
+        feedbackCache.list = undefined;
+        setList(undefined);
+        return;
+      }
+      if (!listResult.ok) throw listResult.error;
+      for (const submission of listResult.value.owned.values()) {
+        if (submission.song_id)
+          rememberSubmissionSong(submission.id, submission.song_id);
+      }
+      feedbackCache.list = listResult.value;
+      feedbackCache.loadedAt = Date.now();
+      setList(listResult.value);
     } catch (error) {
       if (request === listRequest.current)
         setListError(error instanceof Error ? error.message : String(error));
@@ -501,7 +561,11 @@ function SyncFeedback({
     }
   }, []);
   useEffect(() => {
-    if (active && Date.now() - loadedAt.current >= 30_000) void refresh();
+    if (
+      active &&
+      (!feedbackCache.list || Date.now() - feedbackCache.loadedAt >= 30_000)
+    )
+      void refresh();
   }, [active, refresh]);
 
   const openDetail = useCallback(
@@ -513,11 +577,14 @@ function SyncFeedback({
       setDetailError("");
       resetScroll();
       try {
-        if (!account) throw new Error("Sign in to Lyssna in Settings first.");
-        const next = await readFeedback(id, account);
+        const owner = account ?? (await cachedLyssnaAccountId());
+        if (!owner) throw new Error("Sign in to Lyssna in Settings first.");
+        const known = feedbackCache.list?.owned.get(id);
+        const prefetchedSong = known ? reviewSong(known) : undefined;
+        const next = await readFeedback(id, owner);
         if (request !== detailRequest.current) return;
         setDetail(next);
-        const song = await reviewSong(next.submission);
+        const song = await (prefetchedSong ?? reviewSong(next.submission));
         if (request === detailRequest.current) setTrack(song);
       } catch (error) {
         if (request === detailRequest.current)
@@ -585,7 +652,7 @@ function SyncFeedback({
     if (openingReview) return;
     setOpeningReview(id);
     try {
-      const submission = await submissionById(id);
+      const submission = await reviewSubmission(id).catch(() => undefined);
       if (!submission)
         throw new Error("This submission is no longer available.");
       const notices = unread
@@ -603,6 +670,17 @@ function SyncFeedback({
       setOpeningReview(undefined);
     }
   };
+  // Share song_ids across notifications for the same submission so reply
+  // rows without song_id reuse the resubmission row's song_id immediately.
+  const entrySongIds = new Map<string, string>();
+  for (const entry of entries) {
+    const subId = entry.payload?.submission_id;
+    const sId = entry.payload?.song_id;
+    if (subId && sId) {
+      entrySongIds.set(subId, sId);
+      rememberSubmissionSong(subId, sId);
+    }
+  }
   const items = list
     ? mergeNotifications(list, entries).filter(
         (item) => !unreadSubmissions.has(item.id),
@@ -621,6 +699,7 @@ function SyncFeedback({
           <FeedbackCover
             submission={list?.owned.get(item.id)}
             submissionId={item.id}
+            songId={item.songId ?? entrySongIds.get(item.id)}
           />
           <span className="review-song">
             <strong>{item.title}</strong>
@@ -648,12 +727,18 @@ function SyncFeedback({
           ? label
           : undefined;
     const date = newsDate(entry.created_at);
+    const rowSongId =
+      song ??
+      (submission
+        ? (list?.owned.get(submission)?.song_id ?? entrySongIds.get(submission))
+        : undefined);
     const content = (
       <>
-        {submission && (
+        {(submission || rowSongId) && (
           <FeedbackCover
-            submission={list?.owned.get(submission)}
+            submission={submission ? list?.owned.get(submission) : undefined}
             submissionId={submission}
+            songId={rowSongId}
           />
         )}
         <span className="review-song">
@@ -970,7 +1055,7 @@ function SyncFeedback({
             <p className="review-empty" role="alert">
               {listError}
             </p>
-          ) : loading || !list ? (
+          ) : !list ? (
             <p className="review-empty" role="status">
               Loading feedback…
             </p>

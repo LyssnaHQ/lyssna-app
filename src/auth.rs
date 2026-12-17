@@ -2,7 +2,10 @@ use crate::credential::application as keyring;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -125,13 +128,21 @@ fn now() -> u64 {
         .as_secs()
 }
 
-pub fn http_client() -> Result<Client> {
-    Ok(Client::builder()
+static HTTP_CLIENT: LazyLock<std::result::Result<Client, String>> = LazyLock::new(|| {
+    Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("Lyssna/0.1.0")
-        .build()?)
+        .build()
+        .map_err(|error| error.to_string())
+});
+
+pub fn http_client() -> Result<Client> {
+    HTTP_CLIENT
+        .as_ref()
+        .cloned()
+        .map_err(|error| anyhow::anyhow!("{error}"))
 }
 
 pub(crate) fn random_string() -> Result<String> {

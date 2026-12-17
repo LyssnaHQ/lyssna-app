@@ -1,7 +1,7 @@
 import { rpc } from "./bridge";
 import { dismissDraft } from "./ttml-working";
 import type { ReviewLock } from "./review-lock";
-import type { Line, Lyrics, ProviderId, Track } from "./types";
+import type { Artwork, Line, Lyrics, ProviderId, Track } from "./types";
 
 export type ReviewLane = "priority" | "backlog";
 export type ReviewAction = "approve" | "reject" | "request-changes";
@@ -111,6 +111,7 @@ interface ReviewSong {
   artists?: string[];
   album?: string;
   duration_ms?: number;
+  cover_url?: string;
   links?: ReviewLink[];
 }
 
@@ -160,8 +161,7 @@ export const decideReview = (
 function spotifyReviewUri(links?: ReviewLink[]) {
   const id = links?.find(
     (link) =>
-      link.platform === "spotify" &&
-      /^[A-Za-z0-9]{22}$/.test(link.external_id),
+      link.platform === "spotify" && /^[A-Za-z0-9]{22}$/.test(link.external_id),
   )?.external_id;
   return id ? `spotify:track:${id}` : undefined;
 }
@@ -173,14 +173,66 @@ function reviewIsrc(links?: ReviewLink[]) {
     .find((isrc) => /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc));
 }
 
+const MAX_CACHE = 256;
+function cacheSet<K, V>(map: Map<K, V>, key: K, value: V) {
+  map.set(key, value);
+  if (map.size > MAX_CACHE) map.delete(map.keys().next().value!);
+}
+
+const linkedSongs = new Map<string, Promise<ReviewSong | undefined>>();
+function linkedSongById(songId: string) {
+  let pending = linkedSongs.get(songId);
+  if (!pending) {
+    pending = get<ReviewSong>(`/v1/songs/${encodeURIComponent(songId)}`)
+      .catch(() => undefined)
+      .then((song) => {
+        if (!song && linkedSongs.get(songId) === pending)
+          linkedSongs.delete(songId);
+        return song;
+      });
+    cacheSet(linkedSongs, songId, pending);
+  }
+  return pending;
+}
+
 const linkedReviewSong = (submission: ReviewSubmission) =>
   get<ReviewSong>(`/v1/songs/${encodeURIComponent(submission.song_id)}`).catch(
     () => undefined,
   );
 
+const submissionCache = new Map<
+  string,
+  Promise<ReviewSubmission | undefined>
+>();
+const submissionSongIds = new Map<string, string>();
+
+export function rememberSubmissionSong(submissionId: string, songId: string) {
+  if (submissionId && songId) cacheSet(submissionSongIds, submissionId, songId);
+}
+
+/** Cached submission lookup for lightweight UI metadata like artwork. */
+export function cachedReviewSubmission(id: string) {
+  let found = submissionCache.get(id);
+  if (!found) {
+    found = reviewSubmission(id)
+      .then((sub) => {
+        if (sub.song_id) rememberSubmissionSong(id, sub.song_id);
+        return sub;
+      })
+      .catch(() => {
+        if (submissionCache.get(id) === found) submissionCache.delete(id);
+        return undefined;
+      });
+    cacheSet(submissionCache, id, found);
+  }
+  return found;
+}
+
 function reviewRecording(submission: ReviewSubmission, song?: ReviewSong) {
   return {
-    spotifyUri: spotifyReviewUri(submission.proposed_links) ?? spotifyReviewUri(song?.links),
+    spotifyUri:
+      spotifyReviewUri(submission.proposed_links) ??
+      spotifyReviewUri(song?.links),
     isrc: reviewIsrc(submission.proposed_links) ?? reviewIsrc(song?.links),
     durationMs: song?.duration_ms,
   };
@@ -241,19 +293,144 @@ export async function reviewPlayback(
         }
       : undefined);
   if (!track) return undefined;
-  const uri = await rpc<string | null>("resolve_review_youtube_music", { track });
+  const uri = await rpc<string | null>("resolve_review_youtube_music", {
+    track,
+  });
   return uri ? { uri, ...target } : undefined;
 }
 
 const songs = new Map<string, Promise<Track | undefined>>();
+const resolvedCovers = new Map<string, Artwork[] | null>();
+const coverRequests = new Map<string, Promise<Artwork[] | null>>();
+
+export interface ReviewCoverTarget {
+  submission?: ReviewSubmission;
+  submissionId?: string;
+  songId?: string;
+}
+
+function coverLookupIds(target: ReviewCoverTarget) {
+  const submissionId = target.submission?.id ?? target.submissionId;
+  const songId =
+    target.songId ??
+    target.submission?.song_id ??
+    (submissionId ? submissionSongIds.get(submissionId) : undefined);
+  return { submissionId, songId };
+}
+
+/** Synchronously returns cached cover artwork for a feedback or review row. */
+export function peekReviewCover(
+  target: ReviewCoverTarget,
+): Artwork[] | null | undefined {
+  const { submissionId, songId } = coverLookupIds(target);
+  if (songId) {
+    const bySong = resolvedCovers.get(`song:${songId}`);
+    if (bySong !== undefined) return bySong;
+  }
+  if (submissionId) {
+    const bySub = resolvedCovers.get(`sub:${submissionId}`);
+    if (bySub !== undefined) return bySub;
+  }
+  return undefined;
+}
+
+/** Fast artwork lookup: prefers Lyssna's own `song.cover_url` (1 request)
+ *  before falling back to Spotify/catalogue `resolve_track`. */
+export function reviewCover(
+  target: ReviewCoverTarget,
+): Promise<Artwork[] | null> {
+  const cached = peekReviewCover(target);
+  if (cached !== undefined) return Promise.resolve(cached);
+  const { submissionId, songId } = coverLookupIds(target);
+  const key = songId
+    ? `song:${songId}`
+    : submissionId
+      ? `sub:${submissionId}`
+      : undefined;
+  if (!key) return Promise.resolve(null);
+  const existing = coverRequests.get(key);
+  if (existing) return existing;
+
+  const storeCover = (
+    images: Artwork[] | null,
+    resolvedSongId?: string,
+    resolvedSubId?: string,
+  ) => {
+    if (images?.length) {
+      if (resolvedSongId)
+        cacheSet(resolvedCovers, `song:${resolvedSongId}`, images);
+      if (resolvedSubId)
+        cacheSet(resolvedCovers, `sub:${resolvedSubId}`, images);
+    }
+    return images;
+  };
+
+  const pending = (async (): Promise<Artwork[] | null> => {
+    let sub = target.submission;
+    let resolvedSongId = songId;
+    if (!resolvedSongId && submissionId) {
+      sub = await cachedReviewSubmission(submissionId);
+      resolvedSongId = sub?.song_id;
+      if (resolvedSongId) {
+        const hit = resolvedCovers.get(`song:${resolvedSongId}`);
+        if (hit !== undefined)
+          return storeCover(hit, resolvedSongId, submissionId);
+      }
+    }
+    const song = resolvedSongId
+      ? await linkedSongById(resolvedSongId)
+      : undefined;
+    if (song?.cover_url?.startsWith("https://")) {
+      return storeCover(
+        [{ url: song.cover_url }],
+        resolvedSongId,
+        submissionId,
+      );
+    }
+    const spotifyUri =
+      spotifyReviewUri(sub?.proposed_links) ?? spotifyReviewUri(song?.links);
+    const isrc = reviewIsrc(sub?.proposed_links) ?? reviewIsrc(song?.links);
+    if (spotifyUri || isrc) {
+      const track = sub
+        ? await reviewSong(sub, {
+            spotifyUri,
+            isrc,
+            durationMs: song?.duration_ms,
+          })
+        : await rpc<Track>("resolve_track", {
+            ...(spotifyUri && { uri: spotifyUri }),
+            ...(isrc && { isrc }),
+            ...(song?.duration_ms && { durationMs: song.duration_ms }),
+          }).catch(() => undefined);
+      const images = track?.album?.images?.length ? track.album.images : null;
+      return storeCover(images, resolvedSongId, submissionId);
+    }
+    return null;
+  })().finally(() => {
+    if (coverRequests.get(key) === pending) coverRequests.delete(key);
+  });
+
+  coverRequests.set(key, pending);
+  return pending;
+}
+
 /** The Spotify song a submission is for, with its artists and cover. */
-export function reviewSong(submission: ReviewSubmission, recording?: ReviewRecording) {
+export function reviewSong(
+  submission: ReviewSubmission,
+  recording?: ReviewRecording,
+) {
+  if (submission.song_id)
+    rememberSubmissionSong(submission.id, submission.song_id);
   let song = songs.get(submission.id);
   if (!song) {
     const proposed = reviewRecording(submission);
-    song = (recording || proposed.spotifyUri
-      ? Promise.resolve(recording ?? proposed)
-      : linkedReviewSong(submission).then((song) => reviewRecording(submission, song)))
+    song = (
+      recording || proposed.spotifyUri
+        ? Promise.resolve(recording ?? proposed)
+        : linkedReviewSong(submission).then((song) =>
+            reviewRecording(submission, song),
+          )
+    )
       .then(({ spotifyUri, isrc, durationMs }) =>
         spotifyUri || isrc
           ? rpc<Track>("resolve_track", {
@@ -266,9 +443,18 @@ export function reviewSong(submission: ReviewSubmission, recording?: ReviewRecor
       .catch(() => undefined)
       .then((track) => {
         if (!track) songs.delete(submission.id);
+        else if (track.album?.images?.length) {
+          if (submission.song_id)
+            cacheSet(
+              resolvedCovers,
+              `song:${submission.song_id}`,
+              track.album.images,
+            );
+          cacheSet(resolvedCovers, `sub:${submission.id}`, track.album.images);
+        }
         return track;
       });
-    songs.set(submission.id, song);
+    cacheSet(songs, submission.id, song);
   }
   return song;
 }
