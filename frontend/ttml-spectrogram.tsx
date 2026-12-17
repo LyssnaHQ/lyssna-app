@@ -829,8 +829,10 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       duration: viewDuration,
       scale,
     };
-    element.width = Math.round(rulerSpan * scale);
-    element.height = Math.round(RULER * scale);
+    const rulerPixelW = Math.round(rulerSpan * scale);
+    const rulerPixelH = Math.round(RULER * scale);
+    if (element.width !== rulerPixelW) element.width = rulerPixelW;
+    if (element.height !== rulerPixelH) element.height = rulerPixelH;
     element.style.width = `${rulerSpan}px`;
     slide(left);
     context.setTransform(scale, 0, 0, scale, 0, 0);
@@ -886,7 +888,9 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           : formatTime(Math.round(hoverMs));
       if (text !== hoverTextRef.current) {
         hoverTextRef.current = text;
-        tip.textContent = text;
+        if (tip.firstChild?.nodeType === Node.TEXT_NODE)
+          tip.firstChild.nodeValue = text;
+        else tip.textContent = text;
       }
     }
   };

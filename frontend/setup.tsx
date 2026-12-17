@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { X } from "lucide-react";
 import { rpc } from "./bridge";
@@ -16,6 +16,11 @@ export function Setup() {
   const [desktop, setDesktop] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    document.documentElement.classList.add("setup-view");
+    return () => document.documentElement.classList.remove("setup-view");
+  }, []);
 
   useEffect(() => {
     void rpc<Defaults>("setup_defaults").then((value) => {

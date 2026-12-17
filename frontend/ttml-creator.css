@@ -240,10 +240,11 @@
   background: #e6e6e6;
 }
 .ttml-time {
-  min-width: 76px;
+  width: 9.5ch;
   font-family: "Cascadia Mono", Consolas, monospace;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
+  contain: layout style;
 }
 .ttml-offset {
   display: inline-flex;
@@ -1544,10 +1545,12 @@
 }
 .ttml-bar-time {
   flex-shrink: 0;
+  width: 9.5ch;
   color: var(--muted);
   font-family: "Cascadia Mono", Consolas, monospace;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  contain: layout style;
 }
 .ttml-bar-wave {
   flex: 1;

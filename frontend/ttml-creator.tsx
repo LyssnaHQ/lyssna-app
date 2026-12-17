@@ -546,9 +546,12 @@ const CreatorTime = memo(function CreatorTime({
       if (now - last >= 50) {
         last = now;
         const next = formatTime(readRef.current());
-        if (next !== shown && spanRef.current) {
+        const node = spanRef.current;
+        if (next !== shown && node) {
           shown = next;
-          spanRef.current.textContent = next;
+          if (node.firstChild?.nodeType === Node.TEXT_NODE)
+            node.firstChild.nodeValue = next;
+          else node.textContent = next;
         }
       }
       frame = window.requestAnimationFrame(tick);

@@ -31,6 +31,8 @@ export const TtmlWave = memo(function TtmlWave({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const timeEl = useRef<HTMLSpanElement>(null);
+  const lastTimeText = useRef("");
+  const lastDrawnPlayedPx = useRef(-1);
   const waveCache = useRef<{
     canvas: HTMLCanvasElement;
     width: number;
@@ -182,7 +184,17 @@ export const TtmlWave = memo(function TtmlWave({
     }
     context.fillStyle = "#1ed760";
     context.fillRect(Math.round(played) - 1, 0, 2, height);
-    if (timeEl.current) timeEl.current.textContent = formatTime(shown);
+    lastDrawnPlayedPx.current = Math.round(played * scale);
+    const timeNode = timeEl.current;
+    if (timeNode) {
+      const nextText = formatTime(shown);
+      if (nextText !== lastTimeText.current) {
+        lastTimeText.current = nextText;
+        if (timeNode.firstChild?.nodeType === Node.TEXT_NODE)
+          timeNode.firstChild.nodeValue = nextText;
+        else timeNode.textContent = nextText;
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -204,6 +216,7 @@ export const TtmlWave = memo(function TtmlWave({
     if (!playing || !read) return;
     let frame = 0;
     let shown = 0;
+    let textAt = 0;
     const tick = (time: number) => {
       if (
         !document.hidden &&
@@ -211,7 +224,34 @@ export const TtmlWave = memo(function TtmlWave({
         frameDue(shown, time)
       ) {
         shown = time;
-        draw();
+        const { width: viewWidth, duration: dur, read: curRead } = live.current;
+        const livePos = curRead ? curRead() : live.current.position;
+        const curShown = draggingRef.current ?? livePos;
+        const span = Math.max(1, dur);
+        const scale = devicePixelRatio || 1;
+        const playedPx = Math.round(
+          (Math.min(span, Math.max(0, curShown)) / span) * viewWidth * scale,
+        );
+        if (
+          playedPx !== lastDrawnPlayedPx.current ||
+          draggingRef.current !== null ||
+          hoverRef.current !== null
+        ) {
+          draw();
+          textAt = time;
+        } else if (time - textAt >= 50) {
+          textAt = time;
+          const timeNode = timeEl.current;
+          if (timeNode) {
+            const nextText = formatTime(curShown);
+            if (nextText !== lastTimeText.current) {
+              lastTimeText.current = nextText;
+              if (timeNode.firstChild?.nodeType === Node.TEXT_NODE)
+                timeNode.firstChild.nodeValue = nextText;
+              else timeNode.textContent = nextText;
+            }
+          }
+        }
       }
       frame = requestAnimationFrame(tick);
     };

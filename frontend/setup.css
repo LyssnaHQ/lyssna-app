@@ -1,5 +1,5 @@
-html:has(.setup),
-html:has(.setup) body {
+html.setup-view,
+html.setup-view body {
   margin: 0;
   height: 100%;
   overflow: hidden;
