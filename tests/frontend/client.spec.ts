@@ -4897,34 +4897,38 @@ test("sung words and section singer names glow in each singer's colour", async (
     .evaluate((el) => getComputedStyle(el).filter);
   expect(pastFilter).not.toMatch(/rgba\(106, 184, 255, 0\.[1-9]/);
 
-  // When the active line finishes, its voice glow fades out instead of snapping.
-  await page.evaluate(
-    (uri) =>
-      (window as any).__clientTest.emit({
-        type: "native_position",
-        uri,
-        position_ms: 6500,
-        playing: false,
-        observed_at: Date.now(),
-        seeked: true,
-      }),
-    track.uri,
-  );
-  await expect(lines.nth(1)).not.toHaveClass(/active/);
-  await expect(lines.nth(1)).toHaveClass(/voice-tail/);
-  const midPresence = await lines.nth(1).evaluate((el) =>
-    Number.parseFloat(getComputedStyle(el).getPropertyValue("--voice-presence")),
-  );
-  expect(midPresence).toBeGreaterThan(0);
-  await expect
-    .poll(() =>
-      lines.nth(1).evaluate((el) =>
+  // When the active line finishes, its voice glow fades linearly over 500ms
+  // of song time, so a pause mid-fade holds it.
+  const seekTo = (position_ms: number) =>
+    page.evaluate(
+      ({ uri, position_ms }) =>
+        (window as any).__clientTest.emit({
+          type: "native_position",
+          uri,
+          position_ms,
+          playing: false,
+          observed_at: Date.now(),
+          seeked: true,
+        }),
+      { uri: track.uri, position_ms },
+    );
+  const presence = () =>
+    lines
+      .nth(1)
+      .locator(".lyric-main")
+      .evaluate((el) =>
         Number.parseFloat(
           getComputedStyle(el).getPropertyValue("--voice-presence"),
         ),
-      ),
-    )
-    .toBe(0);
+      );
+  await seekTo(6250);
+  await expect(lines.nth(1)).not.toHaveClass(/active/);
+  await expect(lines.nth(1)).toHaveClass(/voice-tail/);
+  await expect.poll(presence).toBeCloseTo(0.5, 2);
+  await page.waitForTimeout(300);
+  expect(await presence()).toBeCloseTo(0.5, 2);
+  await seekTo(6600);
+  await expect.poll(presence).toBe(0);
 
   const headingVoices = page.locator(".lyrics-page .lyric-section-voice");
   await expect(headingVoices).toHaveCount(3);

@@ -3886,20 +3886,12 @@ small {
 }
 .lyric-line.has-voice {
   --voice-presence: 0;
-  transition:
-    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
-    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
-    --voice-presence 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .lyric-line.active {
   opacity: 1;
 }
 .lyric-line.has-voice.active {
   --voice-presence: 1;
-  transition:
-    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
-    filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
-    --voice-presence 0.15s ease-out;
 }
 .lyric-plain {
   -webkit-text-fill-color: rgb(255 255 255 / var(--unsung-alpha));
@@ -4172,16 +4164,6 @@ small {
 .application.macos .lyric-section {
   filter: none;
   transition: none;
-}
-.application.macos .lyric-line.has-voice {
-  transition:
-    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
-    --voice-presence 0.6s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.application.macos .lyric-line.has-voice.active {
-  transition:
-    opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1),
-    --voice-presence 0.15s ease-out;
 }
 .application.macos .lyrics-display {
   caret-color: transparent;

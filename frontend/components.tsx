@@ -677,6 +677,7 @@ export function usePlaybackClock(
 /** Lyrics render again at least this often while a song plays, so a held
  *  word never looks like a jump in song time. */
 const LYRIC_RENDER_MS = 250;
+const VOICE_FADE_MS = 500;
 
 /**
  * When lyrics must render again as the song plays: as a line, word, or vocal
@@ -1264,6 +1265,47 @@ export function LyricsDisplay({
     () => (showSections ? resolveSongVoices(lyrics.lines) : undefined),
     [lyrics, showSections],
   );
+  // Like Lyssna Lyrics: a singer's tint holds while the line is sung, then
+  // fades linearly on song time, so pausing mid-fade freezes it.
+  const voiceFades = !!songVoices && lyrics.synced && !settings.reduce_motion;
+  const voiceFadeClock = playing && !cueLine ? readTime : undefined;
+  useLayoutEffect(() => {
+    if (!voiceFades) return;
+    const painted = new Set<HTMLElement>();
+    let frame = 0;
+    const paint = () => {
+      const time = voiceFadeClock?.() ?? lyricTime;
+      let pending = false;
+      const seen = new Set<HTMLElement>();
+      lyrics.lines.forEach((_, index) => {
+        if (!songVoices?.[index]?.lineRgb) return;
+        const since = time - song.vocalEnd(index);
+        if (since < 0 || since >= VOICE_FADE_MS) return;
+        const main = lines.current[index]?.querySelector<HTMLElement>(
+          ".lyric-main",
+        );
+        if (!main) return;
+        pending = true;
+        seen.add(main);
+        painted.add(main);
+        main.style.setProperty(
+          "--voice-presence",
+          (1 - since / VOICE_FADE_MS).toFixed(4),
+        );
+      });
+      for (const main of painted) {
+        if (seen.has(main)) continue;
+        main.style.removeProperty("--voice-presence");
+        painted.delete(main);
+      }
+      frame = pending && voiceFadeClock ? requestAnimationFrame(paint) : 0;
+    };
+    paint();
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const main of painted) main.style.removeProperty("--voice-presence");
+    };
+  }, [voiceFades, voiceFadeClock, lyricTime, lyrics, songVoices]);
   const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
   if (lyrics.instrumental) return null;
@@ -1331,16 +1373,16 @@ export function LyricsDisplay({
         <div className="lyric-spacer" />
         {gaps.has(-1) && waitingDots(gaps.get(-1)!)}
         {lyrics.lines.map((line, index) => {
-          // Early scroll starts a line early but a word-synced one stays lit
-          // until its last word is sung, or that word moves in a faded line.
+          const voice = songVoices?.[index];
+          // Early scroll starts a line early but a word-synced or voiced one
+          // stays lit until its vocals end, so the singer tint fades from there.
           const playing =
             active.includes(index) ||
-            (line.words.length > 0 &&
+            ((line.words.length > 0 || !!voice?.lineRgb) &&
               line.start_ms <= scrollTime &&
               lyricTime < song.vocalEnd(index));
           const past = !playing && scrollTime >= song.vocalEnd(index);
           const distance = Math.abs(index - primary);
-          const voice = songVoices?.[index];
           return (
             <Fragment key={`${line.start_ms}-${index}`}>
               {showSections && line.section && (
