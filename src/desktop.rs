@@ -2367,18 +2367,26 @@ impl Desktop {
                             }
                         }
                         Event::Session(profile) => {
-                            // YouTube Music can connect first at startup and take
-                            // the account; a restored Spotify sign-in arriving
-                            // after it must still take over when Spotify is the
-                            // default, or Spotify looks signed out.
+                            // YouTube Music can connect first at startup and clear
+                            // `login_pending`; a restored Spotify sign-in arriving
+                            // afterwards must still attach as the connected Spotify
+                            // session even when the user is currently browsing YTM.
                             let replaces_ytm = snapshot.profile.as_ref().is_some_and(|p| {
                                 p.provider == Some(crate::providers::ProviderId::YouTubeMusic)
-                            }) && selected_browse_provider(&snapshot)
-                                == crate::providers::ProviderId::Spotify;
+                            });
                             if !snapshot.login_pending && !replaces_ytm {
                                 continue;
                             }
-                            if snapshot.profile.as_ref().map(|old| &old.id) != Some(&profile.id) {
+                            let shown = selected_browse_provider(&snapshot);
+                            let keep_ytm_home = replaces_ytm
+                                && shown == crate::providers::ProviderId::YouTubeMusic
+                                && snapshot
+                                    .home
+                                    .as_ref()
+                                    .is_some_and(|page| home_matches_provider(page, shown));
+                            if !keep_ytm_home
+                                && snapshot.profile.as_ref().map(|old| &old.id) != Some(&profile.id)
+                            {
                                 snapshot.home = None;
                                 snapshot.home_loading = false;
                                 snapshot.home_error.clear();
@@ -2425,10 +2433,14 @@ impl Desktop {
                             {
                                 match connection {
                                     NativeEvent::Ready(id) => {
+                                        let offline = id == OFFLINE_DEVICE;
                                         snapshot.native_ready = true;
                                         snapshot.native_status = ready_status(&id);
                                         if let Ok(mut current) = pump.native_id.lock() {
                                             *current = Some(id);
+                                        }
+                                        if !offline {
+                                            let _ = pump.commands.send(Command::Library);
                                         }
                                     }
                                     NativeEvent::Authorizing => {
@@ -2445,15 +2457,20 @@ impl Desktop {
                                     json!({"type":"native","ready":snapshot.native_ready,"status":snapshot.native_status}),
                                 );
                             }
-                            let shown = selected_browse_provider(&snapshot);
-                            if snapshot.home.is_none()
+                            if keep_ytm_home
+                                && let Some(page) = snapshot.home.clone()
+                            {
+                                emit(json!({"type":"home","page":page,"provider":shown}));
+                            } else if snapshot.home.is_none()
                                 && let Some(page) = crate::library_cache::home(&profile.id)
                                 && home_matches_provider(&page, shown)
                             {
                                 snapshot.home = Some(page.clone());
                                 emit(json!({"type":"home","page":page,"provider":shown}));
                             }
-                            if let Some(value) = crate::resume::load(&profile.id) {
+                            if snapshot.playback.item.is_none()
+                                && let Some(value) = crate::resume::load(&profile.id)
+                            {
                                 restore_playback(&mut snapshot, value);
                                 if let Some(provider) =
                                     snapshot.playback.item.as_ref().and_then(|t| {
