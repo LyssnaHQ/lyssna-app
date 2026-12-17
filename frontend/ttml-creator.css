@@ -2324,7 +2324,7 @@
   min-width: 0;
 }
 .creator-wave-slot .ttml-bar-wave {
-  height: 54px;
+  height: 58px;
 }
 .creator-wave-row {
   display: flex;
@@ -2351,7 +2351,7 @@
     gap: 8px;
   }
   .creator-wave-slot .ttml-bar-wave {
-    height: 30px;
+    height: 32px;
   }
   .creator-wave-slot .ttml-bar-time {
     font-size: 11.5px;

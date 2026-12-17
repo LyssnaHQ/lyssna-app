@@ -90,7 +90,7 @@ export const TtmlWave = memo(function TtmlWave({
         offCtx.setTransform(scale, 0, 0, scale, 0, 0);
         offCtx.clearRect(0, 0, viewWidth, height);
         const middle = height / 2;
-        const reach = middle - 4;
+        const reach = middle - 3;
         const columns = Math.ceil(viewWidth);
         const level = new Float32Array(columns + 1);
         if (curPeaks?.length) {

@@ -628,7 +628,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     240,
     isNumber,
   );
-  const [gain, setGain] = useStored("lyssna.ttml-spectrum-gain", 3, isNumber);
+  const [gain, setGain] = useStored("lyssna.ttml-spectrum-gain", 0.5, isNumber);
   const [palette, setPalette] = useStored<Palette>(
     PALETTE_KEY,
     "icy",
