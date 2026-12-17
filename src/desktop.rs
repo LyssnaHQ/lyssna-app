@@ -1801,6 +1801,8 @@ fn earlier_session_of_this_computer(target: Option<&str>, devices: &[Device], na
     })
 }
 
+const YTM_DEVICE: &str = "ytm";
+
 fn plays_locally(
     command: &str,
     target: Option<&str>,
@@ -5718,6 +5720,20 @@ fn player(
         {
             native::diagnostic("a song picked in Lyssna ended a local client's quiet playback");
         }
+        // Before Spotify signs in at startup, YouTube Music stands in as the
+        // only device and can stay picked; a Spotify song is never on it.
+        let target = target.filter(|id| {
+            id != YTM_DEVICE
+                || !state
+                    .0
+                    .providers
+                    .is_connected(crate::providers::ProviderId::Spotify)
+                || snapshot
+                    .playback
+                    .item
+                    .as_ref()
+                    .is_none_or(|track| track.uri.starts_with("ytm:"))
+        });
         let native_context = matches!(request.command.as_str(), "dj" | "play_home");
         let local = plays_locally(
             &request.command,
