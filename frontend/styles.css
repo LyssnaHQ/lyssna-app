@@ -5228,7 +5228,7 @@ small {
 .seek-row time:first-child {
   text-align: right;
 }
-input[type="range"]:not(.overlay-scrollbar) {
+input[type="range"]:where(:not(.overlay-scrollbar)) {
   height: 4px;
   appearance: none;
   -webkit-appearance: none;
@@ -5272,13 +5272,13 @@ input[type="range"]:not(.overlay-scrollbar) {
   pointer-events: none;
   z-index: 5;
 }
-input[type="range"]:not(.overlay-scrollbar)::-moz-range-track {
+input[type="range"]:where(:not(.overlay-scrollbar))::-moz-range-track {
   height: 4px;
   border: 0;
   border-radius: 5px;
   background: transparent;
 }
-input[type="range"]:not(.overlay-scrollbar)::-webkit-slider-thumb {
+input[type="range"]:where(:not(.overlay-scrollbar))::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
   width: 11px;
@@ -5287,7 +5287,7 @@ input[type="range"]:not(.overlay-scrollbar)::-webkit-slider-thumb {
   background: light-dark(#000, #fff);
   opacity: 0;
 }
-input[type="range"]:not(.overlay-scrollbar)::-moz-range-thumb {
+input[type="range"]:where(:not(.overlay-scrollbar))::-moz-range-thumb {
   border: 0;
   width: 11px;
   height: 11px;
@@ -5295,17 +5295,19 @@ input[type="range"]:not(.overlay-scrollbar)::-moz-range-thumb {
   background: light-dark(#000, #fff);
   opacity: 0;
 }
-input[type="range"]:not(.overlay-scrollbar):hover::-webkit-slider-thumb,
-input[type="range"]:not(
-    .overlay-scrollbar
+input[type="range"]:where(:not(.overlay-scrollbar)):hover::-webkit-slider-thumb,
+input[type="range"]:where(
+    :not(.overlay-scrollbar)
   ):focus-visible::-webkit-slider-thumb {
   opacity: 1;
 }
-input[type="range"]:not(.overlay-scrollbar):hover::-moz-range-thumb,
-input[type="range"]:not(.overlay-scrollbar):focus-visible::-moz-range-thumb {
+input[type="range"]:where(:not(.overlay-scrollbar)):hover::-moz-range-thumb,
+input[type="range"]:where(
+    :not(.overlay-scrollbar)
+  ):focus-visible::-moz-range-thumb {
   opacity: 1;
 }
-input[type="range"]:not(.overlay-scrollbar):hover {
+input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   background: linear-gradient(
     90deg,
     var(--accent) var(--range, 0%),
