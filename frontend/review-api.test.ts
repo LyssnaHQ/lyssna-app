@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { rpc } from "./bridge";
-import { canReview, diffLines, editKinds, reviewPlayback, type ReviewSubmission } from "./review-api";
+import {
+  canReview,
+  diffLines,
+  editKinds,
+  reviewCover,
+  reviewPlayback,
+  type ReviewSubmission,
+} from "./review-api";
 
 vi.mock("./bridge", () => ({ rpc: vi.fn() }));
 
@@ -14,33 +21,51 @@ describe("reviewPlayback", () => {
   } as ReviewSubmission;
 
   it("uses a linked YouTube Music recording with its offset", async () => {
-    vi.mocked(rpc).mockReset().mockResolvedValueOnce({
-      links: [
-        { platform: "isrc", external_id: isrc },
-        { platform: "youtube_music", external_id: "4NRXx6U8ABQ", offset_ms: 450 },
-      ],
-    });
-    await expect(reviewPlayback({ ...submission, id: "linked" }, "youtube_music"))
-      .resolves.toEqual({ uri: "ytm:track:4NRXx6U8ABQ", isrc, offsetMs: 450 });
+    vi.mocked(rpc)
+      .mockReset()
+      .mockResolvedValueOnce({
+        links: [
+          { platform: "isrc", external_id: isrc },
+          {
+            platform: "youtube_music",
+            external_id: "4NRXx6U8ABQ",
+            offset_ms: 450,
+          },
+        ],
+      });
+    await expect(
+      reviewPlayback({ ...submission, id: "linked" }, "youtube_music"),
+    ).resolves.toEqual({ uri: "ytm:track:4NRXx6U8ABQ", isrc, offsetMs: 450 });
     expect(rpc).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a legacy Spotify link available to look up the recording's ISRC", async () => {
-    const track = { uri: spotifyUri, name: "Blinding Lights", duration_ms: 200_040 };
-    vi.mocked(rpc).mockReset()
+    const track = {
+      uri: spotifyUri,
+      name: "Blinding Lights",
+      duration_ms: 200_040,
+    };
+    vi.mocked(rpc)
+      .mockReset()
       .mockResolvedValueOnce({ links: [] })
       .mockResolvedValueOnce(track)
       .mockResolvedValueOnce("ytm:track:4NRXx6U8ABQ");
-    await expect(reviewPlayback({ ...submission, id: "search" }, "youtube_music"))
-      .resolves.toEqual({ uri: "ytm:track:4NRXx6U8ABQ", spotifyUri });
-    expect(rpc).toHaveBeenNthCalledWith(2, "resolve_track", { uri: spotifyUri });
-    expect(rpc).toHaveBeenNthCalledWith(3, "resolve_review_youtube_music", { track });
+    await expect(
+      reviewPlayback({ ...submission, id: "search" }, "youtube_music"),
+    ).resolves.toEqual({ uri: "ytm:track:4NRXx6U8ABQ", spotifyUri });
+    expect(rpc).toHaveBeenNthCalledWith(2, "resolve_track", {
+      uri: spotifyUri,
+    });
+    expect(rpc).toHaveBeenNthCalledWith(3, "resolve_review_youtube_music", {
+      track,
+    });
   });
 
   it("plays the Spotify link directly for Spotify reviewers", async () => {
     vi.mocked(rpc).mockReset();
-    await expect(reviewPlayback({ ...submission, id: "spotify" }, "spotify"))
-      .resolves.toEqual({ uri: spotifyUri });
+    await expect(
+      reviewPlayback({ ...submission, id: "spotify" }, "spotify"),
+    ).resolves.toEqual({ uri: spotifyUri });
     expect(rpc).not.toHaveBeenCalled();
   });
 
@@ -50,14 +75,18 @@ describe("reviewPlayback", () => {
       id: "isrc-spotify",
       proposed_links: [{ platform: "isrc", external_id: isrc }],
     };
-    vi.mocked(rpc).mockReset()
+    vi.mocked(rpc)
+      .mockReset()
       .mockResolvedValueOnce({ duration_ms: 200_040 })
       .mockResolvedValueOnce({ uri: spotifyUri });
     await expect(reviewPlayback(pending, "spotify")).resolves.toEqual({
       uri: spotifyUri,
       isrc,
     });
-    expect(rpc).toHaveBeenNthCalledWith(2, "resolve_track", { isrc, durationMs: 200_040 });
+    expect(rpc).toHaveBeenNthCalledWith(2, "resolve_track", {
+      isrc,
+      durationMs: 200_040,
+    });
   });
 
   it("matches an ISRC-only review on YouTube Music using the song's metadata", async () => {
@@ -66,7 +95,8 @@ describe("reviewPlayback", () => {
       id: "isrc-youtube",
       proposed_links: [{ platform: "isrc", external_id: isrc }],
     };
-    vi.mocked(rpc).mockReset()
+    vi.mocked(rpc)
+      .mockReset()
       .mockResolvedValueOnce({
         title: "Blinding Lights",
         artists: ["The Weeknd"],
@@ -80,8 +110,36 @@ describe("reviewPlayback", () => {
       isrc,
     });
     expect(rpc).toHaveBeenNthCalledWith(3, "resolve_review_youtube_music", {
-      track: expect.objectContaining({ name: "Blinding Lights", isrc, duration_ms: 200_040 }),
+      track: expect.objectContaining({
+        name: "Blinding Lights",
+        isrc,
+        duration_ms: 200_040,
+      }),
     });
+  });
+});
+
+describe("reviewCover", () => {
+  it("resolves pending submissions from proposed_links even when songId has no links yet", async () => {
+    const cover = [{ url: "https://i.scdn.co/image/pending-cover" }];
+    vi.mocked(rpc)
+      .mockReset()
+      .mockResolvedValueOnce({
+        id: "sub-pending",
+        song_id: "song-pending",
+        proposed_links: [
+          { platform: "spotify", external_id: "10bt2wAkFgCWRCEOyAyWT9" },
+        ],
+      })
+      .mockResolvedValueOnce({
+        id: "song-pending",
+        title: "Pending",
+        links: [],
+      })
+      .mockResolvedValueOnce({ album: { images: cover } });
+    await expect(
+      reviewCover({ submissionId: "sub-pending", songId: "song-pending" }),
+    ).resolves.toEqual(cover);
   });
 });
 

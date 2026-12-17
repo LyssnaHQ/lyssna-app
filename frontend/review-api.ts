@@ -368,18 +368,25 @@ export function reviewCover(
   const pending = (async (): Promise<Artwork[] | null> => {
     let sub = target.submission;
     let resolvedSongId = songId;
-    if (!resolvedSongId && submissionId) {
-      sub = await cachedReviewSubmission(submissionId);
-      resolvedSongId = sub?.song_id;
+    let song: ReviewSong | undefined;
+    if (!sub && submissionId) {
+      // Pending new songs only carry Spotify/ISRC links on the submission's
+      // `proposed_links` (not on `/v1/songs/{id}` yet), so fetch in parallel.
+      const [foundSub, foundSong] = await Promise.all([
+        cachedReviewSubmission(submissionId),
+        resolvedSongId
+          ? linkedSongById(resolvedSongId)
+          : Promise.resolve(undefined),
+      ]);
+      sub = foundSub;
+      song = foundSong;
+      resolvedSongId ??= sub?.song_id;
       if (resolvedSongId) {
         const hit = resolvedCovers.get(`song:${resolvedSongId}`);
         if (hit !== undefined)
           return storeCover(hit, resolvedSongId, submissionId);
       }
     }
-    const song = resolvedSongId
-      ? await linkedSongById(resolvedSongId)
-      : undefined;
     if (song?.cover_url?.startsWith("https://")) {
       return storeCover(
         [{ url: song.cover_url }],
@@ -387,9 +394,22 @@ export function reviewCover(
         submissionId,
       );
     }
-    const spotifyUri =
+    let spotifyUri =
       spotifyReviewUri(sub?.proposed_links) ?? spotifyReviewUri(song?.links);
-    const isrc = reviewIsrc(sub?.proposed_links) ?? reviewIsrc(song?.links);
+    let isrc = reviewIsrc(sub?.proposed_links) ?? reviewIsrc(song?.links);
+    if (!spotifyUri && !song && resolvedSongId) {
+      song = await linkedSongById(resolvedSongId);
+      if (song?.cover_url?.startsWith("https://")) {
+        return storeCover(
+          [{ url: song.cover_url }],
+          resolvedSongId,
+          submissionId,
+        );
+      }
+      spotifyUri =
+        spotifyReviewUri(sub?.proposed_links) ?? spotifyReviewUri(song?.links);
+      isrc = reviewIsrc(sub?.proposed_links) ?? reviewIsrc(song?.links);
+    }
     if (spotifyUri || isrc) {
       const track = sub
         ? await reviewSong(sub, {
@@ -404,6 +424,18 @@ export function reviewCover(
           }).catch(() => undefined);
       const images = track?.album?.images?.length ? track.album.images : null;
       return storeCover(images, resolvedSongId, submissionId);
+    }
+    const ytmId = [...(sub?.proposed_links ?? []), ...(song?.links ?? [])].find(
+      (link) =>
+        link.platform === "youtube_music" &&
+        /^[A-Za-z0-9_-]{11}$/.test(link.external_id),
+    )?.external_id;
+    if (ytmId) {
+      return storeCover(
+        [{ url: `https://i.ytimg.com/vi/${ytmId}/hqdefault.jpg` }],
+        resolvedSongId,
+        submissionId,
+      );
     }
     return null;
   })().finally(() => {
