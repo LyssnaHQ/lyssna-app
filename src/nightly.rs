@@ -1167,6 +1167,23 @@ impl<F: Fn(&Report)> Run<F> {
         )?;
         self.set("crates", State::Done);
         self.set("app", State::Running);
+        // If a previous build output is held open (for example, a user opened
+        // the Nightly exe directly from target/nightly/release), move it aside
+        // before Cargo links over it.
+        #[cfg(windows)]
+        {
+            let built_out = self
+                .tools
+                .target
+                .join("release")
+                .join(format!("lyssna{EXE}"));
+            if built_out.is_file()
+                && fs::OpenOptions::new().write(true).open(&built_out).is_err()
+            {
+                let aside = built_out.with_file_name(format!("lyssna.exe.old.{}", std::process::id()));
+                let _ = fs::rename(&built_out, &aside);
+            }
+        }
         let build = ["build", "--release", "--locked", "--bin", "lyssna"];
         if let Err(error) = self.command(
             "app",
@@ -2100,12 +2117,34 @@ fn stage(built: &Path, commit: &str) -> Result<PathBuf> {
 /// Replace the running executable, keeping a copy of it.
 fn replace_running(staged: &Path) -> Result<PathBuf> {
     let updates = crate::config::data_dir()?.join("updates");
+    let _ = fs::create_dir_all(&updates);
     #[cfg(target_os = "linux")]
     let executable = linux::installed_executable()?;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let executable = {
+        let current = std::env::current_exe()?;
+        let current_lower = current.to_string_lossy().to_ascii_lowercase();
+        let under = |dir: &Path| {
+            let prefix = dir.to_string_lossy().to_ascii_lowercase();
+            !prefix.is_empty() && current_lower.starts_with(&prefix)
+        };
+        // If someone launched a built/staged Nightly artifact directly from files,
+        // update their real installed executable so shortcuts stay up to date.
+        let from_artifact = root().is_ok_and(|dir| under(&dir)) || under(&updates);
+        if from_artifact {
+            crate::setup::installed_executable().unwrap_or(current)
+        } else {
+            current
+        }
+    };
+    #[cfg(not(any(target_os = "linux", windows)))]
     let executable = std::env::current_exe()?;
-    fs::copy(&executable, updates.join(format!("previous-lyssna{EXE}")))
-        .context("Cannot back up the current executable")?;
+    if let Err(error) = fs::copy(&executable, updates.join(format!("previous-lyssna{EXE}"))) {
+        log::warn!("Cannot back up the current executable: {error:#}");
+    }
+    #[cfg(windows)]
+    crate::updater::replace_windows_executable(&executable, staged)?;
+    #[cfg(not(windows))]
     self_replace::self_replace(staged)
         .context("Cannot install. Run Lyssna from a folder your account can write to.")?;
     let _ = fs::remove_file(staged);

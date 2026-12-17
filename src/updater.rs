@@ -344,14 +344,133 @@ fn install(update: ReadyUpdate) -> Result<()> {
         install_app(&update.path)?;
         return relaunch(&executable).context("Update installed; restart Lyssna to finish");
     }
-    fs::copy(
-        &executable,
-        data_dir()?.join("updates").join("previous-lyssna.exe"),
-    )
-    .context("Cannot back up the current executable")?;
+    let updates = data_dir()?.join("updates");
+    fs::create_dir_all(&updates)?;
+    if let Err(error) = fs::copy(&executable, updates.join("previous-lyssna.exe")) {
+        log::warn!("Cannot back up the current executable: {error:#}");
+    }
+    #[cfg(windows)]
+    replace_windows_executable(&executable, &update.path)?;
+    #[cfg(not(windows))]
     self_replace::self_replace(&update.path)
         .context("Cannot install update. Run Lyssna from a folder your account can write to.")?;
     relaunch(&executable).context("Update installed; restart Lyssna to finish")
+}
+
+/// Replaces `target` with `staged` on Windows using a same-folder rename-aside
+/// swap with retries and rollback. Avoids spawning a temporary self-deleting
+/// executable in `%TEMP%` (which real-time AV frequently blocks) and retries
+/// briefly if Defender is scanning the freshly copied binary.
+#[cfg(windows)]
+pub fn replace_windows_executable(target: &Path, staged: &Path) -> Result<()> {
+    let folder = target
+        .parent()
+        .context("Cannot locate Lyssna's installation folder")?;
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("lyssna.exe");
+    let pid = std::process::id();
+    let incoming = folder.join(format!(".lyssna-update-{pid}.exe"));
+    let _ = fs::remove_file(&incoming);
+    fs::copy(staged, &incoming).with_context(|| {
+        format!(
+            "Cannot write update to {}. Run Lyssna from a folder your account can write to.",
+            folder.display()
+        )
+    })?;
+
+    let backup = {
+        let primary = folder.join(format!("{name}.old"));
+        let _ = fs::remove_file(&primary);
+        if primary.exists() {
+            folder.join(format!("{name}.old.{pid}"))
+        } else {
+            primary
+        }
+    };
+    let _ = fs::remove_file(&backup);
+
+    let had_target = target.exists();
+    if had_target {
+        let mut renamed = None;
+        for _ in 0..20 {
+            match fs::rename(target, &backup) {
+                Ok(()) => {
+                    renamed = Some(Ok(()));
+                    break;
+                }
+                Err(error) => {
+                    renamed = Some(Err(error));
+                    thread::sleep(Duration::from_millis(150));
+                }
+            }
+        }
+        if let Some(Err(error)) = renamed {
+            let _ = fs::remove_file(&incoming);
+            return Err(error).with_context(|| {
+                format!(
+                    "Cannot move running executable {} aside. Run Lyssna from a folder your account can write to.",
+                    target.display()
+                )
+            });
+        }
+    }
+
+    let mut installed = None;
+    for _ in 0..30 {
+        match fs::rename(&incoming, target) {
+            Ok(()) => {
+                installed = Some(Ok(()));
+                break;
+            }
+            Err(error) => {
+                installed = Some(Err(error));
+                thread::sleep(Duration::from_millis(150));
+            }
+        }
+    }
+    if let Some(Err(error)) = installed {
+        if had_target {
+            let _ = fs::rename(&backup, target);
+        }
+        let _ = fs::remove_file(&incoming);
+        return Err(error).with_context(|| {
+            format!(
+                "Cannot install update at {} (a scanner or another copy may be holding the file).",
+                target.display()
+            )
+        });
+    }
+    Ok(())
+}
+
+/// Removes leftover `.old` / staging executables left behind by a previous
+/// Windows update once the old process has exited.
+pub fn cleanup_old_executables() {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let Some(folder) = exe.parent() else {
+            return;
+        };
+        let Ok(entries) = fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            let removable = text.starts_with(".lyssna-update-")
+                || text.contains(".exe.old")
+                || text.ends_with(".__relocated__.exe")
+                || text.ends_with(".__temp__.exe");
+            if removable {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
 }
 
 /// The `.app` bundle an executable runs from: `Lyssna.app/Contents/MacOS/lyssna`.
@@ -416,7 +535,13 @@ pub fn relaunch(executable: &Path) -> Result<()> {
             open.arg("-n").arg(bundle).arg("--args");
             open
         }
-        None => std::process::Command::new(executable),
+        None => {
+            let mut cmd = std::process::Command::new(executable);
+            if let Some(folder) = executable.parent() {
+                cmd.current_dir(folder);
+            }
+            cmd
+        }
     };
     command
         .arg(AFTER_EXIT_ARG)
@@ -647,5 +772,24 @@ mod tests {
         bad.size = MAX_ARTIFACT + 1;
         let (bytes, key) = signed(&bad);
         assert!(verify(&bytes, &key).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_executable_swap_replaces_target_and_keeps_backup() {
+        let dir = std::env::temp_dir().join(format!("lyssna-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("lyssna.exe");
+        let staged = dir.join("staged.exe");
+        fs::write(&target, b"old-binary").unwrap();
+        fs::write(&staged, b"new-binary").unwrap();
+
+        replace_windows_executable(&target, &staged).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-binary");
+        assert_eq!(fs::read(dir.join("lyssna.exe.old")).unwrap(), b"old-binary");
+        assert!(!dir.join(format!(".lyssna-update-{}.exe", std::process::id())).exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -31,6 +31,7 @@ pub fn needed() -> bool {
         "--quit",
         "--set-lyrics-host",
         "--version",
+        crate::updater::AFTER_EXIT_ARG,
         crate::autostart::MINIMIZED_ARG,
     ];
     if std::env::args().any(|argument| skip_args.contains(&argument.as_str())) {
@@ -75,6 +76,18 @@ pub struct Defaults {
     pub folder: String,
     pub installed: Option<String>,
     pub version: &'static str,
+}
+
+/// The installed Windows executable, when setup registered one or the default
+/// install folder already holds `lyssna.exe`.
+pub fn installed_executable() -> Option<PathBuf> {
+    let registered = registry::read(UNINSTALL_KEY, "InstallLocation")
+        .map(|folder| PathBuf::from(folder).join(EXE))
+        .filter(|path| path.is_file());
+    registered.or_else(|| {
+        let default = default_folder()?.join(EXE);
+        default.is_file().then_some(default)
+    })
 }
 
 pub fn defaults() -> Defaults {

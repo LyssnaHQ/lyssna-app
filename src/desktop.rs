@@ -9344,7 +9344,7 @@ fn nightly_build(
             }
             hand_over_playback(&inner);
             match updater::relaunch(&executable) {
-                Ok(()) => app.exit(0),
+                Ok(()) => exit_cleanly(&app),
                 Err(error) => {
                     log::warn!("Nightly installed; restart Lyssna to use it: {error:#}")
                 }

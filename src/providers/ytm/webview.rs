@@ -175,9 +175,7 @@ impl YtmWebView {
         }
         #[cfg(windows)]
         if !show_for_login {
-            let _ = window.with_webview(|webview| unsafe {
-                let _ = webview.controller().SetIsVisible(false);
-            });
+            set_memory_target(&window, true);
         }
 
         // Closing the login window hides it rather than destroying the hidden audio engine.
@@ -189,6 +187,8 @@ impl YtmWebView {
                 if let Ok(mut visible) = login_visible.lock() {
                     *visible = false;
                 }
+                #[cfg(windows)]
+                set_memory_target(&win_for_close, true);
                 let _ = win_for_close.set_skip_taskbar(true);
                 let _ = win_for_close.hide();
             }
@@ -215,9 +215,7 @@ impl YtmWebView {
         }
         #[cfg(windows)]
         {
-            let _ = window.with_webview(|webview| unsafe {
-                let _ = webview.controller().SetIsVisible(true);
-            });
+            set_memory_target(window, false);
             if let Ok(raw) = window.hwnd() {
                 set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), false);
             }
@@ -247,9 +245,7 @@ impl YtmWebView {
         };
         #[cfg(windows)]
         {
-            let _ = window.with_webview(move |webview| unsafe {
-                let _ = webview.controller().SetIsVisible(on);
-            });
+            set_memory_target(&window, !on);
             if let Ok(raw) = window.hwnd() {
                 set_off_screen(windows::Win32::Foundation::HWND(raw.0 as _), on);
             }
@@ -265,9 +261,7 @@ impl YtmWebView {
         }
         if let Some(window) = self.app.get_webview_window(YTM_WINDOW_LABEL) {
             #[cfg(windows)]
-            let _ = window.with_webview(|webview| unsafe {
-                let _ = webview.controller().SetIsVisible(false);
-            });
+            set_memory_target(&window, true);
             let _ = window.set_skip_taskbar(true);
             let _ = window.hide();
         }
@@ -513,6 +507,28 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn attach_platform_hooks(window: &WebviewWindow, _bridge: YtmBridge, target_url: Url) {
     let _ = window.navigate(target_url);
+}
+
+/// Lower WebView2's memory target while hidden without calling `SetIsVisible(false)`,
+/// which suspends Chromium's media pipeline and prevents YouTube Music from starting playback.
+#[cfg(windows)]
+fn set_memory_target(window: &WebviewWindow, low: bool) {
+    let _ = window.with_webview(move |webview| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
+        };
+        use windows::core::Interface;
+        if let Ok(core) = webview.controller().CoreWebView2()
+            && let Ok(core) = core.cast::<ICoreWebView2_19>()
+        {
+            let _ = core.SetMemoryUsageTargetLevel(if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            });
+        }
+    });
 }
 
 #[cfg(windows)]
