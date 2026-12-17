@@ -5228,7 +5228,7 @@ small {
 .seek-row time:first-child {
   text-align: right;
 }
-input[type="range"] {
+input[type="range"]:not(.overlay-scrollbar) {
   height: 4px;
   appearance: none;
   -webkit-appearance: none;
@@ -5272,13 +5272,13 @@ input[type="range"] {
   pointer-events: none;
   z-index: 5;
 }
-input[type="range"]::-moz-range-track {
+input[type="range"]:not(.overlay-scrollbar)::-moz-range-track {
   height: 4px;
   border: 0;
   border-radius: 5px;
   background: transparent;
 }
-input[type="range"]::-webkit-slider-thumb {
+input[type="range"]:not(.overlay-scrollbar)::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
   width: 11px;
@@ -5287,7 +5287,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: light-dark(#000, #fff);
   opacity: 0;
 }
-input[type="range"]::-moz-range-thumb {
+input[type="range"]:not(.overlay-scrollbar)::-moz-range-thumb {
   border: 0;
   width: 11px;
   height: 11px;
@@ -5295,15 +5295,17 @@ input[type="range"]::-moz-range-thumb {
   background: light-dark(#000, #fff);
   opacity: 0;
 }
-input[type="range"]:hover::-webkit-slider-thumb,
-input[type="range"]:focus-visible::-webkit-slider-thumb {
+input[type="range"]:not(.overlay-scrollbar):hover::-webkit-slider-thumb,
+input[type="range"]:not(
+    .overlay-scrollbar
+  ):focus-visible::-webkit-slider-thumb {
   opacity: 1;
 }
-input[type="range"]:hover::-moz-range-thumb,
-input[type="range"]:focus-visible::-moz-range-thumb {
+input[type="range"]:not(.overlay-scrollbar):hover::-moz-range-thumb,
+input[type="range"]:not(.overlay-scrollbar):focus-visible::-moz-range-thumb {
   opacity: 1;
 }
-input[type="range"]:hover {
+input[type="range"]:not(.overlay-scrollbar):hover {
   background: linear-gradient(
     90deg,
     var(--accent) var(--range, 0%),
@@ -6750,51 +6752,108 @@ input[type="range"]:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Panel scrollers draw their own overlay thumb (overlay-scrollbar.ts), so
-   the native bar and its reserved gutter go. */
-.overlay-scrolled {
+.overlay-scrolled,
+.overlay-scroll-content {
   scrollbar-width: none;
   scrollbar-gutter: auto !important;
 }
-/* Spotify's thumb is 8px wide. */
+.overlay-scrolled::-webkit-scrollbar,
+.overlay-scroll-content::-webkit-scrollbar {
+  display: none;
+}
 .overlay-scrollbar {
+  --overlay-scroll-thumb-width: 6px;
+  --overlay-scroll-thumb-gap: 4px;
+  --overlay-scroll-inset: 6px;
   position: absolute;
-  z-index: 5;
-  width: 8px;
-  opacity: 0;
-  transition: opacity 0.3s ease;
+  top: calc(var(--overlay-scroll-top, 0px) + var(--overlay-scroll-inset));
+  right: var(--overlay-scroll-right, 0px);
+  z-index: 4;
+  width: 28px;
+  height: max(
+    0px,
+    calc(var(--overlay-scroll-height, 100%) - 2 * var(--overlay-scroll-inset))
+  );
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: ltr;
+  background: transparent;
+  cursor: default;
   touch-action: none;
+  opacity: 0;
 }
-.overlay-scroll-host:hover > .overlay-scrollbar,
-.overlay-scrollbar.dragging {
+.lyrics-page > .overlay-scrollbar,
+.lyrics-popout > .overlay-scrollbar {
+  --overlay-scroll-thumb-gap: 12px;
+  --overlay-scroll-inset: 8px;
+}
+.overlay-scrollbar:is(
+  [data-near-edge],
+  [data-dragging],
+  :hover,
+  :active,
+  :focus-visible
+) {
   opacity: 1;
-  transition-duration: 0.1s;
 }
-.overlay-scrollbar-thumb {
-  width: 100%;
+.overlay-scrollbar:focus,
+.overlay-scrollbar:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .overlay-scrollbar:not(.reduce-motion *) {
+    transition: opacity 220ms ease;
+  }
+  .overlay-scrollbar:not(.reduce-motion *)::-webkit-slider-thumb {
+    transition: background-color 120ms ease;
+  }
+}
+.overlay-scrollbar::-webkit-slider-runnable-track {
+  background: transparent;
+}
+.overlay-scrollbar::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--overlay-scroll-thumb-width);
+  height: var(--overlay-scroll-thumb-height, 24px);
+  transform: translateX(
+    calc(
+      (28px - var(--overlay-scroll-thumb-width)) / 2 -
+        var(--overlay-scroll-thumb-gap)
+    )
+  );
   border-radius: 999px;
-  background: light-dark(#0000004d, #ffffff4d);
-  will-change: transform;
+  background-color: light-dark(#0006, #fff6);
 }
-.overlay-scrollbar-thumb:hover,
-.overlay-scrollbar.dragging .overlay-scrollbar-thumb {
-  background: light-dark(#00000080, #ffffff80);
+.overlay-scrollbar:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  background-color: light-dark(#000c, #fffd);
+}
+.overlay-scrollbar:is([data-dragging], :active)::-webkit-slider-thumb {
+  background-color: light-dark(#0005, #fff5);
 }
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
+  background: transparent;
 }
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: light-dark(#00000024, #ffffff24);
-  border: 2px solid transparent;
-  background-clip: padding-box;
-  border-radius: 8px;
+  border-radius: 999px;
+  background: light-dark(#0004, #fff4);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: light-dark(#00000045, #ffffff45);
+  background: light-dark(#0007, #fff7);
 }
 @media (min-width: 1800px) {
   .library-panel {
@@ -8473,7 +8532,12 @@ button.contributor-avatar {
   z-index: 0;
 }
 .lyrics-popout
-  > :not(.ambience, .lyrics-popout-close, .lyrics-popout-controls) {
+  > :not(
+    .ambience,
+    .lyrics-popout-close,
+    .lyrics-popout-controls,
+    .overlay-scrollbar
+  ) {
   position: relative;
   z-index: 1;
 }

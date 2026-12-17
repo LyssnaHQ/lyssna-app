@@ -1,111 +1,342 @@
-/**
- * Spotify-style overlay scrollbars for the main panels. Native bars reserve
- * a gutter whether or not anything scrolls; these draw a rounded thumb over
- * the panel's edge, shown while the pointer is over the panel.
- */
+const REVEAL_DISTANCE = 280;
+const MIN_THUMB_HEIGHT = 24;
+const EDGE_FADE_HEIGHT = 12;
+
 const SCROLLERS =
-  ".library-list, .browse-scroll, .now-playing-scroll, .artist-about-dialog, .review-panel, .lyrics-settings-scroll";
-const MIN_THUMB = 32;
-// Gap between the thumb and the panel's top, bottom and right edges.
-const INSET = 4;
+  ".library-list, .browse-scroll, .now-playing-scroll, .artist-about-dialog, .review-panel, .lyrics-settings-scroll, .animator-panel-body";
+
+export interface OverlayScrollbarOptions {
+  browse?: () => void;
+  symmetricEdge?: boolean;
+  alignTo?: string;
+  observeContent?: boolean;
+  observeSubtree?: boolean;
+  fadeEdges?: boolean;
+  alignRight?: boolean;
+}
+
+export function bindOverlayScrollbar(
+  node: HTMLElement,
+  rail: HTMLInputElement,
+  options: OverlayScrollbarOptions = {},
+): () => void {
+  const area = rail.parentElement;
+  const view = rail.ownerDocument.defaultView;
+  if (!area || !view) return () => {};
+
+  const {
+    symmetricEdge = false,
+    alignTo,
+    observeContent = false,
+    observeSubtree = false,
+    fadeEdges = false,
+    alignRight = false,
+  } = options;
+
+  let hoverFrame = 0;
+  let clientX = 0;
+  let clientY = 0;
+  const onPointerMove = (event: PointerEvent) => {
+    if (
+      event.pointerType === "touch" ||
+      rail.hidden ||
+      rail.hasAttribute("data-dragging")
+    )
+      return;
+    clientX = event.clientX;
+    clientY = event.clientY;
+    if (hoverFrame) return;
+    hoverFrame = view.requestAnimationFrame(() => {
+      hoverFrame = 0;
+      const { right, top, bottom } = rail.getBoundingClientRect();
+      const distance = right - clientX;
+      rail.toggleAttribute(
+        "data-near-edge",
+        distance >= 0 &&
+          distance <= REVEAL_DISTANCE &&
+          clientY >= top &&
+          clientY <= bottom,
+      );
+    });
+  };
+  const onPointerLeave = () => {
+    view.cancelAnimationFrame(hoverFrame);
+    hoverFrame = 0;
+    rail.removeAttribute("data-near-edge");
+  };
+  area.addEventListener("pointerenter", onPointerMove);
+  area.addEventListener("pointermove", onPointerMove, { passive: true });
+  area.addEventListener("pointerleave", onPointerLeave);
+
+  let extent = 0;
+  let thumbHeight = 0;
+  let measureFrame = 0;
+  let drag:
+    | { pointerId: number; top: number; travel: number; grabOffset: number }
+    | undefined;
+
+  const position = () => {
+    const top = node.scrollTop;
+    if (extent > 0 && !drag)
+      rail.valueAsNumber = Math.max(0, Math.min(100, (top / extent) * 100));
+    if (fadeEdges && extent > 1) {
+      node.style.setProperty(
+        "--scroll-fade-start",
+        `${Math.max(0, Math.min(EDGE_FADE_HEIGHT, top))}px`,
+      );
+      node.style.setProperty(
+        "--scroll-fade-end",
+        `${Math.max(0, Math.min(EDGE_FADE_HEIGHT, extent - top))}px`,
+      );
+    }
+  };
+
+  const measure = () => {
+    measureFrame = 0;
+    extent = node.scrollHeight - node.clientHeight;
+    if (fadeEdges) node.toggleAttribute("data-scroll-fade", extent > 1);
+    if (extent <= 1 || !node.isConnected) {
+      rail.hidden = true;
+      return;
+    }
+
+    const anchor = area.getBoundingClientRect();
+    const viewport = node.getBoundingClientRect();
+    const scale = anchor.height / area.offsetHeight || 1;
+    const top =
+      (viewport.top - anchor.top) / scale + node.clientTop - area.clientTop;
+    const viewportStart = Math.max(0, top);
+    const viewportEnd = Math.min(area.clientHeight, top + node.clientHeight);
+    const inset = Math.max(viewportStart, area.clientHeight - viewportEnd);
+    const symmetric = symmetricEdge && inset * 2 < area.clientHeight;
+    let start = symmetric ? inset : viewportStart;
+    let end = symmetric ? area.clientHeight - inset : viewportEnd;
+    if (alignTo) {
+      const first = Array.from(
+        node.querySelectorAll<HTMLElement>(alignTo),
+      ).find((box) => box.offsetHeight > 0);
+      if (first) {
+        const gap = Math.max(
+          0,
+          (first.getBoundingClientRect().top - viewport.top) / scale +
+            node.scrollTop -
+            node.clientTop,
+        );
+        if (gap * 2 + MIN_THUMB_HEIGHT < end - start) {
+          start += gap;
+          end -= gap;
+        }
+      }
+    }
+    if (alignRight) {
+      const scaleX = anchor.width / area.offsetWidth || 1;
+      const areaRightBorder =
+        area.offsetWidth - area.clientLeft - area.clientWidth;
+      const nodeRightBorder =
+        node.offsetWidth - node.clientLeft - node.clientWidth;
+      const right = Math.max(
+        0,
+        (anchor.right - viewport.right) / scaleX -
+          areaRightBorder +
+          nodeRightBorder,
+      );
+      rail.style.setProperty("--overlay-scroll-right", `${right}px`);
+    }
+    rail.style.setProperty("--overlay-scroll-top", `${start}px`);
+    rail.style.setProperty(
+      "--overlay-scroll-height",
+      `${Math.max(0, end - start)}px`,
+    );
+    rail.hidden = false;
+    const height = rail.clientHeight;
+    if (height <= 0) {
+      rail.hidden = true;
+      return;
+    }
+    thumbHeight = Math.min(
+      height,
+      Math.max(
+        MIN_THUMB_HEIGHT,
+        (height * node.clientHeight) / node.scrollHeight,
+      ),
+    );
+    rail.style.setProperty("--overlay-scroll-thumb-height", `${thumbHeight}px`);
+    position();
+  };
+
+  const scheduleMeasure = () => {
+    if (!measureFrame) measureFrame = view.requestAnimationFrame(measure);
+  };
+
+  const onWheel = (event: WheelEvent) => {
+    event.preventDefault();
+    options.browse?.();
+    const scale =
+      event.deltaMode === 1
+        ? 16
+        : event.deltaMode === 2
+          ? node.clientHeight
+          : 1;
+    node.scrollTop += event.deltaY * scale;
+  };
+
+  const onInput = () => {
+    options.browse?.();
+    const max = node.scrollHeight - node.clientHeight;
+    if (max > 0) node.scrollTop = (rail.valueAsNumber / 100) * max;
+  };
+
+  const dragTo = (event: PointerEvent) => {
+    if (drag?.pointerId !== event.pointerId) return;
+    const ratio = Math.max(
+      0,
+      Math.min(1, (event.clientY - drag.top - drag.grabOffset) / drag.travel),
+    );
+    options.browse?.();
+    rail.valueAsNumber = ratio * 100;
+    node.scrollTo({ top: ratio * extent, behavior: "instant" });
+  };
+
+  const startDrag = (event: PointerEvent) => {
+    if (
+      event.button !== 0 ||
+      !event.isPrimary ||
+      drag ||
+      rail.hidden ||
+      extent <= 0
+    )
+      return;
+    const bounds = rail.getBoundingClientRect();
+    const visibleThumb = (thumbHeight * bounds.height) / rail.clientHeight;
+    const travel = bounds.height - visibleThumb;
+    if (!(travel > 0)) return;
+    const thumbTop = (node.scrollTop / extent) * travel;
+    const withinThumb = event.clientY - bounds.top - thumbTop;
+    const grabOffset =
+      withinThumb >= 0 && withinThumb <= visibleThumb
+        ? withinThumb
+        : visibleThumb / 2;
+    event.preventDefault();
+    rail.focus({ preventScroll: true });
+    rail.setPointerCapture(event.pointerId);
+    drag = { pointerId: event.pointerId, top: bounds.top, travel, grabOffset };
+    rail.setAttribute("data-dragging", "");
+    dragTo(event);
+  };
+
+  const endDrag = (event?: PointerEvent) => {
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+    const { pointerId } = drag;
+    drag = undefined;
+    if (rail.hasPointerCapture(pointerId))
+      rail.releasePointerCapture(pointerId);
+    rail.removeAttribute("data-dragging");
+    position();
+  };
+
+  const resize = new ResizeObserver(scheduleMeasure);
+  const observe = () => {
+    resize.disconnect();
+    resize.observe(node);
+    resize.observe(area);
+    if (observeContent)
+      for (const child of node.children) resize.observe(child);
+  };
+  const mutations =
+    observeContent || observeSubtree
+      ? new MutationObserver(() => {
+          if (observeContent) observe();
+          scheduleMeasure();
+        })
+      : undefined;
+  mutations?.observe(node, { childList: true, subtree: observeSubtree });
+  observe();
+
+  node.addEventListener("scroll", position, { passive: true });
+  rail.addEventListener("pointerenter", measure);
+  rail.addEventListener("wheel", onWheel, { passive: false });
+  rail.addEventListener("input", onInput);
+  rail.addEventListener("pointerdown", startDrag);
+  rail.addEventListener("pointermove", dragTo);
+  rail.addEventListener("pointerup", endDrag);
+  rail.addEventListener("pointercancel", endDrag);
+  rail.addEventListener("lostpointercapture", endDrag);
+  node.ownerDocument.fonts?.addEventListener("loadingdone", scheduleMeasure);
+  measure();
+
+  return () => {
+    area.removeEventListener("pointerenter", onPointerMove);
+    area.removeEventListener("pointermove", onPointerMove);
+    area.removeEventListener("pointerleave", onPointerLeave);
+    onPointerLeave();
+    view.cancelAnimationFrame(measureFrame);
+    measureFrame = 0;
+    resize.disconnect();
+    mutations?.disconnect();
+    node.removeEventListener("scroll", position);
+    rail.removeEventListener("pointerenter", measure);
+    rail.removeEventListener("wheel", onWheel);
+    rail.removeEventListener("input", onInput);
+    rail.removeEventListener("pointerdown", startDrag);
+    rail.removeEventListener("pointermove", dragTo);
+    rail.removeEventListener("pointerup", endDrag);
+    rail.removeEventListener("pointercancel", endDrag);
+    rail.removeEventListener("lostpointercapture", endDrag);
+    endDrag();
+    node.ownerDocument.fonts?.removeEventListener(
+      "loadingdone",
+      scheduleMeasure,
+    );
+    if (fadeEdges) {
+      node.removeAttribute("data-scroll-fade");
+      node.style.removeProperty("--scroll-fade-start");
+      node.style.removeProperty("--scroll-fade-end");
+    }
+  };
+}
 
 function attach(scroller: HTMLElement) {
   const host = scroller.parentElement;
   if (!host) return () => {};
   if (getComputedStyle(host).position === "static")
     host.style.position = "relative";
-  host.classList.add("overlay-scroll-host");
   scroller.classList.add("overlay-scrolled");
-  const track = document.createElement("div");
-  track.className = "overlay-scrollbar";
-  track.setAttribute("aria-hidden", "true");
-  const thumb = document.createElement("div");
-  thumb.className = "overlay-scrollbar-thumb";
-  track.append(thumb);
-  host.append(track);
 
-  let frame = 0;
-  const measure = () => {
-    frame = 0;
-    const { scrollTop, scrollHeight, clientHeight } = scroller;
-    const range = scrollHeight - clientHeight;
-    track.hidden = range <= 1 || !scroller.isConnected;
-    if (track.hidden) return;
-    // Follow the scroller's box inside the panel, below any heading.
-    track.style.top = `${scroller.offsetTop + INSET}px`;
-    track.style.height = `${clientHeight - INSET * 2}px`;
-    track.style.right = `${host.clientWidth - scroller.offsetLeft - scroller.clientWidth + INSET}px`;
-    const length = clientHeight - INSET * 2;
-    const size = Math.max(MIN_THUMB, (length * clientHeight) / scrollHeight);
-    thumb.style.height = `${size}px`;
-    thumb.style.transform = `translateY(${((length - size) * scrollTop) / range}px)`;
-  };
-  const schedule = () => {
-    if (!frame) frame = requestAnimationFrame(measure);
-  };
+  const rail = scroller.ownerDocument.createElement("input");
+  rail.type = "range";
+  rail.className = "overlay-scrollbar";
+  rail.min = "0";
+  rail.max = "100";
+  rail.step = "any";
+  rail.value = "0";
+  rail.tabIndex = -1;
+  rail.setAttribute("aria-hidden", "true");
+  scroller.after(rail);
 
-  // Dragging the thumb scrolls in proportion; clicking the track pages.
-  let drag: { y: number; top: number; ratio: number } | null = null;
-  const press = (event: PointerEvent) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const length = track.clientHeight - thumb.offsetHeight;
-    const range = scroller.scrollHeight - scroller.clientHeight;
-    if (event.target === thumb) {
-      drag = {
-        y: event.clientY,
-        top: scroller.scrollTop,
-        ratio: length > 0 ? range / length : 0,
-      };
-      track.setPointerCapture(event.pointerId);
-      track.classList.add("dragging");
-    } else {
-      const above = event.clientY < thumb.getBoundingClientRect().top;
-      scroller.scrollBy({
-        top: (above ? -1 : 1) * scroller.clientHeight * 0.9,
-        behavior: "smooth",
-      });
-    }
-  };
-  const move = (event: PointerEvent) => {
-    if (drag)
-      scroller.scrollTop = drag.top + (event.clientY - drag.y) * drag.ratio;
-  };
-  const release = () => {
-    drag = null;
-    track.classList.remove("dragging");
-  };
-  track.addEventListener("pointerdown", press);
-  track.addEventListener("pointermove", move);
-  track.addEventListener("pointerup", release);
-  track.addEventListener("pointercancel", release);
+  const isSettings = scroller.classList.contains("lyrics-settings-scroll");
+  const isAnimator = scroller.classList.contains("animator-panel-body");
+  const unbind = bindOverlayScrollbar(scroller, rail, {
+    alignTo: isSettings
+      ? ".lyrics-settings-group, .settings-source-card"
+      : undefined,
+    observeContent: isSettings || isAnimator,
+    observeSubtree: true,
+    fadeEdges: isSettings,
+    alignRight: true,
+  });
 
-  scroller.addEventListener("scroll", schedule, { passive: true });
-  const sizes = new ResizeObserver(schedule);
-  sizes.observe(scroller);
-  sizes.observe(host);
-  // Content growing (pages loading, rows rendering) changes the range.
-  const content = new MutationObserver(schedule);
-  content.observe(scroller, { childList: true, subtree: true });
-  // React rewrites className when the page switches (Search adds a class to
-  // the same scroller), which would drop this class and bring back the
-  // native bar beside the overlay thumb.
+  // React rewrites className on route/tab switches, which would drop the class.
   const restyled = new MutationObserver(() => {
     if (!scroller.classList.contains("overlay-scrolled"))
       scroller.classList.add("overlay-scrolled");
   });
   restyled.observe(scroller, { attributes: true, attributeFilter: ["class"] });
-  measure();
+
   return () => {
-    cancelAnimationFrame(frame);
-    sizes.disconnect();
-    content.disconnect();
+    unbind();
     restyled.disconnect();
-    scroller.removeEventListener("scroll", schedule);
     scroller.classList.remove("overlay-scrolled");
-    track.remove();
-    if (!host.querySelector(".overlay-scrollbar"))
-      host.classList.remove("overlay-scroll-host");
+    rail.remove();
   };
 }
 
@@ -118,8 +349,13 @@ export function installOverlayScrollbars(root: HTMLElement = document.body) {
         detach();
         attached.delete(scroller);
       }
-    for (const scroller of root.querySelectorAll<HTMLElement>(SCROLLERS))
-      if (!attached.has(scroller)) attached.set(scroller, attach(scroller));
+    for (const scroller of root.querySelectorAll<HTMLElement>(SCROLLERS)) {
+      if (
+        !attached.has(scroller) &&
+        !scroller.classList.contains("overlay-scroll-content")
+      )
+        attached.set(scroller, attach(scroller));
+    }
   };
   let pending = 0;
   const observer = new MutationObserver(() => {

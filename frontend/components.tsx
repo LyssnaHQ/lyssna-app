@@ -26,6 +26,7 @@ import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
 import { onWindowActivity, windowActivity } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
+import { OverlayScrollbar } from "./overlay-scrollbar-view";
 import {
   Music2,
   Maximize2,
@@ -808,11 +809,11 @@ export function LyricsDisplay({
   // it, browsing stays until they return or select a lyric.
   const scroller = useMemo(() => new engine.Scroller(), []);
   const browsedAt = useRef(0);
-  const browse = () => {
+  const browse = useCallback(() => {
     scroller.stopGlide();
     browsedAt.current = performance.now();
     setFollowing(false);
-  };
+  }, [scroller]);
   const lines = useRef<(HTMLButtonElement | null)[]>([]);
   const seek = useRef(onSeek);
   useLayoutEffect(() => {
@@ -1288,7 +1289,7 @@ export function LyricsDisplay({
       }
     >
       <div
-        className="lyric-scroll"
+        className="lyric-scroll overlay-scroll-content"
         data-at-end={atEnd}
         onScroll={(event) => {
           const node = event.currentTarget;
@@ -1393,6 +1394,15 @@ export function LyricsDisplay({
           </div>
         )}
       </div>
+      {!compact && (
+        <OverlayScrollbar
+          scroll={scroll}
+          label="Scroll lyrics"
+          browse={browse}
+          edgeSelector=".lyrics-page, .lyrics-popout"
+          contentKey={lyrics}
+        />
+      )}
       {footerMode !== "off" && (
         <div
           className="lyric-end-credits lyric-pinned-footer"

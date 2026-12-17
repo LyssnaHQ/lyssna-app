@@ -305,7 +305,12 @@
   border: 1px solid light-dark(#0000001f, #ffffff1f);
   border-radius: 20px;
   background:
-    linear-gradient(135deg, light-dark(#00000017, #ffffff17), light-dark(#00000003, #ffffff03) 45%, light-dark(#0000000a, #ffffff0a)),
+    linear-gradient(
+      135deg,
+      light-dark(#00000017, #ffffff17),
+      light-dark(#00000003, #ffffff03) 45%,
+      light-dark(#0000000a, #ffffff0a)
+    ),
     var(--glass-fill, light-dark(#e9e9e552, #16161a52));
   -webkit-backdrop-filter: blur(30px) saturate(190%);
   backdrop-filter: blur(30px) saturate(190%);
@@ -333,7 +338,11 @@
   pointer-events: none;
 }
 .lyrics-settings::before {
-  background: radial-gradient(ellipse at 0 0, light-dark(#00000014, #ffffff14), transparent 60%);
+  background: radial-gradient(
+    ellipse at 0 0,
+    light-dark(#00000014, #ffffff14),
+    transparent 60%
+  );
 }
 .lyrics-settings::after {
   z-index: 2;
@@ -526,7 +535,11 @@
   bottom: 3px;
   left: 0;
   border-radius: 7px;
-  background: linear-gradient(135deg, light-dark(#00000030, #ffffff30), light-dark(#00000017, #ffffff17));
+  background: linear-gradient(
+    135deg,
+    light-dark(#00000030, #ffffff30),
+    light-dark(#00000017, #ffffff17)
+  );
   box-shadow:
     0 1px 0 #ffffff33 inset,
     0 2px 8px #0003;
@@ -539,13 +552,31 @@
   transition: none;
 }
 .lyrics-settings-scroll {
+  --settings-scroll-padding: 20px;
   container-type: inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 20px 20px;
+  padding: 4px var(--settings-scroll-padding) 20px;
+}
+.lyrics-settings-scroll[data-scroll-fade] {
+  mask-image: linear-gradient(
+    transparent,
+    #000 var(--scroll-fade-start, 0px),
+    #000 calc(100% - var(--scroll-fade-end, 0px)),
+    transparent
+  );
+}
+:is(.lyrics-settings-scroll, .animator-panel-body) + .overlay-scrollbar {
+  --overlay-scroll-inset: 0px;
+}
+.lyrics-settings-scroll + .overlay-scrollbar {
+  --overlay-scroll-thumb-gap: calc(
+    (var(--settings-scroll-padding, 20px) - var(--overlay-scroll-thumb-width)) /
+      2
+  );
 }
 .lyrics-settings [role="tabpanel"] {
   margin-bottom: 24px;
@@ -573,7 +604,11 @@
 }
 .lyrics-settings-group {
   border-radius: 12px;
-  background: linear-gradient(135deg, light-dark(#0000000d, #ffffff0d), light-dark(#00000004, #ffffff04));
+  background: linear-gradient(
+    135deg,
+    light-dark(#0000000d, #ffffff0d),
+    light-dark(#00000004, #ffffff04)
+  );
   border: 1px solid light-dark(#00000017, #ffffff17);
   box-shadow: 0 1px 0 #ffffff0a inset;
 }
@@ -809,7 +844,8 @@
   object-fit: contain;
   opacity: 0;
 }
-.settings-footer-action:is(:hover, :focus-visible) .settings-footer-logo::before {
+.settings-footer-action:is(:hover, :focus-visible)
+  .settings-footer-logo::before {
   opacity: 0;
 }
 .settings-footer-action:is(:hover, :focus-visible) .settings-footer-logo img {

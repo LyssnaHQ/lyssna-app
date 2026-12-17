@@ -1685,10 +1685,11 @@
 }
 .ttml-spectrum-canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  top: 0;
+  left: 0;
   height: 100%;
   pointer-events: none;
+  will-change: transform;
 }
 .ttml-spectrum-content {
   position: absolute;
@@ -1754,6 +1755,7 @@
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
+  contain: layout style;
   will-change: transform;
 }
 .ttml-spectrum-empty {
@@ -1770,18 +1772,14 @@
   position: absolute;
   top: 0;
   bottom: 0;
+  border-block: 1px solid #ffffff4d;
   border-radius: 3px;
   background: #ffffff0f;
-  box-shadow:
-    inset 0 1px 0 #ffffff4d,
-    inset 0 -1px 0 #ffffff4d;
   pointer-events: none;
 }
 .ttml-spectrum-line.chosen {
+  border-block-color: #1ed76099;
   background: #1ed7601a;
-  box-shadow:
-    inset 0 1px 0 #1ed76099,
-    inset 0 -1px 0 #1ed76099;
 }
 .ttml-spectrum-line.background {
   opacity: 0.6;
@@ -2287,6 +2285,19 @@
 .ttml-creator {
   position: relative;
 }
+.application .player-bar.creator-mode {
+  grid-template-columns: minmax(170px, 260px) minmax(260px, 1fr) auto;
+}
+@media (max-width: 1250px) {
+  .application .player-bar.creator-mode {
+    grid-template-columns: minmax(150px, 210px) minmax(220px, 1fr) auto;
+  }
+}
+@media (max-width: 900px) {
+  .application .player-bar.creator-mode {
+    grid-template-columns: minmax(140px, 180px) minmax(180px, 1fr) auto;
+  }
+}
 .player-bar.creator-mode .player-transport {
   container-type: inline-size;
   position: relative;
@@ -2313,7 +2324,7 @@
   min-width: 0;
 }
 .creator-wave-slot .ttml-bar-wave {
-  height: 44px;
+  height: 54px;
 }
 .creator-wave-row {
   display: flex;
@@ -2340,7 +2351,7 @@
     gap: 8px;
   }
   .creator-wave-slot .ttml-bar-wave {
-    height: 24px;
+    height: 30px;
   }
   .creator-wave-slot .ttml-bar-time {
     font-size: 11.5px;

@@ -69,6 +69,7 @@ const MIN_ZOOM = 50;
 const MAX_ZOOM = 10000;
 const KEPT_TILES = 80;
 const MAX_TILE_BYTES = 96 * 1024 * 1024;
+const MAX_PLOT_CANVAS_PX = 8192;
 const NOTES = "C C# D D# E F F# G G# A A# B".split(" ");
 
 export type { PitchScale };
@@ -490,6 +491,7 @@ interface VisibleTile {
 const SpectrogramStage = memo(function SpectrogramStage({
   windowLeft,
   zoom,
+  bands,
   segments,
   onSelectWord,
   onGrab,
@@ -497,6 +499,7 @@ const SpectrogramStage = memo(function SpectrogramStage({
 }: {
   windowLeft: number;
   zoom: number;
+  bands: BandItem[];
   segments: SegmentItem[];
   onSelectWord: (event: React.PointerEvent, at: Cursor, whole: boolean) => void;
   onGrab: (event: React.PointerEvent, at: Cursor, edge: Drag["edge"]) => void;
@@ -505,6 +508,16 @@ const SpectrogramStage = memo(function SpectrogramStage({
   const ms = (time: number) => (time / 1000) * zoom;
   return (
     <>
+      {bands.map((band) => (
+        <div
+          key={`line:${band.key}`}
+          className={`ttml-spectrum-line${band.chosen ? " chosen" : ""}${band.background ? " background" : ""}`}
+          style={{
+            left: ms(band.start) - windowLeft,
+            width: Math.max(1, ms(band.end) - ms(band.start)),
+          }}
+        />
+      ))}
       {segments.map((segment) => (
         <div
           key={segment.key}
@@ -717,7 +730,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   followRef.current = follow;
   const plotEnvRef = useRef<{
     visible: VisibleTile[];
-    bands: BandItem[];
     gridBeat: Beat | undefined;
     beatPreview: boolean;
     divide: number;
@@ -728,7 +740,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     plotHeight: number;
   }>({
     visible: [],
-    bands: [],
     gridBeat: undefined,
     beatPreview: false,
     divide,
@@ -738,6 +749,27 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     volumeScale,
     plotHeight: height - RULER,
   });
+  const plotDrawn = useRef<{
+    left: number;
+    span: number;
+    zoom: number;
+    width: number;
+    height: number;
+    duration: number;
+    scale: number;
+    visible: VisibleTile[];
+    gridBeat: Beat | undefined;
+    beatPreview: boolean;
+    divide: number;
+    heard: number;
+    palette32: Uint32Array | null;
+    gain: number;
+    volumeScale: VolumeScale;
+  } | null>(null);
+  const lastPlotTransformRef = useRef("");
+  const lastContentTransformRef = useRef("");
+  const lastRulerTransformRef = useRef("");
+  const lastPlayheadTransformRef = useRef("");
   const ruler = useRef<HTMLCanvasElement>(null);
   const rulerDrawn = useRef<{
     left: number;
@@ -769,7 +801,11 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     const scale = devicePixelRatio || 1;
     const slide = (left: number) => {
       const shift = Math.round((nextScroll - left) * scale) / scale;
-      element.style.transform = `translate3d(${-shift}px, 0, 0)`;
+      const nextTransform = `translate3d(${-shift}px, 0, 0)`;
+      if (lastRulerTransformRef.current !== nextTransform) {
+        lastRulerTransformRef.current = nextTransform;
+        element.style.transform = nextTransform;
+      }
     };
     const last = rulerDrawn.current;
     if (
@@ -862,20 +898,97 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     const env = plotEnvRef.current;
     if (!element || !context || viewWidth <= 0 || env.plotHeight <= 0) return;
     const scale = devicePixelRatio || 1;
-    const pixelWidth = Math.max(1, Math.round(viewWidth * scale));
+    const slide = (left: number) => {
+      const shift = Math.round((nextScroll - left) * scale) / scale;
+      const nextTransform = `translate3d(${-shift}px, 0, 0)`;
+      if (lastPlotTransformRef.current !== nextTransform) {
+        lastPlotTransformRef.current = nextTransform;
+        element.style.transform = nextTransform;
+      }
+    };
+    const last = plotDrawn.current;
+    if (
+      last &&
+      last.zoom === nextZoom &&
+      last.width === viewWidth &&
+      last.height === env.plotHeight &&
+      last.duration === viewDuration &&
+      last.scale === scale &&
+      last.visible === env.visible &&
+      last.gridBeat === env.gridBeat &&
+      last.beatPreview === env.beatPreview &&
+      last.divide === env.divide &&
+      last.heard === env.heard &&
+      last.palette32 === env.palette32 &&
+      last.gain === env.gain &&
+      last.volumeScale === env.volumeScale &&
+      nextScroll >= last.left &&
+      nextScroll + viewWidth <= last.left + last.span
+    ) {
+      slide(last.left);
+      return;
+    }
+
+    // Paint only the visible viewport mid-zoom; once zoom settles, paint a
+    // multi-viewport buffer so centered playback translates on the GPU with
+    // zero per-frame canvas redraws.
+    const zooming = Math.abs(target.current.zoom - nextZoom) >= 1;
+    const maxSpan = Math.max(viewWidth, Math.floor(MAX_PLOT_CANVAS_PX / scale));
+    const desiredSpan = zooming ? viewWidth : Math.min(viewWidth * 3, maxSpan);
+    const winLeft = windowLeftRef.current;
+    const winSpan = viewWidth * 3;
+    let left: number;
+    let plotSpan: number;
+    if (zooming) {
+      left = Math.max(0, nextScroll);
+      plotSpan = viewWidth;
+    } else if (
+      desiredSpan >= winSpan &&
+      nextScroll >= winLeft &&
+      nextScroll + viewWidth <= winLeft + winSpan
+    ) {
+      left = winLeft;
+      plotSpan = winSpan;
+    } else {
+      plotSpan = desiredSpan;
+      const pad = Math.floor((plotSpan - viewWidth) / 2);
+      left = Math.max(0, Math.floor(nextScroll - pad));
+    }
+
+    const pixelWidth = Math.max(1, Math.round(plotSpan * scale));
     const pixelHeight = Math.max(1, Math.round(env.plotHeight * scale));
     if (element.width !== pixelWidth) element.width = pixelWidth;
     if (element.height !== pixelHeight) element.height = pixelHeight;
+    element.style.width = `${plotSpan}px`;
+    plotDrawn.current = {
+      left,
+      span: plotSpan,
+      zoom: nextZoom,
+      width: viewWidth,
+      height: env.plotHeight,
+      duration: viewDuration,
+      scale,
+      visible: env.visible,
+      gridBeat: env.gridBeat,
+      beatPreview: env.beatPreview,
+      divide: env.divide,
+      heard: env.heard,
+      palette32: env.palette32,
+      gain: env.gain,
+      volumeScale: env.volumeScale,
+    };
+    slide(left);
+
     context.setTransform(scale, 0, 0, scale, 0, 0);
     context.fillStyle = "#05060f";
-    context.fillRect(0, 0, viewWidth, env.plotHeight);
+    context.fillRect(0, 0, plotSpan, env.plotHeight);
     const currentTilePx = (TILE_MS / 1000) * nextZoom;
     if (env.palette32 && currentTilePx > 0) {
       context.imageSmoothingEnabled = true;
       for (let i = 0; i < env.visible.length; i++) {
         const tile = env.visible[i];
-        const left = tile.index * currentTilePx - nextScroll;
-        if (left + currentTilePx <= 0 || left >= viewWidth) continue;
+        const tileLeft = tile.index * currentTilePx - left;
+        if (tileLeft + currentTilePx <= 0 || tileLeft >= plotSpan) continue;
         const bitmap = tileCanvasFor(
           tile.data,
           tile.columns,
@@ -884,7 +997,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           env.volumeScale,
         );
         if (bitmap) {
-          context.drawImage(bitmap, left, 0, currentTilePx, env.plotHeight);
+          context.drawImage(bitmap, tileLeft, 0, currentTilePx, env.plotHeight);
         }
       }
     }
@@ -894,8 +1007,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       let stride = 1;
       while ((step * stride * nextZoom) / 1000 < 6 && stride < 1 << 16)
         stride *= 2;
-      const fromMs = (nextScroll / nextZoom) * 1000;
-      const toMs = ((nextScroll + viewWidth) / nextZoom) * 1000;
+      const fromMs = (left / nextZoom) * 1000;
+      const toMs = ((left + plotSpan) / nextZoom) * 1000;
       const anchor = gridBeat.offsetMs + env.heard;
       const first =
         Math.ceil((Math.max(fromMs, 0) - anchor) / (step * stride)) * stride;
@@ -904,9 +1017,9 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       for (let index = first; anchor + index * step <= end; index += stride) {
         const x =
           Math.round(
-            (((anchor + index * step) / 1000) * nextZoom - nextScroll) * scale,
+            (((anchor + index * step) / 1000) * nextZoom - left) * scale,
           ) / scale;
-        if (x < 0 || x >= viewWidth) continue;
+        if (x < 0 || x >= plotSpan) continue;
         context.fillStyle = env.beatPreview
           ? "#7fd3ff66"
           : index % (env.divide * 4) === 0
@@ -916,23 +1029,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
               : "#ffe4a725";
         context.fillRect(x, 0, lineWidth, env.plotHeight);
       }
-    }
-    const bands = env.bands;
-    for (let i = 0; i < bands.length; i++) {
-      const band = bands[i];
-      const left = (band.start / 1000) * nextZoom - nextScroll;
-      const bandWidth = Math.max(
-        1,
-        ((band.end - band.start) / 1000) * nextZoom,
-      );
-      if (left + bandWidth <= 0 || left >= viewWidth) continue;
-      if (band.background) context.globalAlpha = 0.6;
-      context.fillStyle = band.chosen ? "#1ed7601a" : "#ffffff0f";
-      context.fillRect(left, 0, bandWidth, env.plotHeight);
-      context.fillStyle = band.chosen ? "#1ed76099" : "#ffffff4d";
-      context.fillRect(left, 0, bandWidth, 1);
-      context.fillRect(left, env.plotHeight - 1, bandWidth, 1);
-      if (band.background) context.globalAlpha = 1;
     }
   };
 
@@ -947,14 +1043,22 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     const content = contentRef.current;
     if (content) {
       const shift = snapPx(nextScroll - windowLeftRef.current);
-      content.style.transform = `translate3d(${-shift}px, 0, 0)`;
+      const nextTransform = `translate3d(${-shift}px, 0, 0)`;
+      if (lastContentTransformRef.current !== nextTransform) {
+        lastContentTransformRef.current = nextTransform;
+        content.style.transform = nextTransform;
+      }
     }
     syncRuler(nextScroll, nextZoom);
     const playhead = playheadRef.current;
     if (playhead) {
       const playMs = scrubMsRef.current ?? nowMs ?? positionRef.current;
       const playX = snapPx((playMs / 1000) * nextZoom - nextScroll);
-      playhead.style.transform = `translate3d(${playX}px, 0, 0)`;
+      const nextTransform = `translate3d(${playX}px, 0, 0)`;
+      if (lastPlayheadTransformRef.current !== nextTransform) {
+        lastPlayheadTransformRef.current = nextTransform;
+        playhead.style.transform = nextTransform;
+      }
     }
     syncHover(nextScroll, nextZoom);
   };
@@ -1635,7 +1739,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const plotHeight = height - RULER;
   plotEnvRef.current = {
     visible,
-    bands,
     gridBeat,
     beatPreview: Boolean(beatPreview),
     divide,
@@ -1650,7 +1753,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     visible,
-    bands,
     gridBeat,
     beatPreview,
     divide,
@@ -1786,6 +1888,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
               <SpectrogramStage
                 windowLeft={windowLeft}
                 zoom={zoom}
+                bands={bands}
                 segments={segments}
                 onSelectWord={selectWord}
                 onGrab={grab}
