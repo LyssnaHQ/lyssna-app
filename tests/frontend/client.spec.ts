@@ -1235,6 +1235,23 @@ async function startClient(
             );
           if (command === "audio_outputs")
             return ["Test speakers", "Test headphones"];
+          if (command === "lyssna_format_check")
+            return (
+              (window as any).__formatCheck?.(args) ?? {
+                passed: true,
+                enforced: false,
+                lines: [],
+                issues: [],
+                skipped: [],
+                needs_version: false,
+                content_version: {
+                  used: "explicit",
+                  detected: "explicit",
+                  source: "spotify",
+                  override: false,
+                },
+              }
+            );
           if (command === "lyssna_submit")
             return {
               id: "s1",
@@ -19706,6 +19723,78 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await expect(reviewer).toHaveAttribute("aria-pressed", "true");
   await banner.getByRole("button", { name: "Original lyrics" }).click();
   await expect(banner).toHaveCount(0);
+});
+
+test("TTML Creator checks formatting before submitting", async ({ page }) => {
+  await page.addInitScript(() => {
+    const text = "I am just a lyric line number 1";
+    (window as any).__formatCheck = (args: any) => {
+      const flagged = new RegExp(`${text}(?!\\d)`).test(args.ttml);
+      const start = text.indexOf("lyric");
+      return {
+        passed: !flagged,
+        enforced: false,
+        lines: [{ index: 0, begin_ms: 10000, text, spans: [], background: [] }],
+        issues: flagged
+          ? [
+              {
+                id: "spelling-1",
+                rule: "spelling",
+                category: "spelling",
+                severity: "error",
+                disputable: true,
+                line: 0,
+                start,
+                end: start + 5,
+                spans: null,
+                background: false,
+                text: "lyric",
+                message: "“lyric” isn't in the word list.",
+                suggestion: "lyrical",
+                alternatives: [],
+                word: "lyric",
+                disputed: false,
+              },
+            ]
+          : [],
+        skipped: [],
+        needs_version: false,
+        content_version: {
+          used: "explicit",
+          detected: "explicit",
+          source: "spotify",
+          override: false,
+        },
+      };
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const check = creator.locator(".format-check > button");
+  await expect(check.locator(".format-count")).toHaveText("1");
+  await expect(creator.getByRole("button", { name: "Submit to Lyssna" })).toBeDisabled();
+  await check.click();
+  const panel = page.getByRole("dialog", { name: "Formatting check" });
+  await expect(panel).toContainText("1 formatting problem to fix before submitting");
+  await panel.getByText("“lyric” isn't in the word list.").click();
+  await expect(panel.locator(".format-context mark")).toHaveText("lyric");
+  await expect(panel).toContainText("Censoring follows the explicit version");
+  await panel.screenshot({ path: test.info().outputPath("format-panel.png") });
+  await check.screenshot({ path: test.info().outputPath("format-button.png") });
+  await panel.getByRole("button", { name: "Use lyrical" }).click();
+  await expect(creator.locator(".ttml-card").first().locator(".ttml-word")).toHaveText(
+    "I am just a lyrical line number 1".split(" "),
+  );
+  await expect(check.locator(".format-ok")).toBeVisible();
+  await expect(creator.getByRole("button", { name: "Submit to Lyssna" })).toBeEnabled();
 });
 
 test("TTML Creator uploads an edit of Apple Music's sync as one", async ({

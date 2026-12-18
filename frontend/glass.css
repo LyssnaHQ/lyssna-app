@@ -424,7 +424,7 @@
     var(--glass-shadow);
 }
 /* Its small pop-out menus are the same lens as the right-click menus. */
-.liquid-glass :is(.ttml-meta-menu, .ttml-spectrum-menu) {
+.liquid-glass :is(.ttml-meta-menu, .ttml-spectrum-menu, .format-panel) {
   border: 0;
   border-radius: 14px;
   background: var(--glass-fill-strong);

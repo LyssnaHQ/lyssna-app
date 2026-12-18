@@ -2271,18 +2271,36 @@ function lineReading(line: CreatorLine) {
     .join("");
 }
 
+/**
+ * Background vocals inside a lead line are written in round brackets, the
+ * way Apple Music writes them and Lyssna's style asks; readers drop them.
+ */
+export function bracketsBackground(line: CreatorLine) {
+  const units = line.units.filter(timed);
+  return (
+    line.background &&
+    units.length > 0 &&
+    !(units[0].text.startsWith("(") && units.at(-1)!.text.endsWith(")"))
+  );
+}
+
 function spans(
   line: CreatorLine,
   roman = false,
   voiceOf: (unit: CreatorUnit) => string | undefined = () => undefined,
+  bracketed = false,
 ): string {
-  return line.units
-    .filter(timed)
+  const units = line.units.filter(timed);
+  return units
     .map((unit, index) => {
       const voice = voiceOf(unit);
+      const text =
+        (bracketed && index === 0 ? "(" : "") +
+        unit.text +
+        (bracketed && index === units.length - 1 ? ")" : "");
       const pieces = roman
         ? romanPieces(unit)
-        : [{ text: unit.text, start: unit.start!, end: unit.end! }];
+        : [{ text, start: unit.start!, end: unit.end! }];
       // A reading split into syllables stays one span timed like its word,
       // which is how readers match a reading to its word; the split rides
       // along in Lyssna attributes.
@@ -2336,35 +2354,72 @@ export const LYSSNA_NS = "https://lyssna.org/ns/ttml";
  * Apple Music style TTML, timed by word or, for lines still line-synced, by
  * line. Background lines nest inside the lead line sung before them.
  */
+/** The `<p>`s `toTtml` writes, as indexes of the lines in each. */
+export interface TtmlParagraph {
+  lead?: number;
+  backgrounds: number[];
+  section?: SongSection;
+}
+
+export function ttmlParagraphs(lines: CreatorLine[]): TtmlParagraph[] {
+  const paragraphs: TtmlParagraph[] = [];
+  let section: SongSection | undefined;
+  lines.forEach((line, index) => {
+    section = sectionFrom(line) ?? section;
+    const span = lineSpan(line, true);
+    if (!span) return;
+    const last = paragraphs.at(-1);
+    const lead = last?.lead === undefined ? undefined : lines[last.lead];
+    const leadTiming = lead && lineTimingOnly(lead);
+    const fitsLead =
+      !leadTiming ||
+      (span.start >= leadTiming.start && span.end <= leadTiming.end);
+    if (line.background && lead && !section && fitsLead)
+      last!.backgrounds.push(index);
+    else if (line.background)
+      paragraphs.push({ backgrounds: [index], section });
+    else paragraphs.push({ lead: index, backgrounds: [], section });
+    section = undefined;
+  });
+  return paragraphs;
+}
+
+/**
+ * Where each word span of a `<p>` comes from, in document order: the lead
+ * line's timed words, then each background line's.
+ */
+export function paragraphSpans(lines: CreatorLine[], paragraph: TtmlParagraph) {
+  return [paragraph.lead, ...paragraph.backgrounds].flatMap((index) => {
+    const line = index === undefined ? undefined : lines[index];
+    if (!line || lineTimingOnly(line)) return [];
+    const bracketed = paragraph.lead !== undefined && bracketsBackground(line);
+    const units = line.units.flatMap((unit, unitIndex) =>
+      timed(unit) ? [unitIndex] : [],
+    );
+    return units.map((unit, at) => ({
+      line: index!,
+      unit,
+      open: bracketed && at === 0,
+      close: bracketed && at === units.length - 1,
+    }));
+  });
+}
+
 export function toTtml(
   lines: CreatorLine[],
   meta: SongMeta,
   entries: MetaEntry[] = defaultMetadata(meta),
 ): string {
-  type Paragraph = {
-    lead?: CreatorLine;
-    backgrounds: CreatorLine[];
-    section?: SongSection;
-  };
-  const paragraphs: Paragraph[] = [];
-  let section: SongSection | undefined;
-  let wordTimed = false;
-  for (const line of lines) {
-    section = sectionFrom(line) ?? section;
-    const span = lineSpan(line, true);
-    if (!span) continue;
-    wordTimed ||= !lineTimingOnly(line);
-    const last = paragraphs.at(-1);
-    const leadTiming = last?.lead && lineTimingOnly(last.lead);
-    const fitsLead =
-      !leadTiming ||
-      (span.start >= leadTiming.start && span.end <= leadTiming.end);
-    if (line.background && last?.lead && !section && fitsLead)
-      last.backgrounds.push(line);
-    else if (line.background) paragraphs.push({ backgrounds: [line], section });
-    else paragraphs.push({ lead: line, backgrounds: [], section });
-    section = undefined;
-  }
+  const paragraphs = ttmlParagraphs(lines).map((paragraph) => ({
+    lead: paragraph.lead === undefined ? undefined : lines[paragraph.lead],
+    backgrounds: paragraph.backgrounds.map((index) => lines[index]),
+    section: paragraph.section,
+  }));
+  const wordTimed = paragraphs.some(
+    (paragraph) =>
+      (paragraph.lead && !lineTimingOnly(paragraph.lead)) ||
+      paragraph.backgrounds.some((line) => !lineTimingOnly(line)),
+  );
   // Each artist the sections name gets a voice of their own, in order;
   // voices that are groups ("A & B") share v1000, Apple's group voice.
   const used = new Set<string>(["v1"]);
@@ -2425,12 +2480,17 @@ export function toTtml(
             const span = lineSpan(line, true)!;
             const voice = own(line.sungBy);
             const ownDirection = textDirection(textOf(line));
+            const bracketed = bracketsBackground(line);
             const text = lineTimingOnly(line)
-              ? escape(textOf(line))
-              : spans(line, false, (unit) =>
-                  unit.sungBy && unit.sungBy !== line.sungBy
-                    ? own(unit.sungBy)
-                    : undefined,
+              ? escape(bracketed ? `(${textOf(line)})` : textOf(line))
+              : spans(
+                  line,
+                  false,
+                  (unit) =>
+                    unit.sungBy && unit.sungBy !== line.sungBy
+                      ? own(unit.sungBy)
+                      : undefined,
+                  bracketed,
                 );
             return `<span ttm:role="x-bg" begin="${formatTime(span.start)}" end="${formatTime(span.end)}"${voice ? ` lyssna:voice="${escape(voice)}"` : ""}${ownDirection !== direction ? ` tts:direction="${ownDirection}"` : ""}>${text}</span>`;
           })

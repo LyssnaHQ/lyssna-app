@@ -441,9 +441,38 @@ const SUBMIT_FAILURES: Record<string, string> = {
   no_changes: "These lyrics match what Lyssna already has",
   has_lyrics: "This song already has lyrics on Lyssna",
   missing_isrc: "Lyssna could not verify the recording's ISRC",
+  format_check_failed:
+    "Fix the problems the formatting reviewer found before submitting",
 };
 
-async function submit(asked: Track, ttml?: string, authoredAt?: string) {
+type FormatChoice = { contentVersion?: string; disputes?: unknown[] };
+
+const formatFields = (format?: FormatChoice) => ({
+  ...(format?.contentVersion && { content_version: format.contentVersion }),
+  ...(format?.disputes?.length && { disputes: format.disputes }),
+});
+
+async function formatCheck(asked: Track, ttml: string, format?: FormatChoice) {
+  const isrcs = matched?.uri === asked.uri ? matched.isrcs : [];
+  const answer = await lyssna("/v1/format-check", {
+    ttml,
+    ...(isrcs.length && {
+      links: [{ platform: "isrc", external_id: isrcs[0] }],
+      extra_isrcs: isrcs,
+    }),
+    ...formatFields(format),
+  });
+  if (!answer?.failed) return answer;
+  if (answer.failed === 503) return null;
+  throw new Error(answer.failure?.message ?? `Lyssna answered ${answer.failed}`);
+}
+
+async function submit(
+  asked: Track,
+  ttml?: string,
+  authoredAt?: string,
+  format?: FormatChoice,
+) {
   if (matched?.uri !== asked.uri)
     throw new Error("Match this file to an ISRC before submitting lyrics");
   const song = track?.uri === asked.uri ? track : asked;
@@ -454,7 +483,9 @@ async function submit(asked: Track, ttml?: string, authoredAt?: string) {
     artists: song.artists.map((artist) => artist.name),
     ...(song.album?.name ? { album: song.album.name } : {}),
     ...(authoredAt ? { authored_at: authoredAt } : {}),
-    ...(ttml === undefined ? { instrumental: true } : { ttml }),
+    ...(ttml === undefined
+      ? { instrumental: true }
+      : { ttml, ...formatFields(format) }),
   };
   const sent = await lyssna("/v1/submissions", body);
   if (!sent?.failed) return sent;
@@ -862,7 +893,14 @@ async function invoke(command: string, args: any = {}) {
     case "local_match_isrc":
       return matchFile(args.track, String(args.value ?? ""));
     case "lyssna_submit":
-      return submit(args.track, args.ttml ?? undefined, args.authoredAt);
+      return submit(
+        args.track,
+        args.ttml ?? undefined,
+        args.authoredAt,
+        args.format,
+      );
+    case "lyssna_format_check":
+      return formatCheck(args.track, String(args.ttml ?? ""), args.format);
     case "lyssna_sign_out":
       await lyssna("/v1/auth/logout", {});
       // The site's header reads this to show who is signed in.

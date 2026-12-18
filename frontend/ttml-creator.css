@@ -1664,6 +1664,250 @@
   left: auto;
   min-width: 220px;
 }
+.format-beta {
+  padding: 3px 6px;
+  border-radius: 999px;
+  color: #1ed760;
+  background: #1ed7601f;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+  text-box: trim-both cap alphabetic;
+}
+.format-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: #fff;
+  background: #e5484d;
+  font-size: 11px;
+  font-weight: 700;
+}
+.format-count span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.format-ok {
+  color: #1ed760;
+}
+.format-warn {
+  color: #f5b400;
+}
+.format-spin {
+  animation: format-spin 0.9s linear infinite;
+}
+@keyframes format-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.format-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  width: min(460px, 90vw);
+  max-height: min(70vh, 640px);
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid #ffffff17;
+  border-radius: 12px;
+  background: #242424;
+  box-shadow: 0 12px 40px #000a;
+  font-size: 13px;
+  text-align: left;
+}
+.format-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.format-panel-head strong {
+  font-size: 15px;
+}
+.format-panel-head small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.format-status,
+.format-note {
+  margin: 0;
+  color: var(--muted);
+}
+.ttml-creator .format-panel button {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.format-panel .format-retry {
+  justify-self: start;
+}
+.format-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ffffff0a;
+}
+.format-version > span:first-child {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 2px;
+}
+.format-version small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.format-version-pick {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #ffffff0d;
+}
+.ttml-creator .format-version-pick button {
+  background: transparent;
+}
+.ttml-creator .format-version-pick button.active {
+  background: #ffffff24;
+}
+.ttml-creator .format-panel button.format-link {
+  min-height: 0;
+  padding: 0;
+  color: #1ed760;
+  background: transparent;
+  text-decoration: underline;
+}
+.format-group {
+  display: grid;
+  gap: 6px;
+}
+.format-group h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.format-group h4 span {
+  color: #ffffff59;
+}
+.format-issue {
+  border-radius: 8px;
+  background: #ffffff0a;
+}
+.format-issue summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  list-style: none;
+  cursor: pointer;
+}
+.format-issue summary::-webkit-details-marker {
+  display: none;
+}
+.format-issue summary small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.format-message {
+  min-width: 0;
+}
+.format-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e5484d;
+}
+.format-issue.warning .format-dot {
+  background: #f5b400;
+}
+.format-issue.disputed .format-dot {
+  background: #8e8ef5;
+}
+.format-chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.format-issue[open] .format-chevron {
+  transform: rotate(180deg);
+}
+.format-body {
+  display: grid;
+  gap: 8px;
+  padding: 0 10px 10px 26px;
+}
+.format-context {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #0000004d;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.format-context mark {
+  border-radius: 3px;
+  color: inherit;
+  background: #e5484d59;
+  box-shadow: 0 2px 0 #e5484d;
+}
+.format-issue.warning .format-context mark {
+  background: #f5b40047;
+  box-shadow: 0 2px 0 #f5b400;
+}
+.format-fixes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.format-fixes q {
+  font-weight: 600;
+}
+.format-disputed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+}
+.format-dispute {
+  display: grid;
+  gap: 6px;
+}
+.format-dispute textarea {
+  min-height: 56px;
+  padding: 8px;
+  border: 1px solid #ffffff21;
+  border-radius: 6px;
+  color: inherit;
+  background: #0000004d;
+  font: inherit;
+  resize: vertical;
+}
+.format-dispute span {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
 .ttml-drag-ghost {
   position: fixed;
   top: -100px;

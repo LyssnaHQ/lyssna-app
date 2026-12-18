@@ -536,6 +536,9 @@ fn submit_failure(rejected: Rejection) -> anyhow::Error {
         Some("no_changes") => Some("These lyrics match what Lyssna already has"),
         Some("has_lyrics") => Some("This song already has lyrics on Lyssna"),
         Some("missing_isrc") => Some("Lyssna could not verify the recording's ISRC"),
+        Some("format_check_failed") => {
+            Some("Fix the problems the formatting reviewer found before submitting")
+        }
         _ => None,
     };
     match known {
@@ -565,6 +568,67 @@ pub fn upload_cover(client: &Client, song_id: &str, picture: Vec<u8>, mime: &str
 
 /// Uploads a TTML for the song, linked by its ISRC.
 /// Every ISRC of the recording goes along, so the song is found under any of them.
+/// The submitter's answers to the formatting reviewer: which version of the
+/// song the lyrics are of, and flagged problems they say are right.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatChoice {
+    #[serde(default)]
+    pub content_version: Option<String>,
+    #[serde(default)]
+    pub disputes: Vec<serde_json::Value>,
+}
+
+impl FormatChoice {
+    fn apply(&self, body: &mut serde_json::Value) {
+        if let Some(version) = self
+            .content_version
+            .as_deref()
+            .filter(|version| matches!(*version, "explicit" | "clean"))
+        {
+            body["content_version"] = version.into();
+        }
+        if !self.disputes.is_empty() {
+            body["disputes"] = self.disputes.clone().into();
+        }
+    }
+}
+
+/// Runs Lyssna's formatting reviewer on a draft. `None` when the reviewer is
+/// not running on the server.
+pub fn format_check(
+    client: &Client,
+    ttml: &str,
+    isrcs: &[String],
+    choice: &FormatChoice,
+) -> Result<Option<serde_json::Value>> {
+    let ttml = crate::lyric_bulk::without_spotify_id(ttml);
+    let mut body = serde_json::json!({ "ttml": crate::lyrics::repair_container_timing(&ttml) });
+    let mut seen = std::collections::HashSet::new();
+    let isrcs: Vec<_> = isrcs
+        .iter()
+        .filter_map(|isrc| crate::local_isrc::normalize(isrc))
+        .filter(|isrc| seen.insert(isrc.clone()))
+        .collect();
+    if let Some(primary) = isrcs.first() {
+        body["links"] = serde_json::json!([{ "platform": "isrc", "external_id": primary }]);
+        body["extra_isrcs"] = isrcs.clone().into();
+    }
+    choice.apply(&mut body);
+    let mut request = keyed(client.post(format!("{API}/v1/format-check"))).json(&body);
+    if let Some(token) = access_token(client)? {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().context("Cannot reach Lyssna")?;
+    if response.status() == StatusCode::SERVICE_UNAVAILABLE {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(failure(response));
+    }
+    Ok(Some(response.json()?))
+}
+
 pub fn submit(
     client: &Client,
     ttml: Option<&str>,
@@ -572,8 +636,12 @@ pub fn submit(
     isrcs: &[String],
     authored: Option<&str>,
     apple: Option<&crate::lyrics::AppleOriginal>,
+    choice: &FormatChoice,
 ) -> Result<Submission> {
     let mut body = submission_body(ttml, track, isrcs, authored)?;
+    if ttml.is_some() {
+        choice.apply(&mut body);
+    }
     // An edit of Apple Music's sync names it, so Apple keeps the credit for what it timed.
     if let (Some(apple), Some(_)) = (apple, ttml) {
         body["apple_original"] =
@@ -700,8 +768,10 @@ fn update_own_open(
         return Ok(None);
     };
     let mut update = serde_json::json!({ "ttml": body["ttml"] });
-    if let Some(at) = body.get("authored_at") {
-        update["authored_at"] = at.clone();
+    for field in ["authored_at", "content_version", "disputes"] {
+        if let Some(value) = body.get(field) {
+            update[field] = value.clone();
+        }
     }
     let response = keyed(client.put(format!(
         "{API}{}",

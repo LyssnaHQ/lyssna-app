@@ -2457,9 +2457,7 @@ impl Desktop {
                                     json!({"type":"native","ready":snapshot.native_ready,"status":snapshot.native_status}),
                                 );
                             }
-                            if keep_ytm_home
-                                && let Some(page) = snapshot.home.clone()
-                            {
+                            if keep_ytm_home && let Some(page) = snapshot.home.clone() {
                                 emit(json!({"type":"home","page":page,"provider":shown}));
                             } else if snapshot.home.is_none()
                                 && let Some(page) = crate::library_cache::home(&profile.id)
@@ -7771,6 +7769,7 @@ async fn lyssna_check_submission_track(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn lyssna_submit(
     ttml: Option<String>,
     track: Track,
@@ -7778,6 +7777,7 @@ async fn lyssna_submit(
     spotify_uri: Option<String>,
     authored_at: Option<String>,
     apple_original: Option<crate::lyrics::AppleOriginal>,
+    format: Option<crate::lyssna_account::FormatChoice>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<crate::lyssna_account::Submission, String> {
     let controls = state.0.controls.clone();
@@ -7785,28 +7785,12 @@ async fn lyssna_submit(
     let mut submitted = track.clone();
     let (result, isrc) = tauri::async_runtime::spawn_blocking(move || {
         let client = crate::auth::http_client()?;
-        let youtube_music = track.provider_id() == crate::providers::ProviderId::YouTubeMusic
-            || track.uri.starts_with("ytm:track:");
-        if youtube_music {
+        if is_youtube_music(&track) {
             let video_id = crate::providers::strip_ytm_track_uri(&track.uri)
                 .context("Invalid YouTube Music track")?;
             crate::providers::ytm::innertube::require_audio_for_submission(&bridge, video_id)?;
         }
-        let isrcs = if let Some(isrc) = review_isrc {
-            vec![crate::local_isrc::normalize(&isrc).context("Invalid ISRC for this review")?]
-        } else if let Some(uri) = spotify_uri {
-            spotify_upload_isrcs(&client, &controls, &uri, None)
-        } else if youtube_music {
-            crate::local_isrc::ytm_submission_isrc(&client, &track)
-                .into_iter()
-                .collect()
-        } else if track.is_local {
-            crate::local_isrc::isrc(&client, &track)
-                .into_iter()
-                .collect()
-        } else {
-            spotify_upload_isrcs(&client, &controls, &track.uri, track.isrc.as_deref())
-        };
+        let isrcs = submission_isrcs(&client, &controls, &track, review_isrc, spotify_uri)?;
         let submission = crate::lyssna_account::submit(
             &client,
             ttml.as_deref(),
@@ -7814,6 +7798,7 @@ async fn lyssna_submit(
             &isrcs,
             authored_at.as_deref(),
             apple_original.as_ref(),
+            &format.unwrap_or_default(),
         )?;
         // A file not on Spotify has no cover the website can find, so the
         // one in its tags goes along.
@@ -7836,6 +7821,77 @@ async fn lyssna_submit(
     submitted.isrc = isrc.or(submitted.isrc);
     lyssna_changed(&state, &submitted);
     Ok(result)
+}
+
+fn is_youtube_music(track: &Track) -> bool {
+    track.provider_id() == crate::providers::ProviderId::YouTubeMusic
+        || track.uri.starts_with("ytm:track:")
+}
+
+fn submission_isrcs(
+    client: &reqwest::blocking::Client,
+    controls: &native::NativeControls,
+    track: &Track,
+    review_isrc: Option<String>,
+    spotify_uri: Option<String>,
+) -> anyhow::Result<Vec<String>> {
+    Ok(if let Some(isrc) = review_isrc {
+        vec![crate::local_isrc::normalize(&isrc).context("Invalid ISRC for this review")?]
+    } else if let Some(uri) = spotify_uri {
+        spotify_upload_isrcs(client, controls, &uri, None)
+    } else if is_youtube_music(track) {
+        crate::local_isrc::ytm_submission_isrc(client, track)
+            .into_iter()
+            .collect()
+    } else if track.is_local {
+        crate::local_isrc::isrc(client, track).into_iter().collect()
+    } else {
+        spotify_upload_isrcs(client, controls, &track.uri, track.isrc.as_deref())
+    })
+}
+
+// The creator re-checks the draft after each edit; the recording's ISRCs
+// stay the same, so they are looked up once per song.
+static FORMAT_CHECK_ISRCS: std::sync::Mutex<Option<(String, Vec<String>)>> =
+    std::sync::Mutex::new(None);
+
+#[tauri::command]
+async fn lyssna_format_check(
+    ttml: String,
+    track: Track,
+    review_isrc: Option<String>,
+    spotify_uri: Option<String>,
+    format: Option<crate::lyssna_account::FormatChoice>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Option<serde_json::Value>, String> {
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = crate::auth::http_client()?;
+        let key = format!("{}|{review_isrc:?}|{spotify_uri:?}", track.uri);
+        let cached = FORMAT_CHECK_ISRCS
+            .lock()
+            .ok()
+            .and_then(|cache| cache.clone())
+            .filter(|(known, _)| *known == key)
+            .map(|(_, isrcs)| isrcs);
+        let isrcs = match cached {
+            Some(isrcs) => isrcs,
+            None => {
+                let isrcs = submission_isrcs(&client, &controls, &track, review_isrc, spotify_uri)
+                    .unwrap_or_default();
+                if !isrcs.is_empty()
+                    && let Ok(mut cache) = FORMAT_CHECK_ISRCS.lock()
+                {
+                    *cache = Some((key, isrcs.clone()));
+                }
+                isrcs
+            }
+        };
+        crate::lyssna_account::format_check(&client, &ttml, &isrcs, &format.unwrap_or_default())
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)
 }
 
 fn spotify_upload_isrcs(
@@ -12762,6 +12818,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_act_as_set,
             lyssna_act_as_clear,
             lyssna_submit,
+            lyssna_format_check,
             lyssna_check_submission_track,
             lyssna_review,
             lyssna_review_watch,

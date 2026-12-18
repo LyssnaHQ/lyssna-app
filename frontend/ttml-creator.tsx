@@ -75,6 +75,8 @@ import {
   showsPreview,
 } from "./ttml-working";
 import { IS_MAC, MODIFIER } from "./platform";
+import { applyFix, fixTarget, issueCursor, type FormatIssue } from "./format-check";
+import { FormatCheckButton, useFormatCheck } from "./format-check-panel";
 import { TOUR_KEY, TtmlTour } from "./ttml-tour";
 import {
   type CreatorLine,
@@ -4253,8 +4255,32 @@ export function TtmlCreator({
       ? !!localIsrc
       : track.uri.startsWith("spotify:track:") ||
         track.uri.startsWith("ytm:track:"));
+  const draftTtml = useMemo(
+    () => (track ? toTtml(lines, meta(track), entries) : ""),
+    [lines, track, entries],
+  );
+  const formatCheck = useFormatCheck({
+    track,
+    ttml: draftTtml,
+    active: !!track && done > 0 && reviewTtml === undefined,
+  });
+  const checked = formatCheck.check;
+  const canFix = (issue: FormatIssue) =>
+    !!checked && !!fixTarget(lines, checked, issue);
+  const fixIssue = (issue: FormatIssue, replacement: string) => {
+    const target = checked && fixTarget(lines, checked, issue);
+    const next = target && applyFix(lines, target, replacement);
+    if (next) setLines(next);
+    else notify("That line changed since the check. Fix it in the editor.", true);
+  };
+  const jumpToIssue = (issue: FormatIssue) => {
+    const at = checked && issueCursor(lines, checked, issue);
+    if (!at) return;
+    setTextMode(false);
+    setCursor(at);
+  };
   const submit = async () => {
-    if (!track || !submittable || submitting) return;
+    if (!track || !submittable || submitting || formatCheck.blocked) return;
     if (__LYSSNA_WEB__ && signedOut) return askSignIn();
     const submitted = current.current;
     setSubmitting(true);
@@ -4268,6 +4294,7 @@ export function TtmlCreator({
           reviewTtml === undefined ? undefined : reviewEdit?.spotifyUri,
         authoredAt: savedAt ? new Date(savedAt).toISOString() : undefined,
         appleOriginal,
+        format: formatCheck.choice,
       });
       notify(
         result.status === "approved"
@@ -4574,22 +4601,39 @@ export function TtmlCreator({
               />
             )}
           {reviewTtml === undefined && (
-            <button
-              onClick={() => void submit()}
-              disabled={!done || !submittable || submitting}
-              aria-busy={submitting}
-              title={
-                uploadBlock ??
-                (submittable
-                  ? "Send these lyrics to Lyssna so everyone gets them"
-                  : track?.is_local
-                    ? "Match this local file to an ISRC first"
-                    : "Choose a Spotify or YouTube Music song")
-              }
-            >
-              <Send size={15} />
-              <span className="ttml-label">Submit to Lyssna</span>
-            </button>
+            <>
+              <FormatCheckButton
+                state={formatCheck}
+                disabled={!done}
+                canFix={canFix}
+                onFix={fixIssue}
+                onJump={jumpToIssue}
+              />
+              <button
+                onClick={() => void submit()}
+                disabled={
+                  !done || !submittable || submitting || formatCheck.blocked
+                }
+                aria-busy={submitting}
+                title={
+                  uploadBlock ??
+                  (!submittable
+                    ? track?.is_local
+                      ? "Match this local file to an ISRC first"
+                      : "Choose a Spotify or YouTube Music song"
+                    : formatCheck.checking
+                      ? "Checking the formatting…"
+                      : formatCheck.error
+                        ? "Couldn't check the formatting. Open Check to try again"
+                        : formatCheck.blocked
+                          ? "Fix the problems in Check before submitting"
+                          : "Send these lyrics to Lyssna so everyone gets them")
+                }
+              >
+                <Send size={15} />
+                <span className="ttml-label">Submit to Lyssna</span>
+              </button>
+            </>
           )}
           <button
             className="primary"

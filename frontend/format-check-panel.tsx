@@ -1,0 +1,444 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ListChecks,
+  LoaderCircle,
+  LocateFixed,
+  RotateCw,
+} from "lucide-react";
+import { rpc } from "./bridge";
+import type { Track } from "./types";
+import {
+  CATEGORY_NAMES,
+  blocks,
+  formatLine,
+  type ContentVersionName,
+  type FormatCategory,
+  type FormatCheck,
+  type FormatChoice,
+  type FormatIssue,
+} from "./format-check";
+
+const CHECK_DELAY_MS = 900;
+
+type Result = { key: string; check?: FormatCheck | null; error?: string };
+
+export interface FormatCheckState {
+  check?: FormatCheck;
+  checking: boolean;
+  /** The reviewer is not running on the server, so nothing waits on it. */
+  offline: boolean;
+  error?: string;
+  /** Submitting waits until the latest draft passed. */
+  blocked: boolean;
+  blocking: number;
+  choice: FormatChoice;
+  setVersion: (version: ContentVersionName | undefined) => void;
+  notes: Record<string, string>;
+  dispute: (issue: FormatIssue, note: string | null) => void;
+  retry: () => void;
+}
+
+export function useFormatCheck({
+  track,
+  ttml,
+  active,
+  reviewIsrc,
+  spotifyUri,
+}: {
+  track?: Track;
+  ttml: string;
+  active: boolean;
+  reviewIsrc?: string;
+  spotifyUri?: string;
+}): FormatCheckState {
+  const [version, setVersion] = useState<ContentVersionName>();
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<Result>();
+  const [attempt, setAttempt] = useState(0);
+  const uri = track?.uri;
+  useEffect(() => {
+    setVersion(undefined);
+    setNotes({});
+    setResult(undefined);
+  }, [uri]);
+  const choice = useMemo<FormatChoice>(
+    () => ({
+      contentVersion: version,
+      disputes: Object.entries(notes).map(([issue_id, note]) => ({
+        issue_id,
+        ...(note.trim() && { note: note.trim() }),
+      })),
+    }),
+    [version, notes],
+  );
+  const disputed = Object.keys(notes).sort().join(",");
+  const key =
+    active && track
+      ? JSON.stringify([track.uri, ttml, version, disputed, reviewIsrc, spotifyUri])
+      : "";
+  const latest = useRef({ track, ttml, choice, reviewIsrc, spotifyUri });
+  latest.current = { track, ttml, choice, reviewIsrc, spotifyUri };
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      const sent = latest.current;
+      rpc<FormatCheck | null>("lyssna_format_check", {
+        ttml: sent.ttml,
+        track: sent.track,
+        reviewIsrc: sent.reviewIsrc,
+        spotifyUri: sent.spotifyUri,
+        format: sent.choice,
+      }).then(
+        (check) => live && setResult({ key, check }),
+        (error) => live && setResult({ key, error: String(error) }),
+      );
+    }, CHECK_DELAY_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [key, attempt]);
+
+  const current = !!key && result?.key === key;
+  const checking = !!key && !current;
+  const offline = current && result?.check === null;
+  const error = current ? result?.error : undefined;
+  const check = result?.check ?? undefined;
+  const blocking = check?.issues.filter(blocks).length ?? 0;
+  return {
+    check,
+    checking,
+    offline,
+    error,
+    blocked: !!key && !offline && (checking || !!error || !check?.passed),
+    blocking,
+    choice,
+    setVersion,
+    notes,
+    dispute: (issue, note) =>
+      setNotes((all) => {
+        const next = { ...all };
+        if (note === null) delete next[issue.id];
+        else next[issue.id] = note;
+        return next;
+      }),
+    retry: () => setAttempt((count) => count + 1),
+  };
+}
+
+const SOURCE_NAMES = { spotify: "Spotify", apple_music: "Apple Music" };
+
+export function FormatCheckButton({
+  state,
+  disabled,
+  canFix,
+  onFix,
+  onJump,
+}: {
+  state: FormatCheckState;
+  disabled: boolean;
+  canFix: (issue: FormatIssue) => boolean;
+  onFix: (issue: FormatIssue, replacement: string) => void;
+  onJump: (issue: FormatIssue) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  const { check, checking, offline, error, blocking } = state;
+  const status = disabled
+    ? "Time the lyrics to check their formatting"
+    : offline
+      ? "The formatting check isn't running on Lyssna right now"
+      : error
+        ? `Couldn't check the formatting: ${error}`
+        : checking && !check
+          ? "Checking the formatting…"
+          : blocking
+            ? `${blocking} formatting ${blocking === 1 ? "problem" : "problems"} to fix before submitting`
+            : "The formatting follows Lyssna's style";
+
+  return (
+    <span className="ttml-export format-check" ref={root}>
+      <button
+        onClick={() => setOpen(!open)}
+        disabled={disabled}
+        aria-expanded={open}
+        title={status}
+      >
+        <ListChecks size={15} />
+        <span className="ttml-label">Check</span>
+        <span className="format-beta">Beta</span>
+        {!disabled &&
+          (checking ? (
+            <LoaderCircle size={14} className="format-spin" aria-hidden />
+          ) : error ? (
+            <AlertTriangle size={14} className="format-warn" aria-hidden />
+          ) : blocking ? (
+            <span className="format-count">
+              <span>{blocking}</span>
+            </span>
+          ) : check && !offline ? (
+            <Check size={14} className="format-ok" aria-hidden />
+          ) : null)}
+      </button>
+      {open && !disabled && (
+        <div className="format-panel" role="dialog" aria-label="Formatting check">
+          <header className="format-panel-head">
+            <strong>Formatting check</strong>
+            <span className="format-beta">Beta</span>
+            {checking && <small>Checking…</small>}
+          </header>
+          <p className="format-status" role="status">
+            {status}
+          </p>
+          {error && (
+            <button className="format-retry" onClick={state.retry}>
+              <RotateCw size={14} />
+              Try again
+            </button>
+          )}
+          {check && !offline && (
+            <FormatResults
+              check={check}
+              state={state}
+              canFix={canFix}
+              onFix={onFix}
+              onJump={(issue) => {
+                setOpen(false);
+                onJump(issue);
+              }}
+            />
+          )}
+        </div>
+      )}
+    </span>
+  );
+}
+
+function FormatResults({
+  check,
+  state,
+  canFix,
+  onFix,
+  onJump,
+}: {
+  check: FormatCheck;
+  state: FormatCheckState;
+  canFix: (issue: FormatIssue) => boolean;
+  onFix: (issue: FormatIssue, replacement: string) => void;
+  onJump: (issue: FormatIssue) => void;
+}) {
+  const groups = (Object.keys(CATEGORY_NAMES) as FormatCategory[])
+    .map((category) => ({
+      category,
+      issues: check.issues.filter((issue) => issue.category === category),
+    }))
+    .filter((group) => group.issues.length);
+  const version = check.content_version;
+  const chosen = state.choice.contentVersion;
+  return (
+    <>
+      <div className="format-version">
+        <span>
+          {check.needs_version && !version.used
+            ? "Is this the explicit or the clean version of the song?"
+            : `Censoring follows the ${version.used ?? "explicit"} version`}
+          {version.override ? (
+            <small>Your choice. Reviewers will see you changed it.</small>
+          ) : version.source ? (
+            <small>From {SOURCE_NAMES[version.source]}</small>
+          ) : null}
+        </span>
+        <span className="format-version-pick" role="group" aria-label="Song version">
+          {(["explicit", "clean"] as const).map((name) => (
+            <button
+              key={name}
+              aria-pressed={version.used === name}
+              className={version.used === name ? "active" : ""}
+              onClick={() =>
+                state.setVersion(
+                  name === version.detected && !check.needs_version
+                    ? undefined
+                    : name,
+                )
+              }
+            >
+              {name === "explicit" ? "Explicit" : "Clean"}
+            </button>
+          ))}
+        </span>
+        {chosen && version.detected && chosen !== version.detected && (
+          <button className="format-link" onClick={() => state.setVersion(undefined)}>
+            Use {SOURCE_NAMES[version.source ?? "spotify"]}'s
+          </button>
+        )}
+      </div>
+      {check.skipped.some((skip) => skip.rule === "spelling") && (
+        <p className="format-note">
+          Spelling isn't checked: these lyrics aren't mostly English.
+        </p>
+      )}
+      {!groups.length && <p className="format-note">No problems found.</p>}
+      {groups.map(({ category, issues }) => (
+        <section key={category} className="format-group">
+          <h4>
+            {CATEGORY_NAMES[category]}
+            <span>{issues.length}</span>
+          </h4>
+          {issues.map((issue) => (
+            <FormatIssueRow
+              key={issue.id}
+              check={check}
+              issue={issue}
+              note={state.notes[issue.id]}
+              fixable={canFix(issue)}
+              onFix={(replacement) => onFix(issue, replacement)}
+              onJump={() => onJump(issue)}
+              onDispute={(note) => state.dispute(issue, note)}
+            />
+          ))}
+        </section>
+      ))}
+    </>
+  );
+}
+
+const shown = (text: string) => (text.trim() ? text : text.replace(/ /g, "␣"));
+
+function FormatIssueRow({
+  check,
+  issue,
+  note,
+  fixable,
+  onFix,
+  onJump,
+  onDispute,
+}: {
+  check: FormatCheck;
+  issue: FormatIssue;
+  note?: string;
+  fixable: boolean;
+  onFix: (replacement: string) => void;
+  onJump: () => void;
+  onDispute: (note: string | null) => void;
+}) {
+  const [arguing, setArguing] = useState(false);
+  const [draft, setDraft] = useState(note ?? "");
+  const line = formatLine(check, issue);
+  const fixes = [
+    ...new Set(
+      [issue.suggestion, ...(issue.alternatives ?? [])].filter(
+        (fix): fix is string => fix !== null && fix !== undefined,
+      ),
+    ),
+  ];
+  const disputed = note !== undefined;
+  const where =
+    issue.line === null
+      ? "Whole song"
+      : `Line ${issue.line + 1}${issue.background ? " · backing vocal" : ""}`;
+  return (
+    <details
+      className={`format-issue ${blocks(issue) ? "error" : disputed ? "disputed" : "warning"}`}
+    >
+      <summary>
+        <span className="format-dot" aria-hidden />
+        <span className="format-message">{issue.message}</span>
+        <small>{where}</small>
+        <ChevronDown size={14} className="format-chevron" aria-hidden />
+      </summary>
+      <div className="format-body">
+        {line && (
+          <p className="format-context">
+            {line.text.slice(0, issue.start)}
+            <mark>{shown(line.text.slice(issue.start, issue.end) || " ")}</mark>
+            {line.text.slice(issue.end)}
+          </p>
+        )}
+        <div className="format-fixes">
+          {fixes.map((fix) => (
+            <button
+              key={fix}
+              onClick={() => onFix(fix)}
+              disabled={!fixable}
+              title={fixable ? undefined : "Fix this one by hand in the editor"}
+            >
+              {fix === "" ? (
+                <>
+                  Remove <q>{shown(issue.text)}</q>
+                </>
+              ) : (
+                <>
+                  Use <q>{shown(fix)}</q>
+                </>
+              )}
+            </button>
+          ))}
+          {issue.line !== null && (
+            <button onClick={onJump}>
+              <LocateFixed size={14} />
+              Go to line
+            </button>
+          )}
+        </div>
+        {issue.disputable &&
+          issue.severity === "error" &&
+          (disputed ? (
+            <p className="format-disputed">
+              Sent as right as written. A reviewer will check it.
+              <button className="format-link" onClick={() => onDispute(null)}>
+                Undo
+              </button>
+            </p>
+          ) : arguing ? (
+            <form
+              className="format-dispute"
+              onSubmit={(event) => {
+                event.preventDefault();
+                onDispute(draft);
+                setArguing(false);
+              }}
+            >
+              <textarea
+                value={draft}
+                maxLength={300}
+                placeholder="Why is it right? A reviewer reads this."
+                onChange={(event) => setDraft(event.target.value)}
+              />
+              <span>
+                <button type="button" onClick={() => setArguing(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="primary">
+                  Send to a reviewer
+                </button>
+              </span>
+            </form>
+          ) : (
+            <button className="format-link" onClick={() => setArguing(true)}>
+              This is right as written
+            </button>
+          ))}
+      </div>
+    </details>
+  );
+}
