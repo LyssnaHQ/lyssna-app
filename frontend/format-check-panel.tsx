@@ -12,6 +12,10 @@ import { rpc } from "./bridge";
 import {
   setArtistSpelling,
   setSongStyle,
+  albumStyle,
+  setAlbumStyle,
+  removeAlbumStyle,
+  type AlbumStyle,
   type CapitalisationStyle,
 } from "./review-api";
 import type { Track } from "./types";
@@ -205,12 +209,23 @@ const REGION_NAMES: Record<SpellingRegionName, string> = {
   canadian: "Canadian English",
 };
 
+export function spotifyAlbum(
+  track?: Track | null,
+): FormatStyleControl["album"] {
+  if (!track?.uri.startsWith("spotify:track:")) return undefined;
+  const id = track.album.uri?.replace(/^spotify:album:/, "") ?? track.album.id;
+  if (!id || !/^[A-Za-z0-9]{22}$/.test(id)) return undefined;
+  return { id, name: track.album.name, artist: track.artists[0]?.name };
+}
+
 /** What the person may change about the check beyond their own draft. */
 export interface FormatStyleControl {
   /** The song's lead artist, whose spelling a moderator can set. */
   artist?: string;
   /** The Lyssna song, for a moderator's capitalisation override. */
   songId?: string;
+  /** The Spotify album, for a moderator's album-wide capitalisation. */
+  album?: { id: string; name: string; artist?: string };
   moderator: boolean;
   notify: (message: string, error?: boolean) => void;
 }
@@ -422,6 +437,18 @@ function FormatResults({
           onChanged={state.retry}
         />
       )}
+      {check.capitalisation &&
+        styles.moderator &&
+        (check.capitalisation.spotify_album_id ?? styles.album?.id) && (
+          <AlbumStyleRow
+            albumId={
+              (check.capitalisation.spotify_album_id ?? styles.album?.id)!
+            }
+            album={styles.album}
+            notify={styles.notify}
+            onChanged={state.retry}
+          />
+        )}
       {check.spelling && (
         <PickRow
           label="Spelling"
@@ -536,6 +563,87 @@ function PickRow<T extends string>({
           ))}
         </span>
       )}
+    </div>
+  );
+}
+
+function AlbumStyleRow({
+  albumId,
+  album,
+  notify,
+  onChanged,
+}: {
+  albumId: string;
+  album?: FormatStyleControl["album"];
+  notify: (message: string, error?: boolean) => void;
+  onChanged: () => void;
+}) {
+  const [current, setCurrent] = useState<AlbumStyle | null>();
+  useEffect(() => {
+    let live = true;
+    setCurrent(undefined);
+    albumStyle(albumId).then(
+      (style) => live && setCurrent(style ?? null),
+      () => live && setCurrent(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [albumId]);
+  const named = album?.id === albumId ? album : undefined;
+  const pick = async (next: CapitalisationStyle | null) => {
+    const before = current;
+    try {
+      if (next === null) {
+        if (!before) return;
+        setCurrent(null);
+        await removeAlbumStyle(before.id);
+      } else {
+        if (before?.style === next) return;
+        setCurrent(
+          await setAlbumStyle(albumId, next, named?.name, named?.artist),
+        );
+      }
+      onChanged();
+    } catch (error) {
+      setCurrent(before);
+      notify(String(error), true);
+    }
+  };
+  const buttons: [CapitalisationStyle, string][] = [
+    ["normal", "Aa"],
+    ["lowercase", "aa"],
+    ["uppercase", "AA"],
+  ];
+  return (
+    <div className="format-version">
+      <span>Album: {current ? STYLE_NAMES[current.style] : "No override"}</span>
+      <span
+        className="format-version-pick"
+        role="group"
+        aria-label="This album's capitalisation"
+        title={`Override the capitalisation of every song on ${named?.name ?? "this album"}`}
+      >
+        {buttons.map(([name, label]) => (
+          <button
+            key={name}
+            aria-pressed={current?.style === name}
+            className={current?.style === name ? "active" : ""}
+            disabled={current === undefined}
+            onClick={() => void pick(name)}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          aria-label="Clear album override"
+          title="Clear album override"
+          disabled={!current}
+          onClick={() => void pick(null)}
+        >
+          ×
+        </button>
+      </span>
     </div>
   );
 }

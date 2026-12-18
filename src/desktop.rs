@@ -7954,6 +7954,11 @@ async fn lyssna_format_check(
             &isrcs,
             &track.name,
             &artists,
+            track
+                .uri
+                .starts_with("spotify:track:")
+                .then(|| track.album.uri.strip_prefix("spotify:album:"))
+                .flatten(),
             &format.unwrap_or_default(),
         )
     })

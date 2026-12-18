@@ -19845,6 +19845,16 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
     (window as any).__clientTest.reviewCalls = [];
     (window as any).__lyssnaReview = (args: any) => {
       (window as any).__clientTest.reviewCalls.push(args);
+      if (args.path.includes("album-styles"))
+        return args.method === "put"
+          ? {
+              id: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+              spotify_album_id: args.body.spotify_album_id,
+              album: args.body.album,
+              artist: args.body.artist,
+              style: args.body.style,
+            }
+          : {};
       if (args.body.region)
         (window as any).__spelling = {
           region: args.body.region,
@@ -19876,6 +19886,12 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   const style = panel.getByRole("group", { name: "This song's capitalisation" });
   await style.getByRole("button", { name: "aa", exact: true }).click();
   await expect(panel).toContainText("Capitalisation: lowercase");
+  await expect(panel).toContainText("Album: No override");
+  const album = panel.getByRole("group", { name: "This album's capitalisation" });
+  await album.getByRole("button", { name: "AA", exact: true }).click();
+  await expect(panel).toContainText("Album: UPPERCASE");
+  await album.getByRole("button", { name: "Clear album override" }).click();
+  await expect(panel).toContainText("Album: No override");
   expect(await page.evaluate(() => (window as any).__clientTest.reviewCalls)).toEqual([
     {
       method: "put",
@@ -19886,6 +19902,20 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
       method: "put",
       path: "/v1/admin/format-check/styles",
       body: { song_id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", style: "lowercase" },
+    },
+    {
+      method: "put",
+      path: "/v1/admin/format-check/album-styles",
+      body: {
+        spotify_album_id: "0123456789abcdefghijkl",
+        style: "uppercase",
+        album: "Album",
+        artist: "Juice WRLD",
+      },
+    },
+    {
+      method: "delete",
+      path: "/v1/admin/format-check/album-styles/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     },
   ]);
   await panel.screenshot({ path: test.info().outputPath("format-panel.png") });

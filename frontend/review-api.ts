@@ -133,6 +133,40 @@ export const setSongStyle = (songId: string, style: CapitalisationStyle) =>
     body: { song_id: songId, style },
   });
 
+export interface AlbumStyle {
+  id: string;
+  spotify_album_id: string;
+  album: string | null;
+  artist: string | null;
+  style: CapitalisationStyle;
+}
+
+export const albumStyle = async (albumId: string) =>
+  (
+    await get<{ styles: AlbumStyle[] }>(
+      `/v1/admin/format-check/album-styles?spotify_album_id=${albumId}`,
+    )
+  ).styles.find((style) => style.spotify_album_id === albumId);
+
+/** Moderators override the capitalisation of every song on an album. */
+export const setAlbumStyle = (
+  albumId: string,
+  style: CapitalisationStyle,
+  album?: string,
+  artist?: string,
+) =>
+  rpc<AlbumStyle>("lyssna_review", {
+    method: "put",
+    path: "/v1/admin/format-check/album-styles",
+    body: { spotify_album_id: albumId, style, album, artist },
+  });
+
+export const removeAlbumStyle = (id: string) =>
+  rpc("lyssna_review", {
+    method: "delete",
+    path: `/v1/admin/format-check/album-styles/${id}`,
+  });
+
 /** Moderators set an artist's regional spelling, for every song they lead. */
 export const setArtistSpelling = (artist: string, region: SpellingRegionName) =>
   rpc("lyssna_review", {

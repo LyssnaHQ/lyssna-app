@@ -97,7 +97,11 @@ import {
   type FormatCheck,
   type FormatIssue,
 } from "./format-check";
-import { FormatCheckButton, useFormatCheck } from "./format-check-panel";
+import {
+  FormatCheckButton,
+  spotifyAlbum,
+  useFormatCheck,
+} from "./format-check-panel";
 import { TOUR_KEY, TtmlTour } from "./ttml-tour";
 import {
   type CreatorLine,
@@ -4664,6 +4668,7 @@ export function TtmlCreator({
                     state.lyrics_uri === track?.uri
                       ? state.lyrics?.song_id
                       : undefined,
+                  album: spotifyAlbum(track),
                   moderator,
                   notify,
                 }}

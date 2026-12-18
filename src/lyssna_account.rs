@@ -602,6 +602,7 @@ pub fn format_check(
     isrcs: &[String],
     title: &str,
     artists: &[String],
+    album: Option<&str>,
     choice: &FormatChoice,
 ) -> Result<Option<serde_json::Value>> {
     let ttml = crate::lyric_bulk::without_spotify_id(ttml);
@@ -621,6 +622,9 @@ pub fn format_check(
     }
     if !artists.is_empty() {
         body["artists"] = artists.into();
+    }
+    if let Some(album) = album.filter(|album| is_spotify_album(album)) {
+        body["spotify_album_id"] = album.into();
     }
     choice.apply(&mut body);
     let mut request = keyed(client.post(format!("{API}/v1/format-check"))).json(&body);
@@ -1168,6 +1172,10 @@ pub enum ReviewMethod {
 const REVIEW_LANES: [&str; 2] = ["priority", "backlog"];
 const REVIEW_ACTIONS: [&str; 3] = ["approve", "reject", "request-changes"];
 
+fn is_spotify_album(text: &str) -> bool {
+    text.len() == 22 && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
 fn is_id(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(at, byte)| match at {
@@ -1237,8 +1245,20 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Post, ["v1", "submissions", id, action]) => {
             plain && is_id(id) && REVIEW_ACTIONS.contains(action)
         }
-        (ReviewMethod::Put, ["v1", "admin", "format-check", "styles" | "spelling-regions"]) => {
-            plain
+        (
+            ReviewMethod::Put,
+            [
+                "v1",
+                "admin",
+                "format-check",
+                "styles" | "spelling-regions" | "album-styles",
+            ],
+        ) => plain,
+        (ReviewMethod::Get, ["v1", "admin", "format-check", "album-styles"]) => {
+            query.len() == 1 && parameter("spotify_album_id").is_some_and(is_spotify_album)
+        }
+        (ReviewMethod::Delete, ["v1", "admin", "format-check", "album-styles", id]) => {
+            plain && is_id(id)
         }
         _ => false,
     };
@@ -1762,6 +1782,23 @@ mod tests {
         assert!(!ok(ReviewMethod::Get, "//evil.example/v1/queue"));
         assert!(!ok(ReviewMethod::Get, "@evil.example/v1/queue"));
         assert!(ok(ReviewMethod::Put, "/v1/admin/format-check/styles"));
+        assert!(ok(ReviewMethod::Put, "/v1/admin/format-check/album-styles"));
+        assert!(ok(
+            ReviewMethod::Get,
+            "/v1/admin/format-check/album-styles?spotify_album_id=4yP0hdKOZPNshxUOjY0cZj"
+        ));
+        assert!(!ok(
+            ReviewMethod::Get,
+            "/v1/admin/format-check/album-styles?q=everything"
+        ));
+        assert!(ok(
+            ReviewMethod::Delete,
+            &format!("/v1/admin/format-check/album-styles/{id}")
+        ));
+        assert!(!ok(
+            ReviewMethod::Delete,
+            "/v1/admin/format-check/album-styles/all"
+        ));
         assert!(ok(
             ReviewMethod::Put,
             "/v1/admin/format-check/spelling-regions"

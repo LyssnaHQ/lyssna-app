@@ -62,8 +62,9 @@ export interface FormatIssue {
 
 export interface Capitalisation {
   style: "normal" | "lowercase" | "uppercase";
-  source: "default" | "title" | "song";
+  source: "default" | "title" | "album" | "song";
   title: string | null;
+  spotify_album_id?: string | null;
 }
 
 export type SpellingRegionName = "american" | "british" | "canadian";
