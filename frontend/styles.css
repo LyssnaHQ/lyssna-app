@@ -8172,7 +8172,7 @@ button.contributor-avatar {
   position: absolute;
   bottom: 0;
   left: 0;
-  width: var(--canvas-width);
+  width: calc(var(--canvas-width) + 3%);
   height: 46%;
   z-index: -1;
   pointer-events: none;
@@ -8184,6 +8184,7 @@ button.contributor-avatar {
   right: 0;
 }
 .canvas-lyrics.instrumental .lyrics-visualiser + .lyrics-album::before {
+  width: var(--canvas-width);
   left: calc((100% - var(--canvas-width)) / 2);
   mask-image: linear-gradient(to right, transparent, #000 30% 70%, transparent);
 }

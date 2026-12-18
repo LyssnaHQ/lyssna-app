@@ -3494,12 +3494,14 @@ test("Canvas and its toolbar move together without restarting the video", async 
         .getBoundingClientRect();
       const bars = document.querySelector(".lyrics-visualiser")!.getBoundingClientRect();
       const blur = getComputedStyle(document.querySelector(".lyrics-album")!, "::before");
+      const right = cover.left >= section.left + section.width / 2;
+      const overhang = section.width * 0.03;
       return {
         fullWidth: Math.abs(bars.left - section.left) < 1 && Math.abs(bars.right - section.right) < 1,
         blurBehind: blur.backdropFilter.includes("blur(") &&
-          Math.abs(parseFloat(blur.width) - cover.width) < 1 &&
-          Math.abs(parseFloat(blur.left) - (cover.left - section.left)) < 1,
-        right: cover.left >= section.left + section.width / 2,
+          Math.abs(parseFloat(blur.width) - cover.width - overhang) < 1 &&
+          Math.abs(parseFloat(right ? blur.right : blur.left)) < 1,
+        right,
         anchorX: Math.abs(
           cover.left >= section.left + section.width / 2
             ? toolbar.right - (section.right - 16)
