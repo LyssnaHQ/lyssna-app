@@ -180,6 +180,7 @@ import {
   canSeed,
   sectionStart,
   setUnitVoice,
+  setLineVoice,
   unitVoice,
   lineVoice,
   sectionVoices,
@@ -2564,16 +2565,27 @@ export function TtmlCreator({
     const voices = singer ? voicesOf(singer) : [];
     if (voices.length < 2) return [];
     const own = unitVoice(lines, at);
-    const current = own >= 0 ? own : lineVoice(lines, at.line);
+    const line = lineVoice(lines, at.line);
+    const word = own >= 0 ? own : line;
+    const targetLines = [...new Set(targets.map((each) => each.line))];
     return [
       [
         {
-          label: "Sung by",
+          label: targets.length > 1 ? "Words sung by" : "Word sung by",
           icon: Users,
           submenu: voices.map((voice, index) => ({
             label: voice,
-            checked: index === current,
+            checked: index === word,
             run: () => setLines(setUnitVoice(lines, targets, voice)),
+          })),
+        },
+        {
+          label: targetLines.length > 1 ? "Lines sung by" : "Line sung by",
+          icon: Users,
+          submenu: voices.map((voice, index) => ({
+            label: voice,
+            checked: index === line,
+            run: () => setLines(setLineVoice(lines, targetLines, voice)),
           })),
         },
       ],

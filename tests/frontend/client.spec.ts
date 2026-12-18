@@ -20568,12 +20568,25 @@ test("TTML Creator names sections from Genius without touching timings", async (
   const bridgeWord = creator.locator(".ttml-line").nth(2).locator(".ttml-unit").first();
   await bridgeWord.click({ button: "right" });
   const wordMenu = page.getByRole("menu", { name: "Word actions" });
-  await wordMenu.getByRole("menuitem", { name: "Sung by" }).hover();
-  const singers = page.getByRole("menu", { name: "Sung by" });
+  await wordMenu.getByRole("menuitem", { name: "Word sung by" }).hover();
+  const singers = page.getByRole("menu", { name: "Word sung by" });
   await expect(singers.getByRole("menuitem")).toHaveText(["Aiko", "Ren"]);
   await singers.getByRole("menuitem", { name: "Ren" }).click();
   await expect(wordMenu).toHaveCount(0);
   await expect(bridgeWord.locator(".ttml-word")).toHaveClass(/sung-second/);
+  await bridgeWord.click({ button: "right" });
+  await wordMenu.getByRole("menuitem", { name: "Line sung by" }).hover();
+  await page
+    .getByRole("menu", { name: "Line sung by" })
+    .getByRole("menuitem", { name: "Ren" })
+    .click();
+  await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(/sung-second/);
+  await bridgeWord.click({ button: "right" });
+  await wordMenu.getByRole("menuitem", { name: "Line sung by" }).hover();
+  await page
+    .getByRole("menu", { name: "Line sung by" })
+    .getByRole("menuitem", { name: "Aiko" })
+    .click();
   await creator.locator(".ttml-part").nth(2).click();
   await sectionDialog.getByRole("button", { name: "Color for Ren" }).click();
   const picker = sectionDialog.getByRole("group", { name: "Color for Ren" });
