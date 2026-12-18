@@ -272,6 +272,7 @@ import {
   type SingerBox,
 } from "./section-singers";
 
+const JUMP_HOLD_MS = 7000;
 const MIN_SPEED = 0.25;
 const MAX_SPEED = 1.5;
 // Covers the time each player takes to act on a pause.
@@ -4281,6 +4282,10 @@ export function TtmlCreator({
     if (!at) return;
     setTextMode(false);
     setCursor(at);
+    // Playback following would pull the list straight back to the song.
+    scrolledAt.current = Date.now() + JUMP_HOLD_MS;
+    clickedLine.current = false;
+    requestAnimationFrame(() => centre(at.line));
   };
   const submit = async () => {
     if (!track || !submittable || submitting || formatCheck.blocked) return;

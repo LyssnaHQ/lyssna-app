@@ -1725,6 +1725,11 @@
   font-size: 13px;
   text-align: left;
 }
+.format-foot {
+  justify-self: end;
+  color: var(--muted);
+  font-size: 12px;
+}
 .format-panel-head {
   display: flex;
   align-items: center;

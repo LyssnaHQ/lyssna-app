@@ -19822,6 +19822,77 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await expect(creator.getByRole("button", { name: "Submit to Lyssna" })).toBeEnabled();
 });
 
+test("TTML Creator jumps to a problem while the song plays", async ({ page }) => {
+  await page.addInitScript(() => {
+    const text = "I am just a lyric line number 28";
+    (window as any).__formatCheck = () => ({
+      passed: false,
+      enforced: false,
+      lines: [{ index: 27, begin_ms: 91000, text, spans: [], background: [] }],
+      issues: [
+        {
+          id: "spelling-28",
+          rule: "spelling",
+          category: "spelling",
+          severity: "error",
+          disputable: true,
+          line: 27,
+          start: text.indexOf("lyric"),
+          end: text.indexOf("lyric") + 5,
+          spans: null,
+          background: false,
+          text: "lyric",
+          message: "“lyric” isn't in the word list.",
+          suggestion: null,
+          alternatives: [],
+          word: "lyric",
+          disputed: false,
+        },
+      ],
+      skipped: [],
+      needs_version: false,
+      content_version: {
+        used: "explicit",
+        detected: "explicit",
+        source: "spotify",
+        override: false,
+      },
+    });
+  });
+  await startClient(page);
+  await playLyricTrack(page);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const check = creator.locator(".format-check > button");
+  await expect(check.locator(".format-count")).toHaveText("1");
+  await check.click();
+  const panel = page.getByRole("dialog", { name: "Formatting check" });
+  await expect(panel.locator(".format-foot")).toHaveText("Uses Lyssna's formatting rules.");
+  await panel.getByText("“lyric” isn't in the word list.").click();
+  await panel.getByRole("button", { name: "Go to line" }).click();
+  const target = creator.locator('[data-line="27"]');
+  await expect(target).toBeInViewport();
+  for (const position_ms of [13000, 16000, 19000]) {
+    await page.evaluate(
+      (position_ms) =>
+        (window as any).__clientTest.emit({
+          type: "native_position",
+          uri: "spotify:track:0123456789abcdefghijkl",
+          position_ms,
+        }),
+      position_ms,
+    );
+    await page.waitForTimeout(400);
+  }
+  await expect(target).toBeInViewport();
+});
+
 test("TTML Creator runs one formatting check at a time", async ({ page }) => {
   await page.addInitScript(() => {
     const host = window as any;

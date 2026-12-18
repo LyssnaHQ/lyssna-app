@@ -299,6 +299,9 @@ export function FormatCheckButton({
               }}
             />
           )}
+          <footer className="format-foot">
+            <small>Uses Lyssna's formatting rules.</small>
+          </footer>
         </div>
       )}
     </span>
