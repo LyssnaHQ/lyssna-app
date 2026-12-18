@@ -413,9 +413,14 @@ async function review(method: string, path: string, body?: unknown) {
       method: method.toUpperCase(),
       headers: {
         "Lyssna-Key": KEY,
-        ...(method === "post" ? { "Content-Type": "application/json" } : {}),
+        ...(method === "post" || method === "put"
+          ? { "Content-Type": "application/json" }
+          : {}),
       },
-      body: method === "post" ? JSON.stringify(body ?? {}) : undefined,
+      body:
+        method === "post" || method === "put"
+          ? JSON.stringify(body ?? {})
+          : undefined,
       credentials: "include",
     });
   } catch {
@@ -459,6 +464,9 @@ async function formatCheck(asked: Track, ttml: string, format?: FormatChoice) {
     ...(isrcs.length && {
       links: [{ platform: "isrc", external_id: isrcs[0] }],
       extra_isrcs: isrcs,
+    }),
+    ...(asked.artists?.length && {
+      artists: asked.artists.map((artist) => artist.name),
     }),
     ...formatFields(format),
   });

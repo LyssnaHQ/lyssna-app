@@ -278,7 +278,12 @@ import {
   markTemporaryLoad,
   reviewerSettings,
 } from "./ttml-reviewer";
-import { canMarkInstrumental, canReview, reviewQueue } from "./review-api";
+import {
+  MODERATOR_ROLES,
+  canMarkInstrumental,
+  canReview,
+  reviewQueue,
+} from "./review-api";
 import { libraryTree, type LibraryEntry } from "./library-tree";
 import {
   entryAdded,
@@ -4839,6 +4844,7 @@ function App() {
               }
               onClose={() => setCenter("lyrics")}
               reviewer={reviewer}
+              moderator={MODERATOR_ROLES.includes(lyssnaRole ?? "")}
               signedOut={lyssnaRole === null}
               marksInstrumental={marksInstrumental}
               unmarksInstrumental={marksInstrumental}

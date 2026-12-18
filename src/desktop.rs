@@ -7887,7 +7887,18 @@ async fn lyssna_format_check(
                 isrcs
             }
         };
-        crate::lyssna_account::format_check(&client, &ttml, &isrcs, &format.unwrap_or_default())
+        let artists: Vec<String> = track
+            .artists
+            .iter()
+            .map(|artist| artist.name.clone())
+            .collect();
+        crate::lyssna_account::format_check(
+            &client,
+            &ttml,
+            &isrcs,
+            &artists,
+            &format.unwrap_or_default(),
+        )
     })
     .await
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?

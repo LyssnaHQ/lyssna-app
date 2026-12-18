@@ -19727,6 +19727,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
 
 test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await page.addInitScript(() => {
+    (window as any).__lyssnaAccount = { id: "me", role: "moderator" };
     const text = "I am just a lyric line number 1";
     (window as any).__formatCheck = (args: any) => {
       const flagged = new RegExp(`${text}(?!\\d)`).test(args.ttml);
@@ -19765,6 +19766,11 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
           source: "spotify",
           override: false,
         },
+        capitalisation: (window as any).__style ?? {
+          style: "normal",
+          source: "default",
+          artist: null,
+        },
       };
     };
   });
@@ -19787,6 +19793,26 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await panel.getByText("“lyric” isn't in the word list.").click();
   await expect(panel.locator(".format-context mark")).toHaveText("lyric");
   await expect(panel).toContainText("Censoring follows the explicit version");
+  await expect(panel).toContainText("Capitalisation: Sentence case");
+  const style = panel.getByRole("group", { name: "Juice WRLD's capitalisation" });
+  await page.evaluate(() => {
+    (window as any).__clientTest.reviewCalls = [];
+    (window as any).__lyssnaReview = (args: any) => {
+      (window as any).__clientTest.reviewCalls.push(args);
+      (window as any).__style = { style: "lowercase", source: "artist", artist: "Juice WRLD" };
+      return {};
+    };
+  });
+  await style.getByRole("button", { name: "aa", exact: true }).click();
+  await expect(panel).toContainText("Capitalisation: lowercase");
+  await expect(panel).toContainText("Juice WRLD's style");
+  expect(await page.evaluate(() => (window as any).__clientTest.reviewCalls)).toEqual([
+    {
+      method: "put",
+      path: "/v1/admin/format-check/styles",
+      body: { artist: "Juice WRLD", style: "lowercase" },
+    },
+  ]);
   await panel.screenshot({ path: test.info().outputPath("format-panel.png") });
   await check.screenshot({ path: test.info().outputPath("format-button.png") });
   await panel.getByRole("button", { name: "Use lyrical" }).click();

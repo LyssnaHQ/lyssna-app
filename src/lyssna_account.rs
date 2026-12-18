@@ -600,6 +600,7 @@ pub fn format_check(
     client: &Client,
     ttml: &str,
     isrcs: &[String],
+    artists: &[String],
     choice: &FormatChoice,
 ) -> Result<Option<serde_json::Value>> {
     let ttml = crate::lyric_bulk::without_spotify_id(ttml);
@@ -613,6 +614,9 @@ pub fn format_check(
     if let Some(primary) = isrcs.first() {
         body["links"] = serde_json::json!([{ "platform": "isrc", "external_id": primary }]);
         body["extra_isrcs"] = isrcs.clone().into();
+    }
+    if !artists.is_empty() {
+        body["artists"] = artists.into();
     }
     choice.apply(&mut body);
     let mut request = keyed(client.post(format!("{API}/v1/format-check"))).json(&body);
@@ -1153,6 +1157,7 @@ pub fn backfill_isrc(
 pub enum ReviewMethod {
     Get,
     Post,
+    Put,
     Delete,
 }
 
@@ -1228,6 +1233,7 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Post, ["v1", "submissions", id, action]) => {
             plain && is_id(id) && REVIEW_ACTIONS.contains(action)
         }
+        (ReviewMethod::Put, ["v1", "admin", "format-check", "styles"]) => plain,
         _ => false,
     };
     ensure!(allowed, "Invalid review request");
@@ -1250,6 +1256,9 @@ pub fn review(
         ReviewMethod::Get => client.get(url),
         ReviewMethod::Post => client
             .post(url)
+            .json(&body.unwrap_or_else(|| serde_json::json!({}))),
+        ReviewMethod::Put => client
+            .put(url)
             .json(&body.unwrap_or_else(|| serde_json::json!({}))),
         ReviewMethod::Delete => client.delete(url),
     };
@@ -1746,6 +1755,12 @@ mod tests {
         assert!(!ok(ReviewMethod::Get, &format!("/v1/submissions/{id}?x=1")));
         assert!(!ok(ReviewMethod::Get, "//evil.example/v1/queue"));
         assert!(!ok(ReviewMethod::Get, "@evil.example/v1/queue"));
+        assert!(ok(ReviewMethod::Put, "/v1/admin/format-check/styles"));
+        assert!(!ok(
+            ReviewMethod::Put,
+            "/v1/admin/format-check/rules/spelling"
+        ));
+        assert!(!ok(ReviewMethod::Put, "/v1/admin/format-check/enforce"));
     }
 
     #[test]

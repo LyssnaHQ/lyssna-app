@@ -120,6 +120,18 @@ const get = <T>(path: string) =>
 const post = <T>(path: string, body: object = {}) =>
   rpc<T>("lyssna_review", { method: "post", path, body });
 
+export const MODERATOR_ROLES = ["moderator", "admin"];
+
+export type CapitalisationStyle = "normal" | "lowercase" | "uppercase";
+
+/** Moderators set how an artist capitalises, for every song they lead. */
+export const setArtistStyle = (artist: string, style: CapitalisationStyle) =>
+  rpc("lyssna_review", {
+    method: "put",
+    path: "/v1/admin/format-check/styles",
+    body: { artist, style },
+  });
+
 export const reviewQueue = (lane: ReviewLane, limit = 50) =>
   get<ReviewSubmission[]>(`/v1/queue?lane=${lane}&limit=${limit}`);
 

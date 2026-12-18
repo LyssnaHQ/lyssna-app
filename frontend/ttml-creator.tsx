@@ -553,6 +553,7 @@ export function TtmlCreator({
   playbar,
   onClose,
   reviewer = false,
+  moderator = false,
   signedOut = false,
   marksInstrumental = false,
   unmarksInstrumental = false,
@@ -576,6 +577,8 @@ export function TtmlCreator({
   onClose?: () => void;
   /** The signed-in Lyssna account may review submissions. */
   reviewer?: boolean;
+  /** It may also set artists' capitalisation for the formatting check. */
+  moderator?: boolean;
   /** Not signed in to Lyssna, which Genius needs. */
   signedOut?: boolean;
   /** Signed in to Lyssna, so the song can be sent as instrumental. */
@@ -4606,6 +4609,11 @@ export function TtmlCreator({
                 state={formatCheck}
                 disabled={!done}
                 canFix={canFix}
+                styles={{
+                  artist: track?.artists[0]?.name,
+                  moderator,
+                  notify,
+                }}
                 lineOf={(issue) =>
                   checked ? (issueCursor(lines, checked, issue)?.line ?? null) : null
                 }

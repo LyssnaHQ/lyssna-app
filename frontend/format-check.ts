@@ -54,7 +54,15 @@ export interface FormatIssue {
   disputed: boolean;
 }
 
+export interface Capitalisation {
+  style: "normal" | "lowercase" | "uppercase";
+  source: "default" | "artist" | "song";
+  artist: string | null;
+}
+
 export interface FormatCheck {
+  /** Missing from servers older than artist styles. */
+  capitalisation?: Capitalisation;
   passed: boolean;
   enforced: boolean;
   lines: FormatLine[];

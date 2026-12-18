@@ -9,6 +9,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import { rpc } from "./bridge";
+import { setArtistStyle, type CapitalisationStyle } from "./review-api";
 import type { Track } from "./types";
 import {
   CATEGORY_NAMES,
@@ -139,6 +140,20 @@ export function useFormatCheck({
 
 const SOURCE_NAMES = { spotify: "Spotify", apple_music: "Apple Music" };
 
+const STYLE_NAMES: Record<CapitalisationStyle, string> = {
+  normal: "Sentence case",
+  lowercase: "lowercase",
+  uppercase: "UPPERCASE",
+};
+
+/** What the person may change about the check beyond their own draft. */
+export interface FormatStyleControl {
+  /** The song's primary artist, whose style a moderator can set. */
+  artist?: string;
+  moderator: boolean;
+  notify: (message: string, error?: boolean) => void;
+}
+
 export function FormatCheckButton({
   state,
   disabled,
@@ -146,9 +161,11 @@ export function FormatCheckButton({
   lineOf,
   onFix,
   onJump,
+  styles,
 }: {
   state: FormatCheckState;
   disabled: boolean;
+  styles: FormatStyleControl;
   canFix: (issue: FormatIssue) => boolean;
   /** The editor's row for a problem, which counts backing vocals apart. */
   lineOf: (issue: FormatIssue) => number | null;
@@ -236,6 +253,7 @@ export function FormatCheckButton({
               state={state}
               canFix={canFix}
               lineOf={lineOf}
+              styles={styles}
               onFix={onFix}
               onJump={(issue) => {
                 setOpen(false);
@@ -256,9 +274,11 @@ function FormatResults({
   lineOf,
   onFix,
   onJump,
+  styles,
 }: {
   check: FormatCheck;
   state: FormatCheckState;
+  styles: FormatStyleControl;
   canFix: (issue: FormatIssue) => boolean;
   lineOf: (issue: FormatIssue) => number | null;
   onFix: (issue: FormatIssue, replacement: string) => void;
@@ -316,6 +336,13 @@ function FormatResults({
           </button>
         )}
       </div>
+      {check.capitalisation && (
+        <CapitalisationRow
+          capitalisation={check.capitalisation}
+          styles={styles}
+          onChanged={state.retry}
+        />
+      )}
       {check.skipped.some((skip) => skip.rule === "spelling") && (
         <p className="format-note">
           Spelling isn't checked: these lyrics aren't mostly English.
@@ -344,6 +371,69 @@ function FormatResults({
         </section>
       ))}
     </>
+  );
+}
+
+function CapitalisationRow({
+  capitalisation,
+  styles,
+  onChanged,
+}: {
+  capitalisation: NonNullable<FormatCheck["capitalisation"]>;
+  styles: FormatStyleControl;
+  onChanged: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const { style, source } = capitalisation;
+  const artist = capitalisation.artist ?? styles.artist;
+  const artistStyle =
+    source === "artist" ? style : source === "default" ? "normal" : undefined;
+  const save = async (next: CapitalisationStyle) => {
+    if (!artist || saving) return;
+    setSaving(true);
+    try {
+      await setArtistStyle(artist, next);
+      styles.notify(`${artist}'s lyrics now use ${STYLE_NAMES[next]}.`);
+      onChanged();
+    } catch (error) {
+      styles.notify(String(error), true);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="format-version">
+      <span>
+        Capitalisation: {STYLE_NAMES[style]}
+        <small>
+          {source === "artist"
+            ? `${capitalisation.artist}'s style`
+            : source === "song"
+              ? "Set for this song"
+              : "Lyssna's default"}
+        </small>
+      </span>
+      {styles.moderator && artist && (
+        <span
+          className="format-version-pick"
+          role="group"
+          aria-label={`${artist}'s capitalisation`}
+          title={`How ${artist} writes their lyrics, for every song they lead`}
+        >
+          {(["normal", "lowercase", "uppercase"] as const).map((name) => (
+            <button
+              key={name}
+              aria-pressed={artistStyle === name}
+              className={artistStyle === name ? "active" : ""}
+              disabled={saving}
+              onClick={() => void save(name)}
+            >
+              {name === "normal" ? "Aa" : name === "lowercase" ? "aa" : "AA"}
+            </button>
+          ))}
+        </span>
+      )}
+    </div>
   );
 }
 
