@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Kawarp from "@kawarp/core";
 import type { Track } from "./types";
+import { SLIDE_END } from "./layout-transition";
 import {
   ambienceFps,
   ambienceSize,
@@ -140,6 +141,9 @@ export const Ambience = memo(function Ambience({
       restart();
     };
     const resize = () => {
+      // Resizing reallocates every blur buffer; doing that each frame of a
+      // panel slide exhausted the GPU and broke the canvas.
+      if (canvas.closest(".workspace[data-sliding]")) return;
       const box = canvas.getBoundingClientRect(),
         longest = ambienceSize(windowActivity()),
         scale = Math.min(
@@ -157,6 +161,7 @@ export const Ambience = memo(function Ambience({
       restart();
     };
     const sizes = new ResizeObserver(resize);
+    window.addEventListener(SLIDE_END, resize);
     sizes.observe(canvas);
     resize();
     const observer = new IntersectionObserver((entries) => {
@@ -173,6 +178,7 @@ export const Ambience = memo(function Ambience({
       canvas.removeEventListener("webglcontextlost", lost);
       cancelAnimationFrame(frame);
       sizes.disconnect();
+      window.removeEventListener(SLIDE_END, resize);
       observer.disconnect();
       document.removeEventListener("visibilitychange", restart);
       stopActivity();

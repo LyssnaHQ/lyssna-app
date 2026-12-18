@@ -11348,6 +11348,23 @@ test("closing and opening Now playing resizes the page as it slides", async ({
   const opening = await sample();
   expect(opening.some((value) => value > narrow + 5 && value < wide - 5)).toBe(true);
   await expect.poll(width).toBeCloseTo(narrow, 0);
+  // Toggling mid-slide turns it around instead of stacking slides.
+  await toggle.click();
+  await page.waitForTimeout(120);
+  await toggle.click();
+  await page.waitForTimeout(600);
+  await expect(panel).toHaveCount(1);
+  await expect.poll(width).toBeCloseTo(narrow, 0);
+  await toggle.click();
+  await page.waitForTimeout(120);
+  await toggle.click();
+  await page.waitForTimeout(120);
+  await toggle.click();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(width).toBeCloseTo(wide, 0);
+  await toggle.click();
+  await expect.poll(width).toBeCloseTo(narrow, 0);
+  await expect(page.locator(".workspace[data-sliding]")).toHaveCount(0);
   // Swapping what the open panel shows applies at once.
   const bell = page.locator(".whats-new-button");
   await bell.click();

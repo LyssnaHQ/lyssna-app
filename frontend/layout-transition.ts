@@ -46,16 +46,31 @@ const SLIDE = {
   easing: "cubic-bezier(0.32, 0.72, 0, 1)",
 };
 
+export const SLIDE_END = "lyssna-side-slide-end";
+
+let slide: {
+  animation: Animation;
+  closing: boolean;
+  update?: () => void;
+} | null = null;
+
 /**
  * Open or close the right panel by sliding it in from the window edge. A
  * negative margin hands its space back to the page, so the page resizes live
- * on every frame instead of morphing between two snapshots.
+ * on every frame instead of morphing between two snapshots. Toggling again
+ * mid-slide turns the running slide around rather than starting another.
  */
 export function slideSidePanel(
   opening: boolean,
   update: () => void,
   reduceMotion = false,
 ) {
+  if (slide) {
+    slide.closing = !slide.closing;
+    slide.update = slide.closing ? update : undefined;
+    slide.animation.reverse();
+    return;
+  }
   const panel = () =>
     document.querySelector<HTMLElement>(".workspace > .now-playing");
   if (
@@ -84,15 +99,21 @@ export function slideSidePanel(
   workspace.dataset.sliding = "";
   const animation = element.animate(
     opening ? [hidden, shown] : [shown, hidden],
-    { ...SLIDE, fill: opening ? "none" : "forwards" },
+    { ...SLIDE, fill: "forwards" },
   );
-  void animation.finished
-    .catch(() => {})
-    .then(() => {
-      delete workspace.dataset.sliding;
-      if (!opening) {
-        flushSync(update);
-        animation.cancel();
-      }
-    });
+  const current = (slide = {
+    animation,
+    closing: !opening,
+    update: opening ? undefined : update,
+  });
+  const finish = () => {
+    if (slide !== current) return;
+    slide = null;
+    delete workspace.dataset.sliding;
+    if (current.closing && current.update) flushSync(current.update);
+    animation.cancel();
+    window.dispatchEvent(new Event(SLIDE_END));
+  };
+  animation.onfinish = finish;
+  animation.oncancel = finish;
 }
