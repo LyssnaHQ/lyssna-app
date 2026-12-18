@@ -19960,6 +19960,7 @@ test("Lyrics from Genius wraps long lines inside its panel", async ({
 test("TTML Creator names sections from Genius without touching timings", async ({
   page,
 }) => {
+  test.slow();
   await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
   await startClient(page);
   await playLyricTrack(page, false);
@@ -20092,6 +20093,24 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
   await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
   await expect(voices.nth(1)).toHaveCSS("font-style", "normal");
+  await creator.locator(".ttml-part").nth(2).click();
+  await sectionDialog.getByRole("button", { name: "Color for Ren" }).click();
+  const picker = sectionDialog.getByRole("group", { name: "Color for Ren" });
+  await picker.getByRole("button", { name: "Use #68baff" }).click();
+  await expect(
+    picker.getByRole("textbox", { name: "Hex color" }),
+  ).toHaveValue("#68baff");
+  await picker.getByRole("button", { name: "Close color picker" }).click();
+  await saveSection();
+  await expect(voices.nth(1)).toHaveCSS("color", "rgb(104, 186, 255)");
+  await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
+  await creator.locator(".ttml-part").nth(2).click();
+  await sectionDialog.getByRole("button", { name: "Color for Ren" }).click();
+  await sectionDialog
+    .getByRole("button", { name: "Restore automatic color" })
+    .click();
+  await saveSection();
+  await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
   await creator.locator(".ttml-line").nth(2).click({ button: "right" });
   await page
     .getByRole("menu", { name: "Line actions" })

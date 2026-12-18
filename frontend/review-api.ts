@@ -621,6 +621,7 @@ export function editKinds(
       add("Sections");
     if (
       a.opposite !== b.opposite ||
+      JSON.stringify(a.voice_colors) !== JSON.stringify(b.voice_colors) ||
       a.sung_by !== b.sung_by ||
       voicedWords(a) !== voicedWords(b)
     )

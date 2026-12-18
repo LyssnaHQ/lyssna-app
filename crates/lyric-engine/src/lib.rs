@@ -1293,6 +1293,18 @@ pub fn resolve_song_voices_wasm(lines_json: &str) -> String {
                 sung_by: str_field("sung_by"),
                 text: str_field("text"),
                 words,
+                voice_colors: entry
+                    .get("voice_colors")
+                    .and_then(serde_json::Value::as_object)
+                    .map(|colors| {
+                        colors
+                            .iter()
+                            .filter_map(|(name, color)| {
+                                Some((name.clone(), color.as_str()?.to_owned()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             }
         })
         .collect();

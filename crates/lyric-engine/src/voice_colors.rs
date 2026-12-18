@@ -193,6 +193,17 @@ pub struct LineVoiceInput {
     pub sung_by: Option<String>,
     pub text: Option<String>,
     pub words: Vec<WordVoiceInput>,
+    /// Custom `#rrggbb` colours the section heading gives its voices.
+    pub voice_colors: Vec<(String, String)>,
+}
+
+fn hex_rgb(color: &str) -> Option<String> {
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    Some(format!("{} {} {}", channel(0)?, channel(2)?, channel(4)?))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,6 +213,11 @@ enum UsedVoice {
 }
 
 pub fn resolve_song_voices(lines: &[LineVoiceInput]) -> Vec<LineVoice> {
+    let custom: HashMap<String, String> = lines
+        .iter()
+        .flat_map(|line| &line.voice_colors)
+        .filter_map(|(name, color)| Some((voice_key(name), hex_rgb(color)?)))
+        .collect();
     let mut palette: HashMap<String, String> = HashMap::new();
     let mut solo_index = 0_usize;
     let mut group_index = 0_usize;
@@ -221,6 +237,8 @@ pub fn resolve_song_voices(lines: &[LineVoiceInput]) -> Vec<LineVoice> {
             solo_index += 1;
             color
         };
+        // Automatic colours still advance so other voices keep theirs.
+        let rgb = custom.get(&key).cloned().unwrap_or(rgb);
         palette.insert(key, rgb.clone());
         rgb
     };
@@ -376,7 +394,24 @@ mod tests {
             sung_by: sung_by.map(str::to_owned),
             text: Some("line".into()),
             words: Vec::new(),
+            voice_colors: Vec::new(),
         }
+    }
+
+    #[test]
+    fn custom_colours_replace_only_their_voice() {
+        let plain = resolve_song_voices(&[line(Some("Verse"), Some("Aiko & Mira"), None)]);
+        let mut verse = line(Some("Verse"), Some("Aiko & Mira"), None);
+        verse.voice_colors = vec![
+            ("mira".into(), "#58C7FF".into()),
+            ("Aiko".into(), "bad".into()),
+        ];
+        let chorus = line(Some("Chorus"), Some("Mira"), None);
+        let custom = resolve_song_voices(&[verse, chorus]);
+        let rgbs = custom[0].voice_rgbs.clone().unwrap();
+        assert_eq!(rgbs[0], plain[0].voice_rgbs.clone().unwrap()[0]);
+        assert_eq!(rgbs[1], "88 199 255");
+        assert_eq!(custom[1].line_rgb.as_deref(), Some("88 199 255"));
     }
 
     #[test]

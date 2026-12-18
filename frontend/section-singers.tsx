@@ -1,13 +1,31 @@
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { GripVertical, X } from "lucide-react";
 import { SuggestionInput } from "./suggestion-input";
-import { artistNames, singerSeparator, voicesOf } from "./song-parts";
+import { SingerColor } from "./singer-color";
+import {
+  artistNames,
+  singerList,
+  singerSeparator,
+  voicesOf,
+} from "./song-parts";
 import { songCombinedVoices, type CreatorLine } from "./ttml-creator-model";
+import { resolveSongVoices } from "./voice-colors";
+import { rgbToHex, voiceKey } from "./voice-palette";
 
 export interface SingerBox {
   id: number;
   original?: string;
   name: string;
+  /** Null restores the automatic colour. */
+  color?: string | null;
+}
+
+export function boxColor(box: SingerBox, colors: ReadonlyMap<string, string>) {
+  if (box.color !== undefined) return box.color;
+  return (
+    colors.get(voiceKey(box.name)) ??
+    (box.original ? colors.get(voiceKey(box.original)) : undefined)
+  );
 }
 
 export const singerBoxes = (singer?: string): SingerBox[] =>
@@ -17,15 +35,38 @@ export const singerBoxes = (singer?: string): SingerBox[] =>
 export function SectionSingers({
   boxes,
   lines,
+  sectionIndex,
   artists,
+  colors,
   onChange,
 }: {
   boxes: SingerBox[];
   lines: CreatorLine[];
+  sectionIndex: number;
   artists: readonly string[];
+  colors: ReadonlyMap<string, string>;
   onChange: (boxes: SingerBox[]) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [editingColor, setEditingColor] = useState<number>();
+  const active = boxes.find((box) => box.id === editingColor);
+  const heading = singerList(
+    boxes.map((box) => box.name.trim()).filter(Boolean),
+  );
+  const automatic = useMemo(() => {
+    const sections = lines.flatMap((line, index) =>
+      index === sectionIndex
+        ? [{ section: line.part || "New", section_singer: heading }]
+        : line.part
+          ? [{ section: line.part, section_singer: line.singer }]
+          : [],
+    );
+    const palette = new Map<string, string>();
+    for (const line of resolveSongVoices(sections as never))
+      for (const { name, rgb } of line.headingVoices ?? [])
+        palette.set(voiceKey(name), rgbToHex(rgb));
+    return palette;
+  }, [lines, heading, sectionIndex]);
   const options = useMemo(() => {
     const seen = new Set(boxes.map((box) => box.name.trim().toLowerCase()));
     const names: string[] = [];
@@ -97,90 +138,112 @@ export function SectionSingers({
           end();
         }}
       >
-        {boxes.map(({ id, name }, index) => (
-          <div
-            key={id}
-            className="ttml-singer-item"
-            onDragOver={(event) => {
-              if (drag !== undefined) setDrop(boundary(event, index));
-            }}
-          >
+        {boxes.map((box, index) => {
+          const { id, name } = box;
+          const color = boxColor(box, colors);
+          return (
             <div
-              className="ttml-singer-box"
-              data-dragging={drag === index || undefined}
-              data-drop={
-                drop === index
-                  ? "before"
-                  : drop === boxes.length && index === boxes.length - 1
-                    ? "after"
-                    : undefined
-              }
+              key={id}
+              className="ttml-singer-item"
+              onDragOver={(event) => {
+                if (drag !== undefined) setDrop(boundary(event, index));
+              }}
             >
-              <button
-                type="button"
-                draggable
-                className="ttml-singer-grip"
-                aria-label={`Move ${name}`}
-                title="Drag to reorder or use the left and right arrow keys"
-                onDragStart={(event) => {
-                  event.stopPropagation();
-                  event.dataTransfer.effectAllowed = "move";
-                  event.dataTransfer.setData(
-                    "application/x-lyssna-singer",
-                    String(id),
-                  );
-                  event.dataTransfer.setDragImage(
-                    event.currentTarget.parentElement!,
-                    12,
-                    14,
-                  );
-                  setDrag(index);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
-                    return;
-                  event.preventDefault();
-                  move(
-                    index,
-                    event.key === "ArrowLeft"
-                      ? Math.max(0, index - 1)
-                      : index + 2,
-                  );
-                }}
-              >
-                <GripVertical size={14} />
-              </button>
-              <input
-                aria-label={`Singer ${index + 1}`}
-                dir="auto"
-                value={name}
-                spellCheck={false}
-                style={{ width: `${Math.max(3, name.length + 1)}ch` }}
-                onChange={(event) =>
-                  onChange(
-                    boxes.map((box) =>
-                      box.id === id
-                        ? { ...box, name: event.target.value }
-                        : box,
-                    ),
-                  )
+              <div
+                className="ttml-singer-box"
+                data-dragging={drag === index || undefined}
+                data-drop={
+                  drop === index
+                    ? "before"
+                    : drop === boxes.length && index === boxes.length - 1
+                      ? "after"
+                      : undefined
                 }
-              />
-              <button
-                type="button"
-                aria-label={`Remove ${name}`}
-                onClick={() => onChange(boxes.filter((box) => box.id !== id))}
               >
-                <X size={13} />
-              </button>
+                <button
+                  type="button"
+                  draggable
+                  className="ttml-singer-grip"
+                  aria-label={`Move ${name}`}
+                  title="Drag to reorder or use the left and right arrow keys"
+                  onDragStart={(event) => {
+                    event.stopPropagation();
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData(
+                      "application/x-lyssna-singer",
+                      String(id),
+                    );
+                    event.dataTransfer.setDragImage(
+                      event.currentTarget.parentElement!,
+                      12,
+                      14,
+                    );
+                    setDrag(index);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+                      return;
+                    event.preventDefault();
+                    move(
+                      index,
+                      event.key === "ArrowLeft"
+                        ? Math.max(0, index - 1)
+                        : index + 2,
+                    );
+                  }}
+                >
+                  <GripVertical size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="ttml-singer-swatch"
+                  aria-label={`Color for ${name}`}
+                  title={`Choose a color for ${name} throughout this song`}
+                  aria-expanded={editingColor === id}
+                  disabled={!name.trim()}
+                  onClick={() =>
+                    setEditingColor(editingColor === id ? undefined : id)
+                  }
+                >
+                  <i
+                    style={{
+                      backgroundColor:
+                        color || automatic.get(voiceKey(name)) || "#ffffff",
+                    }}
+                  />
+                </button>
+                <input
+                  aria-label={`Singer ${index + 1}`}
+                  dir="auto"
+                  value={name}
+                  spellCheck={false}
+                  style={{ width: `${Math.max(3, name.length + 1)}ch` }}
+                  onChange={(event) =>
+                    onChange(
+                      boxes.map((box) =>
+                        box.id === id
+                          ? { ...box, name: event.target.value }
+                          : box,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove ${name}`}
+                  onClick={() => onChange(boxes.filter((box) => box.id !== id))}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              {index < boxes.length - 1 && (
+                <span className="ttml-singer-separator">
+                  {singerSeparator(index + 1, names)}
+                </span>
+              )}
             </div>
-            {index < boxes.length - 1 && (
-              <span className="ttml-singer-separator">
-                {singerSeparator(index + 1, names)}
-              </span>
-            )}
-          </div>
-        ))}
+          );
+        })}
         <div
           className="ttml-singer-add"
           onDragOver={() => {
@@ -206,7 +269,25 @@ export function SectionSingers({
           />
         </div>
       </div>
-      <small>Press Enter to add a singer. Drag to reorder.</small>
+      {active && (
+        <SingerColor
+          key={active.id}
+          name={active.name}
+          color={boxColor(active, colors)}
+          automatic={automatic.get(voiceKey(active.name)) || "#ffffff"}
+          onChange={(color) =>
+            onChange(
+              boxes.map((box) => (box === active ? { ...box, color } : box)),
+            )
+          }
+          onClose={() => setEditingColor(undefined)}
+        />
+      )}
+      <small>
+        {active
+          ? "This color applies throughout the song."
+          : "Press Enter to add a singer. Drag to reorder. Click a color to edit it."}
+      </small>
     </div>
   );
 }

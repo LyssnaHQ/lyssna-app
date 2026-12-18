@@ -339,6 +339,8 @@ export interface Line {
   section?: string;
   /** Who sings that section. */
   section_singer?: string;
+  /** Custom colours for that section's voices (`lyssna:voiceColor`). */
+  voice_colors?: Record<string, string>;
   /** Where the line sits in its TTML file, which can differ from time order. */
   ttml_index?: number;
   /** From the TTML's tts:direction, when it declares one. */

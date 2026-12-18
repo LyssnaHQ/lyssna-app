@@ -154,6 +154,10 @@ pub struct Line {
     /// Who sings the section this line starts (`lyssna:singer`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section_singer: Option<String>,
+    /// Custom `#rrggbb` colours for that section's voices, from the file's
+    /// `lyssna:voiceColor` metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_colors: Option<std::collections::BTreeMap<String, String>>,
     /// Where the line sits in its TTML file, which can differ from time
     /// order. The TTML Creator keeps the file's order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -415,6 +419,47 @@ pub(crate) fn voice_artists(document: &roxmltree::Document) -> HashMap<String, S
                 .map(|(name, _)| (agent, name))
         })
         .collect()
+}
+
+/// A voice's identity for colours: its members, ignoring case and order.
+fn voice_key(names: &[String]) -> String {
+    let mut names: Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    names.sort();
+    names.join(" & ")
+}
+
+/// Custom voice colours from `<lyssna:voiceColor name color/>` in the head;
+/// the last valid entry for a voice wins.
+fn voice_palette(document: &roxmltree::Document<'_>) -> HashMap<String, String> {
+    document
+        .descendants()
+        .filter(|node| {
+            node.tag_name().namespace() == Some(LYSSNA_NS) && node.tag_name().name() == "voiceColor"
+        })
+        .filter_map(|node| {
+            let name = node.attribute("name")?.trim();
+            let color = node.attribute("color")?.trim();
+            let valid = color.len() == 7
+                && color.starts_with('#')
+                && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+            let names = artist_names(name);
+            (valid && !names.is_empty()).then(|| (voice_key(&names), color.to_lowercase()))
+        })
+        .collect()
+}
+
+fn section_colors(
+    singer: &str,
+    palette: &HashMap<String, String>,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    if palette.is_empty() {
+        return None;
+    }
+    let colors: std::collections::BTreeMap<_, _> = voices(singer)
+        .into_iter()
+        .filter_map(|names| Some((names.join(" & "), palette.get(&voice_key(&names))?.clone())))
+        .collect();
+    (!colors.is_empty()).then_some(colors)
 }
 
 /// The voices a section heading lists, in order. Commas separate groups
@@ -906,6 +951,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
         };
     }
     let artists = voice_artists(&document);
+    let palette = voice_palette(&document);
     let mut lines = Vec::new();
     for paragraph in document.descendants().filter(|node| node.has_tag_name("p")) {
         let Some(start_ms) = attribute(paragraph, "begin").and_then(timestamp) else {
@@ -931,6 +977,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             .is_some_and(|agent| agent != lead_agent && !agent.ends_with("000"));
         let sung_by = sung_by(paragraph, &artists);
         let (section, section_singer) = section_start(paragraph).unzip();
+        let section_singer = section_singer.flatten();
         let mut line = Line {
             start_ms,
             end_ms,
@@ -939,8 +986,11 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                 || lyssna_attribute(paragraph, "background") == Some("true"),
             opposite,
             sung_by: sung_by.clone(),
+            voice_colors: section_singer
+                .as_deref()
+                .and_then(|singer| section_colors(singer, &palette)),
             section,
-            section_singer: section_singer.flatten(),
+            section_singer,
             direction: declared_direction(paragraph),
             ..Line::default()
         };
@@ -1114,6 +1164,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
         } else if let Some((_, first_bg)) = backgrounds.first_mut() {
             first_bg.section = line.section;
             first_bg.section_singer = line.section_singer;
+            first_bg.voice_colors = line.voice_colors;
         }
         for (_, background) in backgrounds {
             if !background.text.is_empty() {

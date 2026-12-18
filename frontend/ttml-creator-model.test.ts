@@ -27,6 +27,7 @@ vi.mock("./bridge", () => ({
           };
     }),
 }));
+import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
   geniusBackgrounds,
   breakLine,
@@ -191,6 +192,28 @@ describe("TTML Creator model", () => {
     const plain = toTtml(timeAll("one\ntwo"), meta);
     expect(plain.match(/<div [^>]*>/g)).toHaveLength(1);
     expect(plain).not.toContain("songPart");
+  });
+
+  it("exports custom singer colours once each as TTML metadata", () => {
+    let lines = timeAll("[Verse - Aiko & Mira]\none\n[Chorus - Mira]\ntwo");
+    lines = applyVoicePalette(
+      lines,
+      new Map([
+        ["mira", "#58c7ff"],
+        ["ren", "#ff0000"],
+      ]),
+    );
+    expect(lines[0].voiceColors).toEqual({ Mira: "#58c7ff" });
+    expect(lines[1].voiceColors).toEqual({ Mira: "#58c7ff" });
+    const ttml = toTtml(lines, meta);
+    expect(ttml.match(/lyssna:voiceColor/g)).toHaveLength(1);
+    expect(ttml).toContain(
+      '<lyssna:voiceColor name="Mira" color="#58c7ff"/>',
+    );
+    expect(ttml).toContain('xmlns:lyssna="https://lyssna.org/ns/ttml"');
+    expect(toLyrics(lines).lines[0].voice_colors).toEqual({ Mira: "#58c7ff" });
+    expect(voicePalette(lines).get("mira")).toBe("#58c7ff");
+    expect(voiceKey("Mira & Aiko")).toBe(voiceKey("aiko & MIRA"));
   });
 
   it("marks right-to-left lines with the TTML direction", () => {

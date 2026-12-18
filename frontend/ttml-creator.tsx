@@ -261,8 +261,10 @@ import {
 } from "./ttml-word-menu";
 import "./ttml-creator.css";
 import { dismissOnBackdrop } from "./backdrop";
+import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import { SuggestionInput } from "./suggestion-input";
 import {
+  boxColor,
   SectionSingers,
   singerBoxes,
   type SingerBox,
@@ -1412,11 +1414,26 @@ export function TtmlCreator({
   }, [isPlaying, local, audioFile, readClock, onPlayer]);
 
   const setLines = useCallback(
-    (next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[])) => {
+    (
+      next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[]),
+      colors?: ReadonlyMap<string, string>,
+    ) => {
       const previous = linesNow.current;
-      const value = joinHyphenated(
+      let value = joinHyphenated(
         typeof next === "function" ? next(previous) : next,
       );
+      // Reattach colours when editing, dragging or Genius replaces a heading.
+      if (
+        colors ||
+        previous.length !== value.length ||
+        value.some(
+          (line, at) =>
+            line !== previous[at] &&
+            (line.singer !== previous[at].singer ||
+              line.voiceColors !== previous[at].voiceColors),
+        )
+      )
+        value = applyVoicePalette(value, colors ?? voicePalette(previous));
       if (value === previous) return;
       history.current.past = [
         ...history.current.past.slice(-HISTORY_LIMIT),
@@ -1946,12 +1963,14 @@ export function TtmlCreator({
     line: number;
     part: string;
     singers: SingerBox[];
+    colors: Map<string, string>;
   } | null>(null);
   const editSection = (line: number) =>
     setSectionEdit({
       line,
       part: lines[line]?.part ?? "",
       singers: singerBoxes(lines[sectionStart(lines, line)]?.singer),
+      colors: voicePalette(lines),
     });
   const [splitting, setSplitting] = useState<Cursor | null>(null);
   const [splittingReading, setSplittingReading] = useState<Cursor | null>(null);
@@ -2408,6 +2427,7 @@ export function TtmlCreator({
       return {
         section: line.part,
         section_singer: line.singer,
+        voice_colors: line.voiceColors,
         sung_by:
           voice === TOGETHER
             ? "together"
@@ -5765,12 +5785,20 @@ export function TtmlCreator({
                 ...sectionEdit.singers,
                 ...voicesOf(String(pending ?? "")).map((name) => ({ name })),
               ];
+              const colors = new Map(sectionEdit.colors);
+              for (const box of sectionEdit.singers) {
+                const key = voiceKey(box.name);
+                const color = boxColor(box, sectionEdit.colors);
+                if (color) colors.set(key, color);
+                else if (color === null) colors.delete(key);
+              }
               setLines(
                 setSectionSingers(
                   setSection(lines, sectionEdit.line, sectionEdit.part),
                   sectionEdit.line,
                   singers,
                 ),
+                colors,
               );
               setSectionEdit(null);
             }}
@@ -5794,7 +5822,9 @@ export function TtmlCreator({
             <SectionSingers
               boxes={sectionEdit.singers}
               lines={lines}
+              sectionIndex={sectionEdit.line}
               artists={knownArtists()}
+              colors={sectionEdit.colors}
               onChange={(singers) =>
                 setSectionEdit({ ...sectionEdit, singers })
               }

@@ -64,6 +64,7 @@ export function resolveSongVoices(lines: readonly Line[]): LineVoice[] {
   const compact = lines.map((line) => ({
     ...(line.section && { section: line.section }),
     ...(line.section_singer && { section_singer: line.section_singer }),
+    ...(line.voice_colors && { voice_colors: line.voice_colors }),
     ...(line.sung_by && { sung_by: line.sung_by }),
     ...(line.text && { text: line.text }),
     ...(line.words?.length && {

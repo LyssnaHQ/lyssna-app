@@ -1015,6 +1015,20 @@ mod tests {
     }
 
     #[test]
+    fn ttml_reads_custom_voice_colours_for_each_section() {
+        let text = r##"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:lyssna="https://lyssna.org/ns/ttml"><head><metadata><lyssna:voiceColor name="mira &amp; aiko" color="#E397FF"/><lyssna:voiceColor name="Aiko" color="#58c7ff"/><lyssna:voiceColor name="Ren" color="blue"/></metadata></head><body><div itunes:songPart="Verse" lyssna:singer="Aiko, Ren, Aiko &amp; Mira,"><p begin="00:01.000" end="00:02.000"><span begin="00:01.000" end="00:02.000">one</span></p></div><div itunes:songPart="Chorus" lyssna:singer="Ren"><p begin="00:03.000" end="00:04.000"><span begin="00:03.000" end="00:04.000">two</span></p></div></body></tt>"##;
+        let lyrics = parse_ttml(text, 5_000).unwrap();
+        let colors = lyrics.lines[0].voice_colors.clone().unwrap();
+        assert_eq!(colors.get("Aiko").map(String::as_str), Some("#58c7ff"));
+        assert_eq!(
+            colors.get("Aiko & Mira").map(String::as_str),
+            Some("#e397ff")
+        );
+        assert!(!colors.contains_key("Ren"));
+        assert_eq!(lyrics.lines[1].voice_colors, None);
+    }
+
+    #[test]
     fn ttml_reads_voices_from_lyssna_voice_without_duet_agents() {
         let text = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:lyssna="https://lyssna.org/ns/ttml"><head><metadata><ttm:agent type="person" xml:id="v1"></ttm:agent></metadata></head><body><div itunes:songPart="Chorus" lyssna:singer="Aiko, Mira, Mira &amp; Aiko"><p begin="00:01.000" end="00:02.000" ttm:agent="v1" lyssna:voice="Aiko"><span begin="00:01.000" end="00:01.500">one</span> <span begin="00:01.500" end="00:02.000" lyssna:voice="Mira">two</span><span ttm:role="x-bg" begin="00:01.500" end="00:02.000" lyssna:voice="Mira &amp; Aiko"><span begin="00:01.500" end="00:02.000">(hey)</span></span></p><p begin="00:03.000" end="00:04.000" ttm:agent="v1" lyssna:voice="Mira &amp; Aiko"><span begin="00:03.000" end="00:04.000">three</span></p></div></body></tt>"#;
         let lyrics = parse_ttml(text, 5_000).unwrap();

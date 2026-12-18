@@ -10,6 +10,7 @@ import {
 } from "./song-parts";
 import { voiceStyleFor, voiceStyleIndex } from "./voice-colors";
 import { textDirection } from "./text-direction";
+import { voiceKey, voicePalette, type VoiceColors } from "./voice-palette";
 
 export interface CreatorUnit {
   text: string;
@@ -47,6 +48,8 @@ export interface CreatorLine {
   part?: string;
   /** Who sings that section, when the song has more than one artist. */
   singer?: string;
+  /** Custom colours for that section's voices. */
+  voiceColors?: VoiceColors;
   /** Which of the section's voices sings this line; the first when unset. */
   sungBy?: string;
 }
@@ -599,6 +602,8 @@ export function fromLyrics(lyrics: Lyrics): CreatorLine[] {
           !perWord && { romanization: line.romanization }),
         ...(line.section && { part: line.section }),
         ...(line.section && line.section_singer && { singer: line.section_singer }),
+        ...(line.section &&
+          line.voice_colors && { voiceColors: line.voice_colors }),
         ...(voiceFor(line.sung_by) && { sungBy: voiceFor(line.sung_by) }),
       };
       return splitBrackets(lead, lineIndex === firstLine);
@@ -2142,7 +2147,11 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
   let leadOpposite = false;
   let voices: string[] = [];
   // A section whose first line isn't timed yet starts at its next timed one.
-  let section: { part: string; singer?: string } | null = null;
+  let section: {
+    part: string;
+    singer?: string;
+    voiceColors?: VoiceColors;
+  } | null = null;
   const styleOf = (voice?: string) => {
     if (voice && voice === togetherOf(voices)) return "together";
     const at = voice && voices.length > 1 ? voices.indexOf(voice) : -1;
@@ -2151,7 +2160,11 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
   for (const line of lines) {
     if (!line.background && line.units.length) leadOpposite = line.opposite;
     if (line.part) {
-      section = { part: line.part, ...(line.singer && { singer: line.singer }) };
+      section = {
+        part: line.part,
+        ...(line.singer && { singer: line.singer }),
+        ...(line.voiceColors && { voiceColors: line.voiceColors }),
+      };
       voices = line.singer ? voicesOf(line.singer) : [];
     }
     const lineStyle = styleOf(line.sungBy);
@@ -2214,6 +2227,7 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
       ...(lineStyle && { sung_by: lineStyle }),
       ...(starts && { section: starts.part }),
       ...(starts?.singer && { section_singer: starts.singer }),
+      ...(starts?.voiceColors && { voice_colors: starts.voiceColors }),
     });
   }
   return {
@@ -2451,6 +2465,21 @@ export function toTtml(
       .filter((entry) => entry.key.trim() === "songwriters")
       .flatMap((entry) => entry.values),
   );
+  const palette = voicePalette(lines);
+  const colorEntries: string[] = [];
+  for (const { section } of sections) {
+    if (!palette.size) break;
+    if (!section?.singer) continue;
+    for (const voice of voicesOf(section.singer)) {
+      const key = voiceKey(voice);
+      const color = palette.get(key);
+      if (!color) continue;
+      colorEntries.push(
+        `<lyssna:voiceColor name="${escape(voice)}" color="${color}"/>`,
+      );
+      palette.delete(key);
+    }
+  }
   const metadata = [
     ...[...used, ...(opposite ? ["v2"] : [])]
       .filter((agent, index, all) => all.indexOf(agent) === index)
@@ -2459,6 +2488,7 @@ export function toTtml(
         (agent) =>
           `<ttm:agent type="${agent === "v1" ? "person" : "other"}" xml:id="${agent}"></ttm:agent>`,
       ),
+    ...colorEntries,
     ...[
       ...entries.filter((entry) => !SONG_KEYS.includes(entry.key.trim())),
       { key: "album", values: meta.album ? [meta.album] : [] },
