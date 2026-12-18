@@ -22429,6 +22429,32 @@ test("TTML Creator auto-splits a new draft and forgets all splits", async ({
   await expect(page.getByText("No splits to fix.")).toBeVisible();
 });
 
+test("TTML Creator merges picked words on Shift+double-click", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const card = creator.locator(".ttml-card").first();
+  const word = (name: string) =>
+    card.getByRole("button", { name, exact: true });
+  await word("a").click();
+  await word("line").click({ modifiers: ["Shift"] });
+  await word("a").dblclick({ modifiers: ["Shift"] });
+  await expect(word("a lyric line")).toBeVisible();
+  await expect(word("lyric")).toHaveCount(0);
+});
+
 test("TTML Creator word menu splits words and moves them to new lines", async ({
   page,
 }) => {

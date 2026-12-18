@@ -1882,6 +1882,57 @@ export function TtmlCreator({
     );
     setCursor(at);
   };
+  // The first click of a Shift+double-click reshapes the range, so keep
+  // what was picked before it for the merge.
+  const shiftClickSelection = useRef<{
+    at: Cursor;
+    lines: CreatorLine[];
+    group: Cursor[];
+  }>(undefined);
+  const clickPick = (event: ReactMouseEvent, at: Cursor) => {
+    if (!event.shiftKey && !event.ctrlKey && !event.metaKey) return false;
+    if (event.shiftKey && event.detail === 2) return true;
+    shiftClickSelection.current =
+      event.shiftKey && inGroup(at) && group.length > 1
+        ? { at, lines, group }
+        : undefined;
+    pickWord(at, event.shiftKey);
+    return true;
+  };
+  const mergePicked = (event: ReactMouseEvent, at: Cursor) => {
+    if (!event.shiftKey || event.button !== 0) return false;
+    event.preventDefault();
+    const before = shiftClickSelection.current;
+    shiftClickSelection.current = undefined;
+    const selected =
+      before?.lines === lines &&
+      before.at.line === at.line &&
+      before.at.unit === at.unit
+        ? before.group
+        : inGroup(at)
+          ? group
+          : [];
+    if (selected.length < 2) return true;
+    const ordered = [...selected].sort((a, b) => a.unit - b.unit);
+    const first = ordered[0];
+    if (
+      !ordered.every(
+        (part, index) =>
+          part.line === at.line && part.unit === first.unit + index,
+      )
+    ) {
+      notify("Select words next to each other on one line to merge them.", true);
+      return true;
+    }
+    let next = lines;
+    for (let left = ordered.length - 1; left > 0; left--)
+      next = mergeNext(next, first);
+    restructure(next);
+    setGroup([]);
+    setSpaces([]);
+    setCursor(first);
+    return true;
+  };
   const moveDragged = (
     dragged: { at: Cursor; group?: Cursor[] },
     to: Cursor,
@@ -5344,18 +5395,14 @@ export function TtmlCreator({
                                           );
                                       }}
                                       onClick={(event) => {
-                                        if (
-                                          event.shiftKey ||
-                                          event.ctrlKey ||
-                                          event.metaKey
-                                        )
-                                          return pickWord(at, event.shiftKey);
+                                        if (clickPick(event, at)) return;
                                         setGroup([]);
                                         setSpaces([]);
                                         setPicked(new Set());
                                         setCursor(at);
                                       }}
-                                      onDoubleClick={() => {
+                                      onDoubleClick={(event) => {
+                                        if (mergePicked(event, at)) return;
                                         setCursor(at);
                                         setInline({ ...at, caretAtEnd: true });
                                       }}
@@ -5575,18 +5622,14 @@ export function TtmlCreator({
                               onClick={(event) => {
                                 if (lineIndex !== cursor.line)
                                   clickedLine.current = true;
-                                if (
-                                  event.shiftKey ||
-                                  event.ctrlKey ||
-                                  event.metaKey
-                                )
-                                  return pickWord(at, event.shiftKey);
+                                if (clickPick(event, at)) return;
                                 setGroup([]);
                                 setSpaces([]);
                                 setPicked(new Set());
                                 setCursor(at);
                               }}
-                              onDoubleClick={() => {
+                              onDoubleClick={(event) => {
+                                if (mergePicked(event, at)) return;
                                 if (!isPlaying || !replayOnDoubleClick) {
                                   setCursor(at);
                                   setInline({ ...at, caretAtEnd: true });
