@@ -42,12 +42,10 @@ export const singerList = (voices: readonly string[]): string =>
 
 /** What reads before a voice in a heading: "A, B & C", but commas throughout
  *  when a voice is a group so the group stays readable. */
-export const singerSeparator = (
-  index: number,
-  voices: readonly string[],
-) =>
+export const singerSeparator = (index: number, voices: readonly string[]) =>
   index === 0
     ? ""
-    : index === voices.length - 1 && !voices.some((name) => name.includes(" & "))
+    : index === voices.length - 1 &&
+        !voices.some((name) => name.includes(" & "))
       ? " & "
       : ", ";

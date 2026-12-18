@@ -36,6 +36,7 @@ import {
   splitReadings,
   setSection,
   setSectionSinger,
+  setSectionSingers,
   sectionStart,
   songArtists,
   songCombinedVoices,
@@ -302,6 +303,55 @@ describe("TTML Creator model", () => {
     lines = setSection(lines, 2);
     expect([lines[2].part, lines[2].singer]).toEqual([undefined, undefined]);
     expect(sectionStart(lines, 3)).toBe(0);
+  });
+
+  it("renames, reorders and removes section singers with their lines", () => {
+    let lines = parseText("one two\nthree\nfour\nfive");
+    lines = setSection(lines, 0, "Verse");
+    lines = setSectionSinger(lines, 0, "Aiko & Mira");
+    lines = setSection(lines, 3, "Chorus");
+    lines = setSectionSinger(lines, 3, "Aiko");
+    lines = lines.map((line, at) =>
+      at === 1
+        ? { ...line, sungBy: "Mira" }
+        : at === 0
+          ? {
+              ...line,
+              units: line.units.map((unit, index) =>
+                index === 1 ? { ...unit, sungBy: "Mira" } : unit,
+              ),
+            }
+          : line,
+    );
+    const renamed = setSectionSingers(lines, 0, [
+      { original: "Mira", name: "Ren" },
+      { original: "Aiko", name: "Aiko" },
+    ]);
+    expect(renamed[0].singer).toBe("Ren & Aiko");
+    expect(renamed[0].sungBy).toBe("Aiko");
+    expect(renamed[0].units[1].sungBy).toBe("Ren");
+    expect(renamed[1].sungBy).toBeUndefined();
+    expect(renamed[2].sungBy).toBe("Aiko");
+    expect(renamed[3]).toBe(lines[3]);
+
+    const removed = setSectionSingers(lines, 0, [
+      { original: "Aiko", name: "Aiko" },
+    ]);
+    expect(removed[0].singer).toBe("Aiko");
+    expect(removed[0].units[1].sungBy).toBeUndefined();
+    expect(removed[1].sungBy).toBeUndefined();
+
+    const grouped = setSectionSingers(lines, 0, [
+      { original: "Aiko", name: "Aiko" },
+      { name: "Mira & Ren" },
+    ]);
+    expect(grouped[0].singer).toBe("Aiko, Mira & Ren,");
+    expect(
+      setSectionSingers(lines, 0, [
+        { original: "Aiko", name: "Aiko" },
+        { original: "Mira", name: "Mira" },
+      ]),
+    ).toBe(lines);
   });
 
   it("reads a line opening and closing with two bracket pairs as a lead", () => {
@@ -1747,7 +1797,7 @@ describe("assigning artists from lines and words", () => {
 
     const withThird = assignLineArtist(lines, [2], "ZVC", false);
     expect(withThird[0].singer).toBe(
-      "Ian Asher, D A N N Y, ZVC, Ian Asher & D A N N Y",
+      "Ian Asher, D A N N Y, ZVC, Ian Asher & D A N N Y,",
     );
     expect(withThird[0].sungBy).toBe("Ian Asher & D A N N Y");
     expect(lineVoice(withThird, 0)).toBe(3);
@@ -1786,7 +1836,7 @@ describe("assigning artists from lines and words", () => {
     expect(songCombinedVoices(lines)).toEqual(["Hatsune Miku & Kasane Teto"]);
 
     // Order-insensitive deduplication and explicit group voices in comma headings.
-    lines = setSectionSinger(lines, 2, "TAK, Kasane Teto & Hatsune Miku");
+    lines = setSectionSinger(lines, 2, "TAK, Kasane Teto & Hatsune Miku,");
     expect(songCombinedVoices(lines)).toEqual(["Hatsune Miku & Kasane Teto"]);
 
     // Stale overrides after clearing a section's singers are ignored.

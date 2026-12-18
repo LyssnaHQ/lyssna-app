@@ -167,7 +167,8 @@ import {
   unitSinger,
   setLineVoice,
   setSection,
-  setSectionSinger,
+  setSectionSingers,
+  sectionEnd,
   setUnitVoice,
   assignLineArtist,
   assignUnitArtist,
@@ -259,6 +260,13 @@ import {
   WordMenu,
 } from "./ttml-word-menu";
 import "./ttml-creator.css";
+import { dismissOnBackdrop } from "./backdrop";
+import { SuggestionInput } from "./suggestion-input";
+import {
+  SectionSingers,
+  singerBoxes,
+  type SingerBox,
+} from "./section-singers";
 
 const MIN_SPEED = 0.25;
 const MAX_SPEED = 1.5;
@@ -453,73 +461,6 @@ const SECTION_NAMES = [
   "Drop",
   "Outro",
 ];
-
-/** Edits a section header's name or singers in place; Escape keeps it. */
-function SectionField({
-  label,
-  value,
-  choices = [],
-  onDone,
-}: {
-  label: string;
-  value: string;
-  choices?: string[];
-  onDone: (value: string | null) => void;
-}) {
-  const done = useRef(false);
-  const finish = (next: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(next);
-  };
-  const field = (
-    <input
-      className="ttml-part-field"
-      aria-label={label}
-      defaultValue={value}
-      size={Math.max(8, value.length + 2)}
-      spellCheck={false}
-      autoFocus
-      onFocus={(event) => event.currentTarget.select()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Enter") finish(event.currentTarget.value);
-        else if (event.key === "Escape") finish(null);
-      }}
-      onBlur={(event) => finish(event.currentTarget.value)}
-    />
-  );
-  if (!choices.length) return field;
-  return (
-    <>
-      {field}
-      <span className="ttml-singer-choices" role="group" aria-label="Artists">
-        {choices.map((choice) => (
-          <button
-            key={choice}
-            type="button"
-            className={choice === value ? "active" : undefined}
-            // Keeps the field from committing its own text on blur first.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => finish(choice)}
-          >
-            {choice}
-          </button>
-        ))}
-      </span>
-    </>
-  );
-}
-
-const singerChoices = (artists: string[], combos: string[] = []) => {
-  const out = [...artists];
-  const add = (choice: string) => {
-    if (!out.some((existing) => sameVoiceSet(existing, choice))) out.push(choice);
-  };
-  for (const combo of combos) add(combo);
-  if (artists.length > 1) add(artists.join(" & "));
-  return out;
-};
 
 /** "Differs from Genius" items waved off, where Genius has it wrong. */
 const IGNORED_GENIUS = "lyssna.ttml.genius-ignored";
@@ -2001,10 +1942,17 @@ export function TtmlCreator({
     y: number;
     line: number;
   } | null>(null);
-  const [editingSection, setEditingSection] = useState<{
+  const [sectionEdit, setSectionEdit] = useState<{
     line: number;
-    field: "part" | "singer";
+    part: string;
+    singers: SingerBox[];
   } | null>(null);
+  const editSection = (line: number) =>
+    setSectionEdit({
+      line,
+      part: lines[line]?.part ?? "",
+      singers: singerBoxes(lines[sectionStart(lines, line)]?.singer),
+    });
   const [splitting, setSplitting] = useState<Cursor | null>(null);
   const [splittingReading, setSplittingReading] = useState<Cursor | null>(null);
   const [replacing, setReplacing] = useState<Cursor | null>(null);
@@ -2046,6 +1994,12 @@ export function TtmlCreator({
   pickedRef.current = picked;
   const pickedFrom = useRef(0);
   useEffect(() => setPicked(new Set()), [lines.length, track]);
+  useEffect(() => setSectionEdit(null), [track?.uri]);
+  const selectSection = (index: number) => {
+    const end = sectionEnd(lines, index);
+    pickedFrom.current = index;
+    setPicked(new Set(lines.slice(index, end).map((_, at) => index + at)));
+  };
   const pick = (index: number, range: boolean) => {
     const anchor = picked.size ? pickedFrom.current : cursor.line;
     const [from, to] = [anchor, index].sort((a, b) => a - b);
@@ -2682,41 +2636,16 @@ export function TtmlCreator({
       ],
     ];
   };
-  const sectionMenuGroups = (index: number): MenuAction[][] => {
-    const line = lines[index];
-    if (!line) return [];
-    return [
-      SECTION_NAMES.map((name) => ({
-        label: name,
-        checked: line.part === name,
-        run: () => setLines(setSection(lines, index, name)),
-      })),
-      [
-        {
-          label: "Other name…",
-          run: () => setEditingSection({ line: index, field: "part" }),
-        },
-        ...(line.part
-          ? [
-              {
-                label: "Edit singers…",
-                run: () => setEditingSection({ line: index, field: "singer" }),
-              },
-            ]
-          : []),
-      ],
-      ...(line.part
-        ? [
-            [
-              {
-                label: "Remove section",
-                run: () => setLines(setSection(lines, index)),
-              },
-            ],
-          ]
-        : []),
-    ];
-  };
+  const sectionMenuGroups = (index: number): MenuAction[][] => [
+    [
+      { label: "Select section", run: () => selectSection(index) },
+      { label: "Edit section", run: () => editSection(index) },
+      {
+        label: "Remove section",
+        run: () => setLines(setSection(lines, index)),
+      },
+    ],
+  ];
   const reviewQuote = useSyncExternalStore(
     reviewEditor.subscribe,
     reviewEditor.quoteContext,
@@ -2810,8 +2739,7 @@ export function TtmlCreator({
       [
         {
           label: line.part ? "Edit section…" : "Start a section here…",
-          run: () =>
-            menu && setSectionMenu({ x: menu.x, y: menu.y, line: index }),
+          run: () => editSection(index),
         },
       ],
       [
@@ -5100,7 +5028,7 @@ export function TtmlCreator({
                 !near.has(lineIndex) &&
                 cursor.line !== lineIndex &&
                 focusLine !== lineIndex &&
-                editingSection?.line !== lineIndex &&
+                sectionEdit?.line !== lineIndex &&
                 !picked.has(lineIndex) &&
                 !(drag?.kind === "line" && drag.selected.has(lineIndex))
               )
@@ -5132,9 +5060,22 @@ export function TtmlCreator({
               );
               return (
                 <Fragment key={lineIndex}>
-                  {(line.part || editingSection?.line === lineIndex) && (
+                  {line.part && (
                     <p
                       className={`ttml-part${dropClass(`section:${lineIndex}`)}`}
+                      role="button"
+                      tabIndex={0}
+                      title={`Click to edit. ${MODIFIER}-click to select its lines.`}
+                      onClick={(event) => {
+                        if (event.ctrlKey || event.metaKey || event.shiftKey)
+                          selectSection(lineIndex);
+                        else editSection(lineIndex);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        editSection(lineIndex);
+                      }}
                       onDragOver={(event) => {
                         if (drag?.kind !== "line") return;
                         const join =
@@ -5164,40 +5105,9 @@ export function TtmlCreator({
                         });
                       }}
                     >
-                      {editingSection?.line === lineIndex &&
-                      editingSection.field === "part" ? (
-                        <SectionField
-                          label="Section name"
-                          value={line.part ?? ""}
-                          onDone={(value) => {
-                            setEditingSection(null);
-                            if (value !== null)
-                              setLines(setSection(lines, lineIndex, value));
-                          }}
-                        />
-                      ) : (
-                        line.part
-                      )}
-                      {(line.singer ||
-                        (editingSection?.line === lineIndex &&
-                          editingSection.field === "singer")) &&
-                        " - "}
-                      {editingSection?.line === lineIndex &&
-                      editingSection.field === "singer" ? (
-                        <SectionField
-                          label="Section singers"
-                          value={line.singer ?? ""}
-                          choices={singerChoices(knownArtists(), savedCombos())}
-                          onDone={(value) => {
-                            setEditingSection(null);
-                            if (value !== null)
-                              setLines(
-                                setSectionSinger(lines, lineIndex, value),
-                              );
-                          }}
-                        />
-                      ) : (
-                        line.singer &&
+                      {line.part}
+                      {line.singer && " - "}
+                      {line.singer &&
                         (voiceColours[lineIndex]?.headingVoices?.length
                           ? voiceColours[lineIndex].headingVoices.map(
                               (voice, index) => (
@@ -5212,8 +5122,7 @@ export function TtmlCreator({
                                 </Fragment>
                               ),
                             )
-                          : line.singer)
-                      )}
+                          : line.singer)}
                     </p>
                   )}
                   <div
@@ -5834,6 +5743,72 @@ export function TtmlCreator({
           label={menu.line ? "Line actions" : "Word actions"}
           onClose={() => setMenu(null)}
         />
+      )}
+      {sectionEdit && lines[sectionEdit.line] && (
+        <div
+          className="ttml-dialog-backdrop"
+          {...dismissOnBackdrop(() => setSectionEdit(null))}
+        >
+          <form
+            className="ttml-dialog ttml-section-edit"
+            aria-label="Edit song section"
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Escape") setSectionEdit(null);
+            }}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const pending = new FormData(event.currentTarget).get(
+                "newSinger",
+              );
+              const singers = [
+                ...sectionEdit.singers,
+                ...voicesOf(String(pending ?? "")).map((name) => ({ name })),
+              ];
+              setLines(
+                setSectionSingers(
+                  setSection(lines, sectionEdit.line, sectionEdit.part),
+                  sectionEdit.line,
+                  singers,
+                ),
+              );
+              setSectionEdit(null);
+            }}
+          >
+            <h3>
+              {lines[sectionEdit.line].part
+                ? "Edit section"
+                : "Start a section here"}
+            </h3>
+            <label className="ttml-field">
+              Section name
+              <SuggestionInput
+                label="Section name"
+                autoFocus
+                required
+                value={sectionEdit.part}
+                options={SECTION_NAMES}
+                onChange={(part) => setSectionEdit({ ...sectionEdit, part })}
+              />
+            </label>
+            <SectionSingers
+              boxes={sectionEdit.singers}
+              lines={lines}
+              artists={knownArtists()}
+              onChange={(singers) =>
+                setSectionEdit({ ...sectionEdit, singers })
+              }
+            />
+            <div className="ttml-dialog-row end">
+              <button type="button" onClick={() => setSectionEdit(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="primary">
+                Save section
+              </button>
+            </div>
+          </form>
+        </div>
       )}
       {splitting && lines[splitting.line]?.units[splitting.unit] && (
         <SplitDialog

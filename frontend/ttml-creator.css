@@ -303,17 +303,167 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  cursor: pointer;
+  width: fit-content;
 }
-.ttml-part-field {
-  padding: 1px 4px;
-  border: 0;
-  border-radius: 4px;
-  outline: 1px solid #ffffff80;
-  background: #ffffff14;
+.ttml-part:hover,
+.ttml-part:focus-visible {
   color: #fff;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: none;
+}
+.ttml-part:focus-visible {
+  outline: 1px solid #ffffff80;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.ttml-dialog.ttml-section-edit {
+  width: min(880px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+.ttml-section-edit > .ttml-field > .ttml-suggestion {
+  width: min(360px, 100%);
+}
+.ttml-suggestion {
+  position: relative;
+  display: grid;
+}
+.ttml-dialog .ttml-suggestion > input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.ttml-section-edit > .ttml-field > .ttml-suggestion > input {
+  padding-right: 40px;
+}
+.ttml-creator .ttml-suggestion > button {
+  position: absolute;
+  inset-block: 1px;
+  inset-inline-end: 1px;
+  display: grid;
+  width: 36px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+}
+.ttml-creator .ttml-suggestion > button:hover {
+  color: #fff;
+  background: #ffffff12;
+}
+.ttml-suggestion-options {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  max-height: min(224px, var(--popover-available-height, 224px));
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid #ffffff1f;
+  border-radius: 8px;
+  color: #f3f3f3;
+  background: #282828;
+  box-shadow: 0 12px 32px #0009;
+  font-size: 14px;
+}
+.ttml-suggestion-options > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 2px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.ttml-suggestion-options > li:is(:hover, [data-active]) {
+  background: #ffffff14;
+}
+.ttml-singer-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 3px;
+  padding: 8px;
+  border: 1px solid #ffffff1a;
+  border-radius: 9px;
+  background: #00000033;
+}
+.ttml-singer-list:focus-within {
+  border-color: #1ed76099;
+}
+.ttml-singer-item,
+.ttml-singer-box {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.ttml-singer-box,
+.ttml-singer-add .ttml-suggestion {
+  box-sizing: border-box;
+  border: 1px solid #ffffff14;
+  border-radius: 7px;
+  background: #ffffff0d;
+}
+.ttml-singer-box:focus-within,
+.ttml-singer-add .ttml-suggestion:focus-within {
+  background: #1ed7601a;
+}
+.ttml-singer-box[data-dragging] {
+  opacity: 0.45;
+}
+.ttml-singer-box[data-drop="before"] {
+  box-shadow: -3px 0 #1ed760;
+}
+.ttml-singer-box[data-drop="after"] {
+  box-shadow: 3px 0 #1ed760;
+}
+.ttml-singer-separator {
+  padding-inline: 1px;
+  color: var(--muted);
+  white-space: pre;
+}
+.ttml-creator .ttml-singer-box button {
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  padding: 4px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+}
+.ttml-creator .ttml-singer-box button:hover {
+  color: #fff;
+}
+.ttml-singer-grip {
+  cursor: grab;
+}
+.ttml-field .ttml-singer-box input {
+  min-width: 0;
+  max-width: 30ch;
+  min-height: 0;
+  padding: 3px 2px 1px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+}
+.ttml-singer-add {
+  flex: 1 1 175px;
+  min-width: 0;
+}
+.ttml-field .ttml-singer-add .ttml-suggestion > input {
+  min-height: 30px;
+  padding-inline: 10px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+}
+.ttml-singers small {
+  color: var(--muted);
+  font-size: 11.5px;
 }
 .ttml-singer-choices {
   display: inline-flex;
@@ -2624,4 +2774,9 @@ body.creator-syncing .topbar > :not(.window-controls) {
 }
 .ttml-beat-menu small {
   color: #ffffffad;
+}
+.ttml-section-edit .ttml-field {
+  gap: 8px;
+  color: #f3f3f3;
+  font-size: 14px;
 }

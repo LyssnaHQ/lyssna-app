@@ -3,6 +3,7 @@ import { repeatedPieces, symbolPieces } from "./ttml-syllables";
 import {
   artistNames,
   sectionLabel,
+  singerList,
   songSection,
   voicesOf,
   type SongSection,
@@ -2753,6 +2754,71 @@ export function setSectionSinger(
   );
 }
 
+/** One past the last line of the section starting at a line. */
+export function sectionEnd(lines: CreatorLine[], index: number) {
+  let end = index + 1;
+  while (end < lines.length && !lines[end].part) end++;
+  return end;
+}
+
+/**
+ * Sets a section's singers from the boxes of the section dialog. A renamed
+ * box carries its lines and words with it; lines of a removed singer go back
+ * to the first, and the first singer's lines stay implicit.
+ */
+export function setSectionSingers(
+  lines: CreatorLine[],
+  index: number,
+  entries: readonly { original?: string; name: string }[],
+): CreatorLine[] {
+  const line = lines[index];
+  if (!line?.part) return lines;
+  const previous = voicesOf(line.singer ?? "");
+  const renamed = new Map<string, string>();
+  const names: string[] = [];
+  for (const entry of entries) {
+    const name = artistNames(entry.name).join(" & ");
+    if (!name) continue;
+    if (entry.original) renamed.set(entry.original, name);
+    if (!names.includes(name)) names.push(name);
+  }
+  if (
+    names.length === previous.length &&
+    previous.every((name, at) => name === names[at] && renamed.get(name) === name)
+  )
+    return lines;
+  const singer = singerList(names) || undefined;
+  const together = togetherOf(previous);
+  const resolve = (name: string) =>
+    renamed.get(name) ??
+    (names.includes(name)
+      ? name
+      : name === together
+        ? togetherOf(names)
+        : undefined);
+  const next = lines.slice();
+  const end = sectionEnd(lines, index);
+  for (let at = index; at < end; at++) {
+    const current = lines[at];
+    const voice = resolve(current.sungBy ?? previous[0] ?? "") ?? names[0];
+    const units = current.units.map((unit) => {
+      if (!unit.sungBy) return unit;
+      const own = resolve(unit.sungBy);
+      const { sungBy: _, ...rest } = unit;
+      return own && own !== voice ? { ...rest, sungBy: own } : rest;
+    });
+    const { sungBy: _sung, singer: _singer, ...rest } = current;
+    next[at] = {
+      ...rest,
+      ...(at === index && singer ? { singer } : {}),
+      ...(at !== index && current.singer ? { singer: current.singer } : {}),
+      ...(voice && voice !== names[0] ? { sungBy: voice } : {}),
+      units,
+    };
+  }
+  return next;
+}
+
 /** The voices the section around a line names; empty when it names fewer than two. */
 export function sectionVoices(lines: CreatorLine[], index: number): string[] {
   for (let at = index; at >= 0; at--) {
@@ -2909,13 +2975,6 @@ export function songCombinedVoices(lines: CreatorLine[]): string[] {
   return result;
 }
 
-function formatSectionVoices(voices: string[]): string {
-  if (voices.length <= 1) return voices[0] ?? "";
-  if (voices.length === 2 && voices.every((v) => artistNames(v).length === 1)) {
-    return `${voices[0]} & ${voices[1]}`;
-  }
-  return voices.join(", ");
-}
 
 function sectionUsesVoice(
   lines: CreatorLine[],
@@ -2984,7 +3043,7 @@ function ensureSectionVoice(
   }
 
   return {
-    lines: setSectionSinger(lines, secIdx, formatSectionVoices(nextVoices)),
+    lines: setSectionSinger(lines, secIdx, singerList(nextVoices)),
     voice: resolved,
   };
 }

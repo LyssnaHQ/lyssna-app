@@ -19985,16 +19985,37 @@ test("TTML Creator names sections from Genius without touching timings", async (
     );
   const words = await read();
   expect(words.length).toBeGreaterThan(1);
+  const sectionDialog = page.getByRole("form", { name: "Edit song section" });
+  const saveSection = async (name?: string, singers?: string) => {
+    if (name !== undefined)
+      await sectionDialog.getByRole("combobox", { name: "Section name" }).fill(name);
+    if (singers !== undefined) {
+      const remove = sectionDialog.getByRole("button", { name: /^Remove / });
+      while (await remove.count()) await remove.first().click();
+      if (singers) {
+        const adder = sectionDialog.getByRole("combobox", { name: "Add singer" });
+        await adder.fill(singers);
+        await adder.press("Enter");
+        await adder.press("Escape");
+      }
+    }
+    await sectionDialog.getByRole("button", { name: "Save section" }).click();
+    await expect(sectionDialog).toHaveCount(0);
+  };
+  const startSection = async (line: number, name: string) => {
+    await creator.locator(".ttml-line").nth(line).click({ button: "right" });
+    await page
+      .getByRole("menu", { name: "Line actions" })
+      .getByRole("menuitem", { name: "Start a section here…" })
+      .click();
+    await saveSection(name);
+  };
+  const editSection = async (part: number, name?: string, singers?: string) => {
+    await creator.locator(".ttml-part").nth(part).click();
+    await saveSection(name, singers);
+  };
   // Empty section on a 2-artist track ("Juice WRLD, Marshmello") offers "Sung by both".
-  await creator.locator(".ttml-line").first().click({ button: "right" });
-  await page
-    .getByRole("menu", { name: "Line actions" })
-    .getByRole("menuitem", { name: "Start a section here…" })
-    .click();
-  await page
-    .getByRole("menu", { name: "Section actions" })
-    .getByRole("menuitem", { name: "Verse", exact: true })
-    .click();
+  await startSection(0, "Verse");
   await creator.locator(".ttml-line").first().click({ button: "right" });
   await expect(
     page
@@ -20049,25 +20070,21 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await fixes.getByRole("button", { name: "Keep" }).click();
   await expect(fixes).toHaveCount(0);
 
-  await creator.locator(".ttml-part").first().click({ button: "right" });
   const sections = page.getByRole("menu", { name: "Section actions" });
-  await sections.getByRole("menuitem", { name: "Intro", exact: true }).click();
-  await expect(creator.locator(".ttml-part").first()).toHaveText("Intro - Someone");
-  await creator.locator(".ttml-line").nth(2).click({ button: "right" });
-  await page
-    .getByRole("menu", { name: "Line actions" })
-    .getByRole("menuitem", { name: "Start a section here…" })
+  await creator.locator(".ttml-part").first().click();
+  await sectionDialog.getByRole("combobox", { name: "Section name" }).fill("");
+  await sectionDialog
+    .getByRole("option", { name: "Intro", exact: true })
     .click();
-  await sections.getByRole("menuitem", { name: "Bridge", exact: true }).click();
+  await saveSection();
+  await expect(creator.locator(".ttml-part").first()).toHaveText("Intro - Someone");
+  await startSection(2, "Bridge");
   await expect(creator.locator(".ttml-part")).toHaveText([
     "Intro - Someone",
     "Chorus",
     "Bridge",
   ]);
-  await creator.locator(".ttml-part").nth(2).click({ button: "right" });
-  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
-  await creator.getByLabel("Section singers").fill("Aiko & Ren");
-  await creator.getByLabel("Section singers").press("Enter");
+  await editSection(2, undefined, "Aiko & Ren");
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
     "Bridge - Aiko & Ren",
   );
@@ -20113,10 +20130,7 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(
     creator.locator(".ttml-line").first().locator(".ttml-word.voiced").first(),
   ).toHaveAttribute("style", /--voice-rgb: 106 184 255/);
-  await creator.locator(".ttml-part").nth(2).click({ button: "right" });
-  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
-  await creator.getByLabel("Section singers").fill("Aiko");
-  await creator.getByLabel("Section singers").press("Enter");
+  await editSection(2, undefined, "Aiko");
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText("Bridge - Aiko");
   await creator.locator(".ttml-line").nth(2).click({ button: "right" });
   await page
@@ -20144,10 +20158,7 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(creator.locator(".ttml-line").nth(1)).toHaveClass(
     /sung-together/,
   );
-  await creator.locator(".ttml-part").nth(1).click({ button: "right" });
-  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
-  await creator.getByLabel("Section singers").fill("");
-  await creator.getByLabel("Section singers").press("Enter");
+  await editSection(1, undefined, "");
   await expect(creator.locator(".ttml-part").nth(1)).toHaveText("Chorus");
   await creator.locator(".ttml-line").first().click({ button: "right" });
   await page
@@ -20160,19 +20171,24 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(
     creator.locator(".ttml-line").first().locator(".ttml-word.voiced").first(),
   ).toHaveAttribute("style", /--voice-rgb: 255 138 92/);
-  await creator.locator(".ttml-part").first().click({ button: "right" });
-  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
-  await creator.getByLabel("Section singers").fill("Someone");
-  await creator.getByLabel("Section singers").press("Enter");
-  await creator.locator(".ttml-part").nth(2).click({ button: "right" });
-  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
-  const artists = creator.getByRole("group", { name: "Artists" });
-  const names = await artists.getByRole("button").allTextContents();
-  expect(names.length).toBeGreaterThan(0);
-  await artists.getByRole("button").first().click();
-  await expect(creator.getByLabel("Section singers")).toHaveCount(0);
+  await editSection(0, undefined, "Someone");
+  await creator.locator(".ttml-part").nth(2).click();
+  const remove = sectionDialog.getByRole("button", { name: /^Remove / });
+  while (await remove.count()) await remove.first().click();
+  await sectionDialog.getByRole("combobox", { name: "Add singer" }).focus();
+  const suggested = sectionDialog
+    .getByRole("listbox", { name: "Add singer suggestions" })
+    .getByRole("option");
+  await expect(suggested.first()).toBeVisible();
+  expect(await suggested.allTextContents()).toContain("Someone");
+  await suggested.filter({ hasText: "Someone" }).click();
+  await expect(
+    sectionDialog.getByRole("textbox", { name: "Singer 1" }),
+  ).toHaveValue("Someone");
+  await page.keyboard.press("Escape");
+  await saveSection();
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
-    `Bridge - ${names[0]}`,
+    "Bridge - Someone",
   );
   await creator.locator(".ttml-part").nth(2).click({ button: "right" });
   await sections.getByRole("menuitem", { name: "Remove section" }).click();
