@@ -155,24 +155,18 @@ export function fixTarget(
     // word to change; the person fixes it by hand.
     if (first !== last || !span || !word) return null;
     const unit = lines[word.line].units[word.unit];
-    const written =
-      (word.open ? "(" : "") + unit.text + (word.close ? ")" : "");
-    if (checked.text.slice(span.start, span.end) !== written) return null;
-    const textStart = span.start + (word.open ? 1 : 0);
+    if (checked.text.slice(span.start, span.end) !== unit.text) return null;
+    const textStart = span.start;
     const textEnd = textStart + unit.text.length;
     const space = (at: number) => checked.text[at] === " ";
     const next = words[first + 1];
     const joinBefore =
       issue.start === textStart - 1 &&
-      !word.open &&
       first > 0 &&
       words[first - 1].line === word.line &&
       space(issue.start);
     const joinAfter =
-      issue.end === textEnd + 1 &&
-      !word.close &&
-      next?.line === word.line &&
-      space(textEnd);
+      issue.end === textEnd + 1 && next?.line === word.line && space(textEnd);
     if (
       (issue.start < textStart && !joinBefore) ||
       (issue.end > textEnd && !joinAfter)

@@ -2271,36 +2271,18 @@ function lineReading(line: CreatorLine) {
     .join("");
 }
 
-/**
- * Background vocals inside a lead line are written in round brackets, the
- * way Apple Music writes them and Lyssna's style asks; readers drop them.
- */
-export function bracketsBackground(line: CreatorLine) {
-  const units = line.units.filter(timed);
-  return (
-    line.background &&
-    units.length > 0 &&
-    !(units[0].text.startsWith("(") && units.at(-1)!.text.endsWith(")"))
-  );
-}
-
 function spans(
   line: CreatorLine,
   roman = false,
   voiceOf: (unit: CreatorUnit) => string | undefined = () => undefined,
-  bracketed = false,
 ): string {
-  const units = line.units.filter(timed);
-  return units
+  return line.units
+    .filter(timed)
     .map((unit, index) => {
       const voice = voiceOf(unit);
-      const text =
-        (bracketed && index === 0 ? "(" : "") +
-        unit.text +
-        (bracketed && index === units.length - 1 ? ")" : "");
       const pieces = roman
         ? romanPieces(unit)
-        : [{ text, start: unit.start!, end: unit.end! }];
+        : [{ text: unit.text, start: unit.start!, end: unit.end! }];
       // A reading split into syllables stays one span timed like its word,
       // which is how readers match a reading to its word; the split rides
       // along in Lyssna attributes.
@@ -2392,16 +2374,9 @@ export function paragraphSpans(lines: CreatorLine[], paragraph: TtmlParagraph) {
   return [paragraph.lead, ...paragraph.backgrounds].flatMap((index) => {
     const line = index === undefined ? undefined : lines[index];
     if (!line || lineTimingOnly(line)) return [];
-    const bracketed = paragraph.lead !== undefined && bracketsBackground(line);
-    const units = line.units.flatMap((unit, unitIndex) =>
-      timed(unit) ? [unitIndex] : [],
+    return line.units.flatMap((unit, unitIndex) =>
+      timed(unit) ? [{ line: index!, unit: unitIndex }] : [],
     );
-    return units.map((unit, at) => ({
-      line: index!,
-      unit,
-      open: bracketed && at === 0,
-      close: bracketed && at === units.length - 1,
-    }));
   });
 }
 
@@ -2480,17 +2455,12 @@ export function toTtml(
             const span = lineSpan(line, true)!;
             const voice = own(line.sungBy);
             const ownDirection = textDirection(textOf(line));
-            const bracketed = bracketsBackground(line);
             const text = lineTimingOnly(line)
-              ? escape(bracketed ? `(${textOf(line)})` : textOf(line))
-              : spans(
-                  line,
-                  false,
-                  (unit) =>
-                    unit.sungBy && unit.sungBy !== line.sungBy
-                      ? own(unit.sungBy)
-                      : undefined,
-                  bracketed,
+              ? escape(textOf(line))
+              : spans(line, false, (unit) =>
+                  unit.sungBy && unit.sungBy !== line.sungBy
+                    ? own(unit.sungBy)
+                    : undefined,
                 );
             return `<span ttm:role="x-bg" begin="${formatTime(span.start)}" end="${formatTime(span.end)}"${voice ? ` lyssna:voice="${escape(voice)}"` : ""}${ownDirection !== direction ? ` tts:direction="${ownDirection}"` : ""}>${text}</span>`;
           })

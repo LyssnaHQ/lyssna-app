@@ -50,14 +50,14 @@ const check: FormatCheck = {
     {
       index: 0,
       begin_ms: 0,
-      text: "I said f**k (yeah)",
+      text: "I said f**k yeah",
       spans: [
         { start: 0, end: 1 },
         { start: 2, end: 6 },
         { start: 7, end: 11 },
-        { start: 12, end: 18, background: true },
+        { start: 12, end: 16, background: true },
       ],
-      background: [{ start: 12, end: 18 }],
+      background: [{ start: 12, end: 16 }],
     },
     { index: 1, begin_ms: 1000, text: "teh end", spans: [], background: [] },
   ],
@@ -103,7 +103,7 @@ describe("format check fixes", () => {
     const target = fixTarget(
       lines,
       check,
-      issue({ start: 13, end: 14, spans: [3, 3] }),
+      issue({ start: 12, end: 13, spans: [3, 3] }),
     );
     expect(target).toEqual({ line: 1, unit: 0, from: 0, to: 1 });
     expect(applyFix(lines, target!, "Y")![1].units[0].text).toBe("Yeah");
@@ -127,7 +127,7 @@ describe("format check fixes", () => {
   it("points a backing vocal problem at the backing vocal's own row", () => {
     const capital = issue({
       start: 12,
-      end: 18,
+      end: 16,
       spans: [3, 3],
       background: true,
     });
@@ -188,14 +188,14 @@ describe("format check fixes", () => {
 });
 
 describe("background vocals in TTML", () => {
-  it("are written in round brackets inside the lead line", () => {
+  it("are written as sung, without added brackets", () => {
     const ttml = toTtml([lead, backing], {
       title: "Song",
       artist: "Artist",
       album: "",
       durationMs: 5000,
     } as never);
-    expect(ttml).toMatch(/ttm:role="x-bg"[^>]*><span[^>]*>\(yeah\)<\/span>/);
+    expect(ttml).toMatch(/ttm:role="x-bg"[^>]*><span[^>]*>yeah<\/span>/);
   });
 });
 
