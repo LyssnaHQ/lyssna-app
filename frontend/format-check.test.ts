@@ -278,7 +278,13 @@ describe("problem kinds", () => {
       const { lines: fixed, fixed: count } = autoFix([split], {
         ...splitCheck,
         issues: [
-          at({ id: "a", rule: "line_capital", start: 1, end: 2, suggestion: "T" }),
+          at({
+            id: "a",
+            rule: "line_capital",
+            start: 1,
+            end: 2,
+            suggestion: "T",
+          }),
           at({
             id: "b",
             rule: "regional_spelling",
@@ -286,7 +292,13 @@ describe("problem kinds", () => {
             end: 10,
             suggestion: "colour",
           }),
-          at({ id: "c", rule: "spelling", start: 11, end: 14, suggestion: "rad" }),
+          at({
+            id: "c",
+            rule: "spelling",
+            start: 11,
+            end: 14,
+            suggestion: "rad",
+          }),
         ],
       });
       expect(count).toBe(2);
