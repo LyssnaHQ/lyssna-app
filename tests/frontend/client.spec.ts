@@ -11519,11 +11519,21 @@ test("Lyssna settings combines app and lyrics options with ordered sources", asy
     /lrc\.red/,
     /Spotify/,
     /YouTube Music/,
+    /Unison/,
     /LRCLIB/,
   ]);
   await expect(page.locator(".lyric-source-rank")).toHaveText([
-    "1", "2", "3", "4", "5", "6",
+    "1", "2", "3", "4", "5", "6", "7",
   ]);
+  await expect(
+    page.getByRole("switch", { name: "Unison", exact: true }),
+  ).toBeChecked();
+  const unisonSpotify = page.getByRole("switch", {
+    name: "Unison for Spotify songs",
+  });
+  await expect(unisonSpotify).not.toBeChecked();
+  await unisonSpotify.check();
+  await expect.poll(() => saved("unison_spotify")).toBe(true);
   const aiSyncs = page.getByRole("switch", { name: "Allow AI Syncs" });
   await expect(aiSyncs).not.toBeChecked();
   await aiSyncs.check();
@@ -11540,7 +11550,7 @@ test("Lyssna settings combines app and lyrics options with ordered sources", asy
   await page.getByTitle("Move Spotify up", { exact: true }).click();
   await expect
     .poll(() => saved("lyrics_source_order"))
-    .toEqual(["lyssna", "apple", "spotify", "lrcred", "ytmusic", "lrclib"]);
+    .toEqual(["lyssna", "apple", "spotify", "lrcred", "ytmusic", "unison", "lrclib"]);
   await page.getByRole("tab", { name: "Lyrics", exact: true }).click();
   await page.getByRole("switch", { name: "Right align lyrics" }).check();
   await page.getByRole("tab", { name: "Effects", exact: true }).click();

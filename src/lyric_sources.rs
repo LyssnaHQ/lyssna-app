@@ -8,6 +8,9 @@
 //! - Apple Music: the song's ISRC, looked up through Lyssna (api.lyssna.org).
 //! - Spotify: the track ID, through the signed-in native Spotify session.
 //! - LRCLIB: title, artist, album and length (lrclib.net).
+//! - Unison: the YouTube video ID, or for Spotify songs (off unless chosen)
+//!   the track ID and ISRC; then the title, artist and length
+//!   (unison.betterlyrics.org).
 //! - lrc.red: the song's ISRC (lrc.red), with a User-Agent naming Lyssna and
 //!   a contact address, as its terms require.
 //!
@@ -24,7 +27,9 @@ use crate::lyrics::{Line, Lyrics};
 use crate::model::Track;
 
 /// Every known source, in default order.
-pub const DEFAULT_ORDER: [&str; 6] = ["lyssna", "apple", "lrcred", "spotify", "ytmusic", "lrclib"];
+pub const DEFAULT_ORDER: [&str; 7] = [
+    "lyssna", "apple", "lrcred", "spotify", "ytmusic", "unison", "lrclib",
+];
 /// Raised when the default layout changes; saved sources older than this
 /// are reset to it once.
 pub const LAYOUT: u32 = 2;
@@ -33,6 +38,7 @@ pub const DEFAULT_DISABLED: [&str; 1] = ["lrclib"];
 
 static ACTIVE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static LRC_RED_AI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static UNISON_SPOTIFY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 type YtmLyricsFetcher = Box<dyn Fn(&Track) -> Result<Lyrics> + Send + Sync>;
 static YTM_LYRICS: std::sync::OnceLock<YtmLyricsFetcher> = std::sync::OnceLock::new();
 
@@ -55,7 +61,11 @@ pub fn ytmusic(track: &Track) -> Result<Lyrics> {
 
 /// Sources added later that join saved orders right after another source
 /// rather than at the end.
-const JOIN_AFTER: [(&str, &str); 2] = [("lrcred", "apple"), ("ytmusic", "spotify")];
+const JOIN_AFTER: [(&str, &str); 3] = [
+    ("lrcred", "apple"),
+    ("ytmusic", "spotify"),
+    ("unison", "ytmusic"),
+];
 /// Sources added later that go to the top of saved orders.
 const JOIN_FIRST: [&str; 1] = ["lyssna"];
 
@@ -99,10 +109,11 @@ pub fn migrate(order: &[String], disabled: &mut Vec<String>) -> Vec<String> {
     normalize_order(order)
 }
 
-/// Applies the saved order, the sources that are turned off and whether
-/// lrc.red's machine-timed syncs count.
-pub fn configure(order: &[String], disabled: &[String], lrc_red_ai: bool) {
+/// Applies the saved order, the sources that are turned off, whether
+/// lrc.red's machine-timed syncs count and whether Unison serves Spotify.
+pub fn configure(order: &[String], disabled: &[String], lrc_red_ai: bool, unison_spotify: bool) {
     LRC_RED_AI.store(lrc_red_ai, std::sync::atomic::Ordering::Relaxed);
+    UNISON_SPOTIFY.store(unison_spotify, std::sync::atomic::Ordering::Relaxed);
     let enabled = normalize_order(order)
         .into_iter()
         .filter(|id| !disabled.contains(id))
@@ -540,6 +551,103 @@ pub fn from_lrclib(value: &Value, duration_ms: u64) -> Result<Lyrics> {
     })
 }
 
+// ------------------------------------------------------------- Unison
+
+const UNISON: &str = "https://unison.betterlyrics.org";
+
+/// Whether Unison is asked for Spotify songs as well.
+pub fn unison_spotify_allowed() -> bool {
+    UNISON_SPOTIFY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Community syncs from Better Lyrics' Unison. It is keyed by YouTube video
+/// ID; a Spotify song is matched by its ID and ISRC, else title and artist.
+pub fn unison(client: &Client, track: &Track, isrc: Option<String>) -> Result<Lyrics> {
+    let mut queries = Vec::new();
+    let artist = if let Some(video) = track.uri.strip_prefix("ytm:track:") {
+        queries.push(vec![("v", video.to_owned())]);
+        crate::local_isrc::clean_ytm_artist(first_artist(track))
+    } else {
+        let id = track
+            .uri
+            .strip_prefix("spotify:track:")
+            .context("Unison needs a YouTube Music or Spotify song")?;
+        let mut query = vec![("spotify", id.to_owned())];
+        if let Some(isrc) = isrc {
+            query.push(("isrc", isrc));
+        }
+        queries.push(query);
+        first_artist(track).to_owned()
+    };
+    if !track.name.is_empty() && !artist.is_empty() {
+        let mut query = vec![("song", track.name.clone()), ("artist", artist)];
+        if track.duration_ms > 0 {
+            query.push(("duration", (track.duration_ms / 1000).to_string()));
+        }
+        queries.push(query);
+    }
+    for query in queries {
+        let response = client
+            .get(format!("{UNISON}/lyrics"))
+            .query(&query)
+            .send()
+            .context("Unison is unreachable")?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            continue;
+        }
+        ensure!(
+            response.status().is_success(),
+            "Unison answered {}",
+            response.status()
+        );
+        let value: Value = response.json().context("Unison returned invalid data")?;
+        if let Some(lyrics) = from_unison(&value, track.duration_ms)? {
+            return Ok(lyrics);
+        }
+    }
+    anyhow::bail!("Unison has no lyrics for this song")
+}
+
+/// Unison's answer, credited to the person who synced it.
+pub fn from_unison(value: &Value, duration_ms: u64) -> Result<Option<Lyrics>> {
+    if value["success"].as_bool() != Some(true) {
+        return Ok(None);
+    }
+    let data = &value["data"];
+    let Some(text) = data["lyrics"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let mut lyrics = match data["format"].as_str() {
+        Some("ttml") => crate::lyrics::parse_ttml(text, duration_ms)?,
+        Some("lrc") => crate::lyrics::parse_lrc(text, duration_ms)?,
+        Some("plain") => Lyrics {
+            lines: plain_lines(text.lines()),
+            synced: false,
+            ..Lyrics::default()
+        },
+        _ => return Ok(None),
+    };
+    if lyrics.lines.is_empty() {
+        return Ok(None);
+    }
+    lyrics.source = "Unison".into();
+    let submitter = &data["submitter"];
+    let key = submitter["keyId"]
+        .as_str()
+        .filter(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let name = submitter["displayName"].as_str().map(str::trim);
+    if let (Some(key), Some(name)) = (key, name.filter(|name| !name.is_empty())) {
+        lyrics.source_credit = Some(crate::lyrics::SourceCredit {
+            text: format!("Synced by {name} on Unison"),
+            url: format!("{UNISON}/curator/{key}"),
+        });
+    }
+    Ok(Some(lyrics))
+}
+
 // ------------------------------------------------------------- Spotify
 
 /// Converts Spotify's color-lyrics answer (line-synced or plain).
@@ -717,11 +825,14 @@ mod tests {
     fn order_keeps_known_sources_once_and_appends_missing() {
         assert_eq!(
             normalize_order(&["lrclib".into(), "bogus".into(), "lrclib".into()]),
-            vec!["lyssna", "lrclib", "apple", "lrcred", "spotify", "ytmusic"]
+            vec![
+                "lyssna", "lrclib", "apple", "lrcred", "spotify", "ytmusic", "unison"
+            ]
         );
         configure(
             &["lrclib".into(), "spicy".into(), "apple".into()],
             &["apple".into()],
+            false,
             false,
         );
         assert_eq!(enabled()[..2], ["lyssna", "lrclib"]);
@@ -738,7 +849,9 @@ mod tests {
         );
         assert_eq!(
             order,
-            ["lyssna", "apple", "lrcred", "spotify", "ytmusic", "lrclib"]
+            [
+                "lyssna", "apple", "lrcred", "spotify", "ytmusic", "unison", "lrclib"
+            ]
         );
         assert!(!disabled.contains(&"lrcred".to_owned()));
         assert!(!disabled.contains(&"ytmusic".to_owned()));
@@ -747,6 +860,35 @@ mod tests {
         let mut chosen = Vec::new();
         migrate(&DEFAULT_ORDER.map(String::from), &mut chosen);
         assert!(chosen.is_empty());
+    }
+
+    #[test]
+    fn unison_answers_are_credited_to_their_syncer() {
+        let answer = serde_json::json!({
+            "success": true,
+            "data": {
+                "format": "lrc",
+                "lyrics": "[00:01.00]Hello\n[00:03.00]World",
+                "submitter": { "keyId": "a".repeat(64), "displayName": " Someone " }
+            }
+        });
+        let lyrics = from_unison(&answer, 10_000).unwrap().unwrap();
+        assert_eq!(lyrics.source, "Unison");
+        assert_eq!(lyrics.lines.len(), 2);
+        let credit = lyrics.source_credit.unwrap();
+        assert_eq!(credit.text, "Synced by Someone on Unison");
+        assert!(credit.url.ends_with(&"a".repeat(64)));
+        let missing = serde_json::json!({ "success": false });
+        assert!(from_unison(&missing, 10_000).unwrap().is_none());
+    }
+
+    #[test]
+    fn unison_needs_a_youtube_music_or_spotify_song() {
+        let track = Track {
+            uri: "local:track:x".into(),
+            ..Track::default()
+        };
+        assert!(unison(&Client::new(), &track, None).is_err());
     }
 
     #[test]

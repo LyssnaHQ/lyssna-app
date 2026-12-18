@@ -97,6 +97,7 @@ export const DEFAULT_SOURCES = [
   "lrcred",
   "spotify",
   "ytmusic",
+  "unison",
   "lrclib",
 ];
 const DEFAULT_SOURCES_OFF = ["lrclib"];
@@ -121,6 +122,10 @@ export const SOURCES: Record<string, { name: string; help: string }> = {
   ytmusic: {
     name: "YouTube Music",
     help: "Synced lyrics from YouTube Music, through your signed-in session.",
+  },
+  unison: {
+    name: "Unison",
+    help: "Community syncs from Better Lyrics, for YouTube Music songs. Receives the video ID, then the title, artist and length. For Spotify songs, the track ID and ISRC.",
   },
   lrclib: {
     name: "LRCLIB",
@@ -1239,7 +1244,7 @@ export function SettingsWindow({
       stacked
       label="Lyric sources"
       help="Tried top to bottom until one has lyrics for the song."
-      keywords="sources priority order lrclib lrc.red ai syncs"
+      keywords="sources priority order lrclib lrc.red ai syncs unison better lyrics"
     >
       <ol className="lyric-sources">
         {order.map((id, index) => {
@@ -1255,6 +1260,18 @@ export function SettingsWindow({
                 <strong>{source.name}</strong>
                 <small>{source.help}</small>
               </span>
+              {id === "unison" && (
+                <label className="lyric-source-option">
+                  <span>Spotify songs</span>
+                  <Toggle
+                    label="Unison for Spotify songs"
+                    checked={settings.unison_spotify === true}
+                    onChange={(unison_spotify) =>
+                      onSettings({ unison_spotify })
+                    }
+                  />
+                </label>
+              )}
               {id === "lrcred" && (
                 <label className="lyric-source-option">
                   <span>Allow AI Syncs</span>
@@ -1313,6 +1330,7 @@ export function SettingsWindow({
               lyrics_source_order: DEFAULT_SOURCES,
               lyrics_sources_disabled: DEFAULT_SOURCES_OFF,
               lrcred_allow_ai_syncs: false,
+              unison_spotify: false,
             })
           }
         >

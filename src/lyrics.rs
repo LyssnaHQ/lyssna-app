@@ -523,6 +523,20 @@ fn fetch_sources(
                 // Bumped to ytmusic-2 after fixing stale playerPageTabs browseId on track switch.
                 cache.get("ytmusic-2", &|| crate::lyric_sources::ytmusic(&track))
             }
+            "unison" => {
+                anyhow::ensure!(
+                    is_ytm || (is_spotify && crate::lyric_sources::unison_spotify_allowed()),
+                    "Unison is on for YouTube Music songs only"
+                );
+                cache.get("unison", &|| {
+                    let isrc = if is_spotify {
+                        native.isrc(&track.uri).ok().flatten()
+                    } else {
+                        None
+                    };
+                    crate::lyric_sources::unison(&client, &track, isrc)
+                })
+            }
             "lrclib" => cache.get("lrclib", &|| crate::lyric_sources::lrclib(&client, &track)),
             // Renamed when background brackets parsing changed, and again
             // when line-by-line Apple Music lyrics stopped being credited.

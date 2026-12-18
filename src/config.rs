@@ -254,6 +254,8 @@ pub struct Settings {
     pub fullscreen_video_background: bool,
     /// lrc.red syncs a model timed count as lyrics.
     pub lrcred_allow_ai_syncs: bool,
+    /// Unison is asked for Spotify songs too, not only YouTube Music ones.
+    pub unison_spotify: bool,
     /// The lyrics page artwork crossfades when the song changes.
     pub cover_animation: bool,
     pub liquid_glass: bool,
@@ -473,6 +475,7 @@ impl Default for Settings {
             animation_fps_cap: 60,
             background_fps_cap: false,
             lrcred_allow_ai_syncs: false,
+            unison_spotify: false,
             fullscreen_video_background: false,
             cover_animation: true,
             liquid_glass: false,

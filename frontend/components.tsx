@@ -1613,6 +1613,7 @@ const LYRIC_SOURCE_NAMES: Record<string, string> = {
   ytmusic: "YouTube Music",
   youtube_music: "YouTube Music",
   lrclib: "LRCLIB",
+  unison: "Unison",
   lrcred: "lrc.red",
   "lrc.red": "lrc.red",
 };
