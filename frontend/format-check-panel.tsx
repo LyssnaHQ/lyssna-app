@@ -90,32 +90,55 @@ export function useFormatCheck({
           spotifyUri,
         ])
       : "";
-  const latest = useRef({ track, ttml, choice, reviewIsrc, spotifyUri });
-  latest.current = { track, ttml, choice, reviewIsrc, spotifyUri };
+  const latest = useRef({ key, track, ttml, choice, reviewIsrc, spotifyUri });
+  latest.current = { key, track, ttml, choice, reviewIsrc, spotifyUri };
+  // One check uploads at a time: a whole song's TTML each time, so drafts
+  // edited meanwhile wait, and only the newest goes up next.
+  const flight = useRef({ busy: false, again: false, live: true });
+  const send = useRef(() => {});
+  send.current = () => {
+    const sent = latest.current;
+    if (!sent.key) return;
+    if (flight.current.busy) {
+      flight.current.again = true;
+      return;
+    }
+    flight.current.busy = true;
+    rpc<FormatCheck | null>("lyssna_format_check", {
+      ttml: sent.ttml,
+      track: sent.track,
+      reviewIsrc: sent.reviewIsrc,
+      spotifyUri: sent.spotifyUri,
+      format: sent.choice,
+    })
+      .then(
+        (check): Result => ({ key: sent.key, check }),
+        (error): Result => ({ key: sent.key, error: String(error) }),
+      )
+      .then((next) => {
+        flight.current.busy = false;
+        if (!flight.current.live) return;
+        if (sent.track?.uri === latest.current.track?.uri) setResult(next);
+        if (flight.current.again) {
+          flight.current.again = false;
+          send.current();
+        }
+      });
+  };
+  useEffect(() => {
+    flight.current.live = true;
+    return () => {
+      flight.current.live = false;
+    };
+  }, []);
   useEffect(() => {
     if (!key) return;
-    let live = true;
     const timer = window.setTimeout(
-      () => {
-        const sent = latest.current;
-        rpc<FormatCheck | null>("lyssna_format_check", {
-          ttml: sent.ttml,
-          track: sent.track,
-          reviewIsrc: sent.reviewIsrc,
-          spotifyUri: sent.spotifyUri,
-          format: sent.choice,
-        }).then(
-          (check) => live && setResult({ key, check }),
-          (error) => live && setResult({ key, error: String(error) }),
-        );
-      },
+      () => send.current(),
       now.current ? 0 : CHECK_DELAY_MS,
     );
     now.current = false;
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
+    return () => clearTimeout(timer);
   }, [key, attempt]);
 
   const current = !!key && result?.key === key;

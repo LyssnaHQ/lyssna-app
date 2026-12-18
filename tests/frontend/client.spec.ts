@@ -19822,6 +19822,63 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await expect(creator.getByRole("button", { name: "Submit to Lyssna" })).toBeEnabled();
 });
 
+test("TTML Creator runs one formatting check at a time", async ({ page }) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__checks = { active: 0, most: 0, sent: [] as string[] };
+    host.__formatCheck = async (args: any) => {
+      const checks = host.__checks;
+      checks.active++;
+      checks.most = Math.max(checks.most, checks.active);
+      checks.sent.push(args.ttml.match(/I am [a-z ]+ line number 1(?!\d)/)?.[0]);
+      await new Promise((done) => setTimeout(done, 2500));
+      checks.active--;
+      return {
+        passed: true,
+        enforced: false,
+        lines: [],
+        issues: [],
+        skipped: [],
+        needs_version: false,
+        content_version: {
+          used: "explicit",
+          detected: "explicit",
+          source: "spotify",
+          override: false,
+        },
+      };
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const card = creator.locator(".ttml-card").first();
+  await expect.poll(() => page.evaluate(() => (window as any).__checks.active)).toBe(1);
+  for (const [from, to] of [
+    ["lyric", "song"],
+    ["just", "only"],
+  ]) {
+    await card.getByRole("button", { name: from, exact: true }).click();
+    await page.keyboard.press("F2");
+    const field = creator.getByLabel("Selected word", { exact: true });
+    await field.fill(to);
+    await field.press("Enter");
+    await page.waitForTimeout(1100);
+  }
+  await expect(creator.locator(".format-check .format-ok")).toBeVisible({ timeout: 15000 });
+  const checks = await page.evaluate(() => (window as any).__checks);
+  expect(checks.most).toBe(1);
+  expect(checks.sent.at(-1)).toBe("I am only a song line number 1");
+  expect(checks.sent).not.toContain("I am just a song line number 1");
+});
+
 test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
   page,
 }) => {
