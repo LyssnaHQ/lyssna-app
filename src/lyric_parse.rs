@@ -16,6 +16,8 @@ pub struct Lyrics {
     /// Lyssna community members credited for these lyrics, largest share first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credits: Vec<Credit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviewers: Vec<Reviewer>,
     /// The Lyssna song these lyrics belong to, for counting plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song_id: Option<String>,
@@ -106,6 +108,18 @@ pub struct Credit {
     /// Set for a credit that isn't an account: `apple_music` for Apple Music's original sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, Debug)]
+pub struct Reviewer {
+    pub user_id: String,
+    pub username: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub approvals: u32,
+    #[serde(default)]
+    pub reviews: Option<u32>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

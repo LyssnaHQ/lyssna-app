@@ -3956,6 +3956,16 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
           },
           { share: 25, text_share: 0, timing_share: 20, original: false },
         ],
+        reviewers: [
+          { user_id: "u1", username: "Arashii", approvals: 1, reviews: 1 },
+          {
+            user_id: "u9",
+            username: "SpiralDev",
+            avatar_url: "https://api.lyssna.org/v1/images/r.png",
+            approvals: 1,
+            reviews: 3,
+          },
+        ],
         lines: [
           {
             text: "Only line",
@@ -4001,9 +4011,26 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
   await page.getByTitle("Lyrics", { exact: true }).click();
   const contributors = credits.locator(".lyssna-contributors");
   await expect(contributors).toContainText("Contributors:");
-  // Both avatars show, largest share first; only the top contributor is
-  // named, as the second has under 30%.
-  await expect(contributors.locator(".contributor-avatar")).toHaveCount(2);
+  // Both avatars show, largest share first, with the reviewer who isn't
+  // also a contributor second; only the top contributor is named, as the
+  // second has under 30%.
+  await expect(contributors.locator(".contributor-avatar")).toHaveCount(3);
+  const reviewer = contributors.locator(".contributor-avatar").nth(1);
+  await expect(reviewer).toHaveAttribute(
+    "title",
+    "Reviewed by SpiralDev (3 review actions)",
+  );
+  await reviewer.click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "open_link")
+            .at(-1)?.args.url,
+      ),
+    )
+    .toBe("https://lyssna.org/SpiralDev");
   await expect(contributors.locator(".contributor-names")).toHaveText(
     "Arashii",
   );

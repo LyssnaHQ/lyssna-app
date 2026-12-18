@@ -68,6 +68,7 @@ import type {
   Artist,
   Contributor,
   LyssnaCredit,
+  LyssnaReviewer,
   Track,
   PlayerRequest,
   Lyrics,
@@ -1497,6 +1498,34 @@ const openLyssnaCredit = (username: string, song?: string) =>
 
 const APPLE_MUSIC_PICTURE = new URL("./apple-music.jpg", import.meta.url).href;
 
+function ReviewerAvatar({
+  person,
+  layer,
+}: {
+  person: LyssnaReviewer;
+  layer: number;
+}) {
+  const [avatar, setAvatar] = useState(
+    person.avatar_url?.startsWith("https://") ? person.avatar_url : undefined,
+  );
+  const count = person.reviews;
+  const name = `Reviewed by ${person.username}${count ? ` (${count} review ${count === 1 ? "action" : "actions"})` : ""}`;
+  return (
+    <button
+      className="contributor-avatar reviewer-avatar"
+      style={{ "--avatar-layer": layer } as CSSProperties}
+      title={name}
+      aria-label={name}
+      onClick={() => openLyssnaCredit(person.username)}
+    >
+      <UserRound aria-hidden="true" />
+      {avatar && (
+        <img src={avatar} alt="" onError={() => setAvatar(undefined)} />
+      )}
+    </button>
+  );
+}
+
 function ContributorAvatar({
   person,
   layer,
@@ -1552,12 +1581,27 @@ function ContributorAvatar({
  *  least 30% of the words or of the timing. */
 function LyssnaContributors({
   credits,
+  reviewers = [],
   song,
 }: {
   credits: LyssnaCredit[];
+  reviewers?: LyssnaReviewer[];
   song?: string;
 }) {
-  const shown = [...credits].sort((a, b) => b.share - a.share).slice(0, 5);
+  const ranked = [...credits].sort((a, b) => b.share - a.share);
+  // The reviewer who approved them sits second in the stack, unless they
+  // already have a contributor's place.
+  const reviewer = ranked.length
+    ? reviewers.find(
+        (person) =>
+          person?.user_id &&
+          person.username &&
+          ranked.every((credit) => credit.user_id !== person.user_id),
+      )
+    : undefined;
+  const shown = ranked.slice(0, reviewer ? 4 : 5);
+  const stack: (LyssnaCredit | LyssnaReviewer)[] = [...shown];
+  if (reviewer) stack.splice(1, 0, reviewer);
   const named = shown
     .filter(
       (person) =>
@@ -1570,14 +1614,22 @@ function LyssnaContributors({
     <span className="lyssna-contributors">
       <span>Contributors:</span>
       <span className="contributor-avatars">
-        {shown.map((person, index) => (
-          <ContributorAvatar
-            key={person.user_id ?? `deleted-${index}`}
-            person={person}
-            layer={shown.length - index}
-            song={song}
-          />
-        ))}
+        {stack.map((person, index) =>
+          person === reviewer ? (
+            <ReviewerAvatar
+              key={`reviewer-${reviewer.user_id}`}
+              person={reviewer}
+              layer={stack.length - index}
+            />
+          ) : (
+            <ContributorAvatar
+              key={person.user_id ?? `deleted-${index}`}
+              person={person as LyssnaCredit}
+              layer={stack.length - index}
+              song={song}
+            />
+          ),
+        )}
       </span>
       {named.length > 0 && (
         <span className="contributor-names">
@@ -1699,7 +1751,11 @@ const LyricCredits = memo(function LyricCredits({
         className={`lyric-source community-credits lyssna-credits ${expanded ? "expanded" : ""}`}
       >
         <span className="community-lead">Lyrics provided by: {provider}</span>
-        <LyssnaContributors credits={lyrics.credits} song={lyrics.song_id} />
+        <LyssnaContributors
+          credits={lyrics.credits}
+          reviewers={lyrics.reviewers}
+          song={lyrics.song_id}
+        />
       </div>
     );
   }

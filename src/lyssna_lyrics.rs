@@ -21,6 +21,8 @@ struct LyricsView {
     offset_ms: i64,
     #[serde(default)]
     contributors: Vec<Credit>,
+    #[serde(default)]
+    reviewers: Vec<crate::lyric_parse::Reviewer>,
     ttml: String,
     #[serde(default)]
     gimmicks: Option<serde_json::Value>,
@@ -378,6 +380,7 @@ fn read_view(view: LyricsView, duration_ms: u64) -> Result<Lyrics> {
     lyrics.synced |= lyrics.instrumental;
     lyrics.source = "lyssna".into();
     lyrics.credits = view.contributors;
+    lyrics.reviewers = view.reviewers;
     lyrics.song_id = Some(view.song.id);
     lyrics.offset_ms = view.offset_ms;
     lyrics.winter = Season::winter(view.gimmicks.as_ref());
@@ -879,11 +882,14 @@ mod tests {
                  "units": 10, "share": 75.0, "text_share": 100.0, "timing_share": 50.0, "original": true},
                 {"units": 3, "share": 25.0, "text_share": 0.0, "timing_share": 50.0, "original": false}
             ],
+            "reviewers": [{"user_id": "u2", "username": "Spiral", "avatar_url": null, "approvals": 1, "reviews": 3}],
             "ttml": r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="1.000" end="2.000"><span begin="1.000" end="2.000">Hi</span></p></div></body></tt>"#
         }))
         .unwrap();
         assert_eq!(view.contributors[0].username.as_deref(), Some("Arashii"));
         assert!(view.contributors[1].username.is_none());
+        assert_eq!(view.reviewers[0].username, "Spiral");
+        assert_eq!(view.reviewers[0].reviews, Some(3));
         let mut lyrics = parse_ttml(&view.ttml, 3000).unwrap();
         shift(&mut lyrics, view.offset_ms);
         assert_eq!(lyrics.lines[0].start_ms, 750);

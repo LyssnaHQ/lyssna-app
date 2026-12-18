@@ -362,6 +362,7 @@ export interface Lyrics {
   estimated_lines?: boolean;
   /** Lyssna community members credited, largest share first. */
   credits?: LyssnaCredit[];
+  reviewers?: LyssnaReviewer[];
   /** The Lyssna song these lyrics belong to. */
   song_id?: string;
   /** The credit line a source asks to be shown with its lyrics. */
@@ -391,6 +392,13 @@ export interface LyssnaCredit {
   original: boolean;
   /** `apple_music` for Apple Music's original sync, which isn't an account. */
   source?: string;
+}
+export interface LyssnaReviewer {
+  user_id: string;
+  username: string;
+  avatar_url?: string | null;
+  approvals: number;
+  reviews?: number | null;
 }
 export interface Contributor {
   id: string;
