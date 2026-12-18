@@ -1732,15 +1732,9 @@ export function TtmlCreator({
       className={previewOn ? "active" : ""}
       title="Show this draft on the Lyrics page, even before anything is saved"
       onClick={() => {
-        // The website has no other way onto the Lyrics page, so the preview
-        // opens it with the draft showing.
-        if (__LYSSNA_WEB__) {
-          setShowsPreview(true);
-          setPreviewOn(true);
-          return onClose?.();
-        }
-        setShowsPreview(!previewOn);
-        setPreviewOn(!previewOn);
+        setShowsPreview(true);
+        setPreviewOn(true);
+        onClose?.();
       }}
     >
       {previewOn ? <Eye size={15} /> : <EyeOff size={15} />}
@@ -5588,9 +5582,12 @@ export function TtmlCreator({
                           const live =
                             (liveWord?.line === lineIndex &&
                               liveWord.unit === unitIndex) ||
-                            // The lit word's own line keeps its steadied pick.
-                            (liveWord?.line !== lineIndex &&
-                              liveWords.live.has(`${lineIndex}:${unitIndex}`));
+                            // The lit word's own line keeps its steadied pick,
+                            // plus any earlier word still held under it.
+                            (liveWords.live.has(`${lineIndex}:${unitIndex}`) &&
+                              (liveWord?.line !== lineIndex ||
+                                ((unit.start ?? Infinity) < liveWord.start &&
+                                  (unit.end ?? 0) > liveWord.start)));
                           // In the romanization view the reading is what's
                           // on screen, so that's what gets edited.
                           const editsReading = syncRoman && !!unit.roman;

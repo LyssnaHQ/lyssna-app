@@ -19859,6 +19859,33 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await expect(creator.getByRole("button", { name: "Submit to Lyssna" })).toBeEnabled();
 });
 
+test("TTML Creator keeps a held word lit under the next one", async ({ page }) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await creator.getByLabel("Lyric file to import").setInputFiles({
+    name: "held.qrc",
+    mimeType: "text/plain",
+    buffer: Buffer.from("[10000,2000]you, (10000,1500)and (11000,200)die(11200,800)"),
+  });
+  await expect(creator.getByRole("button", { name: "you,", exact: true })).toBeVisible();
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "native_position",
+      uri: "spotify:track:0123456789abcdefghijkl",
+      position_ms: 11100,
+    }),
+  );
+  await expect(creator.locator(".ttml-unit.live .ttml-word")).toHaveText(["you,", "and"]);
+});
+
 test("TTML Creator jumps to a problem while the song plays", async ({ page }) => {
   await page.addInitScript(() => {
     const text = "I am just a lyric line number 28";
@@ -20219,7 +20246,7 @@ test("TTML Creator closes to the lyrics after an upload goes live", async ({
   await expect(page.locator(".ttml-draft-banner")).toHaveCount(0);
 });
 
-test("TTML Creator previews an untouched draft until Show preview is off", async ({
+test("TTML Creator Show preview opens the draft on the Lyrics page", async ({
   page,
 }) => {
   await startClient(page);
@@ -20245,13 +20272,8 @@ test("TTML Creator previews an untouched draft until Show preview is off", async
   await expect(banner).toContainText("Showing your TTML draft");
   await banner.getByRole("button", { name: "Back to Creator" }).click();
   await creator.getByRole("button", { name: "Show preview" }).click();
-  await expect(
-    creator.getByRole("button", { name: "Show preview" }),
-  ).toHaveAttribute("aria-pressed", "false");
-  await bar.getByTitle("Lyrics", { exact: true }).click();
   await expect(creator).toHaveCount(0);
-  await expect(page.getByRole("toolbar", { name: "Lyrics" })).toBeVisible();
-  await expect(banner).toHaveCount(0);
+  await expect(banner).toContainText("Showing your TTML draft");
 });
 
 test("TTML Creator takes plain lyrics from Genius into the text editor", async ({
