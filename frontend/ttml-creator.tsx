@@ -157,7 +157,9 @@ import {
   canSeed,
   sectionStart,
   sectionVoices,
+  sameVoiceSet,
   songArtists,
+  songCombinedVoices,
   lineVoice,
   lineSinger,
   togetherOf,
@@ -504,8 +506,15 @@ function SectionField({
   );
 }
 
-const singerChoices = (artists: string[]) =>
-  artists.length > 1 ? [...artists, artists.join(" & ")] : artists;
+const singerChoices = (artists: string[], combos: string[] = []) => {
+  const out = [...artists];
+  const add = (choice: string) => {
+    if (!out.some((existing) => sameVoiceSet(existing, choice))) out.push(choice);
+  };
+  for (const combo of combos) add(combo);
+  if (artists.length > 1) add(artists.join(" & "));
+  return out;
+};
 
 /** "Differs from Genius" items waved off, where Genius has it wrong. */
 const IGNORED_GENIUS = "lyssna.ttml.genius-ignored";
@@ -2471,6 +2480,7 @@ export function TtmlCreator({
   };
   const knownArtists = () =>
     songArtists(lines, track?.artists.map((artist) => artist.name) ?? []);
+  const savedCombos = () => songCombinedVoices(lines);
   const voiceGroup = (index: number): MenuAction[][] => {
     const secIdx = sectionStart(lines, index);
     if (secIdx < 0) return [];
@@ -2485,13 +2495,31 @@ export function TtmlCreator({
     const targets = picked.has(index) ? picked : [index];
     const together = togetherVoice(lines, index);
     const currentSinger = lineSinger(lines, index);
-    const dialogChoices = known.filter(
+    const emptyBoth =
+      secVoices.length === 0 && otherArtists.length === 2
+        ? `${otherArtists[0]} & ${otherArtists[1]}`
+        : undefined;
+    const pairWithOther =
+      secVoices.length === 1 && otherArtists.length === 1
+        ? `${secVoices[0]} & ${otherArtists[0]}`
+        : undefined;
+    const extraCombos = savedCombos().filter(
+      (combo) =>
+        !secVoices.some((voice) => sameVoiceSet(voice, combo)) &&
+        (!together || !sameVoiceSet(together, combo)) &&
+        (!emptyBoth || !sameVoiceSet(emptyBoth, combo)) &&
+        (!pairWithOther || !sameVoiceSet(pairWithOther, combo)),
+    );
+    const soloDialogChoices = known.filter(
       (name) =>
         !currentSinger ||
         !artistNames(currentSinger).some(
           (each) => each.toLowerCase() === name.toLowerCase(),
         ),
     );
+    const dialogChoices = currentSinger
+      ? soloDialogChoices
+      : [...soloDialogChoices, ...extraCombos];
     return [
       [
         ...secVoices.map((voice, at) => ({
@@ -2512,10 +2540,19 @@ export function TtmlCreator({
           label: `Sung by ${artist}`,
           run: () => setLines(assignLineArtist(lines, targets, artist, false)),
         })),
-        ...(secVoices.length === 1 && otherArtists.length === 1
+        ...(emptyBoth
           ? [
               {
-                label: `Sung by ${secVoices[0]} & ${otherArtists[0]}`,
+                label: "Sung by both",
+                run: () =>
+                  setLines(assignLineArtist(lines, targets, emptyBoth, false)),
+              },
+            ]
+          : []),
+        ...(pairWithOther
+          ? [
+              {
+                label: `Sung by ${pairWithOther}`,
                 run: () =>
                   setLines(
                     assignLineArtist(lines, targets, otherArtists[0], true),
@@ -2523,6 +2560,10 @@ export function TtmlCreator({
               },
             ]
           : []),
+        ...extraCombos.slice(0, 5).map((combo) => ({
+          label: `Sung by ${combo}`,
+          run: () => setLines(assignLineArtist(lines, targets, combo, false)),
+        })),
         {
           label: "Add artist…",
           run: () =>
@@ -2553,13 +2594,31 @@ export function TtmlCreator({
     const words = targets.length > 1 ? "Words" : "Word";
     const together = togetherVoice(lines, at.line);
     const currentSinger = unitSinger(lines, at);
-    const dialogChoices = known.filter(
+    const emptyBoth =
+      secVoices.length === 0 && otherArtists.length === 2
+        ? `${otherArtists[0]} & ${otherArtists[1]}`
+        : undefined;
+    const pairWithOther =
+      secVoices.length === 1 && otherArtists.length === 1
+        ? `${secVoices[0]} & ${otherArtists[0]}`
+        : undefined;
+    const extraCombos = savedCombos().filter(
+      (combo) =>
+        !secVoices.some((voice) => sameVoiceSet(voice, combo)) &&
+        (!together || !sameVoiceSet(together, combo)) &&
+        (!emptyBoth || !sameVoiceSet(emptyBoth, combo)) &&
+        (!pairWithOther || !sameVoiceSet(pairWithOther, combo)),
+    );
+    const soloDialogChoices = known.filter(
       (name) =>
         !currentSinger ||
         !artistNames(currentSinger).some(
           (each) => each.toLowerCase() === name.toLowerCase(),
         ),
     );
+    const dialogChoices = currentSinger
+      ? soloDialogChoices
+      : [...soloDialogChoices, ...extraCombos];
     return [
       [
         ...secVoices.map((voice, index) => ({
@@ -2580,10 +2639,19 @@ export function TtmlCreator({
           label: `${words} sung by ${artist}`,
           run: () => setLines(assignUnitArtist(lines, targets, artist, false)),
         })),
-        ...(secVoices.length === 1 && otherArtists.length === 1
+        ...(emptyBoth
           ? [
               {
-                label: `${words} sung by ${secVoices[0]} & ${otherArtists[0]}`,
+                label: `${words} sung by both`,
+                run: () =>
+                  setLines(assignUnitArtist(lines, targets, emptyBoth, false)),
+              },
+            ]
+          : []),
+        ...(pairWithOther
+          ? [
+              {
+                label: `${words} sung by ${pairWithOther}`,
                 run: () =>
                   setLines(
                     assignUnitArtist(lines, targets, otherArtists[0], true),
@@ -2591,6 +2659,10 @@ export function TtmlCreator({
               },
             ]
           : []),
+        ...extraCombos.slice(0, 5).map((combo) => ({
+          label: `${words} sung by ${combo}`,
+          run: () => setLines(assignUnitArtist(lines, targets, combo, false)),
+        })),
         {
           label:
             targets.length > 1 ? "Add artist to words…" : "Add artist to word…",
@@ -5106,7 +5178,7 @@ export function TtmlCreator({
                         <SectionField
                           label="Section singers"
                           value={line.singer ?? ""}
-                          choices={singerChoices(knownArtists())}
+                          choices={singerChoices(knownArtists(), savedCombos())}
                           onDone={(value) => {
                             setEditingSection(null);
                             if (value !== null)

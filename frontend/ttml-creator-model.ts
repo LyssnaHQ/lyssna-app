@@ -2861,7 +2861,7 @@ export function songArtists(
   return result;
 }
 
-const sameVoiceSet = (a: string, b: string) => {
+export const sameVoiceSet = (a: string, b: string) => {
   const left = artistNames(a)
     .map((name) => name.toLowerCase())
     .sort();
@@ -2873,6 +2873,39 @@ const sameVoiceSet = (a: string, b: string) => {
     left.every((name, index) => name === right[index])
   );
 };
+
+/** Multi-artist combinations already used anywhere in the song (sections, lines or words). */
+export function songCombinedVoices(lines: CreatorLine[]): string[] {
+  const result: string[] = [];
+  const add = (raw?: string) => {
+    const clean = raw?.trim();
+    if (!clean) return;
+    const names = artistNames(clean);
+    if (names.length < 2) return;
+    const label = names.join(" & ");
+    if (result.some((existing) => sameVoiceSet(existing, label))) return;
+    result.push(label);
+  };
+  let secVoices: string[] = [];
+  for (const line of lines) {
+    if (line.part) {
+      secVoices = line.singer ? voicesOf(line.singer) : [];
+      for (const voice of secVoices) {
+        if (artistNames(voice).length > 1) add(voice);
+      }
+      if (line.singer && !line.singer.includes(",") && secVoices.length >= 2) {
+        add(togetherOf(secVoices));
+      }
+    }
+    const activeLine = validSectionVoice(secVoices, line.sungBy);
+    if (activeLine) add(activeLine);
+    for (const unit of line.units) {
+      const activeUnit = validSectionVoice(secVoices, unit.sungBy);
+      if (activeUnit) add(activeUnit);
+    }
+  }
+  return result;
+}
 
 function formatSectionVoices(voices: string[]): string {
   if (voices.length <= 1) return voices[0] ?? "";

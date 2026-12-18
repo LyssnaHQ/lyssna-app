@@ -38,6 +38,7 @@ import {
   setSectionSinger,
   sectionStart,
   songArtists,
+  songCombinedVoices,
   assignLineArtist,
   assignUnitArtist,
   lineVoice,
@@ -1772,6 +1773,35 @@ describe("assigning artists from lines and words", () => {
       "ZVC",
       "D A N N Y",
     ]);
+  });
+
+  it("assigns a combined voice on an empty section and remembers combos across sections", () => {
+    let lines = parseText("Line one\nLine two\nLine three\nLine four");
+    lines = setSection(lines, 0, "Verse");
+    lines = setSection(lines, 2, "Chorus");
+    lines = assignLineArtist(lines, [0], "Hatsune Miku & Kasane Teto", false);
+    expect(lines[0].singer).toBe("Hatsune Miku & Kasane Teto");
+    expect(lines[0].sungBy).toBe("Hatsune Miku & Kasane Teto");
+    expect(lineVoice(lines, 0)).toBe(TOGETHER);
+    expect(songCombinedVoices(lines)).toEqual(["Hatsune Miku & Kasane Teto"]);
+
+    // Order-insensitive deduplication and explicit group voices in comma headings.
+    lines = setSectionSinger(lines, 2, "TAK, Kasane Teto & Hatsune Miku");
+    expect(songCombinedVoices(lines)).toEqual(["Hatsune Miku & Kasane Teto"]);
+
+    // Stale overrides after clearing a section's singers are ignored.
+    lines = setSectionSinger(lines, 0, "TAK");
+    lines = setSectionSinger(lines, 2, "TAK, Hatsune Miku, Kasane Teto");
+    expect(songCombinedVoices(lines)).toEqual([]);
+
+    // Active together override in a 3-singer section is remembered.
+    lines = assignUnitArtist(
+      lines,
+      [{ line: 2, unit: 0 }],
+      "Hatsune Miku & Kasane Teto",
+      false,
+    );
+    expect(songCombinedVoices(lines)).toEqual(["Hatsune Miku & Kasane Teto"]);
   });
 });
 

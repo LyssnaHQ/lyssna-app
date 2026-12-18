@@ -19985,6 +19985,28 @@ test("TTML Creator names sections from Genius without touching timings", async (
     );
   const words = await read();
   expect(words.length).toBeGreaterThan(1);
+  // Empty section on a 2-artist track ("Juice WRLD, Marshmello") offers "Sung by both".
+  await creator.locator(".ttml-line").first().click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Line actions" })
+    .getByRole("menuitem", { name: "Start a section here…" })
+    .click();
+  await page
+    .getByRole("menu", { name: "Section actions" })
+    .getByRole("menuitem", { name: "Verse", exact: true })
+    .click();
+  await creator.locator(".ttml-line").first().click({ button: "right" });
+  await expect(
+    page
+      .getByRole("menu", { name: "Line actions" })
+      .getByRole("menuitem", { name: "Sung by both" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await creator.locator(".ttml-part").first().click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Section actions" })
+    .getByRole("menuitem", { name: "Remove section" })
+    .click();
   await page.evaluate(
     (words) =>
       ((window as any).__geniusText = [
@@ -20111,10 +20133,26 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(creator.locator(".ttml-line").nth(2)).toHaveClass(
     /sung-together/,
   );
+  await creator.locator(".ttml-line").nth(1).click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Line actions" })
+    .getByRole("menuitem", { name: "Sung by Aiko & ZVC" })
+    .click();
+  await expect(creator.locator(".ttml-part").nth(1)).toHaveText(
+    "Chorus - Aiko & ZVC",
+  );
+  await expect(creator.locator(".ttml-line").nth(1)).toHaveClass(
+    /sung-together/,
+  );
+  await creator.locator(".ttml-part").nth(1).click({ button: "right" });
+  await sections.getByRole("menuitem", { name: "Edit singers…" }).click();
+  await creator.getByLabel("Section singers").fill("");
+  await creator.getByLabel("Section singers").press("Enter");
+  await expect(creator.locator(".ttml-part").nth(1)).toHaveText("Chorus");
   await creator.locator(".ttml-line").first().click({ button: "right" });
   await page
     .getByRole("menu", { name: "Line actions" })
-    .getByRole("menuitem", { name: "Sung by Aiko" })
+    .getByRole("menuitem", { name: "Sung by Aiko", exact: true })
     .click();
   await expect(creator.locator(".ttml-part").first()).toHaveText(
     "Intro - Someone & Aiko",
