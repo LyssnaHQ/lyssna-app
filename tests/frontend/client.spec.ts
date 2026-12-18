@@ -17539,6 +17539,24 @@ test("the discography page shows the drawing mic while releases load", async ({
   ).toBeLessThan(2);
 });
 
+test("the discography header stays see-through with Liquid Glass", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__discography = { pending: true };
+  });
+  await startClient(page, "discography:0123456789abcdefghijkl");
+  await openSettings(page, "Appearance");
+  await page.getByRole("switch", { name: "Liquid Glass" }).check();
+  await page.keyboard.press("Escape");
+  const header = page.locator(".discography-header");
+  await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const panel = await page.locator(".center-panel").boundingBox();
+  const box = await header.boundingBox();
+  expect(Math.abs(box!.x - panel!.x)).toBeLessThan(2);
+  expect(Math.abs(box!.width - panel!.width)).toBeLessThan(2);
+});
+
 test("the discography page lists each release with its songs", async ({
   page,
 }) => {

@@ -192,6 +192,17 @@
   backdrop-filter: var(--glass-blur);
   border-radius: 18px 18px 0 0;
 }
+/* Discography's header stays see-through, like Home's bar, and only
+   frosts what scrolls under it. It spans the page's padding so the blur
+   has no edge. */
+.liquid-glass .discography-header {
+  margin-inline: -28px;
+  padding-inline: 28px;
+  background: transparent;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-radius: 18px 18px 0 0;
+}
 .liquid-glass .artist-about-card {
   background-color: light-dark(#00000012, #ffffff12);
 }
