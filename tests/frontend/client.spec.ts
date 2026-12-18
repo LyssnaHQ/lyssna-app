@@ -22520,6 +22520,44 @@ test("TTML Creator merges picked words on Shift+double-click", async ({
   await expect(word("lyric")).toHaveCount(0);
 });
 
+test("TTML Creator drops a line dragged into the gap between lines", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const cards = creator.locator(".ttml-card");
+  await expect(cards.nth(2)).toBeVisible();
+  await expect(
+    cards.first().getByRole("button", { name: "Select line 1" }),
+  ).toBeVisible();
+  await expect(cards.first().getByRole("button", { name: "Background" })).toBeVisible();
+  await expect(cards.first().getByRole("button", { name: "Duet" })).toBeVisible();
+  const list = creator.locator(".ttml-lines");
+  const listBox = (await list.boundingBox())!;
+  const second = (await cards.nth(1).boundingBox())!;
+  const third = (await cards.nth(2).boundingBox())!;
+  const gapY = (second.y + second.height + third.y) / 2;
+  await cards
+    .first()
+    .getByRole("button", { name: "Select line 1" })
+    .dragTo(list, {
+      targetPosition: { x: 200, y: gapY - listBox.y },
+    });
+  await expect(cards.nth(1).locator(".ttml-word").last()).toHaveText("1");
+  await expect(cards.first().locator(".ttml-word").last()).toHaveText("2");
+});
+
 test("TTML Creator word menu splits words and moves them to new lines", async ({
   page,
 }) => {

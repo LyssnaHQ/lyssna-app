@@ -412,6 +412,11 @@ const LineAdder = memo(function LineAdder({
       aria-label={`Add words to line ${line + 1}`}
       placeholder="Type word here"
       spellCheck={false}
+      draggable={false}
+      onDragStart={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onFocus={() => onFocus(line)}
       onKeyDown={(event) => onKeyDown(event, line)}
     />
@@ -2451,6 +2456,21 @@ export function TtmlCreator({
     setCursor((at) =>
       clampCursor(result.lines, { ...at, line: result.order.indexOf(at.line) }),
     );
+  };
+  const lineAtPointer = (y: number) => {
+    const rows = list.current?.querySelectorAll<HTMLElement>(
+      ":scope > [data-line]",
+    );
+    if (!rows?.length) return null;
+    for (const row of rows) {
+      const box = row.getBoundingClientRect();
+      if (y > box.bottom) continue;
+      return {
+        line: Number(row.dataset.line),
+        before: y < box.top + box.height / 2,
+      };
+    }
+    return { line: Number(rows[rows.length - 1].dataset.line), before: false };
   };
   const dropClass = (key: string) =>
     drop.startsWith(`${key}:`) ? ` drop-${drop.slice(key.length + 1)}` : "";
@@ -5086,6 +5106,20 @@ export function TtmlCreator({
             }}
             onDragEnd={endDrag}
             onDragOverCapture={(event) => drag && scrollWhileDragging(event)}
+            // Gaps between cards and rows not drawn yet still take a line.
+            onDragOver={(event) => {
+              const at = drag?.kind === "line" && lineAtPointer(event.clientY);
+              if (at)
+                over(
+                  event,
+                  `line:${at.line}:${at.before ? "before" : "after"}`,
+                );
+            }}
+            onDrop={(event) => {
+              const at = drag?.kind === "line" && lineAtPointer(event.clientY);
+              if (drag?.kind === "line" && at)
+                landLines(event, drag, at.before ? at.line : at.line + 1);
+            }}
             onWheel={() => {
               scrolledAt.current = Date.now();
               cancelAnimationFrame(glide.current);
@@ -5117,7 +5151,7 @@ export function TtmlCreator({
                     <div
                       ref={watchLine}
                       data-line={lineIndex}
-                      className="ttml-line-slot"
+                      className={`ttml-line-slot${dropClass(`line:${lineIndex}`)}`}
                       style={{
                         height: heights.current.get(lineIndex) ?? LINE_GUESS_PX,
                       }}
@@ -5125,11 +5159,32 @@ export function TtmlCreator({
                   </Fragment>
                 );
               const adder = (
-                <LineAdder
-                  line={lineIndex}
-                  onFocus={focusAdder}
-                  onKeyDown={adderKeyDown}
-                />
+                <>
+                  <LineAdder
+                    line={lineIndex}
+                    onFocus={focusAdder}
+                    onKeyDown={adderKeyDown}
+                  />
+                  <button
+                    type="button"
+                    className="ttml-line-select"
+                    aria-label={`Select line ${lineIndex + 1}`}
+                    aria-pressed={picked.has(lineIndex)}
+                    title={`Select line. Shift-click to select a range. ${MODIFIER}-click to add or remove it. Drag to move it.`}
+                    draggable
+                    onDragStart={(event) => dragLines(event, lineIndex)}
+                    onClick={() => {
+                      pickedFrom.current = lineIndex;
+                      setPicked(new Set([lineIndex]));
+                      if (cursor.line !== lineIndex) {
+                        clickedLine.current = true;
+                        setCursor(
+                          clampCursor(lines, { line: lineIndex, unit: 0 }),
+                        );
+                      }
+                    }}
+                  />
+                </>
               );
               return (
                 <Fragment key={lineIndex}>
@@ -5721,7 +5776,7 @@ export function TtmlCreator({
                         title="Background vocal"
                         onClick={() => flagLine(lineIndex, "background")}
                       >
-                        BG
+                        Background
                       </button>
                       <button
                         className={line.opposite ? "active" : ""}
@@ -5729,7 +5784,7 @@ export function TtmlCreator({
                         title="Second singer"
                         onClick={() => flagLine(lineIndex, "opposite")}
                       >
-                        v2
+                        Duet
                       </button>
                       <button
                         title="Delete line"
