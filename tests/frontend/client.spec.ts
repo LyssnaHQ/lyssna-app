@@ -599,12 +599,12 @@ test("the lyrics visualiser is off by default and draws tinted bars when on", as
     };
   });
   expect(layer).toEqual({ z: "-1", afterAmbience: true });
-  // The loading placeholders cover the bars rather than letting them through.
+  // The loading placeholders stay translucent glass over the bars.
   const placeholder = page.locator(".lyrics-skeleton-lines span").first();
   await expect(placeholder).toBeVisible();
   expect(
     await placeholder.evaluate((span) => getComputedStyle(span).backgroundColor),
-  ).not.toMatch(/rgba|\//);
+  ).toMatch(/rgba|\//);
 });
 
 test("playing bars follow this computer's audio levels", async ({ page }) => {

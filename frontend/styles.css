@@ -8023,15 +8023,6 @@ button.contributor-avatar {
   background: light-dark(#00000017, #ffffff17);
   overflow: hidden;
 }
-/* Translucent placeholders let the visualiser's bars show through, so they
-   looked drawn under them; solid ones sit visibly on top. */
-.lyrics-page:has(> .lyrics-visualiser) .lyrics-skeleton-lines span {
-  background: color-mix(
-    in srgb,
-    var(--lyrics-cover-color, #808080) 14%,
-    light-dark(#e2e2e2, #262626)
-  );
-}
 .lyrics-skeleton-lines span::after {
   content: "";
   position: absolute;
