@@ -32,7 +32,8 @@ export type FormatCategory =
   | "brackets"
   | "structure"
   | "censoring"
-  | "content_version";
+  | "content_version"
+  | "timing";
 
 export interface FormatIssue {
   id: string;
@@ -52,6 +53,9 @@ export interface FormatIssue {
   alternatives?: string[];
   word?: string;
   disputed: boolean;
+  /** The flagged word's timing, on timing problems. */
+  begin_ms?: number;
+  end_ms?: number;
 }
 
 export interface Capitalisation {
@@ -91,7 +95,23 @@ export const CATEGORY_NAMES: Record<FormatCategory, string> = {
   structure: "Structure",
   censoring: "Censoring",
   content_version: "Song version",
+  timing: "Timing",
 };
+
+/** Problem kinds in panel order; ones the app doesn't know yet go last. */
+export function categoriesOf(issues: FormatIssue[]): string[] {
+  const known = Object.keys(CATEGORY_NAMES);
+  const extra = issues
+    .map((issue) => issue.category as string)
+    .filter((category) => !known.includes(category));
+  return [...known, ...new Set(extra)];
+}
+
+export const categoryName = (category: string) =>
+  CATEGORY_NAMES[category as FormatCategory] ??
+  category
+    .replace(/_/g, " ")
+    .replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
 
 export const blocks = (issue: FormatIssue) =>
   issue.severity === "error" && !issue.disputed;

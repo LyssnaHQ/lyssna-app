@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   applyFix,
+  categoriesOf,
+  categoryName,
   fixTarget,
   issueCursor,
   type FormatCheck,
@@ -194,5 +196,18 @@ describe("background vocals in TTML", () => {
       durationMs: 5000,
     } as never);
     expect(ttml).toMatch(/ttm:role="x-bg"[^>]*><span[^>]*>\(yeah\)<\/span>/);
+  });
+});
+
+describe("problem kinds", () => {
+  it("lists timing and keeps kinds the app doesn't know yet", () => {
+    const kinds = categoriesOf([
+      issue({ category: "timing" }),
+      issue({ category: "regional_spelling" as never }),
+    ]);
+    expect(kinds).toContain("timing");
+    expect(kinds.at(-1)).toBe("regional_spelling");
+    expect(categoryName("timing")).toBe("Timing");
+    expect(categoryName("regional_spelling")).toBe("Regional spelling");
   });
 });

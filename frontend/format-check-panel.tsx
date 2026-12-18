@@ -11,12 +11,13 @@ import {
 import { rpc } from "./bridge";
 import { setArtistStyle, type CapitalisationStyle } from "./review-api";
 import type { Track } from "./types";
+import { formatTime } from "./ttml-creator-model";
 import {
-  CATEGORY_NAMES,
+  categoriesOf,
+  categoryName,
   blocks,
   formatLine,
   type ContentVersionName,
-  type FormatCategory,
   type FormatCheck,
   type FormatChoice,
   type FormatIssue,
@@ -293,7 +294,7 @@ function FormatResults({
   onFix: (issue: FormatIssue, replacement: string) => void;
   onJump: (issue: FormatIssue) => void;
 }) {
-  const groups = (Object.keys(CATEGORY_NAMES) as FormatCategory[])
+  const groups = categoriesOf(check.issues)
     .map((category) => ({
       category,
       issues: check.issues.filter((issue) => issue.category === category),
@@ -361,7 +362,7 @@ function FormatResults({
       {groups.map(({ category, issues }) => (
         <section key={category} className="format-group">
           <h4>
-            {CATEGORY_NAMES[category]}
+            {categoryName(category)}
             <span>{issues.length}</span>
           </h4>
           {issues.map((issue) => (
@@ -489,6 +490,11 @@ function FormatIssueRow({
             {line.text.slice(0, issue.start)}
             <mark>{shown(line.text.slice(issue.start, issue.end) || " ")}</mark>
             {line.text.slice(issue.end)}
+          </p>
+        )}
+        {issue.begin_ms !== undefined && issue.end_ms !== undefined && (
+          <p className="format-times">
+            {formatTime(issue.begin_ms)} → {formatTime(issue.end_ms)}
           </p>
         )}
         <div className="format-fixes">

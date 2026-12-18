@@ -1874,6 +1874,12 @@
   background: #f5b40047;
   box-shadow: 0 2px 0 #f5b400;
 }
+.format-times {
+  margin: 0;
+  color: var(--muted);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+}
 .format-fixes {
   display: flex;
   flex-wrap: wrap;
