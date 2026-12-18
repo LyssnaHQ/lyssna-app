@@ -363,9 +363,18 @@ pub fn check(build: bool) -> Result<Status> {
         status(Status::Current);
         return Ok(Status::Current);
     }
-    if ready().as_deref() == Some(latest.as_str()) {
-        status(Status::Ready(latest.clone()));
-        return Ok(Status::Ready(latest));
+    // A build waiting to install stays the offer, so the update prompt
+    // doesn't swap to a newer commit while someone is looking at it. The
+    // newer one is offered after this one installs.
+    let staged = READY.lock().ok().and_then(|ready| {
+        ready
+            .as_ref()
+            .filter(|(_, path)| path.is_file())
+            .map(|(commit, _)| commit.clone())
+    });
+    if let Some(staged) = staged {
+        status(Status::Ready(staged.clone()));
+        return Ok(Status::Ready(staged));
     }
     status(Status::Available(latest.clone()));
     if !(build || automatic) {
