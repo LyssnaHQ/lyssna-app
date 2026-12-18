@@ -4138,7 +4138,7 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
     "Apple Music,Timer",
   );
   await expect(credits.locator(".community-lead")).toHaveText(
-    "Lyrics provided by: Apple Music (via Lyssna)",
+    "Lyrics provided by: Apple Music",
   );
   const apple = contributors.locator(".contributor-avatar").first();
   await expect(apple).toHaveAttribute("aria-label", "Apple Music");

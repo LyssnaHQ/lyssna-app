@@ -1692,7 +1692,7 @@ const LyricCredits = memo(function LyricCredits({
       person.share > best.share ? person : best,
     );
     const provider =
-      top.source === "apple_music" ? "Apple Music (via Lyssna)" : "Lyssna";
+      top.source === "apple_music" ? "Apple Music" : "Lyssna";
     return (
       <div
         className={`lyric-source community-credits lyssna-credits ${expanded ? "expanded" : ""}`}
@@ -1769,7 +1769,7 @@ const LyricCredits = memo(function LyricCredits({
             }
             disabled={!lyrics.source_credit.url.startsWith("https://")}
           >
-            Apple Music (via Lyssna)
+            Apple Music
           </button>
         </>
       ) : lyrics.source_credit ? (
