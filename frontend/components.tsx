@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { artworkFor, isLocalCover } from "./artwork";
+import { useCanvasSource } from "./canvas-source";
 import { LyricsCanvas } from "./canvas-lyrics";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 import { SpaceGravityLyrics } from "./space-gravity-lyrics";
@@ -3466,26 +3467,7 @@ function FullscreenVolume({
   );
 }
 
-// Videos warmed before playback so a Canvas starts at once instead of
-// showing its still poster while it downloads.
-const warmCanvases = new Map<string, HTMLVideoElement>();
-export function preloadCanvas(url: string) {
-  if (!url.startsWith("https://") || warmCanvases.has(url)) return;
-  if (warmCanvases.size >= 6) {
-    const [oldest, video] = warmCanvases.entries().next().value!;
-    video.removeAttribute("src");
-    video.load();
-    warmCanvases.delete(oldest);
-  }
-  const video = document.createElement("video");
-  // Must match the players' CORS mode, or the cached answer fails them.
-  video.crossOrigin = "anonymous";
-  video.muted = true;
-  video.preload = "auto";
-  video.src = url;
-  video.load();
-  warmCanvases.set(url, video);
-}
+export { preloadCanvas } from "./canvas-source";
 const canvasRequests = new Set<string>();
 export function prefetchCanvas(uri: string) {
   if (canvasRequests.has(uri)) return;
@@ -3562,10 +3544,11 @@ function CanvasArtwork({
   onOpen: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  const { src, retry } = useCanvasSource(video, playing, reduceMotion ? undefined : url);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const element = video.current;
-    if (!element) return;
+    if (!element || !src) return;
     let visible = true;
     const update = () => {
       if (playing && visible && !document.hidden && !reduceMotion)
@@ -3584,7 +3567,7 @@ function CanvasArtwork({
       document.removeEventListener("visibilitychange", update);
       element.pause();
     };
-  }, [url, playing, reduceMotion]);
+  }, [src, playing, reduceMotion]);
   if (!url || failed || reduceMotion)
     return (
       <Cover
@@ -3616,14 +3599,14 @@ function CanvasArtwork({
         ref={video}
         data-canvas-video
         crossOrigin="anonymous"
-        src={url}
+        src={src}
         muted
         loop
         playsInline
         autoPlay={playing && !reduceMotion}
         preload="auto"
         poster={imageOf(track.album.images)}
-        onError={() => setFailed(true)}
+        onError={() => { if (!retry()) setFailed(true); }}
       />
     </button>
   );

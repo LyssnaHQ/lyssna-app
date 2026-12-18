@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { IS_MAC } from "./platform";
+import { useCanvasSource } from "./canvas-source";
 import { frameDue } from "./frame-cap";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 
@@ -23,7 +24,7 @@ export function LyricsCanvas(props: LyricsCanvasProps) {
   return embed ? (
     <LyricsEmbed id={embed} {...props} />
   ) : (
-    <LyricsCanvasVideo {...props} />
+    <LyricsCanvasVideo key={props.url} {...props} />
   );
 }
 
@@ -65,10 +66,10 @@ function LyricsCanvasVideo({
   onActive,
 }: LyricsCanvasProps) {
   const video = useRef<HTMLVideoElement>(null);
+  const { src, retry } = useCanvasSource(video, playing, url);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    setFailed(false);
-    onActive?.(false);
+    onActive?.(!!video.current && video.current.readyState >= 2);
   }, [url, onActive]);
   const latestSync = useRef(syncTimeMs);
   latestSync.current = syncTimeMs;
@@ -119,10 +120,10 @@ function LyricsCanvasVideo({
   }, [url]);
   useEffect(() => {
     const element = video.current;
-    if (!element) return;
+    if (!element || !src) return;
     if (playing) void element.play().catch(() => {});
     else element.pause();
-  }, [playing, url]);
+  }, [playing, src]);
   useEffect(() => {
     const element = video.current;
     const canvas = backdrop?.current;
@@ -143,7 +144,7 @@ function LyricsCanvasVideo({
           // frame, so pausing must not swap the page back to the artwork.
           onLoadedData={() => onActive?.(true)}
           onPlaying={() => onActive?.(true)}
-          src={url}
+          src={src}
           poster={poster}
           muted
           loop
@@ -151,6 +152,7 @@ function LyricsCanvasVideo({
           preload="auto"
           autoPlay={playing}
           onError={() => {
+            if (retry()) return;
             setFailed(true);
             onActive?.(false);
           }}

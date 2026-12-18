@@ -12355,6 +12355,51 @@ test("custom font lyric fill covers tall letters at every sweep position", async
   expect(before.equals(expanded)).toBe(true);
 });
 
+test("Spotify Canvas retries a failed download and advances beyond the poster", async ({ page }) => {
+  await startClient(page);
+  await playLyricTrack(page);
+  await showLyrics(page);
+  const clip = await page.evaluate(async () => {
+    const surface = document.createElement("canvas");
+    surface.width = surface.height = 64;
+    const context = surface.getContext("2d")!;
+    const recorder = new MediaRecorder(surface.captureStream(20));
+    const parts: Blob[] = [];
+    const done = new Promise<Blob>((resolve) => {
+      recorder.ondataavailable = event => parts.push(event.data);
+      recorder.onstop = () => resolve(new Blob(parts));
+    });
+    recorder.start();
+    for (const colour of ["red", "blue", "green", "purple"]) {
+      context.fillStyle = colour;
+      context.fillRect(0, 0, 64, 64);
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    recorder.stop();
+    return [...new Uint8Array(await (await done).arrayBuffer())];
+  });
+  const url = "https://canvaz.scdn.co/test.cnvs.mp4";
+  let requests = 0;
+  await page.route(url, route => {
+    if (++requests === 1) return route.abort();
+    return route.fulfill({
+      contentType: "video/webm",
+      headers: { "access-control-allow-origin": "*" },
+      body: Buffer.from(clip),
+    });
+  });
+  await page.evaluate(({uri, url}) => {
+    const host = (window as any).__clientTest;
+    host.emit({ type: "canvas_prefetch", uri, url });
+    host.emit({ type: "canvas", uri, url });
+  }, { uri: track.uri, url });
+  const video = page.locator(".lyrics-canvas-cover video");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.15);
+  await expect(page.locator(".lyrics-canvas-backdrop")).toHaveAttribute("data-painted", "");
+  await expect(page.locator(".now-playing video")).toHaveCount(0);
+  expect(requests).toBe(2);
+});
+
 test("NPV uses album artwork while Canvas plays on the lyrics page", async ({
   page,
 }) => {
