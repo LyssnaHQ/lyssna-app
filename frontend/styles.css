@@ -2821,7 +2821,11 @@ small {
   grid-auto-flow: column;
   grid-auto-columns: clamp(150px, 16cqi, 210px);
   gap: 24px;
-  overflow: hidden;
+  /* Trackpads and Shift+wheel scroll the row sideways. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   padding: 0 24px 30px;
 }
 .album-grid .album-tile {
@@ -8632,6 +8636,7 @@ button.contributor-avatar {
   grid-auto-flow: row;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   grid-auto-columns: auto;
+  overflow-x: hidden;
 }
 .artist-shelf-page {
   padding: 24px 28px 40px;

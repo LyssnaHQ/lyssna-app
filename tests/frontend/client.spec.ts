@@ -3034,6 +3034,15 @@ test("Home shelves keep header, player and DJ inside the window", async ({
   // One row clipped at the edge with a fade, like Spotify; Show all wraps it.
   const shelf = page.locator(".home-shelf-items");
   await expect(shelf).toHaveClass(/clipped/);
+  // A trackpad swipe scrolls the row sideways, and the fade goes at its end.
+  await shelf.hover();
+  await page.mouse.wheel(4000, 0);
+  await expect
+    .poll(() => shelf.evaluate((element) => element.scrollLeft))
+    .toBeGreaterThan(0);
+  await expect(shelf).not.toHaveClass(/clipped/);
+  await shelf.evaluate((element) => (element.scrollLeft = 0));
+  await expect(shelf).toHaveClass(/clipped/);
   await page.getByRole("button", { name: "Show all", exact: true }).click();
   await expect(shelf).toHaveClass(/expanded/);
   await expect(shelf).not.toHaveClass(/clipped/);

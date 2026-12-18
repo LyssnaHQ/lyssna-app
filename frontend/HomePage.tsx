@@ -63,16 +63,22 @@ export function Shelf({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [clipped, setClipped] = useState(false);
   const row = useRef<HTMLDivElement>(null);
-  // Fade the right edge only while cards run past it.
+  // Fade the right edge only while cards still run past it.
   useEffect(() => {
     const element = row.current;
     if (!element) return;
     const measure = () =>
-      setClipped(element.scrollWidth > element.clientWidth + 1);
+      setClipped(
+        element.scrollLeft + element.clientWidth + 1 < element.scrollWidth,
+      );
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    element.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", measure);
+    };
   }, [expanded, section.items.length]);
   const heading = shelfHeading(section);
   return (
