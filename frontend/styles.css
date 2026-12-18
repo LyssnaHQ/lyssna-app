@@ -4842,11 +4842,23 @@ small {
 }
 /* The page's edge and Now playing move on one curve, so the panel stays
    against the page instead of opening a gap or sliding over it. */
-/* The narrower page is drawn at its new size while its frame still
-   shrinks; fill the rest like the page instead of leaving a black strip. */
-::view-transition-new(center-panel) {
-  border-radius: 10px;
-  background: light-dark(#ebebeb, #141414);
+html[data-layout-narrows]::view-transition-old(center-panel) {
+  display: block;
+  animation: none;
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
+  overflow: clip;
+}
+html[data-layout-narrows]::view-transition-new(center-panel) {
+  animation: narrowed-page-in 0.42s linear both;
+}
+@keyframes narrowed-page-in {
+  0%,
+  92% {
+    opacity: 0;
+  }
 }
 ::view-transition-group(center-panel) {
   animation-duration: 0.42s;

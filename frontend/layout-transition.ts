@@ -35,8 +35,18 @@ export function animateLayout(
   }
   const root = document.documentElement;
   root.dataset.layoutChange = change;
-  const transition = start.call(document, () => flushSync(update));
+  const centre = () =>
+    document.querySelector(".center-panel")?.getBoundingClientRect().width ?? 0;
+  const before = centre();
+  const transition = start.call(document, () => {
+    flushSync(update);
+    // A narrowing page keeps its wider snapshot while its frame shrinks, so
+    // nothing empty shows beside it; the new layout fades in at the end.
+    if (centre() < before - 1) root.dataset.layoutNarrows = "";
+    else delete root.dataset.layoutNarrows;
+  });
   void transition.finished.finally(() => {
     if (root.dataset.layoutChange === change) delete root.dataset.layoutChange;
+    delete root.dataset.layoutNarrows;
   });
 }
