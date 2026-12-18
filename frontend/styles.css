@@ -8165,8 +8165,25 @@ button.contributor-avatar {
   pointer-events: none;
   color: color-mix(in srgb, var(--lyrics-cover-color, #fff) 55%, #fff);
 }
-/* The bars span the page. Soften them between the spectrum and the
-   sharp video, feathering the blur out where the Canvas meets the lyrics. */
+/* Canvas is translucent. Mask the spectrum itself so even bright bars
+   disappear under the video, then fade them in on the lyrics side. */
+.canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser {
+  mask-image: linear-gradient(
+    var(--canvas-direction),
+    transparent var(--canvas-width),
+    #000 calc(var(--canvas-width) + 3%)
+  );
+}
+.canvas-lyrics.instrumental:not(.narrow, .no-artwork) > .lyrics-visualiser {
+  --edge: calc((100% - var(--canvas-width)) / 2);
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(var(--edge) - 3%),
+    transparent var(--edge),
+    transparent calc(100% - var(--edge)),
+    #000 calc(103% - var(--edge))
+  );
+}
 .canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser + .lyrics-album::before {
   content: "";
   position: absolute;

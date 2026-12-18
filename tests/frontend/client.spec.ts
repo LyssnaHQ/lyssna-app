@@ -3492,12 +3492,16 @@ test("Canvas and its toolbar move together without restarting the video", async 
       const title = document
         .querySelector(".lyrics-title")!
         .getBoundingClientRect();
-      const bars = document.querySelector(".lyrics-visualiser")!.getBoundingClientRect();
+      const spectrum = document.querySelector(".lyrics-visualiser")!;
+      const bars = spectrum.getBoundingClientRect();
+      const mask = getComputedStyle(spectrum).maskImage;
       const blur = getComputedStyle(document.querySelector(".lyrics-album")!, "::before");
       const right = cover.left >= section.left + section.width / 2;
       const overhang = section.width * 0.03;
       return {
         fullWidth: Math.abs(bars.left - section.left) < 1 && Math.abs(bars.right - section.right) < 1,
+        masked: mask.includes(right ? "to left" : "to right") &&
+          mask.includes("rgba(0, 0, 0, 0) 47%") && mask.includes("50%"),
         blurBehind: blur.backdropFilter.includes("blur(") &&
           Math.abs(parseFloat(blur.width) - cover.width - overhang) < 1 &&
           Math.abs(parseFloat(right ? blur.right : blur.left)) < 1,
@@ -3516,7 +3520,7 @@ test("Canvas and its toolbar move together without restarting the video", async 
         titleRight: title.left > section.left + section.width / 2,
       };
     });
-  await expect.poll(layout).toMatchObject({ right: false, contained: true, fullWidth: true, blurBehind: true });
+  await expect.poll(layout).toMatchObject({ right: false, contained: true, fullWidth: true, masked: true, blurBehind: true });
   await expect.poll(async () => (await layout()).anchorX).toBeLessThan(2);
   await expect.poll(async () => (await layout()).anchorY).toBeLessThan(2);
   const cover = page.locator(".lyrics-canvas-cover");
@@ -3527,7 +3531,7 @@ test("Canvas and its toolbar move together without restarting the video", async 
   await flip.click();
   await expect
     .poll(layout)
-    .toMatchObject({ right: true, contained: true, fullWidth: true, blurBehind: true, titleRight: true });
+    .toMatchObject({ right: true, contained: true, fullWidth: true, masked: true, blurBehind: true, titleRight: true });
   await expect.poll(async () => (await layout()).anchorX).toBeLessThan(2);
   await expect.poll(async () => (await layout()).anchorY).toBeLessThan(2);
   expect(
@@ -3542,7 +3546,7 @@ test("Canvas and its toolbar move together without restarting the video", async 
   await flip.click();
   await expect
     .poll(layout)
-    .toMatchObject({ right: false, contained: true, fullWidth: true, blurBehind: true, titleRight: false });
+    .toMatchObject({ right: false, contained: true, fullWidth: true, masked: true, blurBehind: true, titleRight: false });
 });
 
 test("timed syllables lift independently and font choices apply separately", async ({
