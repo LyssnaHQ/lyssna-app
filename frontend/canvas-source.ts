@@ -6,13 +6,13 @@ const clips = new Map<string, Promise<Blob | null>>();
 const spotifyClip = (url?: string) =>
   !!url && /^https:\/\/(?:canvaz|video-fa)\.scdn\.co\//.test(url);
 
-async function download(url: string) {
+async function download(url: string, reload: boolean) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await fetch(url, {
         credentials: "omit",
         redirect: "error",
-        cache: attempt ? "reload" : "default",
+        cache: reload || attempt ? "reload" : "default",
         signal: AbortSignal.timeout(5000),
       });
       if (response.status !== 200) continue;
@@ -25,11 +25,13 @@ async function download(url: string) {
   return null;
 }
 
-function clip(url: string) {
+function clip(url: string, failed?: Promise<Blob | null>) {
   const existing = clips.get(url);
-  if (existing) return existing;
-  if (clips.size >= 6) clips.delete(clips.keys().next().value!);
-  const pending = download(url).then((blob) => {
+  // Both panels can reject the same cached bytes. Only the first one
+  // starts a fresh request, the other joins it.
+  if (existing && existing !== failed) return existing;
+  if (!existing && clips.size >= 6) clips.delete(clips.keys().next().value!);
+  const pending = download(url, !!failed).then((blob) => {
     if (!blob && clips.get(url) === pending) clips.delete(url);
     return blob;
   });
@@ -46,16 +48,38 @@ export function useCanvasSource(
   playing: boolean,
   url?: string,
 ) {
-  const [source, setSource] = useState<{ url: string; src: string }>();
+  const [source, setSource] = useState<{
+    url: string;
+    src: string;
+    retry: () => boolean;
+  }>();
   useEffect(() => {
     if (!url || !spotifyClip(url)) return;
     let disposed = false;
     let local: string | undefined;
-    void clip(url).then((blob) => {
+    // A full-size HTTP 200 response can still be a corrupt cached MP4.
+    // Reload it once before falling back to direct media playback.
+    const load = async (failed?: Promise<Blob | null>) => {
+      const pending = clip(url, failed);
+      const blob = await pending;
       if (disposed) return;
-      if (blob) local = URL.createObjectURL(blob);
-      setSource({ url, src: local ?? url });
-    });
+      if (local) URL.revokeObjectURL(local);
+      local = blob ? URL.createObjectURL(blob) : undefined;
+      let retrying = false;
+      const retry = () => {
+        if (!blob || disposed) return false;
+        if (retrying) return true;
+        retrying = true;
+        if (!failed) void load(pending);
+        else {
+          if (clips.get(url) === pending) clips.delete(url);
+          setSource({ url, src: url, retry: () => false });
+        }
+        return true;
+      };
+      setSource({ url, src: local ?? url, retry });
+    };
+    void load();
     return () => {
       disposed = true;
       if (local) URL.revokeObjectURL(local);
@@ -68,22 +92,15 @@ export function useCanvasSource(
     : url;
 
   // WebView can leave a media element on its poster without firing error.
-  // Retry a stalled local clip through the native URL once, never on pause.
-  const local = !!url && !!src && url !== src;
-  const retry = () => {
-    if (!local) return false;
-    clips.delete(url);
-    setSource({ url, src: url });
-    return true;
-  };
+  const retry = source?.url === url ? source?.retry : undefined;
   useEffect(() => {
     const element = video.current;
-    if (!element || !playing || !local) return;
+    if (!element || !playing || !retry || src === url) return;
     const start = element.currentTime;
     const timer = window.setTimeout(() => {
       if (!document.hidden && element.currentTime === start) retry();
     }, 3500);
     return () => clearTimeout(timer);
-  }, [video, playing, src, url, local]);
-  return { src, retry };
+  }, [video, playing, src, url, retry]);
+  return { src, retry: retry ?? (() => false) };
 }

@@ -8165,6 +8165,20 @@ button.contributor-avatar {
   pointer-events: none;
   color: color-mix(in srgb, var(--lyrics-cover-color, #fff) 55%, #fff);
 }
+/* Keep the entire spectrum on the lyrics side, including when mirrored. */
+.canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser {
+  width: calc(100% - var(--canvas-width));
+  left: auto;
+}
+.canvas-lyrics.artwork-right:not(.narrow, .no-artwork) > .lyrics-visualiser {
+  left: 0;
+  right: auto;
+}
+.canvas-lyrics.instrumental:not(.narrow, .no-artwork) > .lyrics-visualiser,
+.canvas-lyrics:is(.lyrics-outro, .ytm-fullscreen-video) > .lyrics-visualiser,
+.immersive .canvas-lyrics.video-background > .lyrics-visualiser {
+  display: none;
+}
 /* Space Gravity's words bounce off the bars, so they stay lower to leave
    the words room. */
 .lyrics-page.space-gravity > .lyrics-visualiser {

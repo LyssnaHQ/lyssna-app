@@ -3466,6 +3466,9 @@ test("Canvas and its toolbar move together without restarting the video", async 
     });
   await expect(page.locator(".lyrics-album")).toBeVisible();
   const overCover = await toolbarBox();
+  await page.evaluate(settings => (window as any).__clientTest.emit({
+    type: "settings", settings: { ...settings, lyrics_visualiser: true },
+  }), emptyState.settings);
   await emitCanvas(page);
   await expect(page.locator(".lyrics-canvas-cover video")).toBeVisible();
   // Canvas replacing the cover leaves the toolbar exactly where it was.
@@ -3489,7 +3492,9 @@ test("Canvas and its toolbar move together without restarting the video", async 
       const title = document
         .querySelector(".lyrics-title")!
         .getBoundingClientRect();
+      const bars = document.querySelector(".lyrics-visualiser")!.getBoundingClientRect();
       return {
+        separate: bars.width > 0 && (bars.left >= cover.right - 1 || bars.right <= cover.left + 1),
         right: cover.left >= section.left + section.width / 2,
         anchorX: Math.abs(
           cover.left >= section.left + section.width / 2
@@ -3505,7 +3510,7 @@ test("Canvas and its toolbar move together without restarting the video", async 
         titleRight: title.left > section.left + section.width / 2,
       };
     });
-  await expect.poll(layout).toMatchObject({ right: false, contained: true });
+  await expect.poll(layout).toMatchObject({ right: false, contained: true, separate: true });
   await expect.poll(async () => (await layout()).anchorX).toBeLessThan(2);
   await expect.poll(async () => (await layout()).anchorY).toBeLessThan(2);
   const cover = page.locator(".lyrics-canvas-cover");
@@ -3516,7 +3521,7 @@ test("Canvas and its toolbar move together without restarting the video", async 
   await flip.click();
   await expect
     .poll(layout)
-    .toMatchObject({ right: true, contained: true, titleRight: true });
+    .toMatchObject({ right: true, contained: true, separate: true, titleRight: true });
   await expect.poll(async () => (await layout()).anchorX).toBeLessThan(2);
   await expect.poll(async () => (await layout()).anchorY).toBeLessThan(2);
   expect(
@@ -3531,7 +3536,7 @@ test("Canvas and its toolbar move together without restarting the video", async 
   await flip.click();
   await expect
     .poll(layout)
-    .toMatchObject({ right: false, contained: true, titleRight: false });
+    .toMatchObject({ right: false, contained: true, separate: true, titleRight: false });
 });
 
 test("timed syllables lift independently and font choices apply separately", async ({
@@ -12355,50 +12360,56 @@ test("custom font lyric fill covers tall letters at every sweep position", async
   expect(before.equals(expanded)).toBe(true);
 });
 
-test("Spotify Canvas retries a failed download and advances beyond the poster", async ({ page }) => {
-  await startClient(page);
-  await playLyricTrack(page);
-  await showLyrics(page);
-  const clip = await page.evaluate(async () => {
-    const surface = document.createElement("canvas");
-    surface.width = surface.height = 64;
-    const context = surface.getContext("2d")!;
-    const recorder = new MediaRecorder(surface.captureStream(20));
-    const parts: Blob[] = [];
-    const done = new Promise<Blob>((resolve) => {
-      recorder.ondataavailable = event => parts.push(event.data);
-      recorder.onstop = () => resolve(new Blob(parts));
+for (const failure of ["failed download", "corrupt cache"] as const) {
+  test(`Spotify Canvas retries a ${failure} and advances beyond the poster`, async ({ page }) => {
+    await startClient(page);
+    await playLyricTrack(page);
+    await showLyrics(page);
+    const clip = await page.evaluate(async () => {
+      const surface = document.createElement("canvas");
+      surface.width = surface.height = 64;
+      const context = surface.getContext("2d")!;
+      const recorder = new MediaRecorder(surface.captureStream(20));
+      const parts: Blob[] = [];
+      const done = new Promise<Blob>((resolve) => {
+        recorder.ondataavailable = event => parts.push(event.data);
+        recorder.onstop = () => resolve(new Blob(parts));
+      });
+      recorder.start();
+      for (const colour of ["red", "blue", "green", "purple"]) {
+        context.fillStyle = colour;
+        context.fillRect(0, 0, 64, 64);
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      recorder.stop();
+      return [...new Uint8Array(await (await done).arrayBuffer())];
     });
-    recorder.start();
-    for (const colour of ["red", "blue", "green", "purple"]) {
-      context.fillStyle = colour;
-      context.fillRect(0, 0, 64, 64);
-      await new Promise(resolve => setTimeout(resolve, 150));
-    }
-    recorder.stop();
-    return [...new Uint8Array(await (await done).arrayBuffer())];
+    const url = "https://canvaz.scdn.co/test.cnvs.mp4";
+    await page.evaluate(({ uri, url, clip, failure }) => {
+      const host = (window as any).__clientTest;
+      const original = window.fetch;
+      host.clipRequests = [];
+      window.fetch = async (input, init) => {
+        if (input !== url) return original(input, init);
+        host.clipRequests.push(init?.cache);
+        // The broken entry has the right HTTP status, MIME type and length.
+        if (init?.cache !== "reload" && failure === "failed download")
+          throw new TypeError("Failed to fetch");
+        const bytes = init?.cache === "reload" ? new Uint8Array(clip) : new Uint8Array(clip.length);
+        return new Response(bytes, { headers: { "Content-Type": "video/webm" } });
+      };
+      host.emit({ type: "canvas_prefetch", uri, url });
+      host.emit({ type: "canvas", uri, url });
+    }, { uri: track.uri, url, clip, failure });
+    const video = page.locator(".lyrics-canvas-cover video");
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.15);
+    await expect(page.locator(".lyrics-canvas-backdrop")).toHaveAttribute("data-painted", "");
+    await expect(page.locator(".now-playing video")).toHaveCount(0);
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    expect(await page.evaluate(() => (window as any).__clientTest.clipRequests))
+      .toEqual(["default", "reload"]);
   });
-  const url = "https://canvaz.scdn.co/test.cnvs.mp4";
-  let requests = 0;
-  await page.route(url, route => {
-    if (++requests === 1) return route.abort();
-    return route.fulfill({
-      contentType: "video/webm",
-      headers: { "access-control-allow-origin": "*" },
-      body: Buffer.from(clip),
-    });
-  });
-  await page.evaluate(({uri, url}) => {
-    const host = (window as any).__clientTest;
-    host.emit({ type: "canvas_prefetch", uri, url });
-    host.emit({ type: "canvas", uri, url });
-  }, { uri: track.uri, url });
-  const video = page.locator(".lyrics-canvas-cover video");
-  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.15);
-  await expect(page.locator(".lyrics-canvas-backdrop")).toHaveAttribute("data-painted", "");
-  await expect(page.locator(".now-playing video")).toHaveCount(0);
-  expect(requests).toBe(2);
-});
+}
 
 test("NPV uses album artwork while Canvas plays on the lyrics page", async ({
   page,
