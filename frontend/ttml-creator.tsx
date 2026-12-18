@@ -1,5 +1,5 @@
 import { clippedTitle } from "./clipped-title";
-import { artistNames, voicesOf } from "./song-parts";
+import { voicesOf } from "./song-parts";
 import { resolveSongVoices, voiceStyleFor } from "./voice-colors";
 import {
   type CSSProperties,
@@ -49,6 +49,20 @@ import {
   Headphones,
   Layers,
   X,
+  TextSelect,
+  Pencil,
+  Eraser,
+  MessageSquare,
+  BetweenHorizontalStart,
+  BetweenHorizontalEnd,
+  Users,
+  BookmarkPlus,
+  TimerOff,
+  Replace,
+  CornerDownLeft,
+  Space,
+  Link2,
+  Merge,
 } from "lucide-react";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
 import { sectionsForUpload, youtubeMusicUploadBlock } from "./ttml-submission";
@@ -166,22 +180,11 @@ import {
   canSeed,
   sectionStart,
   sectionVoices,
-  sameVoiceSet,
   songArtists,
-  songCombinedVoices,
-  lineVoice,
-  lineSinger,
   togetherOf,
-  unitVoice,
-  unitSinger,
-  setLineVoice,
   setSection,
   setSectionSingers,
   sectionEnd,
-  setUnitVoice,
-  assignLineArtist,
-  assignUnitArtist,
-  togetherVoice,
   TOGETHER,
   fixSplits,
 } from "./ttml-creator-model";
@@ -259,7 +262,6 @@ import {
   suggestSplit,
 } from "./ttml-syllables";
 import {
-  AddArtistDialog,
   type MenuAction,
   type SplitChoice,
   SplitDialog,
@@ -302,8 +304,6 @@ const FIX_SPLITS_KEY = "lyssna.ttml-show-fix-ing-splits";
 const REPLAY_ON_DOUBLE_CLICK_KEY = "lyssna.ttml-replay-on-double-click";
 const WORD_ROMAN_KEY = "lyssna.ttml-word-roman";
 const DIVIDE_KEY = "lyssna.ttml-beat-divide";
-const togetherLabel = (voice: string) =>
-  voice.split(" & ").length > 2 ? "everyone" : "both";
 const VOICE_CLASS = ["", " sung-second", " sung-third"];
 const WORD_VOICE_CLASS = [" sung-first", " sung-second", " sung-third"];
 const voiceClass = (classes: string[], index: number) =>
@@ -2014,21 +2014,6 @@ export function TtmlCreator({
   const [splitting, setSplitting] = useState<Cursor | null>(null);
   const [splittingReading, setSplittingReading] = useState<Cursor | null>(null);
   const [replacing, setReplacing] = useState<Cursor | null>(null);
-  const [addingArtist, setAddingArtist] = useState<
-    | {
-        kind: "line";
-        targets: number[];
-        currentSinger?: string;
-        choices: string[];
-      }
-    | {
-        kind: "word";
-        targets: Cursor[];
-        currentSinger?: string;
-        choices: string[];
-      }
-    | null
-  >(null);
   const openMenu = (event: ReactMouseEvent, at: Cursor) => {
     event.preventDefault();
     if (at.line !== cursor.line) clickedLine.current = true;
@@ -2498,209 +2483,21 @@ export function TtmlCreator({
   };
   const knownArtists = () =>
     songArtists(lines, track?.artists.map((artist) => artist.name) ?? []);
-  const savedCombos = () => songCombinedVoices(lines);
-  const voiceGroup = (index: number): MenuAction[][] => {
-    const secIdx = sectionStart(lines, index);
-    if (secIdx < 0) return [];
-    const secLine = lines[secIdx];
-    const secVoices = secLine?.singer ? voicesOf(secLine.singer) : [];
-    const known = knownArtists();
-    const otherArtists = known.filter(
-      (name) =>
-        !secVoices.some((voice) => voice.toLowerCase() === name.toLowerCase()),
-    );
-    const current = lineVoice(lines, index);
-    const targets = picked.has(index) ? picked : [index];
-    const together = togetherVoice(lines, index);
-    const currentSinger = lineSinger(lines, index);
-    const emptyBoth =
-      secVoices.length === 0 && otherArtists.length === 2
-        ? `${otherArtists[0]} & ${otherArtists[1]}`
-        : undefined;
-    const pairWithOther =
-      secVoices.length === 1 && otherArtists.length === 1
-        ? `${secVoices[0]} & ${otherArtists[0]}`
-        : undefined;
-    const extraCombos = savedCombos().filter(
-      (combo) =>
-        !secVoices.some((voice) => sameVoiceSet(voice, combo)) &&
-        (!together || !sameVoiceSet(together, combo)) &&
-        (!emptyBoth || !sameVoiceSet(emptyBoth, combo)) &&
-        (!pairWithOther || !sameVoiceSet(pairWithOther, combo)),
-    );
-    const soloDialogChoices = known.filter(
-      (name) =>
-        !currentSinger ||
-        !artistNames(currentSinger).some(
-          (each) => each.toLowerCase() === name.toLowerCase(),
-        ),
-    );
-    const dialogChoices = currentSinger
-      ? soloDialogChoices
-      : [...soloDialogChoices, ...extraCombos];
-    return [
-      [
-        ...secVoices.map((voice, at) => ({
-          label: `Sung by ${voice}`,
-          checked: secVoices.length === 1 ? true : at === current,
-          run: () => setLines(setLineVoice(lines, targets, voice)),
-        })),
-        ...(together
-          ? [
-              {
-                label: `Sung by ${togetherLabel(together)}`,
-                checked: current === TOGETHER,
-                run: () => setLines(setLineVoice(lines, targets, together)),
-              },
-            ]
-          : []),
-        ...otherArtists.slice(0, 5).map((artist) => ({
-          label: `Sung by ${artist}`,
-          run: () => setLines(assignLineArtist(lines, targets, artist, false)),
-        })),
-        ...(emptyBoth
-          ? [
-              {
-                label: "Sung by both",
-                run: () =>
-                  setLines(assignLineArtist(lines, targets, emptyBoth, false)),
-              },
-            ]
-          : []),
-        ...(pairWithOther
-          ? [
-              {
-                label: `Sung by ${pairWithOther}`,
-                run: () =>
-                  setLines(
-                    assignLineArtist(lines, targets, otherArtists[0], true),
-                  ),
-              },
-            ]
-          : []),
-        ...extraCombos.slice(0, 5).map((combo) => ({
-          label: `Sung by ${combo}`,
-          run: () => setLines(assignLineArtist(lines, targets, combo, false)),
-        })),
-        {
-          label: "Add artist…",
-          run: () =>
-            setAddingArtist({
-              kind: "line",
-              targets: [...targets],
-              currentSinger,
-              choices: dialogChoices,
-            }),
-        },
-      ],
-    ];
-  };
-  const wordVoiceGroup = (at: Cursor, targets: Cursor[]): MenuAction[][] => {
-    const secIdx = sectionStart(lines, at.line);
-    if (secIdx < 0) return [];
-    const secLine = lines[secIdx];
-    const secVoices = secLine?.singer ? voicesOf(secLine.singer) : [];
-    const known = knownArtists();
-    const otherArtists = known.filter(
-      (name) =>
-        !secVoices.some((voice) => voice.toLowerCase() === name.toLowerCase()),
-    );
-    if (!secVoices.length && !otherArtists.length) return [];
-    const own = unitVoice(lines, at);
-    const current =
-      secVoices.length === 1 ? 0 : own >= 0 ? own : lineVoice(lines, at.line);
-    const words = targets.length > 1 ? "Words" : "Word";
-    const together = togetherVoice(lines, at.line);
-    const currentSinger = unitSinger(lines, at);
-    const emptyBoth =
-      secVoices.length === 0 && otherArtists.length === 2
-        ? `${otherArtists[0]} & ${otherArtists[1]}`
-        : undefined;
-    const pairWithOther =
-      secVoices.length === 1 && otherArtists.length === 1
-        ? `${secVoices[0]} & ${otherArtists[0]}`
-        : undefined;
-    const extraCombos = savedCombos().filter(
-      (combo) =>
-        !secVoices.some((voice) => sameVoiceSet(voice, combo)) &&
-        (!together || !sameVoiceSet(together, combo)) &&
-        (!emptyBoth || !sameVoiceSet(emptyBoth, combo)) &&
-        (!pairWithOther || !sameVoiceSet(pairWithOther, combo)),
-    );
-    const soloDialogChoices = known.filter(
-      (name) =>
-        !currentSinger ||
-        !artistNames(currentSinger).some(
-          (each) => each.toLowerCase() === name.toLowerCase(),
-        ),
-    );
-    const dialogChoices = currentSinger
-      ? soloDialogChoices
-      : [...soloDialogChoices, ...extraCombos];
-    return [
-      [
-        ...secVoices.map((voice, index) => ({
-          label: `${words} sung by ${voice}`,
-          checked: index === current,
-          run: () => setLines(setUnitVoice(lines, targets, voice)),
-        })),
-        ...(together
-          ? [
-              {
-                label: `${words} sung by ${togetherLabel(together)}`,
-                checked: current === TOGETHER,
-                run: () => setLines(setUnitVoice(lines, targets, together)),
-              },
-            ]
-          : []),
-        ...otherArtists.slice(0, 5).map((artist) => ({
-          label: `${words} sung by ${artist}`,
-          run: () => setLines(assignUnitArtist(lines, targets, artist, false)),
-        })),
-        ...(emptyBoth
-          ? [
-              {
-                label: `${words} sung by both`,
-                run: () =>
-                  setLines(assignUnitArtist(lines, targets, emptyBoth, false)),
-              },
-            ]
-          : []),
-        ...(pairWithOther
-          ? [
-              {
-                label: `${words} sung by ${pairWithOther}`,
-                run: () =>
-                  setLines(
-                    assignUnitArtist(lines, targets, otherArtists[0], true),
-                  ),
-              },
-            ]
-          : []),
-        ...extraCombos.slice(0, 5).map((combo) => ({
-          label: `${words} sung by ${combo}`,
-          run: () => setLines(assignUnitArtist(lines, targets, combo, false)),
-        })),
-        {
-          label:
-            targets.length > 1 ? "Add artist to words…" : "Add artist to word…",
-          run: () =>
-            setAddingArtist({
-              kind: "word",
-              targets,
-              currentSinger,
-              choices: dialogChoices,
-            }),
-        },
-      ],
-    ];
-  };
   const sectionMenuGroups = (index: number): MenuAction[][] => [
     [
-      { label: "Select section", run: () => selectSection(index) },
-      { label: "Edit section", run: () => editSection(index) },
+      {
+        label: "Select section",
+        icon: TextSelect,
+        run: () => selectSection(index),
+      },
+      {
+        label: "Edit section",
+        icon: Pencil,
+        run: () => editSection(index),
+      },
       {
         label: "Remove section",
+        icon: Eraser,
         run: () => setLines(setSection(lines, index)),
       },
     ],
@@ -2720,6 +2517,7 @@ export function TtmlCreator({
     const actions: MenuAction[] = [
       {
         label: "Comment on line…",
+        icon: MessageSquare,
         run: () =>
           comment({
             text,
@@ -2754,7 +2552,11 @@ export function TtmlCreator({
         wordsOf,
       );
       if (quote)
-        actions.push({ label: "Comment on word…", run: () => comment(quote) });
+        actions.push({
+          label: "Comment on word…",
+          icon: MessageSquare,
+          run: () => comment(quote),
+        });
     }
     return [actions];
   };
@@ -2770,16 +2572,26 @@ export function TtmlCreator({
     return [
       ...commentActions(index),
       [
-        { label: "Insert line above", run: () => addAt(index - 1) },
-        { label: "Insert line below", run: () => addAt(index) },
+        {
+          label: "Insert line above",
+          icon: BetweenHorizontalStart,
+          run: () => addAt(index - 1),
+        },
+        {
+          label: "Insert line below",
+          icon: BetweenHorizontalEnd,
+          run: () => addAt(index),
+        },
         {
           label: "Duplicate line",
+          icon: Copy,
           run: () => setLines(duplicateLine(lines, index)),
         },
       ],
       [
         {
           label: "Background vocal",
+          icon: Layers,
           checked: line.background,
           run: () => flagLine(index, "background"),
         },
@@ -2789,26 +2601,29 @@ export function TtmlCreator({
           : [
               {
                 label: "Second singer",
+                icon: Users,
                 checked: line.opposite,
                 run: () => flagLine(index, "opposite"),
               },
             ]),
       ],
-      ...voiceGroup(index),
       [
         {
           label: line.part ? "Edit section…" : "Start a section here…",
+          icon: BookmarkPlus,
           run: () => editSection(index),
         },
       ],
       [
         {
           label: "Play from this line",
+          icon: Play,
           disabled: !span,
           run: () => span && seek(span.start),
         },
         {
           label: "Clear line timing",
+          icon: TimerOff,
           disabled: !span,
           run: () => setLines(clearLines(lines, new Set([index]))),
         },
@@ -2816,6 +2631,7 @@ export function TtmlCreator({
       [
         {
           label: "Delete line",
+          icon: Trash2,
           run: () => restructure(removeLine(lines, index)),
         },
       ],
@@ -2837,6 +2653,7 @@ export function TtmlCreator({
       [
         {
           label: "Split word…",
+          icon: Scissors,
           // In the romanization view the reading is what's on screen.
           run: () =>
             syncRoman && unit.roman
@@ -2845,12 +2662,14 @@ export function TtmlCreator({
         },
         {
           label: "Auto-segment word",
+          icon: Wand2,
           disabled: !suggestion.length,
           run: () =>
             restructure(splitUnit(lines, at, cutAt(unit.text, suggestion))),
         },
         {
           label: "Replace word…",
+          icon: Replace,
           run: () => setReplacing(at),
         },
         ...(at.unit > 0
@@ -2859,6 +2678,7 @@ export function TtmlCreator({
                 label: unit.joined
                   ? "Space before this syllable"
                   : "Join to the word before",
+                icon: unit.joined ? Space : Link2,
                 run: () => setLines(toggleJoin(lines, at)),
               },
             ]
@@ -2869,15 +2689,21 @@ export function TtmlCreator({
                 label: line.units[at.unit + 1].joined
                   ? "Merge with next syllable"
                   : "Merge with next word",
+                icon: Merge,
                 run: () => restructure(mergeNext(lines, at)),
               },
             ]
           : []),
-        { label: "Delete word", run: () => commitWord(at, "") },
+        {
+          label: "Delete word",
+          icon: Trash2,
+          run: () => commitWord(at, ""),
+        },
       ],
       [
         {
           label: "Move following words to new line",
+          icon: CornerDownLeft,
           disabled: (chosen ? firstChosen : at.unit) === 0,
           run: () => restructure(breakLine(lines, at, false, group)),
         },
@@ -2885,6 +2711,7 @@ export function TtmlCreator({
           label: chosen
             ? "Move selected words to new line"
             : "Move this word to new line",
+          icon: CornerDownLeft,
           disabled: !chosen && line.units.length < 2,
           run: () => restructure(breakLine(lines, at, true, group)),
         },
@@ -2892,6 +2719,7 @@ export function TtmlCreator({
       [
         {
           label: "Background line",
+          icon: Layers,
           checked: line.background,
           run: () => setLines(toggleLine(lines, at.line, "background")),
         },
@@ -2901,32 +2729,42 @@ export function TtmlCreator({
           : [
               {
                 label: "Duet line",
+                icon: Users,
                 checked: line.opposite,
                 run: () => setLines(toggleLine(lines, at.line, "opposite")),
               },
             ]),
       ],
-      ...wordVoiceGroup(at, chosen ? group : [at]),
-      ...voiceGroup(at.line),
+      [
+        {
+          label: line.part ? "Edit section…" : "Start a section here…",
+          icon: BookmarkPlus,
+          run: () => editSection(at.line),
+        },
+      ],
       [
         {
           label: "Insert new line before",
+          icon: BetweenHorizontalStart,
           run: () => {
             addBlankLine(at.line - 1);
           },
         },
         {
           label: "Insert new line after",
+          icon: BetweenHorizontalEnd,
           run: () => {
             addBlankLine(at.line);
           },
         },
         {
           label: "Duplicate line",
+          icon: Copy,
           run: () => restructure(duplicateLine(lines, at.line)),
         },
         {
           label: "Delete line",
+          icon: Trash2,
           run: () => restructure(removeLine(lines, at.line)),
         },
       ],
@@ -3964,7 +3802,6 @@ export function TtmlCreator({
     menu !== null ||
     splitting !== null ||
     replacing !== null ||
-    addingArtist !== null ||
     picked.size > 0 ||
     group.length > 0 ||
     spaces.length > 0 ||
@@ -6087,40 +5924,6 @@ export function TtmlCreator({
           word={lines[replacing.line].units[replacing.unit].text}
           onClose={() => setReplacing(null)}
           onConfirm={(choice) => confirmReplace(replacing, choice)}
-        />
-      )}
-      {addingArtist && (
-        <AddArtistDialog
-          title={
-            addingArtist.kind === "word"
-              ? addingArtist.targets.length > 1
-                ? "Add artist to words"
-                : "Add artist to word"
-              : addingArtist.targets.length > 1
-                ? "Add artist to lines"
-                : "Add artist to line"
-          }
-          currentSinger={addingArtist.currentSinger}
-          choices={addingArtist.choices}
-          onClose={() => setAddingArtist(null)}
-          onConfirm={(choice) => {
-            setLines(
-              addingArtist.kind === "word"
-                ? assignUnitArtist(
-                    lines,
-                    addingArtist.targets,
-                    choice.artist,
-                    choice.together,
-                  )
-                : assignLineArtist(
-                    lines,
-                    addingArtist.targets,
-                    choice.artist,
-                    choice.together,
-                  ),
-            );
-            setAddingArtist(null);
-          }}
         />
       )}
       {savesDialog}

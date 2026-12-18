@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, Info } from "lucide-react";
+import { Check, Info, type LucideIcon } from "lucide-react";
 import {
   type LearnedSplits,
   learnedKey,
@@ -18,6 +18,7 @@ export interface MenuAction {
   run: () => void;
   disabled?: boolean;
   checked?: boolean;
+  icon?: LucideIcon;
 }
 
 export function WordMenu({
@@ -81,7 +82,10 @@ export function WordMenu({
                   action.run();
                 }}
               >
-                {action.label}
+                {action.icon && (
+                  <action.icon size={15} className="ttml-menu-icon" />
+                )}
+                <span className="ttml-menu-label">{action.label}</span>
                 {action.checked && <Check size={14} className="menu-chevron" />}
               </button>
             ))}
