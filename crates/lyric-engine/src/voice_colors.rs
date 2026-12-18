@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
-use crate::song_parts::{artist_names, separator_spans, voices_of};
+use crate::song_parts::{artist_names, singer_separator, voices_of};
 
 const SOLO_SEEDS: [&str; 6] = [
     "106 184 255",
@@ -139,49 +139,21 @@ pub struct HeadingPart {
 }
 
 pub fn heading_parts(singer: &str) -> Vec<HeadingPart> {
-    let trimmed = singer.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-    if trimmed.contains(',') {
-        return voices_of(trimmed)
-            .into_iter()
-            .enumerate()
-            .map(|(index, name)| HeadingPart {
-                name,
-                before: if index == 0 {
-                    String::new()
-                } else {
-                    ", ".to_owned()
-                },
-            })
-            .collect();
-    }
-    let voices = voices_of(trimmed);
-    if voices.len() <= 1 {
-        return vec![HeadingPart {
-            name: trimmed.to_owned(),
-            before: String::new(),
-        }];
-    }
-    let separators: Vec<&str> = separator_spans(trimmed, false)
-        .into_iter()
-        .map(|(start, end)| &trimmed[start..end])
-        .collect();
+    let voices = voices_of(singer);
+    let count = voices.len();
+    // "A, A & B & B" would hide where the shared voice ends.
+    let grouped = voices.iter().any(|name| name.contains(" & "));
     voices
         .into_iter()
         .enumerate()
         .map(|(index, name)| HeadingPart {
             name,
-            before: if index == 0 {
-                String::new()
+            before: if grouped && index > 0 {
+                ", "
             } else {
-                separators
-                    .get(index - 1)
-                    .copied()
-                    .unwrap_or(" & ")
-                    .to_owned()
-            },
+                singer_separator(index, count)
+            }
+            .to_owned(),
         })
         .collect()
 }

@@ -194,16 +194,51 @@ pub fn artist_names(singer: &str) -> Vec<String> {
     out
 }
 
-/// The voices a section names, in order.
+/// The voices a section names, in order. In "A & B, C, D & E" only the last
+/// ampersand separates voices; a trailing comma closes a group, so "A & B,"
+/// is one shared voice. Older files wrote "A, B, B & A" for a shared final
+/// voice, so a last part that only repeats listed voices stays a group.
 pub fn voices_of(singer: &str) -> Vec<String> {
-    if singer.contains(',') {
-        singer
-            .split(',')
-            .map(|voice| artist_names(voice).join(" & "))
-            .filter(|voice| !voice.is_empty())
-            .collect()
+    let Some((head, last)) = singer.rsplit_once(',') else {
+        return artist_names(singer);
+    };
+    let mut names: Vec<String> = head
+        .split(',')
+        .map(|voice| artist_names(voice).join(" & "))
+        .filter(|voice| !voice.is_empty())
+        .collect();
+    let mut final_names = artist_names(last);
+    if final_names.len() > 1 && final_names.iter().all(|name| names.contains(name)) {
+        names.push(final_names.join(" & "));
+    } else if let Some(lead) = final_names.pop() {
+        if !final_names.is_empty() {
+            names.push(final_names.join(" & "));
+        }
+        names.push(lead);
+    }
+    names
+}
+
+/// How voices read back as a heading: two solo voices as "A & B", otherwise
+/// commas, with a trailing comma when the last voice is a group.
+pub fn singer_list(voices: &[String]) -> String {
+    if voices.len() == 2 && voices.iter().all(|name| !name.contains(" & ")) {
+        return voices.join(" & ");
+    }
+    let mut list = voices.join(", ");
+    if voices.last().is_some_and(|name| name.contains(" & ")) {
+        list.push(',');
+    }
+    list
+}
+
+pub fn singer_separator(index: usize, count: usize) -> &'static str {
+    if index == 0 {
+        ""
+    } else if index + 1 == count {
+        " & "
     } else {
-        artist_names(singer)
+        ", "
     }
 }
 
@@ -245,6 +280,24 @@ mod tests {
             voices_of("Ian Asher & D A N N Y"),
             vec!["Ian Asher", "D A N N Y"]
         );
+        assert_eq!(voices_of("A & B, C, D & E"), vec!["A & B", "C", "D", "E"]);
+        assert_eq!(voices_of("A & B,"), vec!["A & B"]);
+        assert_eq!(voices_of("C, A & B,"), vec!["C", "A & B"]);
+        assert_eq!(
+            voices_of("Aiko, Mira, Mira & Aiko"),
+            vec!["Aiko", "Mira", "Mira & Aiko"]
+        );
+        let list = |voices: &[&str]| {
+            singer_list(&voices.iter().map(|v| v.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(list(&["A", "B"]), "A & B");
+        assert_eq!(list(&["A & B", "C"]), "A & B, C");
+        assert_eq!(list(&["C", "A & B"]), "C, A & B,");
+        assert_eq!(list(&["A", "B", "C"]), "A, B, C");
+        for singer in ["A & B, C, D & E", "A & B,", "C, A & B,", "A & B", "A, B, C"] {
+            let voices = voices_of(singer);
+            assert_eq!(voices_of(&singer_list(&voices)), voices, "{singer}");
+        }
         assert_eq!(
             artist_names("Band and Alexander"),
             vec!["Band", "Alexander"]

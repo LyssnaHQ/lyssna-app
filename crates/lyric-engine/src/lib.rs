@@ -1245,6 +1245,11 @@ pub fn voices_of_wasm(singer: &str) -> Vec<String> {
     song_parts::voices_of(singer)
 }
 
+#[wasm_bindgen(js_name = singerList)]
+pub fn singer_list_wasm(voices: Vec<String>) -> String {
+    song_parts::singer_list(&voices)
+}
+
 #[wasm_bindgen(js_name = headingParts)]
 pub fn heading_parts_wasm(singer: &str) -> String {
     serde_json::Value::Array(

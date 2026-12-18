@@ -1565,6 +1565,29 @@ export function simpleGoal(start, end, time) {
 }
 
 /**
+ * @param {string[]} voices
+ * @returns {string}
+ */
+export function singerList(voices) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayJsValueToWasm0(voices, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.singerList(retptr, ptr0, len0);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred2_0 = r0;
+        deferred2_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
  * @param {string} header
  * @returns {string | undefined}
  */

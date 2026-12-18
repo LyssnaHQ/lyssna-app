@@ -417,22 +417,39 @@ pub(crate) fn voice_artists(document: &roxmltree::Document) -> HashMap<String, S
         .collect()
 }
 
-/// The voices a section heading lists, in order. Genius separates them
-/// with commas when one is a group ("Kanye West, Kanye West & JAY-Z,
-/// JAY-Z"); otherwise each artist is its own voice ("A & B").
+/// The voices a section heading lists, in order. Commas separate groups
+/// ("Kanye West, Kanye West & JAY-Z, JAY-Z"), but in the last part only the
+/// final ampersand splits ("A & B, C & D" is A & B, C, D). A trailing comma
+/// closes a group, so "A & B," is one shared voice. Older files wrote
+/// "A, B, B & A" for a shared final voice, so a last part that only repeats
+/// listed voices stays a group.
 pub(crate) fn voices(singer: &str) -> Vec<Vec<String>> {
-    if singer.contains(',') {
-        singer
-            .split(',')
-            .map(artist_names)
-            .filter(|names| !names.is_empty())
-            .collect()
-    } else {
-        artist_names(singer)
+    let Some((head, last)) = singer.rsplit_once(',') else {
+        return artist_names(singer)
             .into_iter()
             .map(|name| vec![name])
-            .collect()
+            .collect();
+    };
+    let mut groups: Vec<Vec<String>> = head
+        .split(',')
+        .map(artist_names)
+        .filter(|names| !names.is_empty())
+        .collect();
+    let mut final_names = artist_names(last);
+    let listed = |name: &String| {
+        groups
+            .iter()
+            .any(|group| group == std::slice::from_ref(name))
+    };
+    if final_names.len() > 1 && final_names.iter().all(listed) {
+        groups.push(final_names);
+    } else if let Some(lead) = final_names.pop() {
+        if !final_names.is_empty() {
+            groups.push(final_names);
+        }
+        groups.push(vec![lead]);
     }
+    groups
 }
 
 /// Genius styles a section's voices plain, italic, bold in the order its

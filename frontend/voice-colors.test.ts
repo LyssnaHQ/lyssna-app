@@ -87,7 +87,7 @@ describe("resolveSongVoices", () => {
     expect(resolved[1].lineRgb).toBe("255 138 92");
     expect(resolved[2].headingVoices).toEqual([
       { name: "Kai West", rgb: "106 184 255", before: "" },
-      { name: "Dante", rgb: "255 138 92", before: " and " },
+      { name: "Dante", rgb: "255 138 92", before: " & " },
     ]);
   });
 

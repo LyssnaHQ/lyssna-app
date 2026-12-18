@@ -28,8 +28,26 @@ export const artistNames = (singer: string): string[] =>
   engine.artistNames(singer);
 
 /**
- * The voices a section names, in order, each as it reads: Genius styles them
- * plain, italic, bold. Commas separate voices when one is a group ("Kanye
- * West, Kanye West & JAY-Z, JAY-Z"); otherwise each artist is one ("A & B").
+ * The voices a section names, in order: Genius styles them plain, italic,
+ * bold. Commas separate groups ("Kanye West, Kanye West & JAY-Z, JAY-Z"),
+ * but only the last ampersand splits the final part ("A, B & C" is three),
+ * and a trailing comma closes a group ("A & B," is one shared voice).
  */
 export const voicesOf = (singer: string): string[] => engine.voicesOf(singer);
+
+/** Voices as a heading that reads back the same: "A & B" for two solo voices,
+ *  otherwise commas, closed with one when the last voice is a group. */
+export const singerList = (voices: readonly string[]): string =>
+  engine.singerList([...voices]);
+
+/** What reads before a voice in a heading: "A, B & C", but commas throughout
+ *  when a voice is a group so the group stays readable. */
+export const singerSeparator = (
+  index: number,
+  voices: readonly string[],
+) =>
+  index === 0
+    ? ""
+    : index === voices.length - 1 && !voices.some((name) => name.includes(" & "))
+      ? " & "
+      : ", ";
