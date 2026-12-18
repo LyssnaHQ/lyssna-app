@@ -929,11 +929,7 @@ impl Playback {
                 .context
                 .and_then(|context| crate::native_remote::unwrap_soloist_context(&context.uri)),
             shuffle: self.options.shuffle,
-            repeat: if self.options.repeat.is_empty() {
-                "off".into()
-            } else {
-                self.options.repeat
-            },
+            repeat: crate::model::normalize_repeat_state(&self.options.repeat).into(),
             volume: remembered_volume().or(self.volume),
         }
     }
@@ -1109,6 +1105,13 @@ mod tests {
         );
         assert_eq!(state.context, None);
         assert_eq!(state.repeat, "context");
+        let unknown = serde_json::from_value::<Playback>(json!({
+            "type": "playback_state",
+            "options": {"shuffle": false, "repeat": "none"}
+        }))
+        .unwrap()
+        .state();
+        assert_eq!(unknown.repeat, "off");
     }
 
     #[test]

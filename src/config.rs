@@ -807,6 +807,7 @@ impl Settings {
             order.items.retain(|item| library_id(&item.id));
             order.played.retain(|key, _| played_key(key));
         }
+        settings.repeat = crate::model::normalize_repeat_state(&settings.repeat).into();
         settings.lyrics_animator.clean();
         Ok(settings)
     }

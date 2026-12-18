@@ -259,7 +259,7 @@ pub struct AdInfo {
     pub thumbnail_url: Option<String>,
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Playback {
     pub item: Option<Track>,
     #[serde(default)]
@@ -267,7 +267,10 @@ pub struct Playback {
     pub progress_ms: Option<u64>,
     #[serde(default)]
     pub shuffle_state: bool,
-    #[serde(default)]
+    #[serde(
+        default = "default_repeat_state",
+        deserialize_with = "deserialize_repeat_state"
+    )]
     pub repeat_state: String,
     #[serde(default)]
     pub device: Device,
@@ -277,6 +280,40 @@ pub struct Playback {
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ad: Option<AdInfo>,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self {
+            item: None,
+            is_playing: false,
+            progress_ms: None,
+            shuffle_state: false,
+            repeat_state: default_repeat_state(),
+            device: Device::default(),
+            context: None,
+            ad: None,
+        }
+    }
+}
+
+pub fn normalize_repeat_state(value: &str) -> &'static str {
+    match value {
+        "context" => "context",
+        "track" => "track",
+        _ => "off",
+    }
+}
+
+fn default_repeat_state() -> String {
+    "off".into()
+}
+
+fn deserialize_repeat_state<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(normalize_repeat_state(value.as_deref().unwrap_or("")).into())
 }
 
 fn context_uri<'de, D: serde::Deserializer<'de>>(
@@ -491,6 +528,17 @@ mod tests {
         assert_eq!(context(r#"{"context":null}"#), None);
         assert_eq!(context(r#"{"context":{"uri":""}}"#), None);
         assert_eq!(context("{}"), None);
+    }
+    #[test]
+    fn playback_repeat_state_defaults_and_normalizes_invalid_values() {
+        assert_eq!(Playback::default().repeat_state, "off");
+        let repeat = |json: &str| serde_json::from_str::<Playback>(json).unwrap().repeat_state;
+        assert_eq!(repeat("{}"), "off");
+        assert_eq!(repeat(r#"{"repeat_state":""}"#), "off");
+        assert_eq!(repeat(r#"{"repeat_state":null}"#), "off");
+        assert_eq!(repeat(r#"{"repeat_state":"none"}"#), "off");
+        assert_eq!(repeat(r#"{"repeat_state":"context"}"#), "context");
+        assert_eq!(repeat(r#"{"repeat_state":"track"}"#), "track");
     }
     #[test]
     fn a_song_stopped_at_its_end_counts_as_finished() {

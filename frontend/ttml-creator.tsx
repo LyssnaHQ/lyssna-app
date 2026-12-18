@@ -1333,7 +1333,10 @@ export function TtmlCreator({
     void rpc("hold_crossfade", { held: true }).catch(() => undefined);
     const release = () =>
       void rpc("hold_crossfade", { held: false }).catch(() => undefined);
-    const before = repeatRef.current ?? "off";
+    const before =
+      repeatRef.current === "track" || repeatRef.current === "context"
+        ? repeatRef.current
+        : "off";
     if (before === "track") return release;
     playerRef.current({ command: "repeat", repeat: "track" });
     return () => {
