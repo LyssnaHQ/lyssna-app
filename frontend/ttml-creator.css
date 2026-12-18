@@ -2781,7 +2781,11 @@ body.creator-syncing .topbar > :not(.window-controls) {
   font-size: 14px;
 }
 .ttml-creator .ttml-singer-box .ttml-singer-swatch {
-  padding: 4px 5px 4px 2px;
+  width: 28px;
+  height: 28px;
+  margin-inline-end: 2px;
+  padding: 0;
+  border-radius: 6px;
 }
 .ttml-singer-swatch i,
 .ttml-color-preview {
