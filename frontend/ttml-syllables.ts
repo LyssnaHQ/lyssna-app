@@ -95,8 +95,52 @@ export type LearnedSplits = Record<string, number[]>;
 export const learnedKey = (text: string) =>
   core(text).word.normalize("NFC").toLowerCase();
 
+type Timing = { start?: number; end?: number };
+const MIN_PIECE_MS = 120;
+function pieceLimit(timing?: Timing) {
+  if (timing?.start === undefined || timing.end === undefined) return Infinity;
+  return Math.floor((timing.end - timing.start) / MIN_PIECE_MS);
+}
+
+/** Keeps the boundaries nearest evenly spaced positions when a word is too
+ *  quick for every syllable, leaving enough cuts for the pieces after it. */
+export function fitSplitToTiming(
+  text: string,
+  offsets: number[],
+  timing: Timing,
+) {
+  const pieces = pieceLimit(timing);
+  if (pieces < 2) return [];
+  if (pieces > offsets.length) return offsets;
+  const { start, end, chars } = core(text);
+  const kept: number[] = [];
+  let next = 0;
+  for (let i = 1; i < pieces; i++) {
+    const target = start + ((end - start) * i) / pieces;
+    const limit = offsets.length - (pieces - i);
+    let best = next;
+    let score = Infinity;
+    for (let j = next; j <= limit; j++) {
+      const at = offsets[j];
+      const distance = Math.abs(at - target) - (chars[at - 1] === "-" ? 2 : 0);
+      if (distance < score) {
+        best = j;
+        score = distance;
+      }
+    }
+    kept.push(offsets[best]);
+    next = best + 1;
+  }
+  return kept;
+}
+
 /** Split offsets for `text`, counted in characters of the whole token. */
-export function suggestSplit(text: string, learned: LearnedSplits): number[] {
+export function suggestSplit(
+  text: string,
+  learned: LearnedSplits,
+  timing?: Timing,
+): number[] {
+  if (pieceLimit(timing) < 2) return [];
   const { start, end, word } = core(text);
   if (!word) return [];
   const remembered = learned[learnedKey(text)];
@@ -105,7 +149,8 @@ export function suggestSplit(text: string, learned: LearnedSplits): number[] {
     : HYPHENATED.test(word)
       ? hyphenSplit(word)
       : syllableSplit(word);
-  return inner.map((at) => at + start);
+  const offsets = inner.map((at) => at + start);
+  return timing ? fitSplitToTiming(text, offsets, timing) : offsets;
 }
 
 const HYPHENATED = /^[\p{L}’']+(?:-[\p{L}’']+)+$/u;

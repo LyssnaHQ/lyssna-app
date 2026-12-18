@@ -22054,7 +22054,9 @@ test("TTML Creator word menu splits words and moves them to new lines", async ({
     dialog.getByRole("button", { name: "Syllable split" }),
   ).toBeDisabled();
   await dialog
-    .getByRole("checkbox", { name: "Apply this split to all identical words" })
+    .getByRole("checkbox", {
+      name: "Split all identical words using each word's timing",
+    })
     .check();
   await dialog.getByRole("button", { name: "Confirm" }).click();
   await expect(dialog).toHaveCount(0);

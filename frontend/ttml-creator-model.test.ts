@@ -1085,7 +1085,7 @@ describe("TTML Creator word menu", () => {
 
   it("splits every matching word, optionally ignoring case", () => {
     const lines = parseText("Baby baby BABY");
-    const cut = (text: string) => [text.slice(0, 2), text.slice(2)];
+    const cut = ({ text }: { text: string }) => [text.slice(0, 2), text.slice(2)];
     expect(toText(splitMatching(lines, "baby", cut, false))).toBe(
       "Baby ba|by BABY",
     );
@@ -1146,7 +1146,7 @@ describe("TTML Creator word menu", () => {
 
   it("splits every whole word and leaves split words alone", () => {
     const lines = parseText("hello ba|by go\nwonder");
-    const cut = (text: string) => [text.slice(0, 2), text.slice(2)];
+    const cut = ({ text }: { text: string }) => [text.slice(0, 2), text.slice(2)];
     expect(toText(splitAllWords(lines, cut))).toBe("he|llo ba|by go\nwo|nder");
     const whole = parseText("go to");
     expect(splitAllWords(whole, cut)).toBe(whole);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cutAt,
+  fitSplitToTiming,
   learnFrom,
   repeatedPieces,
   suggestSplit,
@@ -31,7 +32,7 @@ describe("TTML syllable splitting", () => {
   });
 
   it("splits English words by dictionary or speech rules", () => {
-    expect(split("everybody")).toEqual(["e", "very", "bo", "dy"]);
+    expect(split("everybody")).toEqual(["eve", "ry", "bo", "dy"]);
     expect(split("Whatever")).toEqual(["What", "e", "ver"]);
     expect(split("here")).toEqual(["here"]);
     expect(split("hamburger").length).toBeGreaterThan(1);
@@ -44,7 +45,7 @@ describe("TTML syllable splitting", () => {
   });
 
   it("keeps punctuation on the edges and leaves non-words alone", () => {
-    expect(split("Everybody,")).toEqual(["E", "very", "bo", "dy,"]);
+    expect(split("Everybody,")).toEqual(["Eve", "ry", "bo", "dy,"]);
     expect(split("2024")).toEqual(["2024"]);
     expect(split("...")).toEqual(["..."]);
   });
@@ -54,6 +55,19 @@ describe("TTML syllable splitting", () => {
     expect(rule).toEqual({ key: "hamburger", offsets: [3, 6] });
     const learned = { [rule.key]: rule.offsets };
     expect(split('"HAMBURGER!"', learned)).toEqual(['"HAM', "BUR", 'GER!"']);
+  });
+
+  it("suggests fewer pieces when a word is too quick for each syllable", () => {
+    const learned = { hamburger: [3, 6] };
+    const at = (end: number) =>
+      cutAt("hamburger", suggestSplit("hamburger", learned, { start: 0, end }));
+    expect(at(400)).toEqual(["ham", "bur", "ger"]);
+    expect(at(300)).toEqual(["ham", "burger"]);
+    expect(at(200)).toEqual(["hamburger"]);
+    expect(suggestSplit("hamburger", learned)).toEqual([3, 6]);
+    expect(
+      fitSplitToTiming("twen-ty-one", [5, 8], { start: 0, end: 250 }),
+    ).toEqual([5]);
   });
 });
 

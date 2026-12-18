@@ -1351,16 +1351,18 @@ export function splitUnit(
 export function splitMatching(
   lines: CreatorLine[],
   text: string,
-  cut: (text: string) => string[],
+  cut: (unit: CreatorUnit) => string[],
   ignoreCase: boolean,
 ): CreatorLine[] {
   const same = (other: string) =>
     ignoreCase ? other.toLowerCase() === text.toLowerCase() : other === text;
   return lines.map((line) => ({
     ...line,
-    units: line.units.flatMap((unit) =>
-      same(unit.text) ? divided(unit, cut(unit.text).filter(Boolean)) : [unit],
-    ),
+    units: line.units.flatMap((unit) => {
+      if (!same(unit.text)) return [unit];
+      const parts = cut(unit).filter(Boolean);
+      return parts.length > 1 ? divided(unit, parts) : [unit];
+    }),
   }));
 }
 
@@ -1370,14 +1372,14 @@ export function splitMatching(
  */
 export function splitAllWords(
   lines: CreatorLine[],
-  cut: (text: string) => string[],
+  cut: (unit: CreatorUnit) => string[],
 ): CreatorLine[] {
   let changed = false;
   const next = lines.map((line) => {
     let lineChanged = false;
     const units = line.units.flatMap((unit, index) => {
       if (unit.joined || line.units[index + 1]?.joined) return [unit];
-      const parts = cut(unit.text).filter(Boolean);
+      const parts = cut(unit).filter(Boolean);
       if (parts.length < 2) return [unit];
       lineChanged = true;
       return divided(unit, parts);

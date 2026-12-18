@@ -241,7 +241,12 @@ import {
   savedLabel,
   writeDraft,
 } from "./ttml-saves";
-import { type LearnedSplits, cutAt, suggestSplit } from "./ttml-syllables";
+import {
+  type LearnedSplits,
+  cutAt,
+  fitSplitToTiming,
+  suggestSplit,
+} from "./ttml-syllables";
 import {
   AddArtistDialog,
   type MenuAction,
@@ -2833,7 +2838,7 @@ export function TtmlCreator({
     const line = lines[at.line];
     const unit = line?.units[at.unit];
     if (!line || !unit) return [];
-    const suggestion = suggestSplit(unit.text, learned);
+    const suggestion = suggestSplit(unit.text, learned, unit);
     const chosen =
       group.length > 1 &&
       group.some((each) => each.line === at.line && each.unit === at.unit);
@@ -2963,12 +2968,16 @@ export function TtmlCreator({
         ? splitMatching(
             lines,
             unit.text,
-            (text) =>
+            (match) =>
               cutAt(
-                text,
-                text === unit.text
-                  ? choice.offsets
-                  : choice.offsets.filter((at) => at < Array.from(text).length),
+                match.text,
+                choice.automatic
+                  ? fitSplitToTiming(match.text, choice.automatic, match)
+                  : match.text === unit.text
+                    ? choice.offsets
+                    : choice.offsets.filter(
+                        (at) => at < Array.from(match.text).length,
+                      ),
               ),
             choice.ignoreCase,
           )
@@ -3014,8 +3023,8 @@ export function TtmlCreator({
     );
   };
   const splitAll = () => {
-    const next = splitAllWords(lines, (text) =>
-      cutAt(text, suggestSplit(text, learned)),
+    const next = splitAllWords(lines, (unit) =>
+      cutAt(unit.text, suggestSplit(unit.text, learned, unit)),
     );
     if (next === lines) {
       notify("No words to split into syllables.");
@@ -3033,7 +3042,7 @@ export function TtmlCreator({
     <button
       onClick={splitAll}
       disabled={!lines.length}
-      title="Split every word into syllables. Words you already split stay as they are."
+      title="Split every word into syllables using its timing. Very fast words and words you already split stay as they are."
     >
       <Wand2 size={15} />
       Split all syllables
@@ -5828,7 +5837,7 @@ export function TtmlCreator({
       )}
       {splitting && lines[splitting.line]?.units[splitting.unit] && (
         <SplitDialog
-          word={lines[splitting.line].units[splitting.unit].text}
+          unit={lines[splitting.line].units[splitting.unit]}
           learned={learned}
           onClose={() => setSplitting(null)}
           onConfirm={(choice) => confirmSplit(splitting, choice)}
