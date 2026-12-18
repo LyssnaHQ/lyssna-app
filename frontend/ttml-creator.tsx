@@ -179,6 +179,9 @@ import {
   removeLines,
   canSeed,
   sectionStart,
+  setUnitVoice,
+  unitVoice,
+  lineVoice,
   sectionVoices,
   songArtists,
   togetherOf,
@@ -2554,6 +2557,28 @@ export function TtmlCreator({
   };
   const knownArtists = () =>
     songArtists(lines, track?.artists.map((artist) => artist.name) ?? []);
+  // Only the section's own singers, tucked into a side menu.
+  const sungByGroup = (at: Cursor, targets: Cursor[]): MenuAction[][] => {
+    const start = sectionStart(lines, at.line);
+    const singer = start >= 0 ? lines[start]?.singer : undefined;
+    const voices = singer ? voicesOf(singer) : [];
+    if (voices.length < 2) return [];
+    const own = unitVoice(lines, at);
+    const current = own >= 0 ? own : lineVoice(lines, at.line);
+    return [
+      [
+        {
+          label: "Sung by",
+          icon: Users,
+          submenu: voices.map((voice, index) => ({
+            label: voice,
+            checked: index === current,
+            run: () => setLines(setUnitVoice(lines, targets, voice)),
+          })),
+        },
+      ],
+    ];
+  };
   const sectionMenuGroups = (index: number): MenuAction[][] => [
     [
       {
@@ -2771,6 +2796,7 @@ export function TtmlCreator({
           run: () => commitWord(at, ""),
         },
       ],
+      ...sungByGroup(at, chosen ? group : [at]),
       [
         {
           label: "Move following words to new line",

@@ -20565,6 +20565,15 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
   await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
   await expect(voices.nth(1)).toHaveCSS("font-style", "normal");
+  const bridgeWord = creator.locator(".ttml-line").nth(2).locator(".ttml-unit").first();
+  await bridgeWord.click({ button: "right" });
+  const wordMenu = page.getByRole("menu", { name: "Word actions" });
+  await wordMenu.getByRole("menuitem", { name: "Sung by" }).hover();
+  const singers = page.getByRole("menu", { name: "Sung by" });
+  await expect(singers.getByRole("menuitem")).toHaveText(["Aiko", "Ren"]);
+  await singers.getByRole("menuitem", { name: "Ren" }).click();
+  await expect(wordMenu).toHaveCount(0);
+  await expect(bridgeWord.locator(".ttml-word")).toHaveClass(/sung-second/);
   await creator.locator(".ttml-part").nth(2).click();
   await sectionDialog.getByRole("button", { name: "Color for Ren" }).click();
   const picker = sectionDialog.getByRole("group", { name: "Color for Ren" });

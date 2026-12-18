@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, Info, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, Info, type LucideIcon } from "lucide-react";
 import {
   type LearnedSplits,
   learnedKey,
@@ -15,10 +15,90 @@ import {
 
 export interface MenuAction {
   label: string;
-  run: () => void;
+  run?: () => void;
   disabled?: boolean;
   checked?: boolean;
   icon?: LucideIcon;
+  /** Opens beside the item on hover instead of running. */
+  submenu?: MenuAction[];
+}
+
+function MenuItems({
+  actions,
+  onClose,
+  onEnter,
+  open,
+}: {
+  actions: MenuAction[];
+  onClose: () => void;
+  onEnter?: (action: MenuAction, item: HTMLElement) => void;
+  open?: string;
+}) {
+  return actions.map((action) => (
+    <button
+      key={action.label}
+      role="menuitem"
+      aria-haspopup={action.submenu ? "menu" : undefined}
+      aria-expanded={action.submenu ? open === action.label : undefined}
+      disabled={action.disabled}
+      onMouseEnter={(event) => onEnter?.(action, event.currentTarget)}
+      onClick={(event) => {
+        if (action.submenu) {
+          onEnter?.(action, event.currentTarget);
+          return;
+        }
+        onClose();
+        action.run?.();
+      }}
+    >
+      {action.icon && <action.icon size={15} className="ttml-menu-icon" />}
+      <span className="ttml-menu-label">{action.label}</span>
+      {action.submenu ? (
+        <ChevronRight size={14} className="menu-chevron" />
+      ) : (
+        action.checked && <Check size={14} className="menu-chevron" />
+      )}
+    </button>
+  ));
+}
+
+function SubMenu({
+  action,
+  from,
+  onClose,
+}: {
+  action: MenuAction;
+  from: DOMRect;
+  onClose: () => void;
+}) {
+  const element = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState({ left: from.right, top: from.top - 6 });
+  useLayoutEffect(() => {
+    const box = element.current?.getBoundingClientRect();
+    if (!box) return;
+    // Like a file explorer: to the right, else flipped to the left.
+    const left =
+      from.right + box.width + 8 <= innerWidth
+        ? from.right
+        : Math.max(8, from.left - box.width);
+    setPlace({
+      left,
+      top: Math.max(8, Math.min(from.top - 6, innerHeight - box.height - 8)),
+    });
+  }, [from]);
+  return (
+    <div
+      ref={element}
+      className="song-menu popover ttml-menu ttml-submenu"
+      role="menu"
+      aria-label={action.label}
+      style={place}
+    >
+      <div className="ttml-menu-group">
+        <MenuItems actions={action.submenu ?? []} onClose={onClose} />
+      </div>
+    </div>
+  );
 }
 
 export function WordMenu({
@@ -36,6 +116,7 @@ export function WordMenu({
 }) {
   const element = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: x, top: y });
+  const [open, setOpen] = useState<{ action: MenuAction; from: DOMRect }>();
   useLayoutEffect(() => {
     const box = element.current?.getBoundingClientRect();
     if (!box) return;
@@ -72,26 +153,24 @@ export function WordMenu({
       >
         {groups.map((group, index) => (
           <div key={index} className="ttml-menu-group">
-            {group.map((action) => (
-              <button
-                key={action.label}
-                role="menuitem"
-                disabled={action.disabled}
-                onClick={() => {
-                  onClose();
-                  action.run();
-                }}
-              >
-                {action.icon && (
-                  <action.icon size={15} className="ttml-menu-icon" />
-                )}
-                <span className="ttml-menu-label">{action.label}</span>
-                {action.checked && <Check size={14} className="menu-chevron" />}
-              </button>
-            ))}
+            <MenuItems
+              actions={group}
+              onClose={onClose}
+              open={open?.action.label}
+              onEnter={(action, item) =>
+                setOpen(
+                  action.submenu
+                    ? { action, from: item.getBoundingClientRect() }
+                    : undefined,
+                )
+              }
+            />
           </div>
         ))}
       </div>
+      {open && (
+        <SubMenu action={open.action} from={open.from} onClose={onClose} />
+      )}
     </>
   );
 }
