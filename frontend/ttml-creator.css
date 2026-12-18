@@ -450,6 +450,12 @@
   background: transparent;
   font-size: 13px;
 }
+/* The box shows focus; the field inside it stays plain. */
+.ttml-field .ttml-singer-box input:focus,
+.ttml-field .ttml-singer-add .ttml-suggestion > input:focus {
+  background: transparent;
+  outline: none;
+}
 .ttml-singer-add {
   flex: 1 1 175px;
   min-width: 0;
