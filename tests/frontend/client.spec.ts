@@ -11313,42 +11313,49 @@ test("lyrics toolbar fades in on pointer movement and out a second later", async
   await expect.poll(opacity).toBe(0);
 });
 
-test("closing and opening Now playing animates the panel", async ({ page }) => {
+test("closing and opening Now playing resizes the page as it slides", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await startClient(page);
-  await page.evaluate(() => {
-    const original = (document as any).startViewTransition.bind(document);
-    (window as any).__transitions = [];
-    (document as any).startViewTransition = (callback: () => void) => {
-      const transition = original(callback);
-      (window as any).__transitions.push(
-        transition.ready.then(
-          () => "ran",
-          (error: Error) => error.name,
-        ),
-      );
-      return transition;
-    };
-  });
   const toggle = page
     .locator(".player-bar")
     .getByTitle("Now playing", { exact: true });
-  await expect(page.locator("aside.now-playing")).toHaveCount(1);
+  const panel = page.locator("aside.now-playing");
+  const width = () =>
+    page.evaluate(
+      () => document.querySelector(".center-panel")!.getBoundingClientRect().width,
+    );
+  await expect(panel).toHaveCount(1);
+  const narrow = await width();
+  const sample = async () => {
+    const widths: number[] = [];
+    for (let frame = 0; frame < 12; frame++) {
+      widths.push(await width());
+      await page.waitForTimeout(25);
+    }
+    return widths;
+  };
   await toggle.click();
-  await expect(page.locator("aside.now-playing")).toHaveCount(0);
+  const closing = await sample();
+  await expect(panel).toHaveCount(0);
+  const wide = await width();
+  expect(wide).toBeGreaterThan(narrow + 200);
+  // The page grows frame by frame instead of jumping to its new width.
+  expect(closing.some((value) => value > narrow + 5 && value < wide - 5)).toBe(true);
   await toggle.click();
-  await expect(page.locator("aside.now-playing")).toHaveCount(1);
-  // Swapping what the open panel shows doesn't morph: its glass would
-  // flash as a grey box mid-transition.
+  await expect(panel).toHaveCount(1);
+  const opening = await sample();
+  expect(opening.some((value) => value > narrow + 5 && value < wide - 5)).toBe(true);
+  await expect.poll(width).toBeCloseTo(narrow, 0);
+  // Swapping what the open panel shows applies at once.
   const bell = page.locator(".whats-new-button");
   await bell.click();
   await expect(page.locator(".review-sidebar .whats-new-panel")).toBeVisible();
+  expect(await width()).toBeCloseTo(narrow, 0);
   await bell.click();
   await expect(page.locator(".review-sidebar")).toHaveCount(0);
-  await expect(page.locator("aside.now-playing")).toHaveCount(1);
-  expect(
-    await page.evaluate(() => Promise.all((window as any).__transitions)),
-  ).toEqual(["ran", "ran"]);
+  await expect(panel).toHaveCount(1);
 });
 
 test("lyrics toolbar icons animate their parts on hover", async ({ page }) => {

@@ -75,7 +75,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { CinemaRequest } from "./cinema";
 import { startIdleTrim } from "./memory-trim";
 import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
-import { animateLayout } from "./layout-transition";
+import { animateLayout, slideSidePanel } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
 import { controlSongVideo, useSongVideo } from "./song-video";
 import {
@@ -909,7 +909,7 @@ function App() {
   const changeSide = (update: () => void, staysOpen: boolean) =>
     staysOpen
       ? update()
-      : animateLayout(update, "panels", state.settings.reduce_motion);
+      : slideSidePanel(!sidebar, update, state.settings.reduce_motion);
   const toggleSide = (kind: "review" | "whats-new") => {
     const closing = kind === "review" ? reviewing : whatsNewOpen;
     changeSide(

@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
  * unclipped while they move, so naming everything let lyrics cover the
  * closing Now playing panel and Canvas spill over the bars.
  */
-export type LayoutChange = "panels" | "lyrics";
+export type LayoutChange = "lyrics";
 
 /**
  * Apply a layout change with a short morph between the old and new layout,
@@ -35,18 +35,64 @@ export function animateLayout(
   }
   const root = document.documentElement;
   root.dataset.layoutChange = change;
-  const centre = () =>
-    document.querySelector(".center-panel")?.getBoundingClientRect().width ?? 0;
-  const before = centre();
-  const transition = start.call(document, () => {
-    flushSync(update);
-    // A narrowing page keeps its wider snapshot while its frame shrinks, so
-    // nothing empty shows beside it; the new layout fades in at the end.
-    if (centre() < before - 1) root.dataset.layoutNarrows = "";
-    else delete root.dataset.layoutNarrows;
-  });
+  const transition = start.call(document, () => flushSync(update));
   void transition.finished.finally(() => {
     if (root.dataset.layoutChange === change) delete root.dataset.layoutChange;
-    delete root.dataset.layoutNarrows;
   });
+}
+
+const SLIDE = {
+  duration: 420,
+  easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+};
+
+/**
+ * Open or close the right panel by sliding it in from the window edge. A
+ * negative margin hands its space back to the page, so the page resizes live
+ * on every frame instead of morphing between two snapshots.
+ */
+export function slideSidePanel(
+  opening: boolean,
+  update: () => void,
+  reduceMotion = false,
+) {
+  const panel = () =>
+    document.querySelector<HTMLElement>(".workspace > .now-playing");
+  if (
+    reduceMotion ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    (!opening && !panel())
+  ) {
+    update();
+    return;
+  }
+  if (opening) flushSync(update);
+  const element = panel();
+  const workspace = element?.parentElement;
+  const page = workspace?.querySelector(".center-panel");
+  if (!element || !workspace || !page) {
+    if (!opening) update();
+    return;
+  }
+  const edge =
+    workspace.getBoundingClientRect().right -
+    parseFloat(getComputedStyle(workspace).paddingRight);
+  const hidden = {
+    marginRight: `${page.getBoundingClientRect().right - edge}px`,
+  };
+  const shown = { marginRight: "0px" };
+  workspace.dataset.sliding = "";
+  const animation = element.animate(
+    opening ? [hidden, shown] : [shown, hidden],
+    { ...SLIDE, fill: opening ? "none" : "forwards" },
+  );
+  void animation.finished
+    .catch(() => {})
+    .then(() => {
+      delete workspace.dataset.sliding;
+      if (!opening) {
+        flushSync(update);
+        animation.cancel();
+      }
+    });
 }

@@ -4790,12 +4790,6 @@ small {
 }
 /* Layout changes morph between positions (see layout-transition.ts). Only
    the parts a change moves are named. */
-[data-layout-change="panels"] .center-panel {
-  view-transition-name: center-panel;
-}
-[data-layout-change="panels"] .now-playing {
-  view-transition-name: now-playing;
-}
 [data-layout-change="lyrics"] .center-panel .lyrics-page > .lyrics-album {
   view-transition-name: lyrics-artwork;
 }
@@ -4819,19 +4813,16 @@ small {
 }
 /* Only the new layout is drawn while it moves: cross-fading the old and
    new snapshots showed lyrics and titles twice, wrapped differently. */
-::view-transition-old(center-panel),
 ::view-transition-old(lyrics-text),
 ::view-transition-old(lyrics-artwork),
 ::view-transition-old(lyrics-canvas) {
   display: none;
 }
-::view-transition-new(center-panel),
 ::view-transition-new(lyrics-artwork),
 ::view-transition-new(lyrics-canvas) {
   animation: none;
 }
-/* Panels and lyrics change size: crop them instead of stretching text. */
-::view-transition-new(center-panel),
+/* Lyrics change size: crop them instead of stretching text. */
 ::view-transition-new(lyrics-text) {
   animation: none;
   width: 100%;
@@ -4840,57 +4831,9 @@ small {
   object-position: left top;
   overflow: clip;
 }
-/* The page's edge and Now playing move on one curve, so the panel stays
-   against the page instead of opening a gap or sliding over it. */
-html[data-layout-narrows]::view-transition-old(center-panel) {
-  display: block;
-  animation: none;
-  width: 100%;
-  height: 100%;
-  object-fit: none;
-  object-position: left top;
-  overflow: clip;
-}
-html[data-layout-narrows]::view-transition-new(center-panel) {
-  animation: narrowed-page-in 0.42s linear both;
-}
-@keyframes narrowed-page-in {
-  0%,
-  92% {
-    opacity: 0;
-  }
-}
-::view-transition-group(center-panel) {
-  animation-duration: 0.42s;
-  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
-}
-::view-transition-new(now-playing):only-child {
-  animation: now-playing-in 0.42s cubic-bezier(0.32, 0.72, 0, 1);
-}
-::view-transition-old(now-playing):only-child {
-  animation: now-playing-out 0.42s cubic-bezier(0.32, 0.72, 0, 1) forwards;
-}
-/* Swapping what the right panel shows (Now playing, queue, review, What's
-   New) keeps it in place: crossfading the two showed the old header
-   through the new panel's glass. */
-::view-transition-old(now-playing):not(:only-child) {
-  display: none;
-}
-::view-transition-new(now-playing):not(:only-child) {
-  animation: none;
-}
-/* Now playing slides fully in and out over the centre, which already
-   shows its new width, so nothing shows through a half-faded panel. */
-/* Its own width plus the gap and window margin: fully out of view. */
-@keyframes now-playing-in {
-  from {
-    transform: translateX(calc(100% + 16px));
-  }
-}
-@keyframes now-playing-out {
-  to {
-    transform: translateX(calc(100% + 16px));
-  }
+/* Now playing slides past the window edge while it opens and closes. */
+.workspace[data-sliding] {
+  overflow-x: clip;
 }
 .lyric-preview {
   height: 328px;
