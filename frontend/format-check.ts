@@ -249,6 +249,189 @@ export function applyFix(
   );
 }
 
+/** Rules whose suggestions only change letters or punctuation, so the
+ *  creator applies them without asking. */
+export const AUTO_FIX_RULES = new Set([
+  "regional_spelling",
+  "line_capital",
+  "all_caps",
+  "dashes",
+  "quotes",
+]);
+
+export const autoFixable = (issue: FormatIssue) =>
+  AUTO_FIX_RULES.has(issue.rule) &&
+  issue.suggestion !== null &&
+  issue.suggestion !== undefined &&
+  !issue.disputed;
+
+interface Segment {
+  line: number;
+  unit: number;
+  start: number;
+  end: number;
+}
+
+function segments(
+  lines: CreatorLine[],
+  check: FormatCheck,
+  issue: FormatIssue,
+): { text: string; segments: Segment[] } | null {
+  const checked = formatLine(check, issue);
+  const paragraph =
+    issue.line === null ? undefined : ttmlParagraphs(lines)[issue.line];
+  if (!checked || !paragraph) return null;
+  if (checked.spans.length) {
+    const words = paragraphSpans(lines, paragraph);
+    if (words.length !== checked.spans.length) return null;
+    return {
+      text: checked.text,
+      segments: words.map((word, index) => ({
+        ...word,
+        start: checked.spans[index].start,
+        end: checked.spans[index].end,
+      })),
+    };
+  }
+  if (paragraph.lead === undefined || paragraph.backgrounds.length) return null;
+  const line = lines[paragraph.lead];
+  const out: Segment[] = [];
+  let at = 0;
+  for (const [index, unit] of line.units.entries()) {
+    if (index && !unit.joined) at++;
+    out.push({
+      line: paragraph.lead,
+      unit: index,
+      start: at,
+      end: at + unit.text.length,
+    });
+    at += unit.text.length;
+  }
+  return { text: checked.text, segments: out };
+}
+
+/**
+ * Applies a suggestion across however many timed pieces it covers, so a
+ * word split into syllables keeps its splits: a same-length change (case)
+ * goes letter by letter, any other must fall inside one piece ("co|lor" to
+ * "co|lour"). Only the pieces it touches have to match the check.
+ */
+export function spanEdit(
+  lines: CreatorLine[],
+  check: FormatCheck,
+  issue: FormatIssue,
+  replacement: string,
+): CreatorLine[] | null {
+  const found = segments(lines, check, issue);
+  if (!found) return null;
+  const { text } = found;
+  const original = text.slice(issue.start, issue.end);
+  let head = 0;
+  while (
+    head < original.length &&
+    head < replacement.length &&
+    original[head] === replacement[head]
+  )
+    head++;
+  let tail = 0;
+  while (
+    tail < original.length - head &&
+    tail < replacement.length - head &&
+    original[original.length - 1 - tail] ===
+      replacement[replacement.length - 1 - tail]
+  )
+    tail++;
+  const from = issue.start + head;
+  const to = issue.end - tail;
+  const middle = replacement.slice(head, replacement.length - tail);
+  if (from === to && !middle) return lines;
+  const edits = new Map<Segment, string>();
+  const current = (segment: Segment) =>
+    edits.get(segment) ?? lines[segment.line]?.units[segment.unit]?.text;
+  const matches = (segment: Segment) =>
+    lines[segment.line]?.units[segment.unit]?.text ===
+    text.slice(segment.start, segment.end);
+  if (middle.length === to - from) {
+    for (let at = from; at < to; at++) {
+      const next = middle[at - from];
+      if (next === text[at]) continue;
+      const segment = found.segments.find(
+        (each) => each.start <= at && at < each.end,
+      );
+      if (!segment || !matches(segment)) return null;
+      const was = current(segment)!;
+      const offset = at - segment.start;
+      edits.set(segment, was.slice(0, offset) + next + was.slice(offset + 1));
+    }
+  } else {
+    const segment = found.segments.find(
+      (each) => each.start <= from && to <= each.end,
+    );
+    if (!segment || !matches(segment)) return null;
+    const was = current(segment)!;
+    const edited =
+      was.slice(0, from - segment.start) +
+      middle +
+      was.slice(to - segment.start);
+    if (!edited.trim()) return null;
+    edits.set(segment, edited);
+  }
+  if (!edits.size) return lines;
+  return lines.map((line, index) => {
+    const mine = [...edits].filter(([segment]) => segment.line === index);
+    if (!mine.length) return line;
+    const units = [...line.units];
+    for (const [segment, edited] of mine)
+      units[segment.unit] = { ...units[segment.unit], text: edited };
+    return { ...line, units };
+  });
+}
+
+/** A suggestion applied to the draft, by syllable where it can be. */
+export function applyIssueFix(
+  lines: CreatorLine[],
+  check: FormatCheck,
+  issue: FormatIssue,
+  replacement: string,
+): CreatorLine[] | null {
+  const target = fixTarget(lines, check, issue);
+  if (target?.joinBefore || target?.joinAfter)
+    return applyFix(lines, target, replacement);
+  return (
+    spanEdit(lines, check, issue, replacement) ??
+    (target && applyFix(lines, target, replacement))
+  );
+}
+
+/**
+ * Every automatic fix in the check applied, last first so earlier offsets in
+ * a line still hold. Fixes that no longer fit the draft are left for the
+ * next check.
+ */
+export function autoFix(
+  lines: CreatorLine[],
+  check: FormatCheck,
+): { lines: CreatorLine[]; fixed: number } {
+  const issues = check.issues
+    .filter(autoFixable)
+    .sort((a, b) => (b.line ?? -1) - (a.line ?? -1) || b.start - a.start);
+  let next = lines;
+  let fixed = 0;
+  let lastLine: number | null | undefined;
+  let lastStart = Infinity;
+  for (const issue of issues) {
+    // Overlapping fixes on one line: the first applied wins.
+    if (issue.line === lastLine && issue.end > lastStart) continue;
+    const edited = applyIssueFix(next, check, issue, issue.suggestion!);
+    if (!edited || edited === next) continue;
+    next = edited;
+    fixed++;
+    lastLine = issue.line;
+    lastStart = issue.start;
+  }
+  return { lines: next, fixed };
+}
+
 export function issueCursor(
   lines: CreatorLine[],
   check: FormatCheck,

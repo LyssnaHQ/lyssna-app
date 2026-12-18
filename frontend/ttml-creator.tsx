@@ -75,7 +75,13 @@ import {
   showsPreview,
 } from "./ttml-working";
 import { IS_MAC, MODIFIER } from "./platform";
-import { applyFix, fixTarget, issueCursor, type FormatIssue } from "./format-check";
+import {
+  applyIssueFix,
+  autoFix,
+  issueCursor,
+  type FormatCheck,
+  type FormatIssue,
+} from "./format-check";
 import { FormatCheckButton, useFormatCheck } from "./format-check-panel";
 import { TOUR_KEY, TtmlTour } from "./ttml-tour";
 import {
@@ -4270,13 +4276,32 @@ export function TtmlCreator({
   });
   const checked = formatCheck.check;
   const canFix = (issue: FormatIssue) =>
-    !!checked && !!fixTarget(lines, checked, issue);
+    !!checked &&
+    issue.suggestion != null &&
+    !!applyIssueFix(lines, checked, issue, issue.suggestion);
   const fixIssue = (issue: FormatIssue, replacement: string) => {
-    const target = checked && fixTarget(lines, checked, issue);
-    const next = target && applyFix(lines, target, replacement);
+    const next = checked && applyIssueFix(lines, checked, issue, replacement);
     if (next) setLines(next);
     else notify("That line changed since the check. Fix it in the editor.", true);
   };
+  // Text the house style decides (capitals, regional spelling, dashes,
+  // quotes) is fixed as soon as a check for the current draft says so.
+  const autoFixed = useRef<FormatCheck | undefined>(undefined);
+  useEffect(() => {
+    if (!checked || formatCheck.checking || autoFixed.current === checked)
+      return;
+    autoFixed.current = checked;
+    const { lines: next, fixed } = autoFix(lines, checked);
+    if (!fixed) return;
+    setLines(next);
+    notify(
+      fixed === 1
+        ? "Fixed 1 formatting problem for you."
+        : `Fixed ${fixed} formatting problems for you.`,
+    );
+    // Runs once per check; the lines it reads are the ones checked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checked, formatCheck.checking]);
   const jumpToIssue = (issue: FormatIssue) => {
     const at = checked && issueCursor(lines, checked, issue);
     if (!at) return;

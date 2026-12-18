@@ -1725,8 +1725,15 @@
   font-size: 13px;
   text-align: left;
 }
+/* Keeps the scrollbar inside the rounded corners. */
+.format-panel::-webkit-scrollbar-track {
+  margin-block: 14px;
+}
+.liquid-glass .format-panel::-webkit-scrollbar-track {
+  margin-block: 18px;
+}
 .format-foot {
-  justify-self: end;
+  justify-self: start;
   color: var(--muted);
   font-size: 12px;
 }

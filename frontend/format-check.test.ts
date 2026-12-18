@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   applyFix,
+  autoFix,
   categoriesOf,
   categoryName,
   fixTarget,
   issueCursor,
+  spanEdit,
   type FormatCheck,
   type FormatIssue,
 } from "./format-check";
@@ -209,5 +211,91 @@ describe("problem kinds", () => {
     expect(kinds.at(-1)).toBe("regional_spelling");
     expect(categoryName("timing")).toBe("Timing");
     expect(categoryName("regional_spelling")).toBe("Regional spelling");
+  });
+
+  describe("fixes across syllables", () => {
+    const split: CreatorLine = {
+      units: [
+        word('"the', 0),
+        word("co", 100),
+        word("lor", 200, true),
+        word("red", 300),
+      ],
+      background: false,
+      opposite: false,
+    };
+    const splitCheck: FormatCheck = {
+      ...check,
+      lines: [
+        {
+          index: 0,
+          begin_ms: 0,
+          text: '"the color red',
+          spans: [
+            { start: 0, end: 4 },
+            { start: 5, end: 7 },
+            { start: 7, end: 10 },
+            { start: 11, end: 14 },
+          ],
+          background: [],
+        },
+      ],
+    };
+    const at = (fields: Partial<FormatIssue>) =>
+      issue({ spans: null, ...fields });
+
+    it("keeps a split word's syllables when its spelling changes", () => {
+      const fixed = spanEdit(
+        [split],
+        splitCheck,
+        at({ start: 5, end: 10, suggestion: "colour" }),
+        "colour",
+      )!;
+      expect(fixed[0].units.map((unit) => unit.text)).toEqual([
+        '"the',
+        "co",
+        "lour",
+        "red",
+      ]);
+    });
+
+    it("changes case letter by letter across syllables", () => {
+      const fixed = spanEdit(
+        [split],
+        splitCheck,
+        at({ start: 0, end: 14 }),
+        '"THE COLOR RED',
+      )!;
+      expect(fixed[0].units.map((unit) => unit.text)).toEqual([
+        '"THE',
+        "CO",
+        "LOR",
+        "RED",
+      ]);
+    });
+
+    it("applies automatic fixes together, leaving the rest", () => {
+      const { lines: fixed, fixed: count } = autoFix([split], {
+        ...splitCheck,
+        issues: [
+          at({ id: "a", rule: "line_capital", start: 1, end: 2, suggestion: "T" }),
+          at({
+            id: "b",
+            rule: "regional_spelling",
+            start: 5,
+            end: 10,
+            suggestion: "colour",
+          }),
+          at({ id: "c", rule: "spelling", start: 11, end: 14, suggestion: "rad" }),
+        ],
+      });
+      expect(count).toBe(2);
+      expect(fixed[0].units.map((unit) => unit.text)).toEqual([
+        '"The',
+        "co",
+        "lour",
+        "red",
+      ]);
+    });
   });
 });
