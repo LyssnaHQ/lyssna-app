@@ -59,6 +59,8 @@ export function useFormatCheck({
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [result, setResult] = useState<Result>();
   const [attempt, setAttempt] = useState(0);
+  // A retry or a style change asks again at once; edits wait for typing to settle.
+  const now = useRef(false);
   const uri = track?.uri;
   useEffect(() => {
     setVersion(undefined);
@@ -92,19 +94,23 @@ export function useFormatCheck({
   useEffect(() => {
     if (!key) return;
     let live = true;
-    const timer = window.setTimeout(() => {
-      const sent = latest.current;
-      rpc<FormatCheck | null>("lyssna_format_check", {
-        ttml: sent.ttml,
-        track: sent.track,
-        reviewIsrc: sent.reviewIsrc,
-        spotifyUri: sent.spotifyUri,
-        format: sent.choice,
-      }).then(
-        (check) => live && setResult({ key, check }),
-        (error) => live && setResult({ key, error: String(error) }),
-      );
-    }, CHECK_DELAY_MS);
+    const timer = window.setTimeout(
+      () => {
+        const sent = latest.current;
+        rpc<FormatCheck | null>("lyssna_format_check", {
+          ttml: sent.ttml,
+          track: sent.track,
+          reviewIsrc: sent.reviewIsrc,
+          spotifyUri: sent.spotifyUri,
+          format: sent.choice,
+        }).then(
+          (check) => live && setResult({ key, check }),
+          (error) => live && setResult({ key, error: String(error) }),
+        );
+      },
+      now.current ? 0 : CHECK_DELAY_MS,
+    );
+    now.current = false;
     return () => {
       live = false;
       clearTimeout(timer);
@@ -134,7 +140,10 @@ export function useFormatCheck({
         else next[issue.id] = note;
         return next;
       }),
-    retry: () => setAttempt((count) => count + 1),
+    retry: () => {
+      now.current = true;
+      setAttempt((count) => count + 1);
+    },
   };
 }
 
@@ -383,36 +392,28 @@ function CapitalisationRow({
   styles: FormatStyleControl;
   onChanged: () => void;
 }) {
-  const [saving, setSaving] = useState(false);
   const { style, source } = capitalisation;
   const artist = capitalisation.artist ?? styles.artist;
+  // Shown at once; the check that follows confirms it.
+  const [chosen, setChosen] = useState<CapitalisationStyle>();
+  useEffect(() => setChosen(undefined), [style, source]);
   const artistStyle =
-    source === "artist" ? style : source === "default" ? "normal" : undefined;
+    chosen ??
+    (source === "artist" ? style : source === "default" ? "normal" : undefined);
   const save = async (next: CapitalisationStyle) => {
-    if (!artist || saving) return;
-    setSaving(true);
+    if (!artist || next === artistStyle) return;
+    setChosen(next);
     try {
       await setArtistStyle(artist, next);
-      styles.notify(`${artist}'s lyrics now use ${STYLE_NAMES[next]}.`);
       onChanged();
     } catch (error) {
+      setChosen(undefined);
       styles.notify(String(error), true);
-    } finally {
-      setSaving(false);
     }
   };
   return (
     <div className="format-version">
-      <span>
-        Capitalisation: {STYLE_NAMES[style]}
-        <small>
-          {source === "artist"
-            ? `${capitalisation.artist}'s style`
-            : source === "song"
-              ? "Set for this song"
-              : "Lyssna's default"}
-        </small>
-      </span>
+      <span>Capitalisation: {STYLE_NAMES[chosen ?? style]}</span>
       {styles.moderator && artist && (
         <span
           className="format-version-pick"
@@ -425,7 +426,6 @@ function CapitalisationRow({
               key={name}
               aria-pressed={artistStyle === name}
               className={artistStyle === name ? "active" : ""}
-              disabled={saving}
               onClick={() => void save(name)}
             >
               {name === "normal" ? "Aa" : name === "lowercase" ? "aa" : "AA"}

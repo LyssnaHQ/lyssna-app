@@ -19805,7 +19805,6 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   });
   await style.getByRole("button", { name: "aa", exact: true }).click();
   await expect(panel).toContainText("Capitalisation: lowercase");
-  await expect(panel).toContainText("Juice WRLD's style");
   expect(await page.evaluate(() => (window as any).__clientTest.reviewCalls)).toEqual([
     {
       method: "put",
