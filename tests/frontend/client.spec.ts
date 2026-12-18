@@ -20064,6 +20064,71 @@ test("TTML Creator fixes house-style text by itself", async ({ page }) => {
   await expect(creator.locator(".format-check .format-ok")).toBeVisible({ timeout: 15000 });
 });
 
+test("TTML Creator waits to fix a line until its words are typed", async ({ page }) => {
+  await page.addInitScript(() => {
+    const text = "I am just a lyric line number 1";
+    (window as any).__formatCheck = async (args: any) => {
+      while (!(window as any).__go)
+        await new Promise((done) => setTimeout(done, 50));
+      const flagged = new RegExp(`${text}(?!\\d)`).test(args.ttml);
+      const start = text.indexOf("lyric");
+      return {
+        passed: !flagged,
+        enforced: false,
+        lines: [{ index: 0, begin_ms: 10000, text, spans: [], background: [] }],
+        issues: flagged
+          ? [
+              {
+                id: "regional-1",
+                rule: "regional_spelling",
+                category: "spelling",
+                severity: "warn",
+                disputable: true,
+                line: 0,
+                start,
+                end: start + 5,
+                spans: null,
+                background: false,
+                text: "lyric",
+                message: "British English spells this “lyrick”.",
+                suggestion: "lyrick",
+                alternatives: [],
+                word: "lyric",
+                disputed: false,
+              },
+            ]
+          : [],
+        skipped: [],
+        needs_version: false,
+        content_version: {
+          used: "explicit",
+          detected: "explicit",
+          source: "spotify",
+          override: false,
+        },
+      };
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const words = creator.locator(".ttml-card").first().locator(".ttml-word");
+  await creator.getByRole("textbox", { name: "Add words to line 1" }).focus();
+  await page.evaluate(() => ((window as any).__go = true));
+  await expect(creator.locator(".format-check")).toBeVisible();
+  await page.waitForTimeout(2500);
+  await expect(words).toHaveText("I am just a lyric line number 1".split(" "));
+  await creator.getByRole("textbox", { name: "Add words to line 1" }).blur();
+  await expect(words).toHaveText("I am just a lyrick line number 1".split(" "));
+});
+
 test("TTML Creator runs one formatting check at a time", async ({ page }) => {
   await page.addInitScript(() => {
     const host = window as any;

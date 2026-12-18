@@ -411,9 +411,11 @@ export function applyIssueFix(
 export function autoFix(
   lines: CreatorLine[],
   check: FormatCheck,
-): { lines: CreatorLine[]; fixed: number } {
-  const issues = check.issues
-    .filter(autoFixable)
+  hold?: (issue: FormatIssue) => boolean,
+): { lines: CreatorLine[]; fixed: number; held: number } {
+  const fixable = check.issues.filter(autoFixable);
+  const issues = fixable
+    .filter((issue) => !hold?.(issue))
     .sort((a, b) => (b.line ?? -1) - (a.line ?? -1) || b.start - a.start);
   let next = lines;
   let fixed = 0;
@@ -429,7 +431,7 @@ export function autoFix(
     lastLine = issue.line;
     lastStart = issue.start;
   }
-  return { lines: next, fixed };
+  return { lines: next, fixed, held: fixable.length - issues.length };
 }
 
 export function issueCursor(

@@ -309,5 +309,21 @@ describe("problem kinds", () => {
         "red",
       ]);
     });
+
+    it("holds back fixes the caller is not ready for", () => {
+      const issue = at({
+        rule: "line_capital",
+        start: 1,
+        end: 2,
+        suggestion: "T",
+      });
+      const { lines, fixed, held } = autoFix(
+        [split],
+        { ...splitCheck, issues: [issue] },
+        () => true,
+      );
+      expect(lines).toEqual([split]);
+      expect([fixed, held]).toEqual([0, 1]);
+    });
   });
 });

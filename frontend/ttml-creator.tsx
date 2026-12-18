@@ -4225,12 +4225,23 @@ export function TtmlCreator({
   };
   // Text the house style decides (capitals, regional spelling, dashes,
   // quotes) is fixed as soon as a check for the current draft says so.
+  // A line still being typed waits: "Ooh-" ends the line only until the
+  // next word goes in.
   const autoFixed = useRef<FormatCheck | undefined>(undefined);
+  const [typingLeft, setTypingLeft] = useState(0);
   useEffect(() => {
     if (!checked || formatCheck.checking || autoFixed.current === checked)
       return;
-    autoFixed.current = checked;
-    const { lines: next, fixed } = autoFix(lines, checked);
+    const focused = document.activeElement?.getAttribute("aria-label");
+    const adding = /^Add words to line (\d+)$/.exec(focused ?? "");
+    const typing = new Set<number>();
+    if (adding) typing.add(Number(adding[1]) - 1);
+    if (inline) typing.add(inline.line);
+    const { lines: next, fixed, held } = autoFix(lines, checked, (issue) => {
+      const at = issueCursor(lines, checked, issue);
+      return !!at && typing.has(at.line);
+    });
+    if (!held) autoFixed.current = checked;
     if (!fixed) return;
     setLines(next);
     notify(
@@ -4240,7 +4251,18 @@ export function TtmlCreator({
     );
     // Runs once per check; the lines it reads are the ones checked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checked, formatCheck.checking]);
+  }, [checked, formatCheck.checking, typingLeft, !!inline]);
+  useEffect(() => {
+    const left = (event: FocusEvent) => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.matches(".ttml-chip-add")
+      )
+        setTypingLeft((count) => count + 1);
+    };
+    document.addEventListener("focusout", left);
+    return () => document.removeEventListener("focusout", left);
+  }, []);
   const jumpToIssue = (issue: FormatIssue) => {
     const at = checked && issueCursor(lines, checked, issue);
     if (!at) return;
