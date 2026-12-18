@@ -1046,7 +1046,13 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                         let _ = inner
                             .ytm_bridge
                             .send_command("setVolume", vec![json!(saved_vol)]);
-                        let unlocking = snapshot.profile.is_none();
+                        // With Spotify the default and still signing back in, a faster
+                        // YouTube Music restore would otherwise show its account and
+                        // device until Spotify's replaces them.
+                        let waits_for_spotify = inner.restoring_spotify.load(Ordering::Acquire)
+                            && snapshot.settings.preferred_provider
+                                != Some(crate::providers::ProviderId::YouTubeMusic);
+                        let unlocking = snapshot.profile.is_none() && !waits_for_spotify;
                         if unlocking {
                             snapshot.profile = Some(profile.clone());
                             snapshot.login_pending = false;
@@ -1133,9 +1139,10 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 }
                             }
                         }
-                        if !inner
-                            .providers
-                            .is_connected(crate::providers::ProviderId::Spotify)
+                        if !waits_for_spotify
+                            && !inner
+                                .providers
+                                .is_connected(crate::providers::ProviderId::Spotify)
                         {
                             let ytm_device = Device {
                                 id: Some("ytm".into()),
@@ -2567,6 +2574,18 @@ impl Desktop {
                                 apply_providers_snapshot(&mut snapshot, ps, &app);
                             }
                             if !snapshot.login_pending {
+                                continue;
+                            }
+                            // YouTube Music held off unlocking for Spotify's restore;
+                            // with that failed, it unlocks the app instead.
+                            if snapshot.profile.is_none()
+                                && pump.restoring_spotify.swap(false, Ordering::AcqRel)
+                                && pump
+                                    .providers
+                                    .is_connected(crate::providers::ProviderId::YouTubeMusic)
+                            {
+                                snapshot.login_pending = false;
+                                pump.ytm_bridge.replay_auth();
                                 continue;
                             }
                             if snapshot.profile.is_some()

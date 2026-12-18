@@ -453,6 +453,13 @@ impl YtmBridge {
         }
     }
 
+    /// Tells listeners the current sign-in state again, as if it had just changed.
+    pub fn replay_auth(&self) {
+        self.broadcast(YtmBridgeEvent::AuthChanged {
+            signed_in: self.is_signed_in(),
+        });
+    }
+
     fn broadcast(&self, event: YtmBridgeEvent) {
         if let Ok(mut listeners) = self.inner.listeners.lock() {
             listeners.retain(|sender| sender.send(event.clone()).is_ok());
