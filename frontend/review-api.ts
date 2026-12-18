@@ -1,3 +1,4 @@
+import type { SpellingRegionName } from "./format-check";
 import { rpc } from "./bridge";
 import { dismissDraft } from "./ttml-working";
 import type { ReviewLock } from "./review-lock";
@@ -124,12 +125,20 @@ export const MODERATOR_ROLES = ["moderator", "admin"];
 
 export type CapitalisationStyle = "normal" | "lowercase" | "uppercase";
 
-/** Moderators set how an artist capitalises, for every song they lead. */
-export const setArtistStyle = (artist: string, style: CapitalisationStyle) =>
+/** Moderators override the capitalisation a song's title implies. */
+export const setSongStyle = (songId: string, style: CapitalisationStyle) =>
   rpc("lyssna_review", {
     method: "put",
     path: "/v1/admin/format-check/styles",
-    body: { artist, style },
+    body: { song_id: songId, style },
+  });
+
+/** Moderators set an artist's regional spelling, for every song they lead. */
+export const setArtistSpelling = (artist: string, region: SpellingRegionName) =>
+  rpc("lyssna_review", {
+    method: "put",
+    path: "/v1/admin/format-check/spelling-regions",
+    body: { artist, region },
   });
 
 export const reviewQueue = (lane: ReviewLane, limit = 50) =>

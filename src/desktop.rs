@@ -7915,6 +7915,7 @@ async fn lyssna_format_check(
             &client,
             &ttml,
             &isrcs,
+            &track.name,
             &artists,
             &format.unwrap_or_default(),
         )

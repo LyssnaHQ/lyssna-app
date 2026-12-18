@@ -4616,6 +4616,10 @@ export function TtmlCreator({
                 canFix={canFix}
                 styles={{
                   artist: track?.artists[0]?.name,
+                  songId:
+                    state.lyrics_uri === track?.uri
+                      ? state.lyrics?.song_id
+                      : undefined,
                   moderator,
                   notify,
                 }}

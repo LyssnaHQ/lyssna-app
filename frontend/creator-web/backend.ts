@@ -461,6 +461,7 @@ async function formatCheck(asked: Track, ttml: string, format?: FormatChoice) {
   const isrcs = matched?.uri === asked.uri ? matched.isrcs : [];
   const answer = await lyssna("/v1/format-check", {
     ttml,
+    ...(asked.name && { title: asked.name }),
     ...(isrcs.length && {
       links: [{ platform: "isrc", external_id: isrcs[0] }],
       extra_isrcs: isrcs,
@@ -472,7 +473,9 @@ async function formatCheck(asked: Track, ttml: string, format?: FormatChoice) {
   });
   if (!answer?.failed) return answer;
   if (answer.failed === 503) return null;
-  throw new Error(answer.failure?.message ?? `Lyssna answered ${answer.failed}`);
+  throw new Error(
+    answer.failure?.message ?? `Lyssna answered ${answer.failed}`,
+  );
 }
 
 async function submit(

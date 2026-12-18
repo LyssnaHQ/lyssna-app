@@ -9,7 +9,11 @@ import {
   RotateCw,
 } from "lucide-react";
 import { rpc } from "./bridge";
-import { setArtistStyle, type CapitalisationStyle } from "./review-api";
+import {
+  setArtistSpelling,
+  setSongStyle,
+  type CapitalisationStyle,
+} from "./review-api";
 import type { Track } from "./types";
 import { formatTime } from "./ttml-creator-model";
 import {
@@ -21,6 +25,7 @@ import {
   type FormatCheck,
   type FormatChoice,
   type FormatIssue,
+  type SpellingRegionName,
 } from "./format-check";
 
 const CHECK_DELAY_MS = 900;
@@ -194,11 +199,18 @@ const STYLE_NAMES: Record<CapitalisationStyle, string> = {
   lowercase: "lowercase",
   uppercase: "UPPERCASE",
 };
+const REGION_NAMES: Record<SpellingRegionName, string> = {
+  american: "American English",
+  british: "British English",
+  canadian: "Canadian English",
+};
 
 /** What the person may change about the check beyond their own draft. */
 export interface FormatStyleControl {
-  /** The song's primary artist, whose style a moderator can set. */
+  /** The song's lead artist, whose spelling a moderator can set. */
   artist?: string;
+  /** The Lyssna song, for a moderator's capitalisation override. */
+  songId?: string;
   moderator: boolean;
   notify: (message: string, error?: boolean) => void;
 }
@@ -394,9 +406,41 @@ function FormatResults({
         )}
       </div>
       {check.capitalisation && (
-        <CapitalisationRow
-          capitalisation={check.capitalisation}
-          styles={styles}
+        <PickRow
+          label="Capitalisation"
+          value={check.capitalisation.style}
+          names={STYLE_NAMES}
+          buttons={{ normal: "Aa", lowercase: "aa", uppercase: "AA" }}
+          group={
+            styles.moderator && styles.songId
+              ? "This song's capitalisation"
+              : undefined
+          }
+          hint="Override the capitalisation this song's title suggests"
+          save={(style) => setSongStyle(styles.songId!, style)}
+          notify={styles.notify}
+          onChanged={state.retry}
+        />
+      )}
+      {check.spelling && (
+        <PickRow
+          label="Spelling"
+          value={check.spelling.region}
+          names={REGION_NAMES}
+          buttons={{ american: "US", british: "UK", canadian: "CA" }}
+          group={
+            styles.moderator && (check.spelling.artist ?? styles.artist)
+              ? `${check.spelling.artist ?? styles.artist}'s spelling`
+              : undefined
+          }
+          hint={`How ${check.spelling.artist ?? styles.artist} spells, for every song they lead`}
+          save={(region) =>
+            setArtistSpelling(
+              (check.spelling!.artist ?? styles.artist)!,
+              region,
+            )
+          }
+          notify={styles.notify}
           onChanged={state.retry}
         />
       )}
@@ -431,52 +475,63 @@ function FormatResults({
   );
 }
 
-function CapitalisationRow({
-  capitalisation,
-  styles,
+function PickRow<T extends string>({
+  label,
+  value,
+  names,
+  buttons,
+  group,
+  hint,
+  save,
+  notify,
   onChanged,
 }: {
-  capitalisation: NonNullable<FormatCheck["capitalisation"]>;
-  styles: FormatStyleControl;
+  label: string;
+  value: T;
+  names: Record<T, string>;
+  buttons: Record<T, string>;
+  /** Moderators only; left out, the row only shows the value. */
+  group?: string;
+  hint?: string;
+  save: (next: T) => Promise<unknown>;
+  notify: (message: string, error?: boolean) => void;
   onChanged: () => void;
 }) {
-  const { style, source } = capitalisation;
-  const artist = capitalisation.artist ?? styles.artist;
   // Shown at once; the check that follows confirms it.
-  const [chosen, setChosen] = useState<CapitalisationStyle>();
-  useEffect(() => setChosen(undefined), [style, source]);
-  const artistStyle =
-    chosen ??
-    (source === "artist" ? style : source === "default" ? "normal" : undefined);
-  const save = async (next: CapitalisationStyle) => {
-    if (!artist || next === artistStyle) return;
+  const [chosen, setChosen] = useState<T>();
+  useEffect(() => setChosen(undefined), [value]);
+  const shownValue = chosen ?? value;
+  const pick = async (next: T) => {
+    if (next === shownValue) return;
     setChosen(next);
     try {
-      await setArtistStyle(artist, next);
+      await save(next);
       onChanged();
     } catch (error) {
       setChosen(undefined);
-      styles.notify(String(error), true);
+      notify(String(error), true);
     }
   };
   return (
     <div className="format-version">
-      <span>Capitalisation: {STYLE_NAMES[chosen ?? style]}</span>
-      {styles.moderator && artist && (
+      <span>
+        {label}: {names[shownValue]}
+      </span>
+      {group && (
         <span
           className="format-version-pick"
           role="group"
-          aria-label={`${artist}'s capitalisation`}
-          title={`How ${artist} writes their lyrics, for every song they lead`}
+          aria-label={group}
+          title={hint}
         >
-          {(["normal", "lowercase", "uppercase"] as const).map((name) => (
+          {(Object.keys(buttons) as T[]).map((name) => (
             <button
               key={name}
-              aria-pressed={artistStyle === name}
-              className={artistStyle === name ? "active" : ""}
-              onClick={() => void save(name)}
+              aria-pressed={shownValue === name}
+              className={shownValue === name ? "active" : ""}
+              onClick={() => void pick(name)}
             >
-              {name === "normal" ? "Aa" : name === "lowercase" ? "aa" : "AA"}
+              {buttons[name]}
             </button>
           ))}
         </span>

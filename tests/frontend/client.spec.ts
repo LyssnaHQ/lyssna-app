@@ -19769,7 +19769,13 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
         capitalisation: (window as any).__style ?? {
           style: "normal",
           source: "default",
+          title: null,
+        },
+        spelling: (window as any).__spelling ?? {
+          region: "american",
+          source: "default",
           artist: null,
+          country: null,
         },
       };
     };
@@ -19794,22 +19800,53 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await expect(panel.locator(".format-context mark")).toHaveText("lyric");
   await expect(panel).toContainText("Censoring follows the explicit version");
   await expect(panel).toContainText("Capitalisation: Sentence case");
-  const style = panel.getByRole("group", { name: "Juice WRLD's capitalisation" });
+  await expect(panel).toContainText("Spelling: American English");
+  await expect(panel.getByRole("group", { name: "This song's capitalisation" })).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).__clientTest.reviewCalls = [];
     (window as any).__lyssnaReview = (args: any) => {
       (window as any).__clientTest.reviewCalls.push(args);
-      (window as any).__style = { style: "lowercase", source: "artist", artist: "Juice WRLD" };
+      if (args.body.region)
+        (window as any).__spelling = {
+          region: args.body.region,
+          source: "artist",
+          artist: "Juice WRLD",
+          country: null,
+        };
+      else (window as any).__style = { style: args.body.style, source: "song", title: null };
       return {};
     };
   });
+  const spelling = panel.getByRole("group", { name: "Juice WRLD's spelling" });
+  await spelling.getByRole("button", { name: "UK", exact: true }).click();
+  await expect(panel).toContainText("Spelling: British English");
+  await page.evaluate((uri) => {
+    const host = (window as any).__clientTest;
+    host.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Lyssna",
+        synced: true,
+        instrumental: false,
+        song_id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
+        lines: [],
+      },
+    });
+  }, "spotify:track:0123456789abcdefghijkl");
+  const style = panel.getByRole("group", { name: "This song's capitalisation" });
   await style.getByRole("button", { name: "aa", exact: true }).click();
   await expect(panel).toContainText("Capitalisation: lowercase");
   expect(await page.evaluate(() => (window as any).__clientTest.reviewCalls)).toEqual([
     {
       method: "put",
+      path: "/v1/admin/format-check/spelling-regions",
+      body: { artist: "Juice WRLD", region: "british" },
+    },
+    {
+      method: "put",
       path: "/v1/admin/format-check/styles",
-      body: { artist: "Juice WRLD", style: "lowercase" },
+      body: { song_id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", style: "lowercase" },
     },
   ]);
   await panel.screenshot({ path: test.info().outputPath("format-panel.png") });

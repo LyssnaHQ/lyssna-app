@@ -52,6 +52,8 @@ export interface FormatIssue {
   suggestion: string | null;
   alternatives?: string[];
   word?: string;
+  /** Why a content_version word asks for the version. */
+  kind?: "explicit" | "censored";
   disputed: boolean;
   /** The flagged word's timing, on timing problems. */
   begin_ms?: number;
@@ -60,13 +62,23 @@ export interface FormatIssue {
 
 export interface Capitalisation {
   style: "normal" | "lowercase" | "uppercase";
-  source: "default" | "artist" | "song";
+  source: "default" | "title" | "song";
+  title: string | null;
+}
+
+export type SpellingRegionName = "american" | "british" | "canadian";
+
+export interface SpellingRegion {
+  region: SpellingRegionName;
+  source: "default" | "musicbrainz" | "artist" | "song";
   artist: string | null;
+  country: string | null;
 }
 
 export interface FormatCheck {
   /** Missing from servers older than artist styles. */
   capitalisation?: Capitalisation;
+  spelling?: SpellingRegion;
   passed: boolean;
   enforced: boolean;
   lines: FormatLine[];

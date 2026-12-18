@@ -600,6 +600,7 @@ pub fn format_check(
     client: &Client,
     ttml: &str,
     isrcs: &[String],
+    title: &str,
     artists: &[String],
     choice: &FormatChoice,
 ) -> Result<Option<serde_json::Value>> {
@@ -614,6 +615,9 @@ pub fn format_check(
     if let Some(primary) = isrcs.first() {
         body["links"] = serde_json::json!([{ "platform": "isrc", "external_id": primary }]);
         body["extra_isrcs"] = isrcs.clone().into();
+    }
+    if !title.is_empty() {
+        body["title"] = title.into();
     }
     if !artists.is_empty() {
         body["artists"] = artists.into();
@@ -1233,7 +1237,9 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Post, ["v1", "submissions", id, action]) => {
             plain && is_id(id) && REVIEW_ACTIONS.contains(action)
         }
-        (ReviewMethod::Put, ["v1", "admin", "format-check", "styles"]) => plain,
+        (ReviewMethod::Put, ["v1", "admin", "format-check", "styles" | "spelling-regions"]) => {
+            plain
+        }
         _ => false,
     };
     ensure!(allowed, "Invalid review request");
@@ -1756,6 +1762,10 @@ mod tests {
         assert!(!ok(ReviewMethod::Get, "//evil.example/v1/queue"));
         assert!(!ok(ReviewMethod::Get, "@evil.example/v1/queue"));
         assert!(ok(ReviewMethod::Put, "/v1/admin/format-check/styles"));
+        assert!(ok(
+            ReviewMethod::Put,
+            "/v1/admin/format-check/spelling-regions"
+        ));
         assert!(!ok(
             ReviewMethod::Put,
             "/v1/admin/format-check/rules/spelling"
