@@ -804,6 +804,12 @@ export function TtmlCreator({
   // it keeps it until another device or song takes over.
   const holding = useRef(false);
   const device = state.playback.device.name;
+  // What the volume slider shows: over Soloist that is Soloist's own volume,
+  // which the saved app volume doesn't follow.
+  const shownVolume =
+    state.playback.device.volume_percent ??
+    state.settings.volume_percent ??
+    100;
   // After a restart a paused song shows on this computer until played, and
   // Play then goes to Soloist.
   const soloist =
@@ -826,7 +832,7 @@ export function TtmlCreator({
     uri: trackUri,
     audioId: audioId ?? (recordingOver ? recordingId : undefined),
     durationMs: audioDuration,
-    volume: state.settings.volume_percent ?? 100,
+    volume: shownVolume,
     keyOf: creatorClockKey,
     onFailed: (error) => {
       if (audioFile) {
@@ -843,6 +849,10 @@ export function TtmlCreator({
   });
   // File playback and playback over Soloist use the creator's own clock.
   const local = own.active;
+  const { setVolume: ownSetVolume } = own;
+  useEffect(() => {
+    if (local) ownSetVolume(shownVolume);
+  }, [local, shownVolume, ownSetVolume]);
   useEffect(() => {
     setSlowed(false);
   }, [recordingId]);
@@ -3195,6 +3205,7 @@ export function TtmlCreator({
         fromMs: range.start,
         toMs: range.end,
         audioId: recordingOver ? recordingId : undefined,
+        volume: soloist ? Math.round(shownVolume) : undefined,
       })
         .then(() => {
           if (asked !== clipAsked.current) return;
@@ -3215,6 +3226,8 @@ export function TtmlCreator({
       recordingOver,
       recordingId,
       recordedOver,
+      soloist,
+      shownVolume,
     ],
   );
   useEffect(() => {

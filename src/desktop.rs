@@ -6734,15 +6734,51 @@ async fn track_onsets(
     .map_err(error)
 }
 /// Plays exactly `from_ms..to_ms` of a song through Lyssna's own output,
-/// at the player's volume, without moving the player.
+/// at the player's volume, without moving the player. Given `volume`, the clip
+/// plays at that level instead: over Soloist, Lyssna's own player keeps a
+/// volume nobody sees.
 #[tauri::command]
 async fn play_clip(
     uri: String,
     from_ms: f64,
     to_ms: f64,
     audio_id: Option<u32>,
+    volume: Option<u8>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
+    if let Some(volume) = volume
+        && crate::providers::strip_ytm_track_uri(&uri).is_none()
+    {
+        let controls = state.0.controls.clone();
+        let file = match audio_id {
+            Some(id) => Some((
+                state.0.creator_files.pcm(id).map_err(error)?,
+                creator_output(&state)?,
+            )),
+            None => None,
+        };
+        let epoch = crate::creator_stream::supersede();
+        return tauri::async_runtime::spawn_blocking(move || {
+            let (pcm, output) = match file {
+                Some(file) => file,
+                None => (
+                    crate::waveform::Pcm::Decoded(crate::waveform::track_pcm(
+                        &controls.session()?,
+                        &uri,
+                    )?),
+                    controls.audio_buffer()?,
+                ),
+            };
+            crate::creator_stream::set_volume(volume);
+            let stream = crate::creator_stream::CreatorStream::new(pcm, from_ms, Some(to_ms), 1.0);
+            output
+                .play_source_if(Box::new(stream), || crate::creator_stream::current(epoch))
+                .map_err(|error| anyhow::anyhow!("{error}"))
+        })
+        .await
+        .map_err(|_| "Clip worker unavailable".to_owned())?
+        .map_err(error);
+    }
     if let Some(id) = audio_id {
         let pcm = state.0.creator_files.pcm(id).map_err(error)?;
         let output = creator_output(&state)?;
