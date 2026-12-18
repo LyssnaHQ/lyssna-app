@@ -62,6 +62,13 @@ function MenuItems({
   ));
 }
 
+// The item's height, the whole menu's sides, so the side menu sits flush.
+const besideMenu = (item: HTMLElement) => {
+  const row = item.getBoundingClientRect();
+  const menu = item.closest(".ttml-menu")?.getBoundingClientRect() ?? row;
+  return new DOMRect(menu.left, row.top, menu.width, row.height);
+};
+
 function SubMenu({
   action,
   from,
@@ -160,7 +167,7 @@ export function WordMenu({
               onEnter={(action, item) =>
                 setOpen(
                   action.submenu
-                    ? { action, from: item.getBoundingClientRect() }
+                    ? { action, from: besideMenu(item) }
                     : undefined,
                 )
               }
