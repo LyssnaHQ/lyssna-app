@@ -1826,6 +1826,14 @@
   background: transparent;
   text-decoration: underline;
 }
+.format-version-pick.format-filters {
+  background: #0003;
+  flex-wrap: wrap;
+}
+.ttml-creator .format-filters button {
+  padding: 6px 12px;
+  border-radius: 7px;
+}
 .format-group {
   display: grid;
   gap: 6px;

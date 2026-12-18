@@ -7912,6 +7912,18 @@ static FORMAT_CHECK_ISRCS: std::sync::Mutex<Option<(String, Vec<String>)>> =
     std::sync::Mutex::new(None);
 
 #[tauri::command]
+async fn lyssna_syllables(
+    etag: Option<String>,
+) -> std::result::Result<Option<(String, String)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::lyssna_account::syllables(&crate::auth::http_client()?, etag)
+    })
+    .await
+    .map_err(|_| "Lyssna guide worker unavailable".to_owned())?
+    .map_err(error)
+}
+
+#[tauri::command]
 async fn lyssna_format_check(
     ttml: String,
     track: Track,
@@ -12893,6 +12905,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_act_as_set,
             lyssna_act_as_clear,
             lyssna_submit,
+            lyssna_syllables,
             lyssna_format_check,
             lyssna_check_submission_track,
             lyssna_review,

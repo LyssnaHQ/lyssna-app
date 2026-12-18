@@ -25,6 +25,7 @@ export interface FormatLine {
 }
 
 export type FormatCategory =
+  | "syllables"
   | "spelling"
   | "punctuation"
   | "spacing"
@@ -51,6 +52,11 @@ export interface FormatIssue {
   message: string;
   suggestion: string | null;
   alternatives?: string[];
+  split?: {
+    action: "recut" | "merge";
+    current: string[];
+    suggested: string[];
+  };
   word?: string;
   /** Why a content_version word asks for the version. */
   kind?: "explicit" | "censored";
@@ -77,6 +83,7 @@ export interface SpellingRegion {
 }
 
 export interface FormatCheck {
+  syllable_version?: string;
   /** Missing from servers older than artist styles. */
   capitalisation?: Capitalisation;
   spelling?: SpellingRegion;
@@ -101,6 +108,7 @@ export interface FormatChoice {
 
 export const CATEGORY_NAMES: Record<FormatCategory, string> = {
   spelling: "Spelling",
+  syllables: "Syllables",
   punctuation: "Punctuation",
   spacing: "Spacing",
   capitalisation: "Capitalisation",
@@ -388,6 +396,75 @@ export function spanEdit(
   });
 }
 
+function applySplit(
+  lines: CreatorLine[],
+  check: FormatCheck,
+  issue: FormatIssue,
+) {
+  if (!issue.split || !issue.spans || issue.rule !== "syllable_split")
+    return null;
+  const { action, current, suggested } = issue.split;
+  const [start, end] = issue.spans;
+  const source = segments(lines, check, issue);
+  const first = source?.segments[start];
+  const last = source?.segments[end];
+  if (
+    !source ||
+    !first ||
+    !last ||
+    first.line !== last.line ||
+    first.start > issue.start ||
+    last.end < issue.end ||
+    source.text.slice(issue.start, issue.end) !== issue.text ||
+    current.length < 2 ||
+    current.length !== end - start + 1 ||
+    last.unit - first.unit !== end - start ||
+    current.join("") !== source.text.slice(first.start, last.end) ||
+    suggested.join("") !== current.join("") ||
+    suggested.some((part) => !part.trim())
+  )
+    return null;
+
+  const line = lines[first.line];
+  const word = line.units.slice(first.unit, last.unit + 1);
+  if (
+    line.background !== issue.background ||
+    line.units[last.unit + 1]?.joined ||
+    word.some(
+      (unit, i) =>
+        unit.text !== current[i] ||
+        unit.sungBy !== word[0].sungBy ||
+        Boolean(unit.joined) !== i > 0,
+    )
+  )
+    return null;
+  const units = line.units.slice();
+  if (action === "recut" && suggested.length === word.length) {
+    word.forEach((unit, i) => {
+      units[first.unit + i] = { ...unit, text: suggested[i] };
+    });
+  } else if (action === "merge" && suggested.length === 1) {
+    if (
+      word.some(
+        (unit, i) =>
+          unit.roman ||
+          unit.start === undefined ||
+          unit.end === undefined ||
+          (i && unit.start !== word[i - 1].end),
+      )
+    )
+      return null;
+    units.splice(first.unit, word.length, {
+      ...word[0],
+      text: suggested[0],
+      end: word.at(-1)!.end,
+    });
+  } else return null;
+  const next = lines.slice();
+  next[first.line] = { ...line, units };
+  return next;
+}
+
 /** A suggestion applied to the draft, by syllable where it can be. */
 export function applyIssueFix(
   lines: CreatorLine[],
@@ -395,6 +472,7 @@ export function applyIssueFix(
   issue: FormatIssue,
   replacement: string,
 ): CreatorLine[] | null {
+  if (issue.split) return applySplit(lines, check, issue);
   const target = fixTarget(lines, check, issue);
   if (target?.joinBefore || target?.joinAfter)
     return applyFix(lines, target, replacement);
@@ -441,6 +519,10 @@ export function issueCursor(
   issue: FormatIssue,
 ): Cursor | null {
   const target = fixTarget(lines, check, issue);
+  if (issue.split && issue.spans) {
+    const at = segments(lines, check, issue)?.segments[issue.spans[0]];
+    if (at) return { line: at.line, unit: at.unit };
+  }
   if (target) return { line: target.line, unit: target.unit };
   const paragraph =
     issue.line === null ? undefined : ttmlParagraphs(lines)[issue.line];

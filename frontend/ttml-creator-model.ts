@@ -1,3 +1,4 @@
+import { guide } from "./syllable-guide";
 import type { Line, Lyrics, Word } from "./types";
 import {
   correctedSplit,
@@ -1460,7 +1461,7 @@ export function fixSplits(lines: CreatorLine[], learned: LearnedSplits) {
 
       const index = end - 1;
       const suffix = line.units[index];
-      if (!/^in(?:gs?|['’])\p{P}*$/iu.test(suffix.text)) continue;
+      if (!guide.ingSuffix.test(suffix.text)) continue;
 
       const previous = line.units[index - 1];
       // Y at the end of an English stem usually carries the vowel sound.

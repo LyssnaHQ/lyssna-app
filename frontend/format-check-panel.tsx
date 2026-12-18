@@ -8,6 +8,7 @@ import {
   LocateFixed,
   RotateCw,
 } from "lucide-react";
+import { refreshGuide } from "./syllable-guide";
 import { rpc } from "./bridge";
 import {
   setArtistSpelling,
@@ -121,7 +122,11 @@ export function useFormatCheck({
       format: sent.choice,
     })
       .then(
-        (check): Result => ({ key: sent.key, check }),
+        (check): Result => {
+          if (check?.syllable_version)
+            void refreshGuide(check.syllable_version);
+          return { key: sent.key, check };
+        },
         (error): Result => ({ key: sent.key, error: String(error) }),
       )
       .then((next) => {
@@ -267,6 +272,8 @@ export function FormatCheckButton({
   }, [open]);
 
   const { check, checking, offline, error, blocking } = state;
+  const warnings =
+    check?.issues.filter((issue) => issue.severity === "warning").length ?? 0;
   const status = disabled
     ? "Time the lyrics to check their formatting"
     : offline
@@ -277,7 +284,9 @@ export function FormatCheckButton({
           ? "Checking the formatting…"
           : blocking
             ? `${blocking} formatting ${blocking === 1 ? "problem" : "problems"} to fix before submitting`
-            : "The formatting follows Lyssna's style";
+            : warnings
+              ? `${warnings} formatting ${warnings === 1 ? "warning" : "warnings"}. You can still submit.`
+              : "The formatting follows Lyssna's style";
 
   return (
     <span className="ttml-export format-check" ref={root}>
@@ -304,6 +313,8 @@ export function FormatCheckButton({
             <span className="format-count">
               <span>{blocking}</span>
             </span>
+          ) : warnings && !offline ? (
+            <AlertTriangle size={14} className="format-warn" aria-hidden />
           ) : check && !offline ? (
             <Check size={14} className="format-ok" aria-hidden />
           ) : null)}
@@ -368,10 +379,16 @@ function FormatResults({
   onFix: (issue: FormatIssue, replacement: string) => void;
   onJump: (issue: FormatIssue) => void;
 }) {
-  const groups = categoriesOf(check.issues)
+  const [filter, setFilter] = useState<"all" | FormatIssue["severity"]>("all");
+  const counts = { all: check.issues.length, error: 0, warning: 0 };
+  for (const issue of check.issues) counts[issue.severity]++;
+  const visible = check.issues.filter(
+    (issue) => filter === "all" || issue.severity === filter,
+  );
+  const groups = categoriesOf(visible)
     .map((category) => ({
       category,
-      issues: check.issues.filter((issue) => issue.category === category),
+      issues: visible.filter((issue) => issue.category === category),
     }))
     .filter((group) => group.issues.length);
   const version = check.content_version;
@@ -476,7 +493,35 @@ function FormatResults({
           Spelling isn't checked: these lyrics aren't mostly English.
         </p>
       )}
-      {!groups.length && <p className="format-note">No problems found.</p>}
+      {check.skipped
+        .filter((skip) => skip.rule === "syllable_split")
+        .map((skip) => (
+          <p key={skip.rule} className="format-note">
+            Syllable splits skipped ({skip.reason.replaceAll("_", " ")}).
+          </p>
+        ))}
+      <div
+        className="format-version-pick format-filters"
+        role="group"
+        aria-label="Filter problems"
+      >
+        {(["all", "error", "warning"] as const).map((key) => (
+          <button
+            key={key}
+            aria-pressed={filter === key}
+            className={filter === key ? "active" : ""}
+            onClick={() => setFilter(key)}
+          >
+            {{ all: "All", error: "Errors", warning: "Warnings" }[key]} (
+            {counts[key]})
+          </button>
+        ))}
+      </div>
+      {!groups.length && (
+        <p className="format-note">
+          No {filter === "all" ? "problems" : filter + "s"} found.
+        </p>
+      )}
       {groups.map(({ category, issues }) => (
         <section key={category} className="format-group">
           <h4>
@@ -708,6 +753,18 @@ function FormatIssueRow({
           </p>
         )}
         <div className="format-fixes">
+          {issue.split && (
+            <button
+              disabled={!fixable}
+              onClick={() => onFix("")}
+              title={
+                fixable ? undefined : "Check again or adjust the split by hand"
+              }
+            >
+              {issue.split.action === "merge" ? "Merge" : "Use"}{" "}
+              <q>{issue.split.suggested.join("/")}</q>
+            </button>
+          )}
           {fixes.map((fix) => (
             <button
               key={fix}

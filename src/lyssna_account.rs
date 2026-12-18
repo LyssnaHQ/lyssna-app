@@ -594,6 +594,24 @@ impl FormatChoice {
     }
 }
 
+pub fn syllables(client: &Client, etag: Option<String>) -> Result<Option<(String, String)>> {
+    let mut request = client.get(format!("{API}/v1/syllables/en"));
+    if let Some(tag) = etag {
+        request = request.header("If-None-Match", tag);
+    }
+    let response = request.send()?.error_for_status()?;
+    if response.status() == StatusCode::NOT_MODIFIED {
+        return Ok(None);
+    }
+    let tag = response
+        .headers()
+        .get("etag")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    Ok(Some((tag, response.text()?)))
+}
+
 /// Runs Lyssna's formatting reviewer on a draft. `None` when the reviewer is
 /// not running on the server.
 pub fn format_check(
@@ -638,7 +656,16 @@ pub fn format_check(
     if !response.status().is_success() {
         return Err(failure(response));
     }
-    Ok(Some(response.json()?))
+    let version = response
+        .headers()
+        .get("Lyssna-Syllables")
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_owned);
+    let mut report: serde_json::Value = response.json()?;
+    if let (Some(version), Some(fields)) = (version, report.as_object_mut()) {
+        fields.insert("syllable_version".into(), version.into());
+    }
+    Ok(Some(report))
 }
 
 pub fn submit(

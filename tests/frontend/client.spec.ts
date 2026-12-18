@@ -19829,6 +19829,13 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
         issues: flagged
           ? [
               {
+                id: "split-1", rule: "syllable_split", category: "syllables",
+                severity: "warning", disputable: true, disputed: false,
+                line: 0, start, end: start + 5, spans: [4, 5], background: false,
+                text: "lyric", message: "Check the split in lyric", suggestion: null,
+                split: { action: "recut", current: ["l", "yric"], suggested: ["ly", "ric"] },
+              },
+              {
                 id: "spelling-1",
                 rule: "spelling",
                 category: "spelling",
@@ -19886,6 +19893,12 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await check.click();
   const panel = page.getByRole("dialog", { name: "Formatting check" });
   await expect(panel).toContainText("1 formatting problem to fix before submitting");
+  await expect(panel.getByRole("button", { name: "All (2)" })).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "Warnings (1)" }).click();
+  await panel.getByText("Check the split in lyric").click();
+  await expect(panel.getByRole("button", { name: "Use ly/ric" })).toBeDisabled();
+  await expect(panel.getByText("“lyric” isn't in the word list.")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Errors (1)" }).click();
   await panel.getByText("“lyric” isn't in the word list.").click();
   await expect(panel.locator(".format-context mark")).toHaveText("lyric");
   await expect(panel).toContainText("Censoring follows the explicit version");

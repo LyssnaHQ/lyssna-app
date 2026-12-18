@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyFix,
+  applyIssueFix,
   autoFix,
   categoriesOf,
   categoryName,
@@ -325,5 +326,66 @@ describe("problem kinds", () => {
       expect(lines).toEqual([split]);
       expect([fixed, held]).toEqual([0, 1]);
     });
+  });
+});
+
+describe("syllable warnings", () => {
+  const draft = [{ ...lead, units: [word("wh", 0), word("oa", 100, true)] }];
+  const report = {
+    ...check,
+    lines: [
+      {
+        index: 0,
+        begin_ms: 0,
+        text: "whoa",
+        spans: [
+          { start: 0, end: 2 },
+          { start: 2, end: 4 },
+        ],
+        background: [],
+      },
+    ],
+  };
+  const warning = issue({
+    rule: "syllable_split",
+    category: "syllables",
+    severity: "warning",
+    text: "whoa",
+    start: 0,
+    end: 4,
+    spans: [0, 1],
+    suggestion: null,
+    split: { action: "merge", current: ["wh", "oa"], suggested: ["whoa"] },
+  });
+  it("merges contiguous pieces only", () => {
+    expect(applyIssueFix(draft, report, warning, "")?.[0].units).toEqual([
+      { ...word("whoa", 0), end: 200 },
+    ]);
+    for (const change of [
+      { text: "oh" },
+      { start: 101 },
+      { sungBy: "B" },
+      { roman: "a" },
+      { joined: false },
+    ]) {
+      const units = [word("wh", 0), { ...word("oa", 100, true), ...change }];
+      expect(
+        applyIssueFix([{ ...lead, units }], report, warning, ""),
+      ).toBeNull();
+    }
+  });
+  it("moves just the break and preserves timings", () => {
+    const recut = {
+      ...warning,
+      split: {
+        ...warning.split!,
+        action: "recut" as const,
+        suggested: ["who", "a"],
+      },
+    };
+    expect(applyIssueFix(draft, report, recut, "")?.[0].units).toEqual([
+      word("who", 0),
+      word("a", 100, true),
+    ]);
   });
 });

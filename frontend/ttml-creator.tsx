@@ -215,6 +215,7 @@ import {
   timingAssistanceKey,
 } from "./timing-assistance";
 import { createPortal } from "react-dom";
+import { guide, refreshGuide } from "./syllable-guide";
 import { rpc } from "./bridge";
 import { CreatorSyncLock, SyncButton, useCreatorSync } from "./creator-sync";
 import { askSignIn } from "./sign-in-request";
@@ -612,6 +613,16 @@ export function TtmlCreator({
   /** Shows the review queue in the right sidebar. */
   onReview?: () => void;
 }) {
+  const [guideReady, setGuideReady] = useState(!!guide.version);
+  useEffect(() => {
+    // Give the first download a chance before automatically seeding a draft.
+    // A slow or unavailable guide must never hold the editor open indefinitely.
+    const ready = () => setGuideReady(true);
+    const timer = window.setTimeout(ready, 1500);
+    void refreshGuide().finally(ready);
+    if (guide.version) ready();
+    return () => clearTimeout(timer);
+  }, []);
   const playing = state.playback.item;
   const [track, setTrack] = useState<Track | undefined>(playing);
   useEffect(() => {
@@ -1075,6 +1086,7 @@ export function TtmlCreator({
     if (
       !track ||
       !here ||
+      !guideReady ||
       editedFor.current === track.uri ||
       state.lyrics_uri !== track.uri ||
       !lyrics?.lines.length ||
@@ -1095,6 +1107,7 @@ export function TtmlCreator({
   }, [
     track,
     here,
+    guideReady,
     state.lyrics,
     state.lyrics_uri,
     lines.length,
@@ -4278,8 +4291,8 @@ export function TtmlCreator({
   const checked = formatCheck.check;
   const canFix = (issue: FormatIssue) =>
     !!checked &&
-    issue.suggestion != null &&
-    !!applyIssueFix(lines, checked, issue, issue.suggestion);
+    (issue.suggestion != null || !!issue.split) &&
+    !!applyIssueFix(lines, checked, issue, issue.suggestion ?? "");
   const fixIssue = (issue: FormatIssue, replacement: string) => {
     const next = checked && applyIssueFix(lines, checked, issue, replacement);
     if (next) setLines(next);

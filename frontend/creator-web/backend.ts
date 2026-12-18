@@ -204,7 +204,12 @@ async function lyssna(path: string, body?: unknown) {
   } catch {
     throw new Error("Cannot reach Lyssna");
   }
-  if (response.ok) return response.json().catch(() => null);
+  if (response.ok) {
+    const answer = await response.json().catch(() => null);
+    if (answer && path === "/v1/format-check")
+      answer.syllable_version = response.headers.get("Lyssna-Syllables");
+    return answer;
+  }
   const failure = await response.json().catch(() => null);
   return { failed: response.status, failure };
 }
@@ -910,6 +915,14 @@ async function invoke(command: string, args: any = {}) {
         args.authoredAt,
         args.format,
       );
+    case "lyssna_syllables": {
+      const response = await fetch(API + "/v1/syllables/en", {
+        headers: args.etag ? { "If-None-Match": String(args.etag) } : {},
+      });
+      if (response.status === 304) return null;
+      if (!response.ok) throw new Error("Cannot load syllable guide");
+      return [response.headers.get("etag") ?? "", await response.text()];
+    }
     case "lyssna_format_check":
       return formatCheck(args.track, String(args.ttml ?? ""), args.format);
     case "lyssna_sign_out":
