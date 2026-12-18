@@ -184,6 +184,18 @@ At the time of writing, 234 Rust tests, 185 frontend unit tests and 183 browser 
       <sub>Volume and normalisation</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="200">
+      <a href="https://github.com/Toxic-Cookie"><img src="https://images.weserv.nl/?url=github.com/Toxic-Cookie.png&w=200&h=200&fit=cover&mask=circle&output=png" width="96" alt="Toxic_Cookie"></a><br>
+      <b>Toxic_Cookie</b><br>
+      <sub>YouTube Music integration</sub>
+    </td>
+    <td align="center" valign="top" width="200">
+      <a href="https://github.com/jevk"><img src="https://images.weserv.nl/?url=github.com/jevk.png&w=200&h=200&fit=cover&mask=circle&output=png" width="96" alt="Jevk"></a><br>
+      <b>Jevk</b><br>
+      <sub>YouTube Music and TTML Creator</sub>
+    </td>
+  </tr>
 </table>
 </div>
 
