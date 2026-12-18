@@ -239,7 +239,12 @@ export function FormatCheckButton({
   return (
     <span className="ttml-export format-check" ref={root}>
       <button
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          // Rules change on the server without an app update, so opening
+          // the panel asks again instead of showing an older answer.
+          if (!open && !state.checking) state.retry();
+          setOpen(!open);
+        }}
         disabled={disabled}
         aria-expanded={open}
         title={status}
