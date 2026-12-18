@@ -14655,8 +14655,9 @@ test("lyrics show a loading skeleton until they arrive or fail", async ({
   const skeleton = page.locator(".lyrics-skeleton");
   await expect(skeleton).toBeVisible();
   await expect(
-    page.getByRole("status").filter({ hasText: "Loading lyrics" }),
+    page.getByRole("status", { name: "Loading lyrics" }),
   ).toBeVisible();
+  await expect(skeleton.locator("p")).toHaveCount(0);
   await expect(skeleton.locator(".lyrics-skeleton-lines span")).toHaveCount(12);
   await page.evaluate((uri) => {
     (window as any).__clientTest.emit({
