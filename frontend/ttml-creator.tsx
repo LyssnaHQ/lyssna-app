@@ -44,6 +44,7 @@ import {
   Captions,
   Undo2,
   Wand2,
+  Scissors,
   Globe,
   Headphones,
   Layers,
@@ -182,6 +183,7 @@ import {
   assignUnitArtist,
   togetherVoice,
   TOGETHER,
+  fixSplits,
 } from "./ttml-creator-model";
 import { romanizeLyrics } from "./romanization";
 import {
@@ -295,6 +297,8 @@ const LINE_GUESS_PX = 72;
 const OFFSET_KEY = "lyssna.ttml-offset";
 const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
 const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
+const AUTO_SPLIT_KEY = "lyssna.ttml-auto-split-new-drafts";
+const FIX_SPLITS_KEY = "lyssna.ttml-show-fix-ing-splits";
 const REPLAY_ON_DOUBLE_CLICK_KEY = "lyssna.ttml-replay-on-double-click";
 const WORD_ROMAN_KEY = "lyssna.ttml-word-roman";
 const DIVIDE_KEY = "lyssna.ttml-beat-divide";
@@ -1049,6 +1053,10 @@ export function TtmlCreator({
       })
       .catch(() => {});
   };
+  // Assigned once auto-split settings exist further down.
+  const prepareDraft = useRef<(draft: CreatorLine[]) => CreatorLine[]>(
+    (draft) => draft,
+  );
   useEffect(() => {
     const lyrics = state.lyrics;
     if (
@@ -1062,7 +1070,7 @@ export function TtmlCreator({
     )
       return;
     if (lines.length || text.trim() || loadDraft(track.uri)) return;
-    const seeded = joinHyphenated(fromLyrics(lyrics));
+    const seeded = prepareDraft.current(joinHyphenated(fromLyrics(lyrics)));
     if (!seeded.length) return;
     setLinesRaw(seeded);
     setAppleOriginal(lyrics.apple_original);
@@ -1967,6 +1975,18 @@ export function TtmlCreator({
       return {};
     }
   });
+  const [autoSplit, setAutoSplit] = useState(
+    () => readStorage(AUTO_SPLIT_KEY) !== "0",
+  );
+  const [showFixSplits, setShowFixSplits] = useState(
+    () => readStorage(FIX_SPLITS_KEY) === "1",
+  );
+  prepareDraft.current = (draft) =>
+    autoSplit
+      ? splitAllWords(draft, (unit) =>
+          cutAt(unit.text, suggestSplit(unit.text, learned, unit)),
+        )
+      : draft;
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -3005,7 +3025,19 @@ export function TtmlCreator({
       `Split words into ${added} more ${added === 1 ? "syllable" : "syllables"}. ${MODIFIER}+Z undoes it.`,
     );
   };
+  const fixDraftSplits = () => {
+    const fixed = fixSplits(lines, learned);
+    if (!fixed.count) {
+      notify("No splits to fix.");
+      return;
+    }
+    restructure(fixed.lines);
+    notify(
+      `Fixed splits in ${fixed.count} ${fixed.count === 1 ? "word" : "words"}. ${MODIFIER}+Z undoes it.`,
+    );
+  };
   const splitAllButton = (
+    <>
     <button
       onClick={splitAll}
       disabled={!lines.length}
@@ -3014,6 +3046,17 @@ export function TtmlCreator({
       <Wand2 size={15} />
       Split all syllables
     </button>
+    {showFixSplits && (
+      <button
+        onClick={fixDraftSplits}
+        disabled={!lines.length}
+        title="Correct existing syllable splits using your saved splits and the dictionary."
+      >
+        <Scissors size={15} />
+        Fix splits
+      </button>
+    )}
+    </>
   );
   const splitSymbols = () => {
     const next = splitJapanese(lines);
@@ -3091,7 +3134,7 @@ export function TtmlCreator({
   };
   const startFromLyrics = () => {
     if (!state.lyrics || !seedable) return;
-    const seeded = fromLyrics(state.lyrics);
+    const seeded = prepareDraft.current(fromLyrics(state.lyrics));
     setAppleOriginal(state.lyrics.apple_original);
     setLines(seeded);
     setText(toText(seeded));
@@ -4162,11 +4205,12 @@ export function TtmlCreator({
     const format = formatOf(file.name);
     const source = await file.text();
     try {
-      const parsed = (WORD_FORMATS as readonly string[]).includes(format)
+      let parsed = (WORD_FORMATS as readonly string[]).includes(format)
         ? parseWordFormat(format as WordFormat, source)
         : fromLyrics(await onParse(file.name, source, track?.duration_ms ?? 0));
       if (!parsed.length)
         return notify(`No lyrics found in ${file.name}.`, true);
+      if (!lines.length) parsed = prepareDraft.current(parsed);
       setLines(parsed);
       setText(toText(parsed));
       setCursor({ line: 0, unit: 0 });
@@ -6099,6 +6143,22 @@ export function TtmlCreator({
           onPredictAfterPause={(on) => {
             setPredictAfterPause(on);
             writeStorage(PREDICT_AFTER_PAUSE_KEY, on ? null : "0");
+          }}
+          autoSplit={autoSplit}
+          onAutoSplit={(on) => {
+            setAutoSplit(on);
+            writeStorage(AUTO_SPLIT_KEY, on ? null : "0");
+          }}
+          learnedCount={Object.keys(learned).length}
+          onForgetSplits={() => {
+            setLearned({});
+            writeStorage(SPLITS_KEY, null);
+            notify("Forgot all remembered splits.");
+          }}
+          showFixSplits={showFixSplits}
+          onShowFixSplits={(on) => {
+            setShowFixSplits(on);
+            writeStorage(FIX_SPLITS_KEY, on ? "1" : null);
           }}
           replayOnDoubleClick={replayOnDoubleClick}
           onReplayOnDoubleClick={(on) => {

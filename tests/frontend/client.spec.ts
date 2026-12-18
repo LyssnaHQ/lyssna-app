@@ -987,6 +987,8 @@ async function startClient(
   await page.addInitScript(() => {
     if (!sessionStorage.getItem("tour-test"))
       localStorage.setItem("lyssna.ttml-tour-done", "1");
+    if (!sessionStorage.getItem("auto-split-test"))
+      localStorage.setItem("lyssna.ttml-auto-split-new-drafts", "0");
   });
   await page.addInitScript(
     ({ snapshot, track }) => {
@@ -22455,6 +22457,57 @@ test("TTML Creator split dialog forgets a remembered split", async ({
   expect(
     await page.evaluate(() => localStorage.getItem("lyssna.ttml-splits")),
   ).toBe('{"line":[2]}');
+});
+
+test("TTML Creator auto-splits a new draft and forgets all splits", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("auto-split-test")) return;
+    sessionStorage.setItem("auto-split-test", "1");
+    localStorage.setItem("lyssna.ttml-splits", '{"lyric":[1]}');
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const card = creator.locator(".ttml-card").first();
+  await expect(card.getByRole("button", { name: "yric", exact: true })).toBeVisible();
+  await expect(creator.getByRole("button", { name: "Fix splits" })).toHaveCount(0);
+
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
+  const help = page.getByRole("dialog", { name: "TTML Creator settings" });
+  await expect(
+    help.getByRole("switch", { name: "Auto-split new drafts" }),
+  ).toBeChecked();
+  await help.getByRole("button", { name: "Forget all splits" }).click();
+  await help.getByRole("button", { name: "Confirm" }).click();
+  await expect(
+    help.getByRole("button", { name: "Forget all splits" }),
+  ).toBeDisabled();
+  expect(
+    await page.evaluate(() => localStorage.getItem("lyssna.ttml-splits")),
+  ).toBeNull();
+  await help.getByRole("switch", { name: "Fix splits" }).check();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("lyssna.ttml-show-fix-ing-splits"),
+    ),
+  ).toBe("1");
+  await page.keyboard.press("Escape");
+  await expect(help).toHaveCount(0);
+
+  await creator.getByRole("button", { name: "Fix splits" }).first().click();
+  await expect(page.getByText("No splits to fix.")).toBeVisible();
 });
 
 test("TTML Creator word menu splits words and moves them to new lines", async ({

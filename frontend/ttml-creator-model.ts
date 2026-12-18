@@ -1,5 +1,10 @@
 import type { Line, Lyrics, Word } from "./types";
-import { repeatedPieces, symbolPieces } from "./ttml-syllables";
+import {
+  correctedSplit,
+  repeatedPieces,
+  symbolPieces,
+  type LearnedSplits,
+} from "./ttml-syllables";
 import {
   artistNames,
   sectionLabel,
@@ -1395,6 +1400,97 @@ export function splitAllWords(
     return { ...line, units };
   });
   return changed ? next : lines;
+}
+
+/**
+ * Corrects a draft's existing splits from saved splits and the syllable
+ * dictionary, rejoining single sounds; unknown "-ing" words move their last
+ * split before the consonant. Whole words stay as they are.
+ */
+export function fixSplits(lines: CreatorLine[], learned: LearnedSplits) {
+  let count = 0;
+  const next = lines.map((line) => {
+    let units: CreatorUnit[] | undefined;
+    // Work backwards so rejoining a sound cannot shift later edits.
+    for (let end = line.units.length, first = end; end > 0; end = first) {
+      first = end - 1;
+      while (first > 0 && line.units[first].joined) first--;
+      if (end === first + 1) continue;
+      const word = line.units.slice(first, end);
+      if (
+        word.some(
+          (unit) => !unit.text || unit.roman || unit.sungBy !== word[0].sungBy,
+        )
+      )
+        continue;
+      const parts = correctedSplit(
+        word.map((unit) => unit.text),
+        learned,
+      );
+      if (parts?.length === 1) {
+        // Don't erase pauses or partial timing work.
+        const untimed = word.every(
+          (unit) => unit.start === undefined && unit.end === undefined,
+        );
+        const continuous = word.every(
+          (unit, i) =>
+            unit.start !== undefined &&
+            unit.end !== undefined &&
+            (i === 0 || unit.start === word[i - 1].end),
+        );
+        if (!untimed && !continuous) continue;
+        units ??= [...line.units];
+        units.splice(first, word.length, {
+          ...word[0],
+          text: parts[0],
+          end: word.at(-1)!.end,
+        });
+        count++;
+        continue;
+      }
+      if (parts) {
+        for (const [i, text] of parts.entries()) {
+          if (text === word[i].text) continue;
+          units ??= [...line.units];
+          units[first + i] = { ...word[i], text };
+        }
+        if (parts.some((text, i) => text !== word[i].text)) count++;
+        continue;
+      }
+
+      const index = end - 1;
+      const suffix = line.units[index];
+      if (!/^in(?:gs?|['’])\p{P}*$/iu.test(suffix.text)) continue;
+
+      const previous = line.units[index - 1];
+      // Y at the end of an English stem usually carries the vowel sound.
+      const consonant = /[b-df-hj-np-tv-xz]$/i.exec(previous.text)?.[0];
+      const stem = previous.text.slice(0, -1);
+      if (!consonant || !/[\p{L}\p{N}]/u.test(stem)) continue;
+
+      // Move both existing edges by the same amount, keeping the preceding syllable timed.
+      const earliest = Math.max(0, (previous.start ?? -1) + 1);
+      const firstEdge = Math.min(
+        previous.end ?? Infinity,
+        suffix.start ?? Infinity,
+      );
+      const shift = Math.max(0, Math.min(50, firstEdge - earliest));
+      units ??= [...line.units];
+      units[index - 1] = {
+        ...previous,
+        text: stem,
+        end: previous.end === undefined ? undefined : previous.end - shift,
+      };
+      units[index] = {
+        ...suffix,
+        text: consonant + suffix.text,
+        start: suffix.start === undefined ? undefined : suffix.start - shift,
+      };
+      count++;
+    }
+    return units ? { ...line, units } : line;
+  });
+  return { lines: count ? next : lines, count };
 }
 
 const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;

@@ -244,6 +244,12 @@ export function CreatorSettingsDialog({
   onPredictAfterPause,
   replayOnDoubleClick,
   onReplayOnDoubleClick,
+  autoSplit,
+  onAutoSplit,
+  learnedCount,
+  onForgetSplits,
+  showFixSplits,
+  onShowFixSplits,
   assistance,
   onAssistance,
   keys,
@@ -257,6 +263,12 @@ export function CreatorSettingsDialog({
   onPredictAfterPause: (on: boolean) => void;
   replayOnDoubleClick: boolean;
   onReplayOnDoubleClick: (on: boolean) => void;
+  autoSplit: boolean;
+  onAutoSplit: (on: boolean) => void;
+  learnedCount: number;
+  onForgetSplits: () => void;
+  showFixSplits: boolean;
+  onShowFixSplits: (on: boolean) => void;
   assistance: TimingAssistance;
   onAssistance: (next: TimingAssistance) => void;
   keys: KeyMap;
@@ -266,6 +278,7 @@ export function CreatorSettingsDialog({
   const [tab, setTab] = useState<Tab>("Settings");
   const [query, setQuery] = useState("");
   const [listening, setListening] = useState<KeyAction | null>(null);
+  const [confirmForget, setConfirmForget] = useState(false);
   const searching = !!query.trim();
   useEffect(() => {
     if (!listening) return;
@@ -342,6 +355,59 @@ export function CreatorSettingsDialog({
             onChange={onReplayOnDoubleClick}
           />
         </SettingRow>,
+        <SettingRow
+          key="auto-split"
+          label="Auto-split new drafts"
+          keywords="syllables automatic segment words"
+          help="Split words into syllables when starting a new draft. Very fast words stay whole. Saved drafts and existing splits are kept."
+        >
+          <Toggle
+            label="Auto-split new drafts"
+            checked={autoSplit}
+            onChange={onAutoSplit}
+          />
+        </SettingRow>,
+        <SettingRow
+          key="forget-splits"
+          label="Remembered splits"
+          keywords="forget all splits clear reset saved syllables dictionary"
+          help={
+            confirmForget
+              ? `Forget saved splits for all ${learnedCount} words on this device? This can't be undone. Existing drafts stay as they are.`
+              : `${learnedCount} saved ${learnedCount === 1 ? "word" : "words"} on this device. Forgetting them brings back the default suggestions.`
+          }
+        >
+          {confirmForget ? (
+            <>
+              <button
+                type="button"
+                className="pill outline"
+                onClick={() => setConfirmForget(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="pill outline"
+                onClick={() => {
+                  setConfirmForget(false);
+                  onForgetSplits();
+                }}
+              >
+                Confirm
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="pill outline"
+              disabled={!learnedCount}
+              onClick={() => setConfirmForget(true)}
+            >
+              Forget all splits
+            </button>
+          )}
+        </SettingRow>,
       ],
     ],
     [
@@ -408,6 +474,19 @@ export function CreatorSettingsDialog({
               </SettingRow>
             ))
           : []),
+        <SettingRow
+          key="fix-splits"
+          label="Fix splits"
+          help={
+            'Show the button that corrects existing syllable splits using your saved splits and the dictionary. For unknown words ending in "ing", it can move the last split up to 50 ms earlier.'
+          }
+        >
+          <Toggle
+            label="Fix splits"
+            checked={showFixSplits}
+            onChange={onShowFixSplits}
+          />
+        </SettingRow>,
       ],
     ],
     [

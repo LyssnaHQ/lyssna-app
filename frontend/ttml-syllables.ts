@@ -70,10 +70,17 @@ function speechSplit(word: string): string[] {
   return merged;
 }
 
+// Stretched ad-libs are one sound even in all caps, where consonants
+// would otherwise look like initials. Hyphens still mark separate beats.
+const SINGLE_SOUND =
+  /^(?:wh*o+a+h*|wh*o{2,}h*|wo+h+|wo+w+|[bg]r{2,}|sk+r+t+|ts{2,}|tch+|tsk+|ps+t+|pf+t+|sh+|hm+|m{2,}|z{2,}|mia+o+w+|me+o+w+|o+h+|oo+|[au]+h+|u+gh+|ew+|ye+a+h*|whe+w+|phe+w+)$/i;
+
 function dictionarySplit(word: string): string[] | null {
   const key = word.toLowerCase();
+  if (SINGLE_SOUND.test(key)) return [word];
   const entry =
     dictionary.get(key) ??
+    (key.endsWith("ings") ? dictionary.get(key.slice(0, -1)) : undefined) ??
     (key.endsWith("in") ? dictionary.get(`${key}g`) : undefined);
   if (entry === undefined) return null;
   const lengths = typeof entry === "number" ? [entry] : entry;
@@ -103,6 +110,45 @@ export function readLearnedSplits(): LearnedSplits {
 
 export const learnedKey = (text: string) =>
   core(text).word.normalize("NFC").toLowerCase();
+
+/** Keep existing beats except for single-sound ad-libs. A missing rule
+ * permits the editor's legacy -ing fix. */
+export function correctedSplit(
+  parts: string[],
+  learned: LearnedSplits,
+): string[] | undefined {
+  const text = parts.join("");
+  const { word, start, end } = core(text);
+  const saved = learned[learnedKey(text)];
+  if (!Array.isArray(saved) && SINGLE_SOUND.test(word)) return [text];
+  const known = Array.isArray(saved) ? undefined : dictionarySplit(word);
+  const rule = known ? boundariesFromParts(known) : saved;
+  if (!Array.isArray(rule)) return;
+  if (
+    rule.some(
+      (at, i) =>
+        !Number.isInteger(at) || at <= (rule[i - 1] ?? 0) || at >= end - start,
+    )
+  )
+    return parts;
+  const cuts = rule.map((at) => start + at);
+  const current = boundariesFromParts(parts);
+  if (cuts.length < current.length || current.every((at) => cuts.includes(at)))
+    return parts;
+  if (cuts.length === current.length) return cutAt(text, cuts);
+
+  // A fast word can use a subset of the cuts. Keep valid boundaries and
+  // move the others only if each has a unique nearest cut in the same order.
+  const result: number[] = [];
+  for (const at of current) {
+    const distance = Math.min(...cuts.map((cut) => Math.abs(cut - at)));
+    const nearest = cuts.filter((cut) => Math.abs(cut - at) === distance);
+    if (nearest.length !== 1 || nearest[0] <= (result.at(-1) ?? 0))
+      return parts;
+    result.push(nearest[0]);
+  }
+  return cutAt(text, result);
+}
 
 type Timing = { start?: number; end?: number };
 const MIN_PIECE_MS = 120;
@@ -191,16 +237,8 @@ function initialCuts(word: string): number[] | undefined {
   return boundariesFromParts(base.match(/\d+|[a-z]/gi) ?? []);
 }
 
-// The speech fallback reads these as two or more syllables ("wo|ah", "b|r|r").
-const ONE_SOUND = /^(?:w+h*o+a+h*|(?=.*[a-z])[^aeiouy]+)$/;
-
 function syllableSplit(word: string) {
   if (!/[a-z]/i.test(word)) return [];
-  if (
-    ONE_SOUND.test(word.toLowerCase()) &&
-    !(word === word.toUpperCase() && initialCuts(word))
-  )
-    return [];
   const known = dictionarySplit(word);
   if (known) return boundariesFromParts(known);
   if (/[A-Z\d.]/.test(word)) {
