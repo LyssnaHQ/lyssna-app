@@ -136,12 +136,15 @@ export function FormatCheckButton({
   state,
   disabled,
   canFix,
+  lineOf,
   onFix,
   onJump,
 }: {
   state: FormatCheckState;
   disabled: boolean;
   canFix: (issue: FormatIssue) => boolean;
+  /** The editor's row for a problem, which counts backing vocals apart. */
+  lineOf: (issue: FormatIssue) => number | null;
   onFix: (issue: FormatIssue, replacement: string) => void;
   onJump: (issue: FormatIssue) => void;
 }) {
@@ -221,6 +224,7 @@ export function FormatCheckButton({
               check={check}
               state={state}
               canFix={canFix}
+              lineOf={lineOf}
               onFix={onFix}
               onJump={(issue) => {
                 setOpen(false);
@@ -238,12 +242,14 @@ function FormatResults({
   check,
   state,
   canFix,
+  lineOf,
   onFix,
   onJump,
 }: {
   check: FormatCheck;
   state: FormatCheckState;
   canFix: (issue: FormatIssue) => boolean;
+  lineOf: (issue: FormatIssue) => number | null;
   onFix: (issue: FormatIssue, replacement: string) => void;
   onJump: (issue: FormatIssue) => void;
 }) {
@@ -311,6 +317,7 @@ function FormatResults({
               issue={issue}
               note={state.notes[issue.id]}
               fixable={canFix(issue)}
+              row={lineOf(issue)}
               onFix={(replacement) => onFix(issue, replacement)}
               onJump={() => onJump(issue)}
               onDispute={(note) => state.dispute(issue, note)}
@@ -329,6 +336,7 @@ function FormatIssueRow({
   issue,
   note,
   fixable,
+  row,
   onFix,
   onJump,
   onDispute,
@@ -337,6 +345,7 @@ function FormatIssueRow({
   issue: FormatIssue;
   note?: string;
   fixable: boolean;
+  row: number | null;
   onFix: (replacement: string) => void;
   onJump: () => void;
   onDispute: (note: string | null) => void;
@@ -355,7 +364,7 @@ function FormatIssueRow({
   const where =
     issue.line === null
       ? "Whole song"
-      : `Line ${issue.line + 1}${issue.background ? " · backing vocal" : ""}`;
+      : `Line ${(row ?? issue.line) + 1}${issue.background ? " · backing vocal" : ""}`;
   return (
     <details
       className={`format-issue ${blocks(issue) ? "error" : disputed ? "disputed" : "warning"}`}

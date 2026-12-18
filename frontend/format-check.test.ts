@@ -122,6 +122,12 @@ describe("format check fixes", () => {
     expect(issueCursor(lines, check, across)).toEqual({ line: 0, unit: 0 });
   });
 
+  it("points a backing vocal problem at the backing vocal's own row", () => {
+    const capital = issue({ start: 12, end: 18, spans: [3, 3], background: true });
+    expect(issueCursor(lines, check, capital)).toEqual({ line: 1, unit: 0 });
+    expect(issueCursor(lines, check, issue({ line: 1, spans: null }))?.line).toBe(2);
+  });
+
   it("refuses when the draft changed since the check", () => {
     const edited = [
       { ...lead, units: [lead.units[0], lead.units[1], word("frick", 200)] },

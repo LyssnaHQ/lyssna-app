@@ -4606,6 +4606,9 @@ export function TtmlCreator({
                 state={formatCheck}
                 disabled={!done}
                 canFix={canFix}
+                lineOf={(issue) =>
+                  checked ? (issueCursor(lines, checked, issue)?.line ?? null) : null
+                }
                 onFix={fixIssue}
                 onJump={jumpToIssue}
               />

@@ -221,6 +221,9 @@ export function issueCursor(
   if (target) return { line: target.line, unit: target.unit };
   const paragraph =
     issue.line === null ? undefined : ttmlParagraphs(lines)[issue.line];
-  const line = paragraph?.lead ?? paragraph?.backgrounds[0];
+  const line =
+    (issue.background ? paragraph?.backgrounds[0] : undefined) ??
+    paragraph?.lead ??
+    paragraph?.backgrounds[0];
   return line === undefined ? null : { line, unit: 0 };
 }
