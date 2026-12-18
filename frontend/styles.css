@@ -7077,6 +7077,36 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   filter: blur(var(--canvas-blur)) saturate(2.5)
     brightness(var(--canvas-brightness));
 }
+/* Blend the sharp loop into its own colours once the backdrop has a frame.
+   Keep thumbnails, music videos and static backgrounds opaque. */
+.canvas-lyrics:not(.narrow, .has-video):has(> .lyrics-canvas-backdrop[data-painted])
+  .lyrics-canvas-cover {
+  opacity: 0.75;
+}
+.canvas-lyrics:not(.narrow, .has-video, .instrumental):has(> .lyrics-canvas-backdrop[data-painted])
+  .lyrics-album > .cover.lyrics-canvas-cover {
+  mask-image: linear-gradient(
+    var(--canvas-direction),
+    #000 68%,
+    #000d 77%,
+    #0006 88%,
+    #0002 94%,
+    transparent
+  );
+}
+/* The loop overscans by 9% above the page. Start the fade at the visible
+   edge (9 / 118), leaving the side mask on the cover free to mirror. */
+.canvas-lyrics:not(.narrow, .has-video):has(> .lyrics-canvas-backdrop[data-painted])
+  .lyrics-canvas-cover video {
+  mask-image: linear-gradient(
+    transparent 7.63%,
+    #0005 calc(7.63% + var(--canvas-top-fade, 18.64%) / 2),
+    #000 calc(7.63% + var(--canvas-top-fade, 18.64%))
+  );
+}
+.immersive .canvas-lyrics {
+  --canvas-top-fade: 15.25%;
+}
 .lyrics-canvas-cover::after {
   content: "";
   position: absolute;

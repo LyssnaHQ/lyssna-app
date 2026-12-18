@@ -3508,9 +3508,11 @@ test("Canvas and its toolbar move together without restarting the video", async 
   await expect.poll(layout).toMatchObject({ right: false, contained: true });
   await expect.poll(async () => (await layout()).anchorX).toBeLessThan(2);
   await expect.poll(async () => (await layout()).anchorY).toBeLessThan(2);
-  const flip = page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Artwork on the right", { exact: true });
+  const cover = page.locator(".lyrics-canvas-cover");
+  await expect(cover).toHaveCSS("opacity", "0.75");
+  await expect(cover).toHaveCSS("mask-image", /to right/);
+  await page.locator(".lyrics-page").hover();
+  const flip = page.locator('.lyrics-toolbar [data-icon="lyrics_artwork_right"]');
   await flip.click();
   await expect
     .poll(layout)
@@ -3524,6 +3526,8 @@ test("Canvas and its toolbar move together without restarting the video", async 
         document.querySelector(".lyrics-canvas-cover video"),
     ),
   ).toBe(true);
+  await expect(cover).toHaveCSS("mask-image", /to left/);
+  await page.locator(".lyrics-page").hover();
   await flip.click();
   await expect
     .poll(layout)
@@ -12508,9 +12512,15 @@ test("a paused Canvas backdrop survives entering and leaving full screen", async
         .getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data;
       return r + g + b > 30;
     });
+  const cover = page.locator(".lyrics-canvas-cover");
+  const loop = cover.locator("video");
+  await expect(cover).toHaveCSS("opacity", "0.75");
+  await expect(loop).toHaveCSS("mask-image", /linear-gradient/);
+  const pageMask = await loop.evaluate((el) => getComputedStyle(el).maskImage);
   await expect.poll(painted).toBe(true);
   await page.keyboard.press("F11");
   await expect(page.locator(".application")).toHaveClass(/immersive/);
+  await expect(loop).not.toHaveCSS("mask-image", pageMask);
   await expect.poll(painted).toBe(true);
   await page.keyboard.press("Escape");
   await expect(page.locator(".application")).not.toHaveClass(/immersive/);
@@ -12526,6 +12536,8 @@ test("a paused Canvas backdrop survives entering and leaving full screen", async
   );
   const background = page.getByLabel("Lyrics background", { exact: true });
   await background.selectOption("static");
+  await expect(cover).toHaveCSS("opacity", "1");
+  await expect(loop).toHaveCSS("mask-image", "none");
   await expect(page.locator(".lyrics-canvas-backdrop")).toHaveCount(0);
   await expect(page.locator(".lyrics-page .ambience")).toBeVisible();
   await background.selectOption("animated");
@@ -12648,10 +12660,8 @@ test("full screen Canvas with the artwork on the right keeps the song details ri
   );
   await emitCanvas(page);
   const section = page.locator(".lyrics-page");
-  await section
-    .locator(".lyrics-toolbar")
-    .getByTitle("Artwork on the right", { exact: true })
-    .click();
+  await section.hover();
+  await section.locator('.lyrics-toolbar [data-icon="lyrics_artwork_right"]').click();
   await expect(section).toHaveClass(/artwork-right/);
   await page.keyboard.press("F11");
   await expect(page.locator(".application")).toHaveClass(/immersive/);
