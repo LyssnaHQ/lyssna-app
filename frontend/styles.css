@@ -8165,16 +8165,28 @@ button.contributor-avatar {
   pointer-events: none;
   color: color-mix(in srgb, var(--lyrics-cover-color, #fff) 55%, #fff);
 }
-/* Keep the entire spectrum on the lyrics side, including when mirrored. */
-.canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser {
-  width: calc(100% - var(--canvas-width));
-  left: auto;
-}
-.canvas-lyrics.artwork-right:not(.narrow, .no-artwork) > .lyrics-visualiser {
+/* The bars span the page. Soften them between the spectrum and the
+   sharp video, feathering the blur out where the Canvas meets the lyrics. */
+.canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser + .lyrics-album::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
   left: 0;
-  right: auto;
+  width: var(--canvas-width);
+  height: 46%;
+  z-index: -1;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  mask-image: linear-gradient(var(--canvas-direction), #000 72%, transparent);
 }
-.canvas-lyrics.instrumental:not(.narrow, .no-artwork) > .lyrics-visualiser,
+.canvas-lyrics.artwork-right .lyrics-visualiser + .lyrics-album::before {
+  left: auto;
+  right: 0;
+}
+.canvas-lyrics.instrumental .lyrics-visualiser + .lyrics-album::before {
+  left: calc((100% - var(--canvas-width)) / 2);
+  mask-image: linear-gradient(to right, transparent, #000 30% 70%, transparent);
+}
 .canvas-lyrics:is(.lyrics-outro, .ytm-fullscreen-video) > .lyrics-visualiser,
 .immersive .canvas-lyrics.video-background > .lyrics-visualiser {
   display: none;
