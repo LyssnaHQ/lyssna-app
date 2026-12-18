@@ -147,6 +147,22 @@ export function useFormatCheck({
   const error = current ? result?.error : undefined;
   const check = result?.check ?? undefined;
   const blocking = check?.issues.filter(blocks).length ?? 0;
+  // Spotify's explicit tag answers the version question when Lyssna can't;
+  // only once per song, so picking Clean afterwards sticks.
+  const autoPicked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (
+      !uri ||
+      autoPicked.current === uri ||
+      !track?.explicit ||
+      !check?.needs_version ||
+      version
+    )
+      return;
+    autoPicked.current = uri;
+    now.current = true;
+    setVersion("explicit");
+  }, [uri, track?.explicit, check?.needs_version, version]);
   return {
     check,
     checking,

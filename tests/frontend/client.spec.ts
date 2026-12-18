@@ -19893,6 +19893,50 @@ test("TTML Creator jumps to a problem while the song plays", async ({ page }) =>
   await expect(target).toBeInViewport();
 });
 
+test("TTML Creator marks an explicit song's version for the check", async ({ page }) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__versions = [] as (string | undefined)[];
+    host.__formatCheck = (args: any) => {
+      const chosen = args.format?.contentVersion;
+      host.__versions.push(chosen);
+      return {
+        passed: !!chosen,
+        enforced: false,
+        lines: [],
+        issues: [],
+        skipped: [],
+        needs_version: !chosen,
+        content_version: {
+          used: chosen ?? null,
+          detected: null,
+          source: chosen ? "user" : "none",
+          override: !!chosen,
+        },
+      };
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await expect(creator.locator(".format-check .format-ok")).toBeVisible({ timeout: 15000 });
+  expect(await page.evaluate(() => (window as any).__versions)).toEqual([undefined, "explicit"]);
+  await creator.locator(".format-check > button").click();
+  const panel = page.getByRole("dialog", { name: "Formatting check" });
+  await expect(panel).toContainText("Censoring follows the explicit version");
+  await panel.getByRole("button", { name: "Clean", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__versions.at(-1))).toBe("clean");
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => (window as any).__versions.at(-1))).toBe("clean");
+});
+
 test("TTML Creator runs one formatting check at a time", async ({ page }) => {
   await page.addInitScript(() => {
     const host = window as any;
