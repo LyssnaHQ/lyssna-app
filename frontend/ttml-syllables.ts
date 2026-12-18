@@ -91,19 +91,29 @@ function dictionarySplit(word: string): string[] | null {
 }
 
 export type LearnedSplits = Record<string, number[]>;
+export const SPLITS_KEY = "lyssna.ttml-splits";
+
+export function readLearnedSplits(): LearnedSplits {
+  try {
+    return JSON.parse(localStorage.getItem(SPLITS_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
 
 export const learnedKey = (text: string) =>
   core(text).word.normalize("NFC").toLowerCase();
 
 type Timing = { start?: number; end?: number };
 const MIN_PIECE_MS = 120;
+export const MIN_SPLIT_MS = MIN_PIECE_MS * 2;
 function pieceLimit(timing?: Timing) {
   if (timing?.start === undefined || timing.end === undefined) return Infinity;
   return Math.floor((timing.end - timing.start) / MIN_PIECE_MS);
 }
 
-/** Keeps the boundaries nearest evenly spaced positions when a word is too
- *  quick for every syllable, leaving enough cuts for the pieces after it. */
+/** Choose existing boundaries near evenly spaced positions, ignoring
+ * surrounding punctuation and reserving enough cuts for later pieces. */
 export function fitSplitToTiming(
   text: string,
   offsets: number[],
@@ -144,7 +154,7 @@ export function suggestSplit(
   const { start, end, word } = core(text);
   if (!word) return [];
   const remembered = learned[learnedKey(text)];
-  const inner = remembered
+  const inner = Array.isArray(remembered)
     ? remembered.filter((at) => at > 0 && at < end - start)
     : HYPHENATED.test(word)
       ? hyphenSplit(word)
@@ -153,16 +163,52 @@ export function suggestSplit(
   return timing ? fitSplitToTiming(text, offsets, timing) : offsets;
 }
 
-const HYPHENATED = /^[\p{L}’']+(?:-[\p{L}’']+)+$/u;
+const HYPHENATED = /^[\p{L}\d’']+(?:-[\p{L}\d’']+)+$/u;
+
+// Keep punctuation and plural endings with the preceding letter (O./G.'s).
+// Capitals alone are ambiguous in lyrics, so only infer undotted initials
+// for consonant clusters. Use the dictionary for OG, VIP, DNA, etc.
+function initialCuts(word: string): number[] | undefined {
+  const base = word.replace(/(?:\.?['’][sS]|(?<=[A-Z\d])s)$/, "");
+  if (/^[a-z](?:\.[a-z])+$/i.test(base))
+    return Array.from({ length: (base.length - 1) / 2 }, (_, i) => 2 * (i + 1));
+
+  if (!/^[a-z\d]+$/i.test(base)) return;
+  const letters = base.replace(/\d+/g, "");
+  if (!/^[a-z]{1,8}$/i.test(letters)) return;
+  if (letters.length > 1) {
+    const known = dictionarySplit(letters);
+    if (known) {
+      if (known.length !== letters.length) return;
+    } else if (
+      !/^[B-DF-HJ-NP-TV-XZ]{2,6}$/.test(letters) ||
+      /^(?:SH+|HM+|MM+|PS+T|ZZ+)$/.test(letters)
+    ) {
+      return;
+    }
+  }
+  // One number group per beat, e.g. 24/K, M/P/3 and B/2/B.
+  return boundariesFromParts(base.match(/\d+|[a-z]/gi) ?? []);
+}
 
 // The speech fallback reads these as two or more syllables ("wo|ah", "b|r|r").
-const ONE_SOUND = /^(?:w+h*o+a+h*|[^aeiouy]+)$/i;
+const ONE_SOUND = /^(?:w+h*o+a+h*|(?=.*[a-z])[^aeiouy]+)$/;
 
 function syllableSplit(word: string) {
-  return /^[\p{L}’']+$/u.test(word) &&
-    /[a-z]/i.test(word) &&
-    !ONE_SOUND.test(word)
-    ? boundariesFromParts(dictionarySplit(word) ?? speechSplit(word))
+  if (!/[a-z]/i.test(word)) return [];
+  if (
+    ONE_SOUND.test(word.toLowerCase()) &&
+    !(word === word.toUpperCase() && initialCuts(word))
+  )
+    return [];
+  const known = dictionarySplit(word);
+  if (known) return boundariesFromParts(known);
+  if (/[A-Z\d.]/.test(word)) {
+    const initials = initialCuts(word);
+    if (initials) return initials;
+  }
+  return /^[\p{L}’']+$/u.test(word)
+    ? boundariesFromParts(speechSplit(word))
     : [];
 }
 
@@ -179,15 +225,21 @@ function hyphenSplit(word: string) {
 }
 
 /**
- * A hyphenated run of one sound, like "Ooh-ooh-ooh", as its syllables with
- * each hyphen kept on the piece before it; anything else stays whole.
+ * Split repeated sounds such as "Ooh-ooh-ooh" and "Woah-oh-oh" at their
+ * hyphens, keeping each hyphen on the preceding syllable.
  */
 export function repeatedPieces(text: string): string[] {
   const { chars, start, end, word } = core(text);
   if (!HYPHENATED.test(word)) return [text];
   const parts = word.split("-");
-  const sound = parts[0].toLowerCase();
-  if (!parts.every((part) => part.toLowerCase() === sound)) return [text];
+  const sound = parts[1].toLowerCase();
+  const repeated =
+    parts[0].toLowerCase() === sound ? parts.slice(1) : parts.slice(2);
+  if (
+    !repeated.length ||
+    !repeated.every((part) => part.toLowerCase() === sound)
+  )
+    return [text];
   const pieces = parts.map((part, index) =>
     index < parts.length - 1 ? `${part}-` : part,
   );

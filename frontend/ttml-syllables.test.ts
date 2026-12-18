@@ -44,6 +44,16 @@ describe("TTML syllable splitting", () => {
       expect(split(word)).toEqual([word]);
   });
 
+  it("splits initials and numbered abbreviations per letter", () => {
+    expect(split("B.I.G.")).toEqual(["B.", "I.", "G."]);
+    expect(split("MP3")).toEqual(["M", "P", "3"]);
+    expect(split("TV")).toEqual(["T", "V"]);
+  });
+
+  it("splits a sound repeated after its first syllable", () => {
+    expect(repeatedPieces("Woah-oh-oh")).toEqual(["Woah-", "oh-", "oh"]);
+  });
+
   it("keeps punctuation on the edges and leaves non-words alone", () => {
     expect(split("Everybody,")).toEqual(["Eve", "ry", "bo", "dy,"]);
     expect(split("2024")).toEqual(["2024"]);
