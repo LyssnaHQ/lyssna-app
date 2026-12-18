@@ -77,7 +77,14 @@ export function useFormatCheck({
   const disputed = Object.keys(notes).sort().join(",");
   const key =
     active && track
-      ? JSON.stringify([track.uri, ttml, version, disputed, reviewIsrc, spotifyUri])
+      ? JSON.stringify([
+          track.uri,
+          ttml,
+          version,
+          disputed,
+          reviewIsrc,
+          spotifyUri,
+        ])
       : "";
   const latest = useRef({ track, ttml, choice, reviewIsrc, spotifyUri });
   latest.current = { track, ttml, choice, reviewIsrc, spotifyUri };
@@ -204,7 +211,11 @@ export function FormatCheckButton({
           ) : null)}
       </button>
       {open && !disabled && (
-        <div className="format-panel" role="dialog" aria-label="Formatting check">
+        <div
+          className="format-panel"
+          role="dialog"
+          aria-label="Formatting check"
+        >
           <header className="format-panel-head">
             <strong>Formatting check</strong>
             <span className="format-beta">Beta</span>
@@ -274,7 +285,11 @@ function FormatResults({
             <small>From {SOURCE_NAMES[version.source]}</small>
           ) : null}
         </span>
-        <span className="format-version-pick" role="group" aria-label="Song version">
+        <span
+          className="format-version-pick"
+          role="group"
+          aria-label="Song version"
+        >
           {(["explicit", "clean"] as const).map((name) => (
             <button
               key={name}
@@ -293,7 +308,10 @@ function FormatResults({
           ))}
         </span>
         {chosen && version.detected && chosen !== version.detected && (
-          <button className="format-link" onClick={() => state.setVersion(undefined)}>
+          <button
+            className="format-link"
+            onClick={() => state.setVersion(undefined)}
+          >
             Use {SOURCE_NAMES[version.source ?? "spotify"]}'s
           </button>
         )}

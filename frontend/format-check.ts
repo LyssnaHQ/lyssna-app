@@ -145,7 +145,10 @@ export function fixTarget(
       !word.close &&
       next?.line === word.line &&
       space(textEnd);
-    if ((issue.start < textStart && !joinBefore) || (issue.end > textEnd && !joinAfter))
+    if (
+      (issue.start < textStart && !joinBefore) ||
+      (issue.end > textEnd && !joinAfter)
+    )
       return null;
     return {
       line: word.line,

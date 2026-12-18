@@ -123,9 +123,16 @@ describe("format check fixes", () => {
   });
 
   it("points a backing vocal problem at the backing vocal's own row", () => {
-    const capital = issue({ start: 12, end: 18, spans: [3, 3], background: true });
+    const capital = issue({
+      start: 12,
+      end: 18,
+      spans: [3, 3],
+      background: true,
+    });
     expect(issueCursor(lines, check, capital)).toEqual({ line: 1, unit: 0 });
-    expect(issueCursor(lines, check, issue({ line: 1, spans: null }))?.line).toBe(2);
+    expect(
+      issueCursor(lines, check, issue({ line: 1, spans: null }))?.line,
+    ).toBe(2);
   });
 
   it("refuses when the draft changed since the check", () => {
@@ -161,7 +168,11 @@ describe("format check fixes", () => {
     };
     const dash = issue({ start: 2, end: 5, spans: [1, 1], suggestion: "—" });
     const target = fixTarget([dashed], dashCheck, dash)!;
-    expect(target).toMatchObject({ unit: 1, joinBefore: true, joinAfter: true });
+    expect(target).toMatchObject({
+      unit: 1,
+      joinBefore: true,
+      joinAfter: true,
+    });
     const [fixed] = applyFix([dashed], target, "—")!;
     expect(textOf(fixed)).toBe("Go—now");
     expect(textOf(applyFix([dashed], target, " — ")![0])).toBe("Go — now");
