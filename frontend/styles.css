@@ -8165,13 +8165,16 @@ button.contributor-avatar {
   pointer-events: none;
   color: color-mix(in srgb, var(--lyrics-cover-color, #fff) 55%, #fff);
 }
-/* Canvas is translucent. Mask the spectrum itself so even bright bars
-   disappear under the video, then fade them in on the lyrics side. */
+/* Start within the feathered edge of the video. Ease the bars in over
+   roughly six bands while keeping the solid part of the picture clear. */
 .canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser {
   mask-image: linear-gradient(
     var(--canvas-direction),
-    transparent var(--canvas-width),
-    #000 calc(var(--canvas-width) + 3%)
+    transparent calc(var(--canvas-width) - 8%),
+    #0002 calc(var(--canvas-width) - 5%),
+    #0008 calc(var(--canvas-width) - 2%),
+    #000d calc(var(--canvas-width) + 1%),
+    #000 calc(var(--canvas-width) + 5%)
   );
 }
 .canvas-lyrics.instrumental:not(.narrow, .no-artwork) > .lyrics-visualiser {

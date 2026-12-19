@@ -3501,7 +3501,8 @@ test("Canvas and its toolbar move together without restarting the video", async 
       return {
         fullWidth: Math.abs(bars.left - section.left) < 1 && Math.abs(bars.right - section.right) < 1,
         masked: mask.includes(right ? "to left" : "to right") &&
-          mask.includes("rgba(0, 0, 0, 0) 47%") && mask.includes("50%"),
+          mask.includes("rgba(0, 0, 0, 0) 39%") &&
+          mask.includes("45%") && mask.includes("52%"),
         blurBehind: blur.backdropFilter.includes("blur(") &&
           Math.abs(parseFloat(blur.width) - cover.width - overhang) < 1 &&
           Math.abs(parseFloat(right ? blur.right : blur.left)) < 1,
