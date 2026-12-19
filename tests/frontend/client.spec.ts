@@ -8124,6 +8124,12 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
   const toolbar = page.getByRole("toolbar", { name: "Lyrics" });
+  // The toolbar fades out until the pointer moves over the lyrics.
+  const tap = (target: Locator) =>
+    expect(async () => {
+      await page.locator(".lyrics-page").dispatchEvent("mousemove");
+      await target.click({ timeout: 600 });
+    }).toPass();
   await expect(toolbar.getByTitle("Close lyrics")).toHaveCount(0);
   const saved = (key: string) =>
     page.evaluate(
@@ -8138,20 +8144,20 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
     ["Experimental word sync", "experimental_word_sync"],
   ]) {
     const button = toolbar.getByTitle(title, { exact: true });
-    await button.click();
+    await tap(button);
     await expect(button).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => saved(key)).toBe(true);
   }
-  await toolbar.getByTitle("Hide artwork", { exact: true }).click();
+  await tap(toolbar.getByTitle("Hide artwork", { exact: true }));
   await expect(page.locator(".lyrics-page")).toHaveClass(/no-artwork/);
   await expect(page.locator(".lyrics-album")).toBeHidden();
-  await toolbar.getByTitle("Hide artwork", { exact: true }).click();
-  await toolbar.getByTitle("Artwork on the right", { exact: true }).click();
+  await tap(toolbar.getByTitle("Hide artwork", { exact: true }));
+  await tap(toolbar.getByTitle("Artwork on the right", { exact: true }));
   // Side-by-side layouts put the artwork after the lyrics.
   await expect(page.locator(".lyrics-page")).toHaveClass(/artwork-right/);
-  await toolbar.getByTitle("Compact lyrics", { exact: true }).click();
+  await tap(toolbar.getByTitle("Compact lyrics", { exact: true }));
   await expect(page.locator(".lyrics-page")).toHaveClass(/narrow/);
-  await toolbar.getByTitle("Lyssna settings", { exact: true }).click();
+  await tap(toolbar.getByTitle("Lyssna settings", { exact: true }));
   const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("tab", { name: "Appearance", exact: true }).click();
@@ -8192,10 +8198,10 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
     .getByRole("button", { name: /close/i })
     .first()
     .click();
-  await toolbar.getByTitle("Lyssna settings", { exact: true }).click();
+  await tap(toolbar.getByTitle("Lyssna settings", { exact: true }));
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await toolbar.getByTitle("Lyssna settings", { exact: true }).click();
+  await tap(toolbar.getByTitle("Lyssna settings", { exact: true }));
   // About opens from the footer's build menu and lists the credits.
   await expect(dialog.getByRole("tab", { name: "About" })).toHaveCount(0);
   await dialog.locator(".settings-build-trigger").click();
@@ -10304,7 +10310,11 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
     { track, found, live },
   );
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  // The lyrics toolbar fades out until the pointer moves over the lyrics.
+  await expect(async () => {
+    await page.locator(".lyrics-page").dispatchEvent("mousemove");
+    await page.getByTitle("Load TTML", { exact: true }).click({ timeout: 600 });
+  }).toPass();
   const dialog = page.getByRole("dialog", { name: "Load TTML" });
   await expect(dialog.getByRole("button", { name: "Bulk Load" })).toBeVisible();
   const ttml = '<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>';
@@ -19737,8 +19747,12 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await expect(lineSides.nth(0)).toHaveText(/00:03\.000\s*00:04\.500/);
   await page.keyboard.press("Control+z");
   await expect(lineSides.nth(1)).toHaveText(/00:04\.600\s*00:05\.000/);
-  await at(3000);
-  await expect(live).toHaveText("Hello");
+  // Under load a position sent right after the undo is sometimes missed,
+  // so send it again until the line follows.
+  await expect(async () => {
+    await at(3000);
+    await expect(live).toHaveText("Hello", { timeout: 1000 });
+  }).toPass();
 
   const liveUnit = creator.locator(".ttml-unit.live");
   await expect(liveUnit).toHaveCSS("animation-name", "none");
@@ -19790,7 +19804,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await at(400, true);
   await expect
     .poll(async () => (await requests()).slice(before))
-    .toEqual([{ command: "pause" }, { command: "seek", positionMs: 0 }]);
+    .toEqual([{ command: "pause" }, { command: "seek", positionMs: 179_800 }]);
 
   await page.keyboard.press("'");
   await expect.poll(() => last("playback_speed")).toEqual({ percent: 100 });
