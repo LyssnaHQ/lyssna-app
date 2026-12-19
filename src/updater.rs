@@ -788,7 +788,10 @@ mod tests {
         replace_windows_executable(&target, &staged).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new-binary");
         assert_eq!(fs::read(dir.join("lyssna.exe.old")).unwrap(), b"old-binary");
-        assert!(!dir.join(format!(".lyssna-update-{}.exe", std::process::id())).exists());
+        assert!(
+            !dir.join(format!(".lyssna-update-{}.exe", std::process::id()))
+                .exists()
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

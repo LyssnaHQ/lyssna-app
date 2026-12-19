@@ -1186,10 +1186,9 @@ impl<F: Fn(&Report)> Run<F> {
                 .target
                 .join("release")
                 .join(format!("lyssna{EXE}"));
-            if built_out.is_file()
-                && fs::OpenOptions::new().write(true).open(&built_out).is_err()
-            {
-                let aside = built_out.with_file_name(format!("lyssna.exe.old.{}", std::process::id()));
+            if built_out.is_file() && fs::OpenOptions::new().write(true).open(&built_out).is_err() {
+                let aside =
+                    built_out.with_file_name(format!("lyssna.exe.old.{}", std::process::id()));
                 let _ = fs::rename(&built_out, &aside);
             }
         }
