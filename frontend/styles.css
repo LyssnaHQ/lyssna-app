@@ -8177,15 +8177,10 @@ button.contributor-avatar {
     #000 calc(var(--canvas-width) + 5%)
   );
 }
+/* With no lyrics beside it, the bars span the page under an instrumental's
+   Canvas and title, as they do under its cover. */
 .canvas-lyrics.instrumental:not(.narrow, .no-artwork) > .lyrics-visualiser {
-  --edge: calc((100% - var(--canvas-width)) / 2);
-  mask-image: linear-gradient(
-    to right,
-    #000 calc(var(--edge) - 3%),
-    transparent var(--edge),
-    transparent calc(100% - var(--edge)),
-    #000 calc(103% - var(--edge))
-  );
+  mask-image: none;
 }
 .canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser + .lyrics-album::before {
   content: "";
