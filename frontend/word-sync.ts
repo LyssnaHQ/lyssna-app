@@ -57,12 +57,19 @@ export const splitMergedWords = through(engine.splitMergedWords);
 export const extractBracketBacking = through(engine.extractBracketBacking);
 
 export type SyllableMode = "off" | "estimated" | "all";
-export const syllableMode = (settings: Settings): SyllableMode =>
-  !settings.experimental_word_sync || !settings.estimate_syllables
+export const syllableMode = (
+  settings: Pick<
+    Settings,
+    "experimental_word_sync" | "estimate_syllables" | "split_existing_words"
+  >,
+): SyllableMode =>
+  !settings.experimental_word_sync
     ? "off"
     : settings.split_existing_words
       ? "all"
-      : "estimated";
+      : settings.estimate_syllables
+        ? "estimated"
+        : "off";
 
 // Reuse suggestions across repeated choruses, but fit each occurrence to its own timing.
 function splitPlaybackWords(lyrics: Lyrics): Lyrics {
@@ -134,7 +141,13 @@ function splitPlaybackWords(lyrics: Lyrics): Lyrics {
     changed = true;
     return { ...line, words: result.flat() };
   });
-  return changed ? { ...lyrics, lines } : lyrics;
+  return changed
+    ? {
+        ...lyrics,
+        lines,
+        split_words: lyrics.split_words || !lyrics.estimated_words,
+      }
+    : lyrics;
 }
 
 // Opt providers in by source so Lyssna, Unison, local drafts and new
@@ -148,9 +161,8 @@ const SPLIT_SOURCES = new Set([
   "lrclib",
 ]);
 function playbackSyllables(lyrics: Lyrics, mode: SyllableMode) {
-  const eligible =
-    SPLIT_SOURCES.has(lyrics.source) ||
-    (lyrics.source.toLowerCase() === "spotify" && lyrics.estimated_words);
+  // Estimated timing has no authored syllables to keep, whatever the source.
+  const eligible = SPLIT_SOURCES.has(lyrics.source) || lyrics.estimated_words;
   if (
     eligible &&
     lyrics.synced &&

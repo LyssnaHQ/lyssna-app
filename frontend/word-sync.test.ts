@@ -8,6 +8,7 @@ import {
   needsWordSync,
   splitMergedWords,
   splitUnits,
+  syllableMode,
 } from "./word-sync";
 import type { Line, Lyrics } from "./types";
 
@@ -349,5 +350,28 @@ describe("playback syllable splits", () => {
     expect(words[0].start_ms).toBe(0);
     expect(words.at(-1)!.end_ms).toBe(900);
     expect(words.map((w) => w.text).join("")).toBe("beautiful");
+  });
+
+  it("marks provider syncs it splits as extra splits", () => {
+    expect(
+      displayLyrics(timed("apple_music"), true, false, 0, "all").split_words,
+    ).toBe(true);
+  });
+
+  it("uses the split guide whenever the toggle is on with word sync", () => {
+    const on = { experimental_word_sync: true, split_existing_words: true };
+    expect(syllableMode(on)).toBe("all");
+    expect(syllableMode({ ...on, experimental_word_sync: false })).toBe("off");
+    expect(syllableMode({ experimental_word_sync: true })).toBe("off");
+    expect(
+      syllableMode({ experimental_word_sync: true, estimate_syllables: true }),
+    ).toBe("estimated");
+  });
+
+  it("splits estimated timing from any source", () => {
+    const estimated = { ...timed("lyssna"), estimated_words: true };
+    const shown = displayLyrics(estimated, true, false, 0, "estimated");
+    expect(shown.lines[0].words.length).toBe(3);
+    expect(shown.split_words).toBeFalsy();
   });
 });

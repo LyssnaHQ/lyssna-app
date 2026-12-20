@@ -865,12 +865,11 @@ export function SettingsWindow({
         <option value="syllables">Syllables</option>
       </select>
     </SettingRow>,
-    (settings.experimental_word_sync && settings.estimate_syllables) ||
-    searching
+    settings.experimental_word_sync || searching
       ? flag(
           "split_existing_words",
           "Auto split syllables on existing word syncs",
-          "Split whole words and correct misplaced syllable breaks during playback for Apple Music, lrc.red and LRCLIB. Lyssna and Unison syncs keep their original syllables.",
+          "Split whole words and correct misplaced syllable breaks during playback for Apple Music, lrc.red, LRCLIB and estimated word timing. Lyssna and Unison syncs keep their original syllables.",
           "experimental word sync syllables",
         )
       : null,
