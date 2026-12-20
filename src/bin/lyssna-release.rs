@@ -88,8 +88,53 @@ fn github_secrets() -> Result<()> {
     Ok(())
 }
 
+// Cloudflare refuses request bodies over 100 MB before they reach the
+// worker, so larger artifacts go to R2 through wrangler. The worker still
+// checks the object's size when the signed manifest is published.
+const WORKER_UPLOAD_LIMIT: u64 = 95_000_000;
+const RELEASE_BUCKET: &str = "spotiflex-releases";
+
+fn upload_with_wrangler(client: &reqwest::blocking::Client, path: &str, file: &Path) -> Result<()> {
+    let existing = client
+        .head(format!("{BASE_URL}/{path}"))
+        .send()
+        .context("Cannot check for an existing release artifact")?;
+    ensure!(
+        existing.status() == reqwest::StatusCode::NOT_FOUND,
+        "Version already exists"
+    );
+    let file = fs::canonicalize(file)?;
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "npx"]);
+        command
+    } else {
+        Command::new("npx")
+    };
+    let status = command
+        .args(["--yes", "wrangler", "r2", "object", "put"])
+        .arg(format!("{RELEASE_BUCKET}/{path}"))
+        .arg("--file")
+        .arg(&file)
+        .args([
+            "--remote",
+            "--content-type",
+            "application/octet-stream",
+            "--cache-control",
+            "public, max-age=31536000, immutable",
+        ])
+        .current_dir(Path::new("infra").join("updates"))
+        .status()
+        .context("Cannot run wrangler")?;
+    ensure!(status.success(), "Release upload through wrangler failed");
+    Ok(())
+}
+
 fn upload(client: &reqwest::blocking::Client, path: &str, file: &Path, token: &str) -> Result<()> {
     let size = fs::metadata(file)?.len();
+    if size > WORKER_UPLOAD_LIMIT && !path.starts_with("channels/") {
+        return upload_with_wrangler(client, path, file);
+    }
     let response = client
         .put(format!("{BASE_URL}/publish/{path}"))
         .bearer_auth(token)
