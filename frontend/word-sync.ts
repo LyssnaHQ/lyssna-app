@@ -1,5 +1,15 @@
-import type { Line, Lyrics } from "./types";
+import type { Line, Lyrics, Settings, Word } from "./types";
 import * as engine from "./lyric-engine";
+import { wordGroups } from "./lyric-motion";
+import { guide } from "./syllable-guide";
+import {
+  correctedSplit,
+  cutAt,
+  fitSplitToTiming,
+  readLearnedSplits,
+  recutSplit,
+  suggestSplit,
+} from "./ttml-syllables";
 import {
   romanizedLyrics,
   withReadings,
@@ -46,29 +56,153 @@ export const convertToWordSync = (lyrics: Lyrics, durationMs = 0) =>
 export const splitMergedWords = through(engine.splitMergedWords);
 export const extractBracketBacking = through(engine.extractBracketBacking);
 
-const cache = new WeakMap<Lyrics, { durationMs: number; lyrics: Lyrics }>();
+export type SyllableMode = "off" | "estimated" | "all";
+export const syllableMode = (settings: Settings): SyllableMode =>
+  !settings.experimental_word_sync || !settings.estimate_syllables
+    ? "off"
+    : settings.split_existing_words
+      ? "all"
+      : "estimated";
+
+// Reuse suggestions across repeated choruses, but fit each occurrence to its own timing.
+function splitPlaybackWords(lyrics: Lyrics): Lyrics {
+  const learned = readLearnedSplits();
+  const cache = new Map<string, number[]>();
+  function split(group: Word[]): Word[] {
+    const word = group[0];
+    const start = word.start_ms;
+    const end = group.at(-1)!.end_ms;
+    if (
+      !(end - start >= guide.minSplit) ||
+      group.some(
+        (part, i) =>
+          part.sung_by !== word.sung_by ||
+          part.end_ms < part.start_ms ||
+          (i > 0 && part.start_ms !== group[i - 1].end_ms),
+      )
+    )
+      return group;
+    const raw =
+      group.length === 1 ? word.text : group.map((p) => p.text).join("");
+    const text = raw.trim();
+    if (!/[a-z]/i.test(text)) return group;
+    let cuts = cache.get(text);
+    if (!cuts) {
+      cuts = suggestSplit(text, learned);
+      cache.set(text, cuts);
+    }
+    if (group.length > 1) {
+      // Apple can place a consonant on the wrong beat. Move the text only,
+      // retaining real timestamps even when the beats have unequal lengths.
+      if (!/^[\p{P}\p{S}]*[a-z]+(?:['’][a-z]+)*[\p{P}\p{S}]*$/iu.test(text))
+        return group;
+      const current = group.map((part) => part.text.trim());
+      if (current.some((part) => !part)) return group;
+      const parts = cuts.length
+        ? recutSplit(current, cuts)
+        : correctedSplit(current, learned);
+      if (!parts || parts === current) return group;
+      if (parts.length === 1) return [{ ...word, text: raw, end_ms: end }];
+      if (parts.length !== group.length) return group;
+      return group.map((part, i) => ({
+        ...part,
+        text: part.text.replace(/\S+/u, () => parts[i]),
+      }));
+    }
+    if (!cuts.length) return group;
+    const parts = cutAt(text, fitSplitToTiming(text, cuts, { start, end }));
+    if (parts.length < 2) return group;
+    const offset = word.text.indexOf(text);
+    parts[0] = word.text.slice(0, offset) + parts[0];
+    parts[parts.length - 1] += word.text.slice(offset + text.length);
+    const boundary = (i: number) =>
+      start + Math.round(((end - start) * i) / parts.length);
+    return parts.map((part, i) => ({
+      ...word,
+      text: part,
+      start_ms: boundary(i),
+      end_ms: boundary(i + 1),
+    }));
+  }
+  let changed = false;
+  const lines = lyrics.lines.map((line) => {
+    if (!line.words.length || line.romanization_words?.length || line.reading)
+      return line;
+    const groups = wordGroups(line.words);
+    const result = groups.map(split);
+    if (result.every((group, i) => group === groups[i])) return line;
+    changed = true;
+    return { ...line, words: result.flat() };
+  });
+  return changed ? { ...lyrics, lines } : lyrics;
+}
+
+// Opt providers in by source so Lyssna, Unison, local drafts and new
+// providers keep their own boundaries.
+const SPLIT_SOURCES = new Set([
+  "apple_music",
+  "aml",
+  "lrcred",
+  "lrc.red",
+  "LRCLIB",
+  "lrclib",
+]);
+function playbackSyllables(lyrics: Lyrics, mode: SyllableMode) {
+  const eligible =
+    SPLIT_SOURCES.has(lyrics.source) ||
+    (lyrics.source.toLowerCase() === "spotify" && lyrics.estimated_words);
+  if (
+    eligible &&
+    lyrics.synced &&
+    !lyrics.instrumental &&
+    (mode === "all" || (mode === "estimated" && lyrics.estimated_words))
+  )
+    return splitPlaybackWords(lyrics);
+  return lyrics;
+}
+
+const cache = new WeakMap<
+  Lyrics,
+  {
+    durationMs: number;
+    syllables: SyllableMode;
+    version: string;
+    lyrics: Lyrics;
+  }
+>();
 /** Lyrics as displayed: converted when word sync is on and applies. */
 export function displayLyrics<T extends Lyrics | null | undefined>(
   lyrics: T,
   wordSync: boolean,
   romanized: boolean | RomanizeOptions = false,
   durationMs = 0,
+  syllables: SyllableMode = "off",
 ): T {
   if (lyrics && romanized) {
     const options = romanized === true ? {} : romanized;
     const read = romanizedLyrics(lyrics, options);
+    // English syllables would misread romanized text.
+    if (!options.below && read !== lyrics) syllables = "off";
     lyrics = (options.below ? withReadings(lyrics, read) : read) as T;
   }
   if (!lyrics || !wordSync) return lyrics;
   // Static lyrics are timed from the duration; timed ones ignore it.
   const timingDuration = lyrics.synced ? 0 : durationMs;
   let shown = cache.get(lyrics);
-  if (!shown || shown.durationMs !== timingDuration) {
+  if (
+    !shown ||
+    shown.durationMs !== timingDuration ||
+    shown.syllables !== syllables ||
+    (syllables !== "off" && shown.version !== guide.version)
+  ) {
+    const timed = through((json) => engine.wordSyncDisplay(json, durationMs))(
+      lyrics,
+    );
     shown = {
       durationMs: timingDuration,
-      lyrics: through((json) => engine.wordSyncDisplay(json, durationMs))(
-        lyrics,
-      ),
+      syllables,
+      version: guide.version,
+      lyrics: syllables === "off" ? timed : playbackSyllables(timed, syllables),
     };
     cache.set(lyrics, shown);
   }

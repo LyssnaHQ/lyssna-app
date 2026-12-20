@@ -23,7 +23,7 @@ import {
   usePosition,
   lyricSeek,
 } from "./components";
-import { displayLyrics } from "./word-sync";
+import { displayLyrics, syllableMode } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
 import { filterWords } from "./word-filter";
 import { emptyState, formatTime } from "./state";
@@ -67,6 +67,7 @@ export function LyricsPopout() {
         !!state.settings.experimental_word_sync,
         romanizeFor(state.settings),
         track?.duration_ms,
+        syllableMode(state.settings),
       ),
       state.settings.lyrics_word_filter,
     );

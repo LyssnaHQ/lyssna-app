@@ -189,6 +189,8 @@ export const emptyState: AppState = {
     gravity_word_density: 100,
     lyrics_translations: false,
     experimental_word_sync: false,
+    estimate_syllables: false,
+    split_existing_words: false,
     lyrics_hide_artwork: false,
     lyrics_artwork_right: false,
     lyrics_up_next: true,

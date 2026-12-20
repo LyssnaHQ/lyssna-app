@@ -832,12 +832,48 @@ export function SettingsWindow({
       "Clicking a floating word seeks 300 ms early, so a speaker that fades in after a seek is at full volume when the word begins.",
       "seek fade in compensation click lyric early volume",
     ),
-    flag(
-      "experimental_word_sync",
-      "Experimental word sync",
-      "Estimate word timing for line-synced or plain lyrics. Timing may be off.",
-      "word timing estimate",
-    ),
+    <SettingRow
+      key="experimental_word_sync"
+      label="Experimental word sync"
+      help="Estimate word or syllable timing for line-synced or plain lyrics. Timing may be off."
+      keywords="word timing estimate split syllables"
+    >
+      <select
+        className="settings-select"
+        aria-label="Experimental word sync"
+        value={
+          !settings.experimental_word_sync
+            ? "off"
+            : settings.estimate_syllables
+              ? "syllables"
+              : "words"
+        }
+        onChange={(event) => {
+          const mode = event.target.value;
+          onSettings(
+            mode === "off"
+              ? { experimental_word_sync: false }
+              : {
+                  experimental_word_sync: true,
+                  estimate_syllables: mode === "syllables",
+                },
+          );
+        }}
+      >
+        <option value="off">Off</option>
+        <option value="words">Words</option>
+        <option value="syllables">Syllables</option>
+      </select>
+    </SettingRow>,
+    (settings.experimental_word_sync && settings.estimate_syllables) ||
+    searching
+      ? flag(
+          "split_existing_words",
+          "Auto split syllables on existing word syncs",
+          "Split whole words and correct misplaced syllable breaks during playback for Apple Music, lrc.red and LRCLIB. Lyssna and Unison syncs keep their original syllables.",
+          "experimental word sync syllables",
+        )
+      : null,
     flag(
       "lyrics_keep_overlaps",
       "Keep overlapping lines",
@@ -2292,6 +2328,7 @@ export function SettingsWindow({
       rowsFor(
         "offset",
         "experimental_word_sync",
+        "split_existing_words",
         "lyrics_early_scroll",
         "lyrics_early_scroll_ms",
         "lyrics_smooth_scroll",

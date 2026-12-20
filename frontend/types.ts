@@ -220,6 +220,8 @@ export interface Settings {
   lyrics_translations?: boolean;
   lyrics_animator?: AnimatorSettings;
   experimental_word_sync?: boolean;
+  estimate_syllables?: boolean;
+  split_existing_words?: boolean;
   lyrics_hide_artwork?: boolean;
   lyrics_artwork_right?: boolean;
   lyrics_up_next?: boolean;

@@ -285,6 +285,8 @@ pub struct Settings {
     /// Translations bundled with lyrics; hidden unless asked for.
     pub lyrics_translations: bool,
     pub experimental_word_sync: bool,
+    pub estimate_syllables: bool,
+    pub split_existing_words: bool,
     /// Lyrics page layout toggles from the lyrics toolbar.
     pub lyrics_hide_artwork: bool,
     pub lyrics_artwork_right: bool,
@@ -492,6 +494,8 @@ impl Default for Settings {
             gravity_word_density: 100,
             lyrics_translations: false,
             experimental_word_sync: false,
+            estimate_syllables: false,
+            split_existing_words: false,
             lyrics_hide_artwork: false,
             lyrics_artwork_right: false,
             lyrics_up_next: true,

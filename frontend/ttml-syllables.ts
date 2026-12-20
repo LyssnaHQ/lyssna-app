@@ -104,6 +104,35 @@ export function readLearnedSplits(): LearnedSplits {
 export const learnedKey = (text: string) =>
   core(text).word.normalize("NFC").toLowerCase();
 
+// Speech guesses are weaker than saved or dictionary splits. Only take
+// consonants back onto a vowel-led syllable when the suggested beats agree.
+function speechCorrection(
+  text: string,
+  word: string,
+  start: number,
+  parts: string[],
+) {
+  if (!/^[a-z]+$/i.test(word)) return;
+  const current = boundariesFromParts(parts);
+  const vowel = (at: number) => /^[aeiou]$/i.test(word.charAt(at - start));
+  if (!current.some(vowel)) return;
+  const suggested = syllableSplit(word).map((at) => start + at);
+  if (suggested.length !== current.length) return;
+  let improved = false;
+  for (const [i, at] of current.entries()) {
+    const next = suggested[i];
+    if (next === at) continue;
+    if (
+      !vowel(at) ||
+      next >= at ||
+      !/^[b-df-hj-np-tv-xz]+$/i.test(word.slice(next - start, at - start))
+    )
+      return;
+    improved = true;
+  }
+  if (improved) return cutAt(text, suggested);
+}
+
 /** Keep existing beats except for single-sound ad-libs. A missing rule
  * permits the editor's legacy -ing fix. */
 export function correctedSplit(
@@ -116,7 +145,7 @@ export function correctedSplit(
   if (!Array.isArray(saved) && guide.singleSound.test(word)) return [text];
   const known = Array.isArray(saved) ? undefined : dictionarySplit(word);
   const rule = known ? boundariesFromParts(known) : saved;
-  if (!Array.isArray(rule)) return;
+  if (!Array.isArray(rule)) return speechCorrection(text, word, start, parts);
   if (
     rule.some(
       (at, i) =>
@@ -124,10 +153,18 @@ export function correctedSplit(
     )
   )
     return parts;
-  const cuts = rule.map((at) => start + at);
+  return recutSplit(
+    parts,
+    rule.map((at) => start + at),
+  );
+}
+
+/** Align an existing performance to suggested cuts without inventing beats. */
+export function recutSplit(parts: string[], cuts: number[]): string[] {
   const current = boundariesFromParts(parts);
   if (cuts.length < current.length || current.every((at) => cuts.includes(at)))
     return parts;
+  const text = parts.join("");
   if (cuts.length === current.length) return cutAt(text, cuts);
 
   // A fast word can use a subset of the cuts. Keep valid boundaries and

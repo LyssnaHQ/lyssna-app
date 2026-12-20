@@ -20,7 +20,7 @@ import { useCanvasSource } from "./canvas-source";
 import { LyricsCanvas } from "./canvas-lyrics";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 import { SpaceGravityLyrics } from "./space-gravity-lyrics";
-import { displayLyrics } from "./word-sync";
+import { displayLyrics, syllableMode } from "./word-sync";
 import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
 import { filterWords } from "./word-filter";
@@ -2090,6 +2090,7 @@ export function TimedLyricsPreview({
       !!state.settings.experimental_word_sync,
       romanizeFor(state.settings, false),
       state.playback.item?.duration_ms,
+      syllableMode(state.settings),
     ),
     state.settings.lyrics_word_filter,
   );
@@ -2814,6 +2815,7 @@ function SongLyricsPage({
       !!state.settings.experimental_word_sync || gravity,
       romanizeFor(state.settings, !gravity),
       track?.duration_ms,
+      syllableMode(state.settings),
     ),
     state.settings.lyrics_word_filter,
   );
