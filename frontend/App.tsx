@@ -193,6 +193,7 @@ import { openInReview, ReviewPanel } from "./review-panel";
 import { reviewEditor } from "./review-editor";
 import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
+import { ConnectionPill } from "./connection-pill";
 import { NightlyDialog } from "./nightly-dialog";
 import { PulledSyncsNotice } from "./pulled-syncs-notice";
 import { GlassBackdrop } from "./liquid-glass";
@@ -4417,6 +4418,16 @@ function App() {
           </div>
         </div>
         <div className="top-actions">
+          <ConnectionPill
+            app={{
+              providers: state.connected_providers ?? [],
+              loginIssue: state.login_issue?.message,
+              nativeReady: state.native_ready,
+              nativeStatus: state.native_status,
+              lyricError: state.lyric_error,
+              keysRefused: Boolean(state.keys_refused),
+            }}
+          />
           {(followingNightly || installingNightly) && (
             <NightlyButton
               status={

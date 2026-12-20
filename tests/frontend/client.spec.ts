@@ -448,9 +448,9 @@ test("device menu shows each device with an icon for its kind", async ({
   await expect(menu.locator(".device-row.current")).toContainText(
     "This computer",
   );
-  await expect(menu.locator(".device-row.current rect[height='13']")).toHaveCount(
-    0,
-  );
+  await expect(
+    menu.locator(".device-row.current rect[height='13']"),
+  ).toHaveCount(0);
   await expect(menu.getByRole("button", { name: /Pixel/ })).toContainText(
     "Phone",
   );
@@ -570,9 +570,9 @@ test("the lyrics visualiser is off by default and draws tinted bars when on", as
   await showLyrics(page);
   const bars = page.locator(".lyrics-page > .lyrics-visualiser");
   await expect(bars).toHaveCount(1);
-  expect(await bars.evaluate((canvas) => getComputedStyle(canvas).opacity)).toBe(
-    "0.55",
-  );
+  expect(
+    await bars.evaluate((canvas) => getComputedStyle(canvas).opacity),
+  ).toBe("0.55");
   await expect
     .poll(() =>
       bars.evaluate((canvas) => {
@@ -595,7 +595,10 @@ test("the lyrics visualiser is off by default and draws tinted bars when on", as
       z: getComputedStyle(canvas).zIndex,
       afterAmbience:
         !ambience ||
-        !!(ambience.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING),
+        !!(
+          ambience.compareDocumentPosition(canvas) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+        ),
     };
   });
   expect(layer).toEqual({ z: "-1", afterAmbience: true });
@@ -603,7 +606,9 @@ test("the lyrics visualiser is off by default and draws tinted bars when on", as
   const placeholder = page.locator(".lyrics-skeleton-lines span").first();
   await expect(placeholder).toBeVisible();
   expect(
-    await placeholder.evaluate((span) => getComputedStyle(span).backgroundColor),
+    await placeholder.evaluate(
+      (span) => getComputedStyle(span).backgroundColor,
+    ),
   ).toMatch(/rgba|\//);
 });
 
@@ -621,7 +626,11 @@ test("playing bars follow this computer's audio levels", async ({ page }) => {
           ...base,
           item: track,
           is_playing: true,
-          device: { id: "local-device", name: "Lyssna (test)", is_active: true },
+          device: {
+            id: "local-device",
+            name: "Lyssna (test)",
+            is_active: true,
+          },
         },
         observed_at: Date.now(),
         changed: false,
@@ -634,9 +643,7 @@ test("playing bars follow this computer's audio levels", async ({ page }) => {
   await expect
     .poll(() =>
       bars.evaluateAll((items) =>
-        items.map((item) =>
-          (item as HTMLElement).getAttribute("data-level"),
-        ),
+        items.map((item) => (item as HTMLElement).getAttribute("data-level")),
       ),
     )
     .toEqual(["0.900", "0.000", "0.419"]);
@@ -663,9 +670,7 @@ test("standby speakers are labelled and a failed transfer keeps controls on the 
   await page.getByTitle("Devices", { exact: true }).click();
   const echo = page.getByRole("button", { name: /Test Echo/ });
   await expect(echo).toContainText("Standby");
-  await expect(page.locator(".device-row.current")).toContainText(
-    "Test Phone",
-  );
+  await expect(page.locator(".device-row.current")).toContainText("Test Phone");
   await echo.click();
   // The backend re-sends the device list after Spotify rejects the transfer.
   await page.evaluate(
@@ -779,7 +784,9 @@ test("first-run Spotify sign-in needs no developer Client ID", async ({
     (window as any).__clientTest.emit({ type: "signed_out" }),
   );
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Spotify Premium, or Spotify Free with Spotify Soloist");
+  await expect(dialog).toContainText(
+    "Spotify Premium, or Spotify Free with Spotify Soloist",
+  );
   await expect(dialog.locator("#client-id")).toHaveCount(0);
   // Signed out, the top bar keeps only the app menu and window controls.
   await expect(page.getByPlaceholder("What do you want to play?")).toBeHidden();
@@ -881,7 +888,9 @@ test("failed saved sign-in stays locked, supports retry and cancellable fresh si
   );
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("Cannot reach Spotify");
-  await expect(dialog).toContainText("Spotify Premium, or Spotify Free with Spotify Soloist");
+  await expect(dialog).toContainText(
+    "Spotify Premium, or Spotify Free with Spotify Soloist",
+  );
   await page.keyboard.press("Escape");
   await page.locator(".setup-backdrop").click({ position: { x: 2, y: 2 } });
   await expect(dialog).toBeVisible();
@@ -1027,7 +1036,10 @@ async function startClient(
         };
         const said = (line: any) =>
           line.units
-            .map((unit: any, at: number) => (at && !unit.joined ? " " : "") + unit.text)
+            .map(
+              (unit: any, at: number) =>
+                (at && !unit.joined ? " " : "") + unit.text,
+            )
             .join("")
             .toLowerCase();
         const lines: any[] = request.lines ?? [];
@@ -1061,7 +1073,9 @@ async function startClient(
             const named = header(row);
             if (!named) return [row];
             if (!named.part) return [];
-            return [`[${named.part}${named.singer ? ` - ${named.singer}` : ""}]`];
+            return [
+              `[${named.part}${named.singer ? ` - ${named.singer}` : ""}]`,
+            ];
           });
           return answer({
             changed: true,
@@ -1096,7 +1110,8 @@ async function startClient(
               continue;
             }
             const at = placed.findIndex(
-              (line: any, index: number) => index >= from && said(line) === row.toLowerCase(),
+              (line: any, index: number) =>
+                index >= from && said(line) === row.toLowerCase(),
             );
             if (at < 0) continue;
             from = at + 1;
@@ -1106,11 +1121,18 @@ async function startClient(
                 part: pending.part,
                 ...(pending.singer && { singer: pending.singer }),
               };
-              changes.sections.push({ line: at, part: pending.part, singer: pending.singer });
+              changes.sections.push({
+                line: at,
+                part: pending.part,
+                singer: pending.singer,
+              });
               pending = undefined;
             }
           }
-          return answer({ changed: changes.sections.length > 0, lines: placed });
+          return answer({
+            changed: changes.sections.length > 0,
+            lines: placed,
+          });
         }
         let after = -1;
         for (const row of rows) {
@@ -1121,7 +1143,9 @@ async function startClient(
             after = same;
             continue;
           }
-          const start = lines.findIndex((line: any) => plain.startsWith(said(line)));
+          const start = lines.findIndex((line: any) =>
+            plain.startsWith(said(line)),
+          );
           if (start >= 0) {
             after = start;
             changes.differs.push({
@@ -1181,12 +1205,12 @@ async function startClient(
             // tests in crates/lyric-romanize check the same readings.
             const long = args.options?.romaji_as_written === false;
             const readings: Record<string, string[]> = {
-              "안녕하세요": ["Annyeonghaseyo"],
+              안녕하세요: ["Annyeonghaseyo"],
               "안녕|하세요": ["Annyeong", "haseyo"],
-              "Привет": ["Privet"],
-              "مرحبا": ["mrHb"],
-              "你好": ["Nǐ hǎo"],
-              "東京へ行く": [long ? "Tōkyō e iku" : "Toukyou e iku"],
+              Привет: ["Privet"],
+              مرحبا: ["mrHb"],
+              你好: ["Nǐ hǎo"],
+              東京へ行く: [long ? "Tōkyō e iku" : "Toukyou e iku"],
               "사랑해요 보고싶어요 안녕하세요": [
                 "Saranghaeyo bogosipeoyo annyeonghaseyo",
               ],
@@ -1216,7 +1240,8 @@ async function startClient(
           if (command === "offline_location")
             return "C:\Users\listener\AppData\Local\Lyssna\data\offline";
           if (command === "offline_move") return "E:\Music\Lyssna Downloads";
-          if (command === "offline_songs") return host.__clientTest.downloaded ?? [];
+          if (command === "offline_songs")
+            return host.__clientTest.downloaded ?? [];
           if (command === "track_spectrogram")
             return Array.from(
               { length: args.columns * args.rows },
@@ -1261,9 +1286,12 @@ async function startClient(
               kind: "new",
               status: (window as any).__lyssnaSubmitStatus ?? "pending",
             };
-          if (command === "lyssna_account") return (window as any).__lyssnaAccount ?? null;
-          if (command === "lyssna_pulled_syncs") return (window as any).__pulledSyncs ?? null;
-          if (command === "lyssna_review") return (window as any).__lyssnaReview?.(args);
+          if (command === "lyssna_account")
+            return (window as any).__lyssnaAccount ?? null;
+          if (command === "lyssna_pulled_syncs")
+            return (window as any).__pulledSyncs ?? null;
+          if (command === "lyssna_review")
+            return (window as any).__lyssnaReview?.(args);
           if (command === "resolve_track")
             return {
               id: args.uri.slice(14),
@@ -1285,7 +1313,10 @@ async function startClient(
             if (args.query.startsWith("slow"))
               await new Promise((resolve) => setTimeout(resolve, 500));
             return {
-              terms: [args.query.toLowerCase(), `${args.query.toLowerCase()} demo version`],
+              terms: [
+                args.query.toLowerCase(),
+                `${args.query.toLowerCase()} demo version`,
+              ],
               results: {
                 tracks: [
                   {
@@ -1294,23 +1325,65 @@ async function startClient(
                     name: "Suggested song",
                     explicit: true,
                     duration_ms: 180000,
-                    artists: [{ id: "0123456789abcdefghij02", uri: "spotify:artist:0123456789abcdefghij02", name: "Suggested artist" }],
-                    album: { id: "0123456789abcdefghij03", uri: "spotify:album:0123456789abcdefghij03", name: "Suggested album", images: [] },
+                    artists: [
+                      {
+                        id: "0123456789abcdefghij02",
+                        uri: "spotify:artist:0123456789abcdefghij02",
+                        name: "Suggested artist",
+                      },
+                    ],
+                    album: {
+                      id: "0123456789abcdefghij03",
+                      uri: "spotify:album:0123456789abcdefghij03",
+                      name: "Suggested album",
+                      images: [],
+                    },
                   },
                 ],
-                artists: [{ id: "0123456789abcdefghij02", uri: "spotify:artist:0123456789abcdefghij02", name: "Suggested artist", images: [] }],
+                artists: [
+                  {
+                    id: "0123456789abcdefghij02",
+                    uri: "spotify:artist:0123456789abcdefghij02",
+                    name: "Suggested artist",
+                    images: [],
+                  },
+                ],
                 albums: [],
                 playlists: [],
                 users: [],
-                top_results: ["spotify:artist:0123456789abcdefghij02", "spotify:track:0123456789abcdefghij01"],
+                top_results: [
+                  "spotify:artist:0123456789abcdefghij02",
+                  "spotify:track:0123456789abcdefghij01",
+                ],
               },
             };
           }
           if (command === "browse_categories")
             return [
-              { id: "music0000", title: "Music", color: "#dc148c", images: [{ url: "https://artwork.example.test/music", width: 300 }] },
-              { id: "pop0000", title: "Pop", color: "#148a08", images: [{ url: "https://artwork.example.test/pop", width: 300 }] },
-              { id: "dance0000", title: "Dance/Electronic", color: "#477d95", images: [{ url: "https://artwork.example.test/dance", width: 300 }] },
+              {
+                id: "music0000",
+                title: "Music",
+                color: "#dc148c",
+                images: [
+                  { url: "https://artwork.example.test/music", width: 300 },
+                ],
+              },
+              {
+                id: "pop0000",
+                title: "Pop",
+                color: "#148a08",
+                images: [
+                  { url: "https://artwork.example.test/pop", width: 300 },
+                ],
+              },
+              {
+                id: "dance0000",
+                title: "Dance/Electronic",
+                color: "#477d95",
+                images: [
+                  { url: "https://artwork.example.test/dance", width: 300 },
+                ],
+              },
             ];
           if (command === "browse_page")
             return args.offset === 0
@@ -1337,7 +1410,12 @@ async function startClient(
                     },
                   ],
                   categories: [
-                    { id: "pop0000", title: "Pop", color: "#148a08", images: [] },
+                    {
+                      id: "pop0000",
+                      title: "Pop",
+                      color: "#148a08",
+                      images: [],
+                    },
                   ],
                   next: 10,
                 }
@@ -2138,10 +2216,11 @@ test("offline mode shows a banner and greys out songs that are not downloaded", 
       status: "Offline · playing downloads",
     });
   }, uris[0]);
-  await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "You're offline" }),
+  ).toBeVisible();
   await expect(rows.first()).not.toHaveClass(/unavailable/);
-  if (uris.length > 1)
-    await expect(rows.nth(1)).toHaveClass(/unavailable/);
+  if (uris.length > 1) await expect(rows.nth(1)).toHaveClass(/unavailable/);
 });
 
 test("Downloaded chip lists only downloaded playlists, as in Spotify", async ({
@@ -2548,7 +2627,9 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
     };
   });
   await startClient(page, "home");
-  await expect(page.getByRole("button", { name: "Open your Wrapped" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Open your Wrapped" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Wrapped", exact: true }).click();
   const view = page.getByRole("region", { name: "Your Wrapped" });
   await expect(view.locator(".wrapped-hero strong")).toHaveText("85,910");
@@ -2560,13 +2641,11 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
           .filter((entry: any) => entry.command === "player")
           .at(-1)?.args.request,
     );
-  await expect
-    .poll(lastPlay)
-    .toMatchObject({
-      command: "play",
-      uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
-      positionMs: 96000,
-    });
+  await expect.poll(lastPlay).toMatchObject({
+    command: "play",
+    uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
+    positionMs: 96000,
+  });
   // The box shows what is actually playing, once playback reports it.
   await page.evaluate(() =>
     (window as any).__clientTest.emit({
@@ -2590,7 +2669,9 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
       },
     }),
   );
-  await expect(view.locator(".wrapped-now")).toContainText("Paparazzi (Dubstep)");
+  await expect(view.locator(".wrapped-now")).toContainText(
+    "Paparazzi (Dubstep)",
+  );
   await expect(view.locator(".wrapped-tier")).toHaveText("Wow wow wow wow");
   await view.click({ position: { x: 40, y: 300 } });
   await expect(view.locator(".wrapped-hero strong")).toHaveText("51");
@@ -2609,7 +2690,9 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
   await view
     .getByRole("button", { name: "Play Gucci Belt by Soup, Faceless" })
     .click();
-  await expect.poll(lastPlay).toMatchObject({ command: "play_uris", offset: 1 });
+  await expect
+    .poll(lastPlay)
+    .toMatchObject({ command: "play_uris", offset: 1 });
   await page.getByRole("button", { name: "Close Wrapped" }).click();
   await expect(view).toHaveCount(0);
 });
@@ -3186,7 +3269,9 @@ test("Your Top Songs shows how often you played each song", async ({
   // Shown beside the artists like Spotify, in place of everyone's plays.
   await expect(page.locator(".track-table-head")).not.toContainText("Plays");
   // Spotify's generated lists have no added dates.
-  await expect(page.locator(".track-table-head")).not.toContainText("Date added");
+  await expect(page.locator(".track-table-head")).not.toContainText(
+    "Date added",
+  );
   await expect(page.locator(".track-streams")).toHaveCount(0);
   const plays = page.locator(".listener-plays");
   await expect(plays).toHaveText(["1,270 listens", "253 listens"]);
@@ -3329,7 +3414,6 @@ test("an instrumental song plays its Canvas centred on the lyrics page, labelled
   ).toHaveCount(0);
 });
 
-
 test("Now playing ambience follows its own Canvas, not the lyrics page's", async ({
   page,
 }) => {
@@ -3403,8 +3487,12 @@ test("Canvas defaults on, Space Gravity is optional, with sharp video left and m
   await expect(page.getByLabel("Canvas in lyrics")).toBeChecked();
   await page.getByLabel("Canvas in lyrics").check();
   await openSettings(page, "Effects");
-  await expect(page.getByRole("switch", { name: "Space Gravity", exact: true })).not.toBeChecked();
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await expect(
+    page.getByRole("switch", { name: "Space Gravity", exact: true }),
+  ).not.toBeChecked();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.keyboard.press("Escape");
   await showLyrics(page);
   await expect(page.locator(".canvas-lyrics video")).toBeVisible();
@@ -3466,9 +3554,14 @@ test("Canvas and its toolbar move together without restarting the video", async 
     });
   await expect(page.locator(".lyrics-album")).toBeVisible();
   const overCover = await toolbarBox();
-  await page.evaluate(settings => (window as any).__clientTest.emit({
-    type: "settings", settings: { ...settings, lyrics_visualiser: true },
-  }), emptyState.settings);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_visualiser: true },
+      }),
+    emptyState.settings,
+  );
   await emitCanvas(page);
   await expect(page.locator(".lyrics-canvas-cover video")).toBeVisible();
   // Canvas replacing the cover leaves the toolbar exactly where it was.
@@ -3495,15 +3588,23 @@ test("Canvas and its toolbar move together without restarting the video", async 
       const spectrum = document.querySelector(".lyrics-visualiser")!;
       const bars = spectrum.getBoundingClientRect();
       const mask = getComputedStyle(spectrum).maskImage;
-      const blur = getComputedStyle(document.querySelector(".lyrics-album")!, "::before");
+      const blur = getComputedStyle(
+        document.querySelector(".lyrics-album")!,
+        "::before",
+      );
       const right = cover.left >= section.left + section.width / 2;
       const overhang = section.width * 0.03;
       return {
-        fullWidth: Math.abs(bars.left - section.left) < 1 && Math.abs(bars.right - section.right) < 1,
-        masked: mask.includes(right ? "to left" : "to right") &&
+        fullWidth:
+          Math.abs(bars.left - section.left) < 1 &&
+          Math.abs(bars.right - section.right) < 1,
+        masked:
+          mask.includes(right ? "to left" : "to right") &&
           mask.includes("rgba(0, 0, 0, 0) 39%") &&
-          mask.includes("45%") && mask.includes("52%"),
-        blurBehind: blur.backdropFilter.includes("blur(") &&
+          mask.includes("45%") &&
+          mask.includes("52%"),
+        blurBehind:
+          blur.backdropFilter.includes("blur(") &&
           Math.abs(parseFloat(blur.width) - cover.width - overhang) < 1 &&
           Math.abs(parseFloat(right ? blur.right : blur.left)) < 1,
         right,
@@ -3521,18 +3622,31 @@ test("Canvas and its toolbar move together without restarting the video", async 
         titleRight: title.left > section.left + section.width / 2,
       };
     });
-  await expect.poll(layout).toMatchObject({ right: false, contained: true, fullWidth: true, masked: true, blurBehind: true });
+  await expect.poll(layout).toMatchObject({
+    right: false,
+    contained: true,
+    fullWidth: true,
+    masked: true,
+    blurBehind: true,
+  });
   await expect.poll(async () => (await layout()).anchorX).toBeLessThan(2);
   await expect.poll(async () => (await layout()).anchorY).toBeLessThan(2);
   const cover = page.locator(".lyrics-canvas-cover");
   await expect(cover).toHaveCSS("opacity", "0.75");
   await expect(cover).toHaveCSS("mask-image", /to right/);
   await page.locator(".lyrics-page").hover();
-  const flip = page.locator('.lyrics-toolbar [data-icon="lyrics_artwork_right"]');
+  const flip = page.locator(
+    '.lyrics-toolbar [data-icon="lyrics_artwork_right"]',
+  );
   await flip.click();
-  await expect
-    .poll(layout)
-    .toMatchObject({ right: true, contained: true, fullWidth: true, masked: true, blurBehind: true, titleRight: true });
+  await expect.poll(layout).toMatchObject({
+    right: true,
+    contained: true,
+    fullWidth: true,
+    masked: true,
+    blurBehind: true,
+    titleRight: true,
+  });
   await expect.poll(async () => (await layout()).anchorX).toBeLessThan(2);
   await expect.poll(async () => (await layout()).anchorY).toBeLessThan(2);
   expect(
@@ -3545,9 +3659,14 @@ test("Canvas and its toolbar move together without restarting the video", async 
   await expect(cover).toHaveCSS("mask-image", /to left/);
   await page.locator(".lyrics-page").hover();
   await flip.click();
-  await expect
-    .poll(layout)
-    .toMatchObject({ right: false, contained: true, fullWidth: true, masked: true, blurBehind: true, titleRight: false });
+  await expect.poll(layout).toMatchObject({
+    right: false,
+    contained: true,
+    fullWidth: true,
+    masked: true,
+    blurBehind: true,
+    titleRight: false,
+  });
 });
 
 test("timed syllables lift independently and font choices apply separately", async ({
@@ -4012,10 +4131,14 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
   await expect(credits).toContainText("Lyrics provided by: Lyssna");
   await page.getByTitle("Lyrics", { exact: true }).click();
   const preview = page.locator(".now-playing .lyric-preview");
-  const previewFooter = preview.getByRole("region", { name: "Pinned lyrics footer" });
+  const previewFooter = preview.getByRole("region", {
+    name: "Pinned lyrics footer",
+  });
   await expect(previewFooter).toContainText("Lyrics provided by: Lyssna");
   await expect(previewFooter).toContainText("Contributors:");
-  await expect(previewFooter.getByRole("button", { name: "Arashii" }).first()).toBeVisible();
+  await expect(
+    previewFooter.getByRole("button", { name: "Arashii" }).first(),
+  ).toBeVisible();
   await expect(preview.locator(".lyric-scroll .lyric-source")).toHaveCount(0);
   // The footer fits inside the card rather than growing it past the panel.
   const fit = await preview.evaluate((card) => {
@@ -4027,7 +4150,9 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
   });
   expect(fit.height).toBe(328);
   expect(fit.overflow).toBeLessThanOrEqual(0.5);
-  await preview.screenshot({ path: "target/diagnostics/npv-lyrics-footer.png" });
+  await preview.screenshot({
+    path: "target/diagnostics/npv-lyrics-footer.png",
+  });
   await page.getByTitle("Lyrics", { exact: true }).click();
   const contributors = credits.locator(".lyssna-contributors");
   await expect(contributors).toContainText("Contributors:");
@@ -4879,64 +5004,70 @@ test("sung words and section singer names glow in each singer's colour", async (
 }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await startClient(page);
-  await page.evaluate(
-    (uri) => {
-      const api = (window as any).__clientTest;
-      api.emit({
-        type: "native_position",
-        uri,
-        position_ms: 4500,
-        playing: false,
-        observed_at: Date.now(),
-        seeked: true,
-      });
-      api.emit({
-        type: "lyrics",
-        uri,
-        lyrics: {
-          source: "Test",
-          synced: true,
-          instrumental: false,
-          lines: [
-            {
-              text: "We were running out of daylight",
-              start_ms: 0,
-              end_ms: 3000,
-              words: [
-                { start_ms: 0, end_ms: 3000, text: "We were running out of daylight" },
-              ],
-              background: false,
-              opposite: false,
-              section: "Chorus",
-              section_singer: "Kai West, Kai West & Dante, Dante",
-            },
-            {
-              text: "So we lit the whole sky up",
-              start_ms: 3000,
-              end_ms: 6000,
-              words: [
-                { start_ms: 3000, end_ms: 4400, text: "So we lit the whole" },
-                { start_ms: 4600, end_ms: 6000, text: " sky up", sung_by: "third" },
-              ],
-              background: false,
-              opposite: false,
-              sung_by: "second",
-            },
-            {
-              text: "Bridge line",
-              start_ms: 6000,
-              end_ms: 9000,
-              words: [{ start_ms: 6000, end_ms: 9000, text: "Bridge line" }],
-              background: false,
-              opposite: false,
-              section: "Bridge",
-            },
-          ],
-        },
-      });
-    },
-    track.uri,
-  );
+  await page.evaluate((uri) => {
+    const api = (window as any).__clientTest;
+    api.emit({
+      type: "native_position",
+      uri,
+      position_ms: 4500,
+      playing: false,
+      observed_at: Date.now(),
+      seeked: true,
+    });
+    api.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Test",
+        synced: true,
+        instrumental: false,
+        lines: [
+          {
+            text: "We were running out of daylight",
+            start_ms: 0,
+            end_ms: 3000,
+            words: [
+              {
+                start_ms: 0,
+                end_ms: 3000,
+                text: "We were running out of daylight",
+              },
+            ],
+            background: false,
+            opposite: false,
+            section: "Chorus",
+            section_singer: "Kai West, Kai West & Dante, Dante",
+          },
+          {
+            text: "So we lit the whole sky up",
+            start_ms: 3000,
+            end_ms: 6000,
+            words: [
+              { start_ms: 3000, end_ms: 4400, text: "So we lit the whole" },
+              {
+                start_ms: 4600,
+                end_ms: 6000,
+                text: " sky up",
+                sung_by: "third",
+              },
+            ],
+            background: false,
+            opposite: false,
+            sung_by: "second",
+          },
+          {
+            text: "Bridge line",
+            start_ms: 6000,
+            end_ms: 9000,
+            words: [{ start_ms: 6000, end_ms: 9000, text: "Bridge line" }],
+            background: false,
+            opposite: false,
+            section: "Bridge",
+          },
+        ],
+      },
+    });
+  }, track.uri);
   await page.getByTitle("Lyrics", { exact: true }).click();
   const lines = page.locator(".lyrics-page .lyric-line");
   await expect(lines.nth(1)).toHaveClass(/active/);
@@ -4954,15 +5085,17 @@ test("sung words and section singer names glow in each singer's colour", async (
       activeWords.nth(0).evaluate((el) => getComputedStyle(el).filter),
     )
     .toMatch(/rgba\(199, 155, 255, 0\.[456]/);
-  const unsungFilter = await activeWords.nth(1).evaluate((el) =>
-    getComputedStyle(el).filter,
-  );
+  const unsungFilter = await activeWords
+    .nth(1)
+    .evaluate((el) => getComputedStyle(el).filter);
   expect(unsungFilter).toContain("rgba(255, 138, 92, 0)");
   expect(unsungFilter).not.toMatch(/rgba\(255, 138, 92, 0\.[1-9]/);
   expect(
-    await activeWords.nth(1).evaluate((el) =>
-      getComputedStyle(el).getPropertyValue("--voice-rgb").trim(),
-    ),
+    await activeWords
+      .nth(1)
+      .evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--voice-rgb").trim(),
+      ),
   ).toBe("255 138 92");
 
   const pastFilter = await lines
@@ -5947,7 +6080,6 @@ test("animated covers play over the artwork by default and turn off", async ({
   expect(asked.uri).toMatch(/^spotify:track:/);
   expect(asked).toHaveProperty("albumName");
 
-
   await page.locator(".album-link").first().click();
   await page.evaluate((track) => {
     const host = (window as any).__clientTest;
@@ -5971,9 +6103,7 @@ test("animated covers play over the artwork by default and turn off", async ({
     "https://mvod.itunes.apple.com/itunes-assets/a/avc.mp4",
   );
   await page.getByRole("button", { name: "View cover" }).click();
-  await expect(
-    page.locator(".cover-viewer-art .cover-motion"),
-  ).toHaveAttribute(
+  await expect(page.locator(".cover-viewer-art .cover-motion")).toHaveAttribute(
     "src",
     "https://mvod.itunes.apple.com/itunes-assets/a/avc.mp4",
   );
@@ -6892,9 +7022,7 @@ test("your playlist's menu makes it private and takes it off your profile", asyn
   await expect(
     menu.getByRole("menuitem", { name: "Make public" }),
   ).toBeVisible();
-  await expect(
-    menu.getByRole("menuitem", { name: /profile/ }),
-  ).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: /profile/ })).toHaveCount(0);
   await menu.getByRole("menuitem", { name: "Make public" }).click();
   await item.click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Add to profile" }).click();
@@ -7236,7 +7364,9 @@ test("Space Gravity waiting dots share the normal countdown and drift with words
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.keyboard.press("Escape");
   await showLyrics(page);
   const waiting = page.locator(".gravity-wait");
@@ -7336,7 +7466,9 @@ test("Space Gravity shares normal syllable joins and held-letter timing", async 
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.keyboard.press("Escape");
   await showLyrics(page);
   await expect(page.locator(".gravity-word")).toHaveCount(4);
@@ -7375,7 +7507,9 @@ test("Highlighter inks each floating word in Space Gravity", async ({
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.getByRole("switch", { name: "Highlighter" }).click();
   await page.keyboard.press("Escape");
   await page.getByTitle("Lyrics", { exact: true }).click();
@@ -7445,7 +7579,9 @@ test("Space Gravity sets its word density and keeps the visualiser low", async (
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await expect(density).toHaveValue("100");
   await page.keyboard.press("Escape");
   await page.evaluate(
@@ -7500,7 +7636,9 @@ test("Highlighter joins sung words with marker lines in Space Gravity", async ({
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.getByRole("switch", { name: "Highlighter" }).click();
   await page.keyboard.press("Escape");
   await page.getByTitle("Lyrics", { exact: true }).click();
@@ -7631,7 +7769,9 @@ test("Space Gravity marker links leave each word once it is inked, at the Highli
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.getByRole("switch", { name: "Highlighter" }).click();
   await page.keyboard.press("Escape");
   await page.getByTitle("Lyrics", { exact: true }).click();
@@ -7715,9 +7855,7 @@ test("Space Gravity marker links leave each word once it is inked, at the Highli
   await openSettings(page, "Effects");
   await page.getByRole("switch", { name: "Connecting lines" }).click();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".gravity-links path")).toHaveCount(
-    0,
-  );
+  await expect(page.locator(".gravity-links path")).toHaveCount(0);
   // Without the lines, words keep their pen tip.
   await expect(page.locator(".gravity-lyrics")).not.toHaveClass(/linked/);
   // The options only show with both Space Gravity and the Highlighter on.
@@ -7735,7 +7873,9 @@ test("Space Gravity words keep drifting while the song plays", async ({
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.keyboard.press("Escape");
   await page.getByTitle("Lyrics", { exact: true }).click();
   await page.locator(".file-input").setInputFiles({
@@ -7945,7 +8085,9 @@ test("romanization replaces non-Latin lyrics in normal, floating and preview vie
   await expect(page.locator(".lyrics-page .lyric-main")).toHaveText("東京");
   await romanization.click();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.keyboard.press("Escape");
   await showLyrics(page);
   for (const [text, reading, expected] of samples) {
@@ -8030,7 +8172,10 @@ test("romanization shows under each line by default and in place in the preview"
     .not.toBe("");
   // A line already in Latin letters gets no second row.
   await expect(
-    page.locator(".lyrics-page .lyric-line").nth(1).locator(".lyric-romanization"),
+    page
+      .locator(".lyrics-page .lyric-line")
+      .nth(1)
+      .locator(".lyric-romanization"),
   ).toHaveCount(0);
   const main = (await first.locator(".lyric-main").boundingBox())!;
   const reading = (await first.locator(".lyric-romanization").boundingBox())!;
@@ -8183,7 +8328,9 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   await expect(
     dialog.getByRole("switch", { name: "Space Gravity", exact: true }),
   ).toBeVisible();
-  await dialog.getByRole("switch", { name: "Space Gravity", exact: true }).click();
+  await dialog
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .click();
   await expect.poll(() => saved("space_gravity")).toBe(true);
   await dialog.getByLabel("Search settings").fill("nothing like this");
   await expect(dialog).toContainText("No settings match.");
@@ -10283,7 +10430,11 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
   page,
 }) => {
   await startClient(page);
-  const found = { ...track, name: "Sugar", uri: "spotify:track:5ogX0dWpsMy0zYuCuAo6qc" };
+  const found = {
+    ...track,
+    name: "Sugar",
+    uri: "spotify:track:5ogX0dWpsMy0zYuCuAo6qc",
+  };
   const live = {
     ...track,
     name: "Sugar (Live)",
@@ -10319,7 +10470,11 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
   await expect(dialog.getByRole("button", { name: "Bulk Load" })).toBeVisible();
   const ttml = '<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>';
   await dialog.getByLabel("Lyric files").setInputFiles([
-    { name: "named.ttml", mimeType: "application/ttml+xml", buffer: Buffer.from(ttml) },
+    {
+      name: "named.ttml",
+      mimeType: "application/ttml+xml",
+      buffer: Buffer.from(ttml),
+    },
     {
       name: "Sugar - System Of A Down.ttml",
       mimeType: "application/ttml+xml",
@@ -10357,7 +10512,9 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
   await sugarLive.click();
   await sugarLive.click();
   await expect(sugarLive).toHaveAttribute("aria-checked", "false");
-  await expect(bulk.getByRole("button", { name: "Save for 1 song" })).toBeVisible();
+  await expect(
+    bulk.getByRole("button", { name: "Save for 1 song" }),
+  ).toBeVisible();
   await sugarLive.click();
   await bulk.getByRole("button", { name: "Save for 2 songs" }).click();
   await expect(bulk).toContainText("2 of 2 saved");
@@ -10429,12 +10586,16 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
   await expect(submit).toBeDisabled();
   await expect(submit).toContainText("Sign in to Lyssna in Settings");
   await dialog.getByRole("button", { name: "Close" }).click();
-  await page.evaluate(() => ((window as any).__lyssnaAccount = { role: "user" }));
+  await page.evaluate(
+    () => ((window as any).__lyssnaAccount = { role: "user" }),
+  );
   await page.getByTitle("Load TTML", { exact: true }).click();
   await expect(submit).toBeDisabled();
   await expect(submit).toContainText("Only Uploaders and above");
   await dialog.getByRole("button", { name: "Close" }).click();
-  await page.evaluate(() => ((window as any).__lyssnaAccount = { role: "uploader" }));
+  await page.evaluate(
+    () => ((window as any).__lyssnaAccount = { role: "uploader" }),
+  );
   // Showing Apple Music lyrics from Lyssna, the upload names them as its base.
   await page.evaluate((uri) => {
     (window as any).__clientTest.emit({
@@ -10458,9 +10619,13 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
   ).setFiles({
     name: "song.ttml",
     mimeType: "application/ttml+xml",
-    buffer: Buffer.from('<tt><body><div><p begin="1s" end="2s">Hi</p></div></body></tt>'),
+    buffer: Buffer.from(
+      '<tt><body><div><p begin="1s" end="2s">Hi</p></div></body></tt>',
+    ),
   });
-  await expect(page.getByText("Timing test is waiting for review on Lyssna.")).toBeVisible();
+  await expect(
+    page.getByText("Timing test is waiting for review on Lyssna."),
+  ).toBeVisible();
   await page.getByTitle("Load TTML", { exact: true }).click();
   const last = (command: string) =>
     page.evaluate(
@@ -10901,9 +11066,12 @@ test("update prompt lists each change and shows download progress", async ({
           type: "update",
           status,
           version: "0.5.0",
-          notes: ["- First change.", "Second change.", "", "• Third change."].join(
-            String.fromCharCode(10),
-          ),
+          notes: [
+            "- First change.",
+            "Second change.",
+            "",
+            "• Third change.",
+          ].join(String.fromCharCode(10)),
         }),
       status,
     );
@@ -10912,7 +11080,9 @@ test("update prompt lists each change and shows download progress", async ({
     .getByRole("complementary", { name: "Lyssna update" })
     .getByRole("button", { name: "Details" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Lyssna 0.5.0 is available" });
+  const dialog = page.getByRole("dialog", {
+    name: "Lyssna 0.5.0 is available",
+  });
   await expect(dialog.getByRole("listitem")).toHaveText([
     "First change.",
     "Second change.",
@@ -11013,7 +11183,11 @@ test("dismissing the update toast nudges once and keeps the update for after res
   const pending = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("lyssna.pending-update") ?? "null"),
   );
-  expect(pending).toEqual({ from: appVersion, to: "9.9.9", notes: "Faster start." });
+  expect(pending).toEqual({
+    from: appVersion,
+    to: "9.9.9",
+    notes: "Faster start.",
+  });
 });
 
 test("after restarting on a new release, Lyssna says what changed once", async ({
@@ -11028,11 +11202,13 @@ test("after restarting on a new release, Lyssna says what changed once", async (
     appVersion,
   );
   await startClient(page);
-  const updated = page.getByRole("dialog", { name: `Updated to ${appVersion}` });
+  const updated = page.getByRole("dialog", {
+    name: `Updated to ${appVersion}`,
+  });
   await expect(updated).toContainText("You were on 0.0.1.");
-  await expect(updated.getByRole("region", { name: "Release notes" })).toContainText(
-    "Faster start.",
-  );
+  await expect(
+    updated.getByRole("region", { name: "Release notes" }),
+  ).toContainText("Faster start.");
   await updated.getByRole("button", { name: "Got it" }).click();
   await expect(updated).toBeHidden();
   expect(
@@ -11122,10 +11298,8 @@ test("lyrics toolbar sits over the cover art and follows it when flipped", async
         // One row of buttons, never wrapped.
         oneRow: toolbar.height < 60,
         // Starts at the artwork's outer edge and runs inward, as in Lyssna Lyrics.
-        toolbarRight:
-          Math.abs(page.right - 16 - toolbar.right) < 3,
-        toolbarLeft:
-          Math.abs(toolbar.left - page.left - 16) < 3,
+        toolbarRight: Math.abs(page.right - 16 - toolbar.right) < 3,
+        toolbarLeft: Math.abs(toolbar.left - page.left - 16) < 3,
       };
     });
   await expect.poll(layout).toEqual({
@@ -11381,7 +11555,8 @@ test("closing and opening Now playing resizes the page as it slides", async ({
   const panel = page.locator("aside.now-playing");
   const width = () =>
     page.evaluate(
-      () => document.querySelector(".center-panel")!.getBoundingClientRect().width,
+      () =>
+        document.querySelector(".center-panel")!.getBoundingClientRect().width,
     );
   await expect(panel).toHaveCount(1);
   const narrow = await width();
@@ -11399,11 +11574,15 @@ test("closing and opening Now playing resizes the page as it slides", async ({
   const wide = await width();
   expect(wide).toBeGreaterThan(narrow + 200);
   // The page grows frame by frame instead of jumping to its new width.
-  expect(closing.some((value) => value > narrow + 5 && value < wide - 5)).toBe(true);
+  expect(closing.some((value) => value > narrow + 5 && value < wide - 5)).toBe(
+    true,
+  );
   await toggle.click();
   await expect(panel).toHaveCount(1);
   const opening = await sample();
-  expect(opening.some((value) => value > narrow + 5 && value < wide - 5)).toBe(true);
+  expect(opening.some((value) => value > narrow + 5 && value < wide - 5)).toBe(
+    true,
+  );
   await expect.poll(width).toBeCloseTo(narrow, 0);
   // Toggling mid-slide turns it around instead of stacking slides.
   await toggle.click();
@@ -11613,7 +11792,13 @@ test("Lyssna settings combines app and lyrics options with ordered sources", asy
     /LRCLIB/,
   ]);
   await expect(page.locator(".lyric-source-rank")).toHaveText([
-    "1", "2", "3", "4", "5", "6", "7",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
   ]);
   await expect(
     page.getByRole("switch", { name: "Unison", exact: true }),
@@ -11640,7 +11825,15 @@ test("Lyssna settings combines app and lyrics options with ordered sources", asy
   await page.getByTitle("Move Spotify up", { exact: true }).click();
   await expect
     .poll(() => saved("lyrics_source_order"))
-    .toEqual(["lyssna", "apple", "spotify", "lrcred", "ytmusic", "unison", "lrclib"]);
+    .toEqual([
+      "lyssna",
+      "apple",
+      "spotify",
+      "lrcred",
+      "ytmusic",
+      "unison",
+      "lrclib",
+    ]);
   await page.getByRole("tab", { name: "Lyrics", exact: true }).click();
   await page.getByRole("switch", { name: "Right align lyrics" }).check();
   await page.getByRole("tab", { name: "Effects", exact: true }).click();
@@ -12235,7 +12428,11 @@ test.describe("search box text", () => {
               ink.push(y);
               break;
             }
-        return { top: ink[0], bottom: ink[ink.length - 1] + 1, height: img.height };
+        return {
+          top: ink[0],
+          bottom: ink[ink.length - 1] + 1,
+          height: img.height,
+        };
       },
       { shot, from: (input.x - b.x) / b.width },
     );
@@ -12382,7 +12579,9 @@ test("custom font lyric fill covers tall letters at every sweep position", async
 });
 
 for (const failure of ["failed download", "corrupt cache"] as const) {
-  test(`Spotify Canvas retries a ${failure} and advances beyond the poster`, async ({ page }) => {
+  test(`Spotify Canvas retries a ${failure} and advances beyond the poster`, async ({
+    page,
+  }) => {
     await startClient(page);
     await playLyricTrack(page);
     await showLyrics(page);
@@ -12393,42 +12592,56 @@ for (const failure of ["failed download", "corrupt cache"] as const) {
       const recorder = new MediaRecorder(surface.captureStream(20));
       const parts: Blob[] = [];
       const done = new Promise<Blob>((resolve) => {
-        recorder.ondataavailable = event => parts.push(event.data);
+        recorder.ondataavailable = (event) => parts.push(event.data);
         recorder.onstop = () => resolve(new Blob(parts));
       });
       recorder.start();
       for (const colour of ["red", "blue", "green", "purple"]) {
         context.fillStyle = colour;
         context.fillRect(0, 0, 64, 64);
-        await new Promise(resolve => setTimeout(resolve, 150));
+        await new Promise((resolve) => setTimeout(resolve, 150));
       }
       recorder.stop();
       return [...new Uint8Array(await (await done).arrayBuffer())];
     });
     const url = "https://canvaz.scdn.co/test.cnvs.mp4";
-    await page.evaluate(({ uri, url, clip, failure }) => {
-      const host = (window as any).__clientTest;
-      const original = window.fetch;
-      host.clipRequests = [];
-      window.fetch = async (input, init) => {
-        if (input !== url) return original(input, init);
-        host.clipRequests.push(init?.cache);
-        // The broken entry has the right HTTP status, MIME type and length.
-        if (init?.cache !== "reload" && failure === "failed download")
-          throw new TypeError("Failed to fetch");
-        const bytes = init?.cache === "reload" ? new Uint8Array(clip) : new Uint8Array(clip.length);
-        return new Response(bytes, { headers: { "Content-Type": "video/webm" } });
-      };
-      host.emit({ type: "canvas_prefetch", uri, url });
-      host.emit({ type: "canvas", uri, url });
-    }, { uri: track.uri, url, clip, failure });
+    await page.evaluate(
+      ({ uri, url, clip, failure }) => {
+        const host = (window as any).__clientTest;
+        const original = window.fetch;
+        host.clipRequests = [];
+        window.fetch = async (input, init) => {
+          if (input !== url) return original(input, init);
+          host.clipRequests.push(init?.cache);
+          // The broken entry has the right HTTP status, MIME type and length.
+          if (init?.cache !== "reload" && failure === "failed download")
+            throw new TypeError("Failed to fetch");
+          const bytes =
+            init?.cache === "reload"
+              ? new Uint8Array(clip)
+              : new Uint8Array(clip.length);
+          return new Response(bytes, {
+            headers: { "Content-Type": "video/webm" },
+          });
+        };
+        host.emit({ type: "canvas_prefetch", uri, url });
+        host.emit({ type: "canvas", uri, url });
+      },
+      { uri: track.uri, url, clip, failure },
+    );
     const video = page.locator(".lyrics-canvas-cover video");
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.15);
-    await expect(page.locator(".lyrics-canvas-backdrop")).toHaveAttribute("data-painted", "");
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(0.15);
+    await expect(page.locator(".lyrics-canvas-backdrop")).toHaveAttribute(
+      "data-painted",
+      "",
+    );
     await expect(page.locator(".now-playing video")).toHaveCount(0);
     await expect(video).toHaveAttribute("src", /^blob:/);
-    expect(await page.evaluate(() => (window as any).__clientTest.clipRequests))
-      .toEqual(["default", "reload"]);
+    expect(
+      await page.evaluate(() => (window as any).__clientTest.clipRequests),
+    ).toEqual(["default", "reload"]);
   });
 }
 
@@ -12469,7 +12682,11 @@ test("NPV uses album artwork while Canvas plays on the lyrics page", async ({
       const now = shown();
       if (now !== last) w.__canvasFlicker++;
       last = now;
-    }).observe(document.body, { childList: true, subtree: true, attributes: true });
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+    });
   });
   for (const is_playing of [false, true, false])
     await page
@@ -12738,7 +12955,9 @@ test("full screen Canvas with the artwork on the right keeps the song details ri
   await emitCanvas(page);
   const section = page.locator(".lyrics-page");
   await section.hover();
-  await section.locator('.lyrics-toolbar [data-icon="lyrics_artwork_right"]').click();
+  await section
+    .locator('.lyrics-toolbar [data-icon="lyrics_artwork_right"]')
+    .click();
   await expect(section).toHaveClass(/artwork-right/);
   await page.keyboard.press("F11");
   await expect(page.locator(".application")).toHaveClass(/immersive/);
@@ -13125,10 +13344,7 @@ test("animator presets import Spicy Lyrics share codes into Custom tuning", asyn
   page,
 }) => {
   await startClient(page);
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-animator",
-    "Lyssna",
-  );
+  await expect(page.locator("html")).toHaveAttribute("data-animator", "Lyssna");
   await openSettings(page, "Effects");
   const preset = page.getByRole("combobox", { name: "Animator preset" });
   await expect(preset).toHaveValue("Lyssna");
@@ -13788,7 +14004,9 @@ async function gravityWithoutCanvas(page: Page) {
   await openSettings(page, "Appearance");
   await page.getByLabel("Canvas in lyrics").uncheck();
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.keyboard.press("Escape");
   await page.getByTitle("Lyrics", { exact: true }).click();
   await page.locator(".file-input").setInputFiles({
@@ -14736,7 +14954,9 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   ).toBeEnabled();
   await playLyricTrack(page);
   await panel.getByRole("button", { name: "0:42", exact: true }).click();
-  await expect(page.getByRole("region", { name: "TTML Creator" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "TTML Creator" }),
+  ).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -15004,9 +15224,10 @@ test("Persian duet lines read right to left on both sides", async ({
   const english = await layout(4);
   expect(english.direction).toBe("ltr");
   expect(english.left).toBeLessThan(2);
-  await expect(
-    lines.nth(1).locator(".lyric-paint").first(),
-  ).toHaveCSS("--sweep-angle", "270deg");
+  await expect(lines.nth(1).locator(".lyric-paint").first()).toHaveCSS(
+    "--sweep-angle",
+    "270deg",
+  );
   const sections = display.locator(".lyric-section");
   await expect(sections.nth(0)).toHaveCSS("direction", "rtl");
   await expect(sections.nth(0)).toHaveCSS("text-align", "right");
@@ -15110,7 +15331,9 @@ test("Hebrew lyrics read right to left in Highlighter and Space Gravity", async 
   );
   await expect(firstLine.locator(".highlighter-tip").first()).toBeVisible();
   const highlighterCheck = await firstLine.evaluate((line) => {
-    const pieces = [...line.querySelectorAll<HTMLElement>(".highlighter-piece")];
+    const pieces = [
+      ...line.querySelectorAll<HTMLElement>(".highlighter-piece"),
+    ];
     const tip = line.querySelector<HTMLElement>(".highlighter-tip")!;
     const firstWord = pieces[0].getBoundingClientRect();
     const lastWord = pieces[pieces.length - 1].getBoundingClientRect();
@@ -16017,7 +16240,9 @@ test("songs without lyrics can show only the song", async ({ page }) => {
     )
     .toBe("https://discord.gg/qfYAsFQawp");
   await page.getByRole("button", { name: "Open TTML Creator" }).click();
-  await expect(page.getByRole("region", { name: "TTML Creator" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "TTML Creator" }),
+  ).toBeVisible();
   await page.getByTitle("Lyrics", { exact: true }).click();
   await expect(heading).toBeVisible();
   await openSettings(page, "Lyrics");
@@ -16092,7 +16317,9 @@ test("pinned lyric effects get a toggle on the lyrics toolbar", async ({
     Math.abs(
       (await middle(pin.boundingBox())) -
         (await middle(
-          page.getByRole("switch", { name: "Space Gravity", exact: true }).boundingBox(),
+          page
+            .getByRole("switch", { name: "Space Gravity", exact: true })
+            .boundingBox(),
         )),
     ),
   ).toBeLessThan(1);
@@ -16239,7 +16466,9 @@ test("fullscreen lyrics keep an embedded video beside them unless it's the backg
     .toBeLessThan((await section.boundingBox())!.width * 0.6);
 
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(page.getByRole("dialog", { name: "Lyssna settings" })).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Lyssna settings" }),
+  ).toBeVisible();
   await openSettings(page, "Appearance");
   const background = page.getByLabel("Lyrics background", { exact: true });
   await background.selectOption("cover");
@@ -16449,7 +16678,9 @@ test("the Settings footer links to Discord, Ko-fi and GitHub and shows the build
       const box = node.getBoundingClientRect();
       const star = node.querySelector("svg path");
       let left = star?.getBoundingClientRect().left ?? 0;
-      const logo = node.querySelector<HTMLImageElement>(".settings-footer-logo img");
+      const logo = node.querySelector<HTMLImageElement>(
+        ".settings-footer-logo img",
+      );
       if (logo) {
         // The logo is drawn contained in its box.
         const frame = logo.getBoundingClientRect();
@@ -16473,7 +16704,9 @@ test("the Settings footer links to Discord, Ko-fi and GitHub and shows the build
   });
   expect((await footer.boundingBox())?.y).toBe(top?.y);
   const trigger = footer.locator(".settings-build-trigger");
-  await expect(trigger).toContainText(/(Stable|Nightly|Development) · v\d+\.\d+/);
+  await expect(trigger).toContainText(
+    /(Stable|Nightly|Development) · v\d+\.\d+/,
+  );
   await trigger.click();
   const menu = page.getByRole("dialog", { name: "Builds" });
   await expect(menu).toBeVisible();
@@ -17454,7 +17687,9 @@ test("Space Gravity over a canvas uses the left side too", async ({ page }) => {
   await page.getByTitle("Lyrics", { exact: true }).click();
   await emitCanvas(page);
   await openSettings(page, "Effects");
-  await page.getByRole("switch", { name: "Space Gravity", exact: true }).check();
+  await page
+    .getByRole("switch", { name: "Space Gravity", exact: true })
+    .check();
   await page.keyboard.press("Escape");
   await showLyrics(page);
   await page.evaluate((uri) => {
@@ -19272,7 +19507,8 @@ test("reviewers ignore submissions for good with a reason", async ({
   await panel
     .getByRole("listitem")
     .filter({ hasText: "First Song" })
-    .getByRole("button", { name: "More options" }).click();
+    .getByRole("button", { name: "More options" })
+    .click();
   const menu = page.getByRole("menu", { name: "Submission options" });
   const box = await menu.boundingBox();
   const viewport = page.viewportSize()!;
@@ -19330,11 +19566,14 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
         return args.path.includes("priority") && !host.__decided
           ? [submission]
           : [];
-      if (args.path.endsWith("/approve"))
-        host.__decided = true;
+      if (args.path.endsWith("/approve")) host.__decided = true;
       if (args.path.endsWith("/review-lock")) return { lock: null };
       if (args.method === "post" && args.path.endsWith("/comments"))
-        return { id: "new-comment", author_name: "reviewer", body: args.body.body };
+        return {
+          id: "new-comment",
+          author_name: "reviewer",
+          body: args.body.body,
+        };
       if (args.path.endsWith("/comments")) return [];
       if (args.path.endsWith("/ttml")) return "<tt></tt>";
       if (args.method === "get" && args.path.startsWith("/v1/submissions/"))
@@ -19351,22 +19590,32 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await button.click();
   await expect(button).toHaveAttribute("aria-pressed", "true");
   // Reviewing docks in the right sidebar; the TTML Creator stays closed.
-  await expect(page.getByRole("region", { name: "TTML Creator" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "TTML Creator" })).toHaveCount(
+    0,
+  );
   const panel = page.getByRole("region", { name: "Review" });
   await expect(panel).toContainText("Come & Go (with Marshmello)");
   await expect(panel).toContainText("Juice WRLD, Marshmello");
   await expect(panel).toContainText("New · @newcomer · Tier 1 · 3h ago");
   await panel.getByRole("button", { name: /Come & Go/ }).click();
-  await panel.getByRole("textbox", { name: "Comment", exact: true }).fill(
-    "Check 0:12.345 and 1:02,5.",
-  );
+  await panel
+    .getByRole("textbox", { name: "Comment", exact: true })
+    .fill("Check 0:12.345 and 1:02,5.");
   await panel.getByRole("button", { name: "Send", exact: true }).click();
   await panel.getByRole("button", { name: "0:12.345", exact: true }).click();
-  await expect.poll(() => page.evaluate(() =>
-    (window as any).__clientTest.commands
-      .filter((entry: any) => entry.command === "player").at(-1)?.args.request,
-  )).toMatchObject({ command: "seek", positionMs: 12345 });
-  await expect(panel.getByRole("button", { name: "1:02,5", exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "player")
+            .at(-1)?.args.request,
+      ),
+    )
+    .toMatchObject({ command: "seek", positionMs: 12345 });
+  await expect(
+    panel.getByRole("button", { name: "1:02,5", exact: true }),
+  ).toBeVisible();
   await panel.getByRole("radio", { name: "Changes" }).click();
   await expect(
     panel.getByRole("button", { name: "Ask for changes" }),
@@ -19393,7 +19642,9 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
     );
   const opened = await opens();
   await panel.getByRole("button", { name: "Open in editor" }).click();
-  await expect(page.getByRole("region", { name: "TTML Creator" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "TTML Creator" }),
+  ).toBeVisible();
   await expect.poll(opens).toBeGreaterThan(opened);
   await expect(panel).toBeVisible();
   const creatorLine = page.locator(".ttml-line:not(.empty)").first();
@@ -19415,7 +19666,9 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await note.fill("");
   await panel.getByRole("radio", { name: "Minor fixes" }).click();
   await panel.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("Approved Come & Go.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Approved Come & Go.", { exact: true }),
+  ).toBeVisible();
   await expect(panel).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /^Review submissions/ }),
@@ -19452,19 +19705,43 @@ test("review history filters decisions and opens older comments at their timesta
       submitter_name: "singer",
       submitter_tier: 1,
       decided_by: "u1",
-      proposed_links: [{ platform: "spotify", external_id: "1234567890abcdefghijkl" }],
+      proposed_links: [
+        { platform: "spotify", external_id: "1234567890abcdefghijkl" },
+      ],
     };
     host.__lyssnaReview = ({ path }: { path: string }) => {
       if (path.startsWith("/v1/queue")) return [];
-      if (path.endsWith("&offset=0")) return [
-        { ...item, id: "self-approved", song_title: "Self approved", status: "approved", decided_by: "u2" },
-        { ...item, id: "instrumental", song_title: "Instrumental song", status: "approved", instrumental: true },
-        ...Array.from({ length: 98 }, (_, index) => ({ ...item, id: `pending-${index}`, status: "pending" })),
-      ];
+      if (path.endsWith("&offset=0"))
+        return [
+          {
+            ...item,
+            id: "self-approved",
+            song_title: "Self approved",
+            status: "approved",
+            decided_by: "u2",
+          },
+          {
+            ...item,
+            id: "instrumental",
+            song_title: "Instrumental song",
+            status: "approved",
+            instrumental: true,
+          },
+          ...Array.from({ length: 98 }, (_, index) => ({
+            ...item,
+            id: `pending-${index}`,
+            status: "pending",
+          })),
+        ];
       if (path.endsWith("&offset=100")) return [item];
-      if (path.endsWith("/comments")) return [
-        { id: "older-comment", author_name: "reviewer", body: "Check 1:02.003 here." },
-      ];
+      if (path.endsWith("/comments"))
+        return [
+          {
+            id: "older-comment",
+            author_name: "reviewer",
+            body: "Check 1:02.003 here.",
+          },
+        ];
       if (path.endsWith("/history-song")) return item;
       return null;
     };
@@ -19472,28 +19749,49 @@ test("review history filters decisions and opens older comments at their timesta
   await startClient(page);
   await page.getByRole("button", { name: /^Review submissions/ }).click();
   const panel = page.getByRole("region", { name: "Review" });
-  await expect(panel.getByRole("tab")).toHaveText(["Priority", "Backlog", "History"]);
+  await expect(panel.getByRole("tab")).toHaveText([
+    "Priority",
+    "Backlog",
+    "History",
+  ]);
   await panel.getByRole("tab", { name: "History" }).click();
-  const older = panel.getByRole("button", { name: /Changes requested · 1h ago/ });
+  const older = panel.getByRole("button", {
+    name: /Changes requested · 1h ago/,
+  });
   await expect(older).toBeVisible();
-  await expect(panel.getByText("Self approved", { exact: true })).toHaveCount(0);
-  await expect(panel.getByText("Instrumental song", { exact: true })).toHaveCount(0);
+  await expect(panel.getByText("Self approved", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(
+    panel.getByText("Instrumental song", { exact: true }),
+  ).toHaveCount(0);
   await panel.getByRole("checkbox", { name: "Ignore self-approved" }).uncheck();
   await panel.getByRole("checkbox", { name: "Ignore instrumentals" }).uncheck();
   await expect(panel.getByText("Self approved", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Instrumental song", { exact: true })).toBeVisible();
+  await expect(
+    panel.getByText("Instrumental song", { exact: true }),
+  ).toBeVisible();
   await older.click();
   await panel.getByRole("button", { name: "1:02.003", exact: true }).click();
-  await expect.poll(() => page.evaluate(() =>
-    (window as any).__clientTest.commands
-      .filter((entry: any) => entry.command === "player").at(-1)?.args.request,
-  )).toMatchObject({
-    command: "play",
-    uri: "spotify:track:1234567890abcdefghijkl",
-    positionMs: 62003,
-  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "player")
+            .at(-1)?.args.request,
+      ),
+    )
+    .toMatchObject({
+      command: "play",
+      uri: "spotify:track:1234567890abcdefghijkl",
+      positionMs: 62003,
+    });
   await panel.getByRole("button", { name: "Back to the queue" }).click();
-  await expect(panel.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+  await expect(panel.getByRole("tab", { name: "History" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(older).toBeVisible();
 });
 
@@ -19534,23 +19832,29 @@ test("instrumental submissions review without lyrics and long titles stay in the
   });
   await startClient(page);
   await playLyricTrack(page);
-  await page.getByRole("button", { name: "Review submissions, 1 waiting" }).click();
+  await page
+    .getByRole("button", { name: "Review submissions, 1 waiting" })
+    .click();
   const panel = page.getByRole("region", { name: "Review" });
   await expect(panel).toContainText("Instrumental · @rain · Tier 3");
   await panel.locator(".review-list button").first().click();
   await expect(panel).toContainText("Marked instrumental by @rain");
   await expect(panel).toContainText("No lyrics sent.");
-  await expect(panel.getByRole("button", { name: "Open in editor" })).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Open in editor" }),
+  ).toHaveCount(0);
   await expect(panel.getByRole("radio", { name: "Clean" })).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "Fix and approve" })).toBeHidden();
+  await expect(
+    panel.getByRole("button", { name: "Fix and approve" }),
+  ).toBeHidden();
   await expect(
     panel.getByRole("button", { name: "Approve as instrumental" }),
   ).toBeVisible();
   const fits = await panel.evaluate((element) => {
     const box = element.getBoundingClientRect();
-    return [...element.querySelectorAll(".review-head button, .review-reply button")].every(
-      (button) => button.getBoundingClientRect().right <= box.right,
-    );
+    return [
+      ...element.querySelectorAll(".review-head button, .review-reply button"),
+    ].every((button) => button.getBoundingClientRect().right <= box.right);
   });
   expect(fits).toBe(true);
   await panel.screenshot({ path: "test-results/review-instrumental.png" });
@@ -19576,7 +19880,10 @@ test("TTML Creator draws only the lines near the view in a long draft", async ({
   await creator
     .getByLabel("Lyrics text")
     .fill(
-      Array.from({ length: 300 }, (_, index) => `line ${index + 1} goes here`).join("\n"),
+      Array.from(
+        { length: 300 },
+        (_, index) => `line ${index + 1} goes here`,
+      ).join("\n"),
     );
   await creator.getByRole("button", { name: "Done" }).click();
   await expect(
@@ -19590,7 +19897,9 @@ test("TTML Creator draws only the lines near the view in a long draft", async ({
   await expect(
     creator.locator('.ttml-line[data-line="299"] .ttml-word'),
   ).toHaveText(["line", "300", "goes", "here"]);
-  await expect(creator.locator('.ttml-line-slot[data-line="10"]')).toBeAttached();
+  await expect(
+    creator.locator('.ttml-line-slot[data-line="10"]'),
+  ).toBeAttached();
 });
 
 test("TTML Creator times words on the playing song, slows it and saves TTML", async ({
@@ -19853,11 +20162,15 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
 
   await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
   await expect(
-    page.getByText("Come & Go (with Marshmello) is waiting for review on Lyssna."),
+    page.getByText(
+      "Come & Go (with Marshmello) is waiting for review on Lyssna.",
+    ),
   ).toBeVisible();
   const submitted = await last("lyssna_submit");
   expect(submitted.track.id).toBe("0123456789abcdefghijkl");
-  expect(submitted.ttml).toContain('<amll:meta key="isrc" value="USUM71703861"/>');
+  expect(submitted.ttml).toContain(
+    '<amll:meta key="isrc" value="USUM71703861"/>',
+  );
 
   await creator.getByRole("button", { name: "Use for this song" }).click();
   const saved = await last("import_lyrics");
@@ -19920,11 +20233,25 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
         issues: flagged
           ? [
               {
-                id: "split-1", rule: "syllable_split", category: "syllables",
-                severity: "warning", disputable: true, disputed: false,
-                line: 0, start, end: start + 5, spans: [4, 5], background: false,
-                text: "lyric", message: "Check the split in lyric", suggestion: null,
-                split: { action: "recut", current: ["l", "yric"], suggested: ["ly", "ric"] },
+                id: "split-1",
+                rule: "syllable_split",
+                category: "syllables",
+                severity: "warning",
+                disputable: true,
+                disputed: false,
+                line: 0,
+                start,
+                end: start + 5,
+                spans: [4, 5],
+                background: false,
+                text: "lyric",
+                message: "Check the split in lyric",
+                suggestion: null,
+                split: {
+                  action: "recut",
+                  current: ["l", "yric"],
+                  suggested: ["ly", "ric"],
+                },
               },
               {
                 id: "spelling-1",
@@ -19976,26 +20303,42 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const check = creator.locator(".format-check > button");
   await expect(check.locator(".format-count")).toHaveText("1");
-  await expect(creator.getByRole("button", { name: "Submit to Lyssna" })).toBeDisabled();
+  await expect(
+    creator.getByRole("button", { name: "Submit to Lyssna" }),
+  ).toBeDisabled();
   await check.click();
   const panel = page.getByRole("dialog", { name: "Formatting check" });
-  await expect(panel).toContainText("1 formatting problem to fix before submitting");
-  await expect(panel.getByRole("button", { name: "All (2)" })).toHaveAttribute("aria-pressed", "true");
+  await expect(panel).toContainText(
+    "1 formatting problem to fix before submitting",
+  );
+  await expect(panel.getByRole("button", { name: "All (2)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await panel.getByRole("button", { name: "Warnings (1)" }).click();
   await panel.getByText("Check the split in lyric").click();
-  await expect(panel.getByRole("button", { name: "Use ly/ric" })).toBeDisabled();
-  await expect(panel.getByText("“lyric” isn't in the word list.")).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Use ly/ric" }),
+  ).toBeDisabled();
+  await expect(panel.getByText("“lyric” isn't in the word list.")).toHaveCount(
+    0,
+  );
   await panel.getByRole("button", { name: "Errors (1)" }).click();
   await panel.getByText("“lyric” isn't in the word list.").click();
   await expect(panel.locator(".format-context mark")).toHaveText("lyric");
   await expect(panel).toContainText("Censoring follows the explicit version");
   await expect(panel).toContainText("Capitalisation: Sentence case");
   await expect(panel).toContainText("Spelling: American English");
-  await expect(panel.getByRole("group", { name: "This song's capitalisation" })).toHaveCount(0);
+  await expect(
+    panel.getByRole("group", { name: "This song's capitalisation" }),
+  ).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).__clientTest.reviewCalls = [];
     (window as any).__lyssnaReview = (args: any) => {
@@ -20017,7 +20360,12 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
           artist: "Juice WRLD",
           country: null,
         };
-      else (window as any).__style = { style: args.body.style, source: "song", title: null };
+      else
+        (window as any).__style = {
+          style: args.body.style,
+          source: "song",
+          title: null,
+        };
       return {};
     };
   });
@@ -20038,16 +20386,22 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
       },
     });
   }, "spotify:track:0123456789abcdefghijkl");
-  const style = panel.getByRole("group", { name: "This song's capitalisation" });
+  const style = panel.getByRole("group", {
+    name: "This song's capitalisation",
+  });
   await style.getByRole("button", { name: "aa", exact: true }).click();
   await expect(panel).toContainText("Capitalisation: lowercase");
   await expect(panel).toContainText("Album: No override");
-  const album = panel.getByRole("group", { name: "This album's capitalisation" });
+  const album = panel.getByRole("group", {
+    name: "This album's capitalisation",
+  });
   await album.getByRole("button", { name: "AA", exact: true }).click();
   await expect(panel).toContainText("Album: UPPERCASE");
   await album.getByRole("button", { name: "Clear album override" }).click();
   await expect(panel).toContainText("Album: No override");
-  expect(await page.evaluate(() => (window as any).__clientTest.reviewCalls)).toEqual([
+  expect(
+    await page.evaluate(() => (window as any).__clientTest.reviewCalls),
+  ).toEqual([
     {
       method: "put",
       path: "/v1/admin/format-check/spelling-regions",
@@ -20056,7 +20410,10 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
     {
       method: "put",
       path: "/v1/admin/format-check/styles",
-      body: { song_id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", style: "lowercase" },
+      body: {
+        song_id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
+        style: "lowercase",
+      },
     },
     {
       method: "put",
@@ -20076,14 +20433,18 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await panel.screenshot({ path: test.info().outputPath("format-panel.png") });
   await check.screenshot({ path: test.info().outputPath("format-button.png") });
   await panel.getByRole("button", { name: "Use lyrical" }).click();
-  await expect(creator.locator(".ttml-card").first().locator(".ttml-word")).toHaveText(
-    "I am just a lyrical line number 1".split(" "),
-  );
+  await expect(
+    creator.locator(".ttml-card").first().locator(".ttml-word"),
+  ).toHaveText("I am just a lyrical line number 1".split(" "));
   await expect(check.locator(".format-ok")).toBeVisible();
-  await expect(creator.getByRole("button", { name: "Submit to Lyssna" })).toBeEnabled();
+  await expect(
+    creator.getByRole("button", { name: "Submit to Lyssna" }),
+  ).toBeEnabled();
 });
 
-test("TTML Creator keeps a held word lit under the next one", async ({ page }) => {
+test("TTML Creator keeps a held word lit under the next one", async ({
+  page,
+}) => {
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -20092,14 +20453,21 @@ test("TTML Creator keeps a held word lit under the next one", async ({ page }) =
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   await creator.getByLabel("Lyric file to import").setInputFiles({
     name: "held.qrc",
     mimeType: "text/plain",
-    buffer: Buffer.from("[10000,2000]you, (10000,1500)and (11000,200)die(11200,800)"),
+    buffer: Buffer.from(
+      "[10000,2000]you, (10000,1500)and (11000,200)die(11200,800)",
+    ),
   });
-  await expect(creator.getByRole("button", { name: "you,", exact: true })).toBeVisible();
+  await expect(
+    creator.getByRole("button", { name: "you,", exact: true }),
+  ).toBeVisible();
   await page.evaluate(() =>
     (window as any).__clientTest.emit({
       type: "native_position",
@@ -20107,10 +20475,15 @@ test("TTML Creator keeps a held word lit under the next one", async ({ page }) =
       position_ms: 11100,
     }),
   );
-  await expect(creator.locator(".ttml-unit.live .ttml-word")).toHaveText(["you,", "and"]);
+  await expect(creator.locator(".ttml-unit.live .ttml-word")).toHaveText([
+    "you,",
+    "and",
+  ]);
 });
 
-test("TTML Creator jumps to a problem while the song plays", async ({ page }) => {
+test("TTML Creator jumps to a problem while the song plays", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const text = "I am just a lyric line number 28";
     (window as any).__formatCheck = () => ({
@@ -20155,13 +20528,18 @@ test("TTML Creator jumps to a problem while the song plays", async ({ page }) =>
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const check = creator.locator(".format-check > button");
   await expect(check.locator(".format-count")).toHaveText("1");
   await check.click();
   const panel = page.getByRole("dialog", { name: "Formatting check" });
-  await expect(panel.locator(".format-foot")).toHaveText("Uses Lyssna's formatting rules.");
+  await expect(panel.locator(".format-foot")).toHaveText(
+    "Uses Lyssna's formatting rules.",
+  );
   await panel.getByText("“lyric” isn't in the word list.").click();
   await panel.getByRole("button", { name: "Go to line" }).click();
   const target = creator.locator('[data-line="27"]');
@@ -20181,7 +20559,9 @@ test("TTML Creator jumps to a problem while the song plays", async ({ page }) =>
   await expect(target).toBeInViewport();
 });
 
-test("TTML Creator marks an explicit song's version for the check", async ({ page }) => {
+test("TTML Creator marks an explicit song's version for the check", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const host = window as any;
     host.__versions = [] as (string | undefined)[];
@@ -20212,17 +20592,29 @@ test("TTML Creator marks an explicit song's version for the check", async ({ pag
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
-  await expect(creator.locator(".format-check .format-ok")).toBeVisible({ timeout: 15000 });
-  expect(await page.evaluate(() => (window as any).__versions)).toEqual([undefined, "explicit"]);
+  await expect(creator.locator(".format-check .format-ok")).toBeVisible({
+    timeout: 15000,
+  });
+  expect(await page.evaluate(() => (window as any).__versions)).toEqual([
+    undefined,
+    "explicit",
+  ]);
   await creator.locator(".format-check > button").click();
   const panel = page.getByRole("dialog", { name: "Formatting check" });
   await expect(panel).toContainText("Censoring follows the explicit version");
   await panel.getByRole("button", { name: "Clean", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).__versions.at(-1))).toBe("clean");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__versions.at(-1)))
+    .toBe("clean");
   await page.waitForTimeout(1500);
-  expect(await page.evaluate(() => (window as any).__versions.at(-1))).toBe("clean");
+  expect(await page.evaluate(() => (window as any).__versions.at(-1))).toBe(
+    "clean",
+  );
 });
 
 test("TTML Creator fixes house-style text by itself", async ({ page }) => {
@@ -20276,17 +20668,27 @@ test("TTML Creator fixes house-style text by itself", async ({ page }) => {
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
-  await expect(creator.locator(".ttml-card").first().locator(".ttml-word")).toHaveText(
-    "I am just a lyrick line number 1".split(" "),
-    { timeout: 15000 },
-  );
-  await expect(page.getByText("Fixed 1 formatting problem for you.")).toBeVisible();
-  await expect(creator.locator(".format-check .format-ok")).toBeVisible({ timeout: 15000 });
+  await expect(
+    creator.locator(".ttml-card").first().locator(".ttml-word"),
+  ).toHaveText("I am just a lyrick line number 1".split(" "), {
+    timeout: 15000,
+  });
+  await expect(
+    page.getByText("Fixed 1 formatting problem for you."),
+  ).toBeVisible();
+  await expect(creator.locator(".format-check .format-ok")).toBeVisible({
+    timeout: 15000,
+  });
 });
 
-test("TTML Creator waits to fix a line until its words are typed", async ({ page }) => {
+test("TTML Creator waits to fix a line until its words are typed", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const text = "I am just a lyric line number 1";
     (window as any).__formatCheck = async (args: any) => {
@@ -20339,7 +20741,10 @@ test("TTML Creator waits to fix a line until its words are typed", async ({ page
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const words = creator.locator(".ttml-card").first().locator(".ttml-word");
   await creator.getByRole("textbox", { name: "Add words to line 1" }).focus();
@@ -20359,7 +20764,9 @@ test("TTML Creator runs one formatting check at a time", async ({ page }) => {
       const checks = host.__checks;
       checks.active++;
       checks.most = Math.max(checks.most, checks.active);
-      checks.sent.push(args.ttml.match(/I am [a-z ]+ line number 1(?!\d)/)?.[0]);
+      checks.sent.push(
+        args.ttml.match(/I am [a-z ]+ line number 1(?!\d)/)?.[0],
+      );
       await new Promise((done) => setTimeout(done, 2500));
       checks.active--;
       return {
@@ -20386,10 +20793,15 @@ test("TTML Creator runs one formatting check at a time", async ({ page }) => {
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const card = creator.locator(".ttml-card").first();
-  await expect.poll(() => page.evaluate(() => (window as any).__checks.active)).toBe(1);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__checks.active))
+    .toBe(1);
   for (const [from, to] of [
     ["lyric", "song"],
     ["just", "only"],
@@ -20401,7 +20813,9 @@ test("TTML Creator runs one formatting check at a time", async ({ page }) => {
     await field.press("Enter");
     await page.waitForTimeout(1100);
   }
-  await expect(creator.locator(".format-check .format-ok")).toBeVisible({ timeout: 15000 });
+  await expect(creator.locator(".format-check .format-ok")).toBeVisible({
+    timeout: 15000,
+  });
   const checks = await page.evaluate(() => (window as any).__checks);
   expect(checks.most).toBe(1);
   expect(checks.sent.at(-1)).toBe("I am only a song line number 1");
@@ -20411,11 +20825,15 @@ test("TTML Creator runs one formatting check at a time", async ({ page }) => {
 test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
   page,
 }) => {
-  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
+  await page.addInitScript(
+    () => ((window as any).__lyssnaAccount = { id: "me", role: "user" }),
+  );
   await startClient(page);
   await playLyricTrack(page, false);
   await page.evaluate(
-    () => ((window as any).__geniusText = "[Verse 1]\nTest line one\n[Chorus]\nSecond line here"),
+    () =>
+      ((window as any).__geniusText =
+        "[Verse 1]\nTest line one\n[Chorus]\nSecond line here"),
   );
   await page.evaluate(() => {
     const word = (text: string, start_ms: number) => ({
@@ -20431,7 +20849,10 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
         synced: true,
         instrumental: false,
         apple_original: { apple_id: "1440857781", sha256: "a".repeat(64) },
-        source_credit: { text: "Lyrics provided by Lyssna", url: "https://lyssna.org" },
+        source_credit: {
+          text: "Lyrics provided by Lyssna",
+          url: "https://lyssna.org",
+        },
         lines: [
           {
             text: "Test line one",
@@ -20439,7 +20860,11 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
             end_ms: 2200,
             background: false,
             opposite: false,
-            words: [word("Test", 1000), word(" line", 1400), word(" one", 1800)],
+            words: [
+              word("Test", 1000),
+              word(" line", 1400),
+              word(" one", 1800),
+            ],
             translation: "",
             romanization: "",
           },
@@ -20449,7 +20874,11 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
             end_ms: 3600,
             background: false,
             opposite: false,
-            words: [word("Second", 2400), word(" line", 2800), word(" here", 3200)],
+            words: [
+              word("Second", 2400),
+              word(" line", 2800),
+              word(" here", 3200),
+            ],
             translation: "",
             romanization: "",
           },
@@ -20463,10 +20892,15 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   await expect(creator.locator(".ttml-line").first()).toBeVisible();
-  await creator.getByRole("button", { name: "Start from current lyrics" }).click();
+  await creator
+    .getByRole("button", { name: "Start from current lyrics" })
+    .click();
   // Apple Music has no sections; Genius's arrive without a word.
   await expect(creator.locator(".ttml-part")).toHaveText(["Verse", "Chorus"]);
   await expect(
@@ -20524,10 +20958,15 @@ test("TTML Creator closes to the lyrics after an upload goes live", async ({
     .getByRole("dialog", { name: "Lyssna settings" })
     .getByRole("button", { name: "Close settings" })
     .click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   await expect(creator.locator(".ttml-line").first()).toBeVisible();
-  await creator.getByRole("button", { name: "Start from current lyrics" }).click();
+  await creator
+    .getByRole("button", { name: "Start from current lyrics" })
+    .click();
   await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
   await expect(page.getByText(/is live on Lyssna\./)).toBeVisible();
   await expect(creator).toHaveCount(0);
@@ -20568,7 +21007,9 @@ test("TTML Creator Show preview opens the draft on the Lyrics page", async ({
 test("TTML Creator takes plain lyrics from Genius into the text editor", async ({
   page,
 }) => {
-  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
+  await page.addInitScript(
+    () => ((window as any).__lyssnaAccount = { id: "me", role: "user" }),
+  );
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -20604,7 +21045,9 @@ test("TTML Creator takes plain lyrics from Genius into the text editor", async (
 test("Lyrics from Genius wraps long lines inside its panel", async ({
   page,
 }) => {
-  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
+  await page.addInitScript(
+    () => ((window as any).__lyssnaAccount = { id: "me", role: "user" }),
+  );
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -20650,14 +21093,17 @@ test("Lyrics from Genius wraps long lines inside its panel", async ({
   await expect(fixes.getByRole("button", { name: "Keep" })).toBeInViewport({
     ratio: 1,
   });
-  if (process.env.REVIEW_SHOT) await fixes.screenshot({ path: process.env.REVIEW_SHOT });
+  if (process.env.REVIEW_SHOT)
+    await fixes.screenshot({ path: process.env.REVIEW_SHOT });
 });
 
 test("TTML Creator names sections from Genius without touching timings", async ({
   page,
 }) => {
   test.slow();
-  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
+  await page.addInitScript(
+    () => ((window as any).__lyssnaAccount = { id: "me", role: "user" }),
+  );
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -20685,12 +21131,16 @@ test("TTML Creator names sections from Genius without touching timings", async (
   const sectionDialog = page.getByRole("form", { name: "Edit song section" });
   const saveSection = async (name?: string, singers?: string) => {
     if (name !== undefined)
-      await sectionDialog.getByRole("combobox", { name: "Section name" }).fill(name);
+      await sectionDialog
+        .getByRole("combobox", { name: "Section name" })
+        .fill(name);
     if (singers !== undefined) {
       const remove = sectionDialog.getByRole("button", { name: /^Remove / });
       while (await remove.count()) await remove.first().click();
       if (singers) {
-        const adder = sectionDialog.getByRole("combobox", { name: "Add singer" });
+        const adder = sectionDialog.getByRole("combobox", {
+          name: "Add singer",
+        });
         await adder.fill(singers);
         await adder.press("Enter");
         await adder.press("Escape");
@@ -20716,7 +21166,9 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await creator.locator(".ttml-line").first().click({ button: "right" });
   const lineMenu = page.getByRole("menu", { name: "Line actions" });
   await expect(lineMenu).toBeVisible();
-  await expect(lineMenu.getByRole("menuitem", { name: /sung by|add artist/i })).toHaveCount(0);
+  await expect(
+    lineMenu.getByRole("menuitem", { name: /sung by|add artist/i }),
+  ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await creator.locator(".ttml-part").first().click({ button: "right" });
   await page
@@ -20772,7 +21224,9 @@ test("TTML Creator names sections from Genius without touching timings", async (
     .getByRole("option", { name: "Intro", exact: true })
     .click();
   await saveSection();
-  await expect(creator.locator(".ttml-part").first()).toHaveText("Intro - Someone");
+  await expect(creator.locator(".ttml-part").first()).toHaveText(
+    "Intro - Someone",
+  );
   await startSection(2, "Bridge");
   await expect(creator.locator(".ttml-part")).toHaveText([
     "Intro - Someone",
@@ -20787,7 +21241,11 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 138, 92)");
   await expect(voices.nth(1)).toHaveCSS("color", "rgb(110, 231, 183)");
   await expect(voices.nth(1)).toHaveCSS("font-style", "normal");
-  const bridgeWord = creator.locator(".ttml-line").nth(2).locator(".ttml-unit").first();
+  const bridgeWord = creator
+    .locator(".ttml-line")
+    .nth(2)
+    .locator(".ttml-unit")
+    .first();
   await bridgeWord.click({ button: "right" });
   const wordMenu = page.getByRole("menu", { name: "Word actions" });
   await wordMenu.getByRole("menuitem", { name: "Word sung by" }).hover();
@@ -20813,9 +21271,9 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await sectionDialog.getByRole("button", { name: "Color for Ren" }).click();
   const picker = sectionDialog.getByRole("group", { name: "Color for Ren" });
   await picker.getByRole("button", { name: "Use #68baff" }).click();
-  await expect(
-    picker.getByRole("textbox", { name: "Hex color" }),
-  ).toHaveValue("#68baff");
+  await expect(picker.getByRole("textbox", { name: "Hex color" })).toHaveValue(
+    "#68baff",
+  );
   await picker.getByRole("button", { name: "Close color picker" }).click();
   await saveSection();
   await expect(voices.nth(1)).toHaveCSS("color", "rgb(104, 186, 255)");
@@ -20925,7 +21383,9 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
   await expect
-    .poll(async () => (await asked()).some((args: any) => args.columns === 2048))
+    .poll(async () =>
+      (await asked()).some((args: any) => args.columns === 2048),
+    )
     .toBe(true);
   await page.mouse.wheel(0, 400);
   await expect
@@ -20949,7 +21409,9 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   await page.mouse.down();
   await page.mouse.move(box.x + 300, box.y + box.height / 2, { steps: 5 });
   await expect(playhead).toHaveClass(/dragging/);
-  const held = await playhead.evaluate((element) => element.getBoundingClientRect().x);
+  const held = await playhead.evaluate(
+    (element) => element.getBoundingClientRect().x,
+  );
   expect(held).toBeGreaterThan(box.x + 250);
   await page.mouse.up();
   await expect(playhead).not.toHaveClass(/dragging/);
@@ -21034,8 +21496,7 @@ test("TTML Creator spectrogram switches between linear and logarithmic scales", 
   await expect
     .poll(async () =>
       (await asked()).some(
-        (args: any) =>
-          args.pitchScale === "log" && args.volumeScale === "log",
+        (args: any) => args.pitchScale === "log" && args.volumeScale === "log",
       ),
     )
     .toBe(true);
@@ -21070,9 +21531,7 @@ test("TTML Creator spectrogram switches between linear and logarithmic scales", 
     .toBe(true);
 });
 
-test("TTML Creator finds the tempo and draws a beat grid", async ({
-  page,
-}) => {
+test("TTML Creator finds the tempo and draws a beat grid", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -21094,7 +21553,9 @@ test("TTML Creator finds the tempo and draws a beat grid", async ({
   const candidates = tempo.getByLabel("BPM candidates").getByRole("button");
   await expect(candidates.first()).toContainText("120 BPM");
   await candidates.first().click();
-  await expect(panel.locator(".ttml-spectrum-beat.preview").first()).toBeVisible();
+  await expect(
+    panel.locator(".ttml-spectrum-beat.preview").first(),
+  ).toBeVisible();
   await tempo.getByRole("button", { name: "Apply preview" }).click();
   await expect(tempo.getByLabel("BPM", { exact: true })).toHaveValue("120");
   const saved = await page.evaluate(() =>
@@ -21110,8 +21571,7 @@ test("TTML Creator finds the tempo and draws a beat grid", async ({
   expect(
     await page.evaluate(
       () =>
-        JSON.parse(localStorage.getItem("lyssna.ttml-timing-assistance")!)
-          .mode,
+        JSON.parse(localStorage.getItem("lyssna.ttml-timing-assistance")!).mode,
     ),
   ).toBe("beat");
   await tempo.getByRole("button", { name: "Clear grid" }).click();
@@ -21251,7 +21711,9 @@ test("a lyric file dropped on the TTML Creator loads into it with word timings",
     (window as any).__clientTest.commands.map((entry: any) => entry.command),
   );
   expect(commands).not.toContain("import_lyrics");
-  expect(commands.filter((name: string) => name === "parse_lyric_file")).toHaveLength(2);
+  expect(
+    commands.filter((name: string) => name === "parse_lyric_file"),
+  ).toHaveLength(2);
   await creator.locator(".ttml-unit").first().click();
   await expect(
     creator.locator('input[aria-label="Selected word"]'),
@@ -21288,7 +21750,10 @@ test("line-synced lyrics show as whole lines on the TTML Creator spectrogram", a
     });
     (window as any).__clientTest.answers = {
       parse_lyric_file: {
-        lines: [line("one two three", 300, 1800), line("four five", 1800, 3000)],
+        lines: [
+          line("one two three", 300, 1800),
+          line("four five", 1800, 3000),
+        ],
         source: "file",
         instrumental: false,
         synced: true,
@@ -21624,7 +22089,9 @@ test("layout the TTML Creator borrowed comes back after a restart", async ({
     .poll(async () => (await saved()).at(-1))
     .toEqual({ now_playing_open: true, compact_library: false });
   expect(
-    await page.evaluate(() => localStorage.getItem("lyssna.layout-before-ttml")),
+    await page.evaluate(() =>
+      localStorage.getItem("lyssna.layout-before-ttml"),
+    ),
   ).toBe(null);
 
   await playLyricTrack(page, false);
@@ -22075,7 +22542,9 @@ test("TTML Creator Sync hands the recording pass to Lyssna", async ({
   await expect
     .poll(async () => (await calls("creator_sync")).at(-1))
     .toEqual({ audioId: 7 });
-  await expect(page.getByText("Waveform and spectrogram synced.")).toBeVisible();
+  await expect(
+    page.getByText("Waveform and spectrogram synced."),
+  ).toBeVisible();
   // Lyssna drives Soloist itself; the page sends no player commands.
   expect((await calls("player")).slice(before)).toEqual([]);
 });
@@ -22099,7 +22568,9 @@ test("TTML Creator Sync can be cancelled", async ({ page }) => {
   await expect
     .poll(async () => (await calls("creator_sync_cancel")).length)
     .toBe(1);
-  await expect(lock.getByRole("button", { name: "Cancelling…" })).toBeDisabled();
+  await expect(
+    lock.getByRole("button", { name: "Cancelling…" }),
+  ).toBeDisabled();
   await page.evaluate(() =>
     (window as any).__clientTest.failSync("it was cancelled."),
   );
@@ -22125,9 +22596,9 @@ test("TTML Creator puts a waveform and speed in the player bar", async ({
   const wave = page.getByRole("slider", { name: "Song position" });
   await expect(wave).toBeVisible();
   await expect(page.locator(".player-song")).toHaveCount(1);
-  await expect(page.locator(".player-transport .creator-wave-slot")).toContainText(
-    "03:00",
-  );
+  await expect(
+    page.locator(".player-transport .creator-wave-slot"),
+  ).toContainText("03:00");
   await expect(
     page.locator(".player-bar.creator-mode .transport-buttons"),
   ).toBeVisible();
@@ -22247,11 +22718,15 @@ test("TTML Creator can bring back separate Lyrics, Sync and Preview tabs", async
   ).toBeVisible();
   await expect(creator.locator(".ttml-chip").first()).toBeVisible();
   await expect(creator.locator(".ttml-lines .ttml-pill")).toHaveCount(0);
-  await expect(creator.getByRole("toolbar", { name: "Edit lyrics" })).toHaveCount(0);
+  await expect(
+    creator.getByRole("toolbar", { name: "Edit lyrics" }),
+  ).toHaveCount(0);
   await expect(creator.locator(".ttml-transport")).toHaveCount(0);
   await tab("Sync").click();
   await expect(creator.locator(".ttml-transport")).toBeVisible();
-  await expect(creator.getByRole("toolbar", { name: "Edit lyrics" })).toHaveCount(0);
+  await expect(
+    creator.getByRole("toolbar", { name: "Edit lyrics" }),
+  ).toHaveCount(0);
   await tab("Preview").click();
   await expect(creator.locator(".ttml-preview")).toContainText("Come & Go");
   await expect(creator.locator(".ttml-lines")).toHaveCount(0);
@@ -22297,12 +22772,18 @@ test("TTML Creator can bring back separate Lyrics, Sync and Preview tabs", async
   await expect(edit).toBeFocused();
   await page.keyboard.type("2nd");
   await page.keyboard.press("Enter");
-  await expect(creator.locator(".ttml-chip", { hasText: "2nd" })).toHaveCount(1);
+  await expect(creator.locator(".ttml-chip", { hasText: "2nd" })).toHaveCount(
+    1,
+  );
   await creator.locator(".ttml-chip", { hasText: "2nd" }).click();
   await page.keyboard.press("Backspace");
-  await expect(creator.locator(".ttml-chip", { hasText: "2nd" })).toHaveCount(0);
+  await expect(creator.locator(".ttml-chip", { hasText: "2nd" })).toHaveCount(
+    0,
+  );
   await page.keyboard.press("Control+z");
-  await expect(creator.locator(".ttml-chip", { hasText: "2nd" })).toHaveCount(1);
+  await expect(creator.locator(".ttml-chip", { hasText: "2nd" })).toHaveCount(
+    1,
+  );
   await creator.locator(".ttml-chip", { hasText: "first" }).click();
   await tab("Sync").click();
   await expect(creator.locator(".ttml-line.current")).toHaveAttribute(
@@ -22489,7 +22970,10 @@ test("TTML Creator offers Type word here on the active or hovered line", async (
   const lines = await creator.locator(".ttml-card").count();
   await blank.getByRole("button", { name: "Add line below" }).click();
   await expect(creator.locator(".ttml-card")).toHaveCount(lines + 1);
-  const fresh = creator.locator(".ttml-card").nth(2).getByPlaceholder("Type word here");
+  const fresh = creator
+    .locator(".ttml-card")
+    .nth(2)
+    .getByPlaceholder("Type word here");
   await expect(fresh).toBeFocused();
   await page.keyboard.press("Control+z");
   await expect(creator.locator(".ttml-card")).toHaveCount(lines);
@@ -22729,9 +23213,7 @@ test("TTML Creator lets moderators edit the shared syllable dictionary", async (
   const shared = page.getByRole("dialog", {
     name: "Shared syllable dictionary",
   });
-  await shared
-    .getByRole("button", { name: "Split before letter 4" })
-    .click();
+  await shared.getByRole("button", { name: "Split before letter 4" }).click();
   await shared.getByLabel("Reason (optional)").fill("Sung as ly-ric");
 
   await shared.getByRole("button", { name: /for everyone$/ }).click();
@@ -22769,8 +23251,12 @@ test("TTML Creator auto-splits a new draft and forgets all splits", async ({
     .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const card = creator.locator(".ttml-card").first();
-  await expect(card.getByRole("button", { name: "yric", exact: true })).toBeVisible();
-  await expect(creator.getByRole("button", { name: "Fix splits" })).toHaveCount(0);
+  await expect(
+    card.getByRole("button", { name: "yric", exact: true }),
+  ).toBeVisible();
+  await expect(creator.getByRole("button", { name: "Fix splits" })).toHaveCount(
+    0,
+  );
 
   await creator.getByRole("button", { name: "Settings", exact: true }).click();
   const help = page.getByRole("dialog", { name: "TTML Creator settings" });
@@ -22845,8 +23331,12 @@ test("TTML Creator drops a line dragged into the gap between lines", async ({
   await expect(
     cards.first().getByRole("button", { name: "Select line 1" }),
   ).toBeVisible();
-  await expect(cards.first().getByRole("button", { name: "Background" })).toBeVisible();
-  await expect(cards.first().getByRole("button", { name: "Duet" })).toBeVisible();
+  await expect(
+    cards.first().getByRole("button", { name: "Background" }),
+  ).toBeVisible();
+  await expect(
+    cards.first().getByRole("button", { name: "Duet" }),
+  ).toBeVisible();
   const list = creator.locator(".ttml-lines");
   const listBox = (await list.boundingBox())!;
   const second = (await cards.nth(1).boundingBox())!;
@@ -23090,7 +23580,9 @@ test("double-clicking a TTML Creator word edits it when paused and replays while
   expect(Math.abs(cell!.width - resting.width)).toBeLessThanOrEqual(1);
   expect(word!.width).toBeLessThan(cell!.width - 8);
   await page.keyboard.type("a much longer word than before");
-  expect(Math.abs((await editing.boundingBox())!.width - resting.width)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs((await editing.boundingBox())!.width - resting.width),
+  ).toBeLessThanOrEqual(1);
   await inline.fill("there");
   await inline.selectText();
   await expect(field).not.toBeFocused();
@@ -23210,7 +23702,9 @@ test("clicking away from Type word here leaves the box", async ({ page }) => {
     .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const box = creator.locator(".ttml-chip-add:visible").first();
-  const card = box.locator("xpath=ancestor::*[contains(@class,'ttml-line')][1]");
+  const card = box.locator(
+    "xpath=ancestor::*[contains(@class,'ttml-line')][1]",
+  );
   await box.click();
   await expect(box).toBeFocused();
   await card.locator(".ttml-unit").first().click();
@@ -23274,11 +23768,7 @@ test("right-clicking a TTML Creator line opens line actions", async ({
   await menu.getByRole("menuitem", { name: "Delete line" }).click();
   await expect(cards).toHaveCount(count);
 
-  await cards
-    .nth(0)
-    .locator(".ttml-unit")
-    .first()
-    .click({ button: "right" });
+  await cards.nth(0).locator(".ttml-unit").first().click({ button: "right" });
   await expect(page.getByRole("menu", { name: "Word actions" })).toBeVisible();
   await expect(menu).toHaveCount(0);
 });
@@ -23397,7 +23887,11 @@ test("TTML Creator stops at the song's end and plays it again only when asked", 
               uri: "spotify:track:0123456789abcdefghijkl",
               name: "Come & Go (with Marshmello)",
               artists: [{ id: "a", name: "Juice WRLD" }],
-              album: { id: "0123456789abcdefghijkl", name: "Album", images: [] },
+              album: {
+                id: "0123456789abcdefghijkl",
+                name: "Album",
+                images: [],
+              },
               duration_ms: 180000,
             },
           },
@@ -23420,7 +23914,9 @@ test("TTML Creator stops at the song's end and plays it again only when asked", 
   await emit(true, 179_800);
   await expect
     .poll(async () => (await requests()).slice(paused))
-    .toContainEqual(expect.objectContaining({ command: "seek", positionMs: 0 }));
+    .toContainEqual(
+      expect.objectContaining({ command: "seek", positionMs: 0 }),
+    );
 });
 
 test("TTML Creator Sync follows the playing line", async ({ page }) => {
@@ -23513,7 +24009,11 @@ test("TTML Creator stays on words being worked on while the song plays", async (
           progress_ms,
           shuffle_state: false,
           repeat_state: "track",
-          device: { name: "Lyssna (test)", id: "local-device", is_active: true },
+          device: {
+            name: "Lyssna (test)",
+            id: "local-device",
+            is_active: true,
+          },
           item: {
             id: "0123456789abcdefghijkl",
             uri: "spotify:track:0123456789abcdefghijkl",
@@ -23879,7 +24379,9 @@ test("light theme follows the setting and keeps lyrics and heroes dark", async (
   await expect.poll(() => scheme("html")).toBe("light");
   await expect
     .poll(() =>
-      page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
+      page.evaluate(
+        () => getComputedStyle(document.documentElement).backgroundColor,
+      ),
     )
     .toBe("rgb(255, 255, 255)");
   expect(await scheme(".page-hero")).toBe("dark");
@@ -23953,7 +24455,9 @@ test("Browse all opens categories with shelves, subcategories and more", async (
   ]);
   await page.screenshot({ path: "target/diagnostics/browse-category.png" });
   await page.getByRole("button", { name: "Show more" }).click();
-  await expect(page.getByRole("region", { name: "Featured Charts" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Featured Charts" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
   await page.locator(".browse-subcategories .browse-tile").click();
   await expect(page.locator(".browse-category-hero h1")).toHaveText("Pop");
@@ -24477,10 +24981,7 @@ test("TTML Creator moves selected words to a new line", async ({ page }) => {
   await expect(card.locator(".ttml-word")).toHaveText(
     "I am a lyric number 1".split(" "),
   );
-  await expect(cards.nth(1).locator(".ttml-word")).toHaveText([
-    "Just",
-    "line",
-  ]);
+  await expect(cards.nth(1).locator(".ttml-word")).toHaveText(["Just", "line"]);
 });
 
 test("TTML Creator keyboard shortcuts select, duplicate and save", async ({
@@ -24657,34 +25158,39 @@ async function finishedLineRest(page: Page, view: string) {
         }),
       { uri: track.uri, at: Math.min(2800, 1000 + Date.now() - start) },
     );
-    const shot = (await first.screenshot({ animations: "allow" })).toString("base64");
-    const info = await first.evaluate(
-      async (element, shot) => {
-        const img = new Image();
-        img.src = `data:image/png;base64,${shot}`;
-        await img.decode();
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const context = canvas.getContext("2d")!;
-        context.drawImage(img, 0, 0);
-        const data = context.getImageData(0, 0, img.width, img.height).data;
-        let sx = 0, sy = 0, sw = 0;
-        for (let y = 0; y < img.height; y++)
-          for (let x = 0; x < img.width; x++) {
-            const v = data[(y * img.width + x) * 4];
-            if (v > 60) { sx += x * v; sy += y * v; sw += v; }
-          }
-        return {
-          moving: !!element.querySelector<HTMLElement>(".lyric-syllable")!
-            .style.length,
-          x: sx / sw,
-          y: sy / sw,
-          ink: sw,
-        };
-      },
-      shot,
+    const shot = (await first.screenshot({ animations: "allow" })).toString(
+      "base64",
     );
+    const info = await first.evaluate(async (element, shot) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${shot}`;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(img, 0, 0);
+      const data = context.getImageData(0, 0, img.width, img.height).data;
+      let sx = 0,
+        sy = 0,
+        sw = 0;
+      for (let y = 0; y < img.height; y++)
+        for (let x = 0; x < img.width; x++) {
+          const v = data[(y * img.width + x) * 4];
+          if (v > 60) {
+            sx += x * v;
+            sy += y * v;
+            sw += v;
+          }
+        }
+      return {
+        moving:
+          !!element.querySelector<HTMLElement>(".lyric-syllable")!.style.length,
+        x: sx / sw,
+        y: sy / sw,
+        ink: sw,
+      };
+    }, shot);
     frames.push(info);
     if (frames.length > 1 && !info.moving && frames.at(-2)!.moving) break;
   }
@@ -24751,7 +25257,9 @@ test("device menu points at the Devices button, which turns green when open or p
   await expect(button).toHaveCSS("color", "rgb(30, 215, 96)");
 });
 
-test("lyrics page pops Up next in for the last 30 seconds and skips to it", async ({ page }) => {
+test("lyrics page pops Up next in for the last 30 seconds and skips to it", async ({
+  page,
+}) => {
   await startClient(page);
   const next = {
     ...track,
@@ -24821,7 +25329,9 @@ test("lyrics page pops Up next in for the last 30 seconds and skips to it", asyn
       }),
     { track, playback: emptyState.playback },
   );
-  await expect(page.locator(".lyric-end-credits .lyrics-up-next")).toBeVisible();
+  await expect(
+    page.locator(".lyric-end-credits .lyrics-up-next"),
+  ).toBeVisible();
   await expect(card).toContainText("Up Next");
   await expect(card).toContainText("Dracula");
   await card.click();
@@ -24914,7 +25424,8 @@ test("the Now playing card's credits never cover lines still to come", async ({
       const above = credits?.previousElementSibling;
       if (!credits || !above) return 0;
       return Math.round(
-        above.getBoundingClientRect().bottom - credits.getBoundingClientRect().top,
+        above.getBoundingClientRect().bottom -
+          credits.getBoundingClientRect().top,
       );
     });
   for (let check = 0; check < 8; check++) {
@@ -24929,7 +25440,10 @@ test("the Now playing card keeps a line above the current one up to the end", as
   await page.setViewportSize({ width: 1280, height: 760 });
   await startClient(page);
   const lines = Array.from({ length: 16 }, (_, index) => ({
-    text: index % 3 ? `Life ${index}` : `A longer line ${index} that wraps onto two rows`,
+    text:
+      index % 3
+        ? `Life ${index}`
+        : `A longer line ${index} that wraps onto two rows`,
     start_ms: 1000 + index * 2000,
     end_ms: 2900 + index * 2000,
     background: false,
@@ -25058,7 +25572,8 @@ test("Now playing card credits let go when the lyrics scroll back up", async ({
       const above = credits?.previousElementSibling;
       if (!credits || !above) return 0;
       return Math.round(
-        above.getBoundingClientRect().bottom - credits.getBoundingClientRect().top,
+        above.getBoundingClientRect().bottom -
+          credits.getBoundingClientRect().top,
       );
     });
   await page.waitForTimeout(400);
@@ -25071,133 +25586,157 @@ test("Now playing card credits let go when the lyrics scroll back up", async ({
 // Room below the credits keeps the scroll resting above the end, with the
 // current line holding it, as long pages do.
 for (const room of [0, 320])
-test(`credits in view stay whole when a pause's dots open near the end (${room}px below)`, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 760 });
-  await startClient(page);
-  await page.addStyleTag({
-    content: `.lyrics-page .lyric-scroll > .lyric-end-credits { margin-bottom: ${room}px; }`,
-  });
-  await page.evaluate(
-    (settings) =>
-      (window as any).__clientTest.emit({
-        type: "settings",
-        settings: {
-          ...settings,
-          lyrics_pinned_footer: "no_writers",
-          lyric_size: 20,
-        },
-      }),
-    emptyState.settings,
-  );
-  const line = (start: number, text: string) => ({
-    text,
-    start_ms: start,
-    end_ms: start + 2000,
-    background: false,
-    opposite: false,
-    words: [],
-    translation: "",
-    romanization: "",
-  });
-  const lines = [
-    ...Array.from({ length: 30 }, (_, index) => line(1000 + index * 2000, `Line ${index}`)),
-    line(75000, "Closing line"),
-    line(77000, "Closing line two"),
-    line(79000, "Closing line three"),
-  ];
-  const emitAt = (progress: number) =>
-    page.evaluate(
-      ({ track, playback, progress }) =>
-        (window as any).__clientTest.emit({
-          type: "playback",
-          playback: {
-            ...playback,
-            item: { ...track, duration_ms: 84000 },
-            is_playing: false,
-            progress_ms: progress,
-          },
-          observed_at: Date.now(),
-          changed: true,
-        }),
-      { track, playback: emptyState.playback, progress },
-    );
-  await emitAt(58000);
-  await page.evaluate(
-    ({ track, lines }) =>
-      (window as any).__clientTest.emit({
-        type: "lyrics",
-        uri: track.uri,
-        lyrics: { source: "spotify", synced: true, instrumental: false, lines, songwriters: ["Writer One", "Writer Two"] },
-      }),
-    { track, lines },
-  );
-  await page.getByTitle("Lyrics", { exact: true }).click();
-  const scroller = page.locator(".lyrics-page .lyric-scroll");
-  const credits = page.locator(".lyrics-page .lyric-scroll > .lyric-end-credits");
-  const overhang = () =>
-    page.evaluate(() => {
-      const box = document.querySelector(".lyrics-page .lyric-scroll")!.getBoundingClientRect();
-      const end = document
-        .querySelector(".lyrics-page .lyric-scroll > .lyric-end-credits")!
-        .getBoundingClientRect();
-      return Math.round(end.bottom - box.bottom);
+  test(`credits in view stay whole when a pause's dots open near the end (${room}px below)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await startClient(page);
+    await page.addStyleTag({
+      content: `.lyrics-page .lyric-scroll > .lyric-end-credits { margin-bottom: ${room}px; }`,
     });
-  await expect(credits).toBeVisible();
-  await expect(scroller).toBeVisible();
-  await expect.poll(overhang).toBeLessThanOrEqual(1);
-  // Played on, not a seek: the last line before the pause scrolls in, then
-  // the dots open as it ends.
-  const resting = () =>
-    scroller.evaluate(
-      (box) =>
+    await page.evaluate(
+      (settings) =>
+        (window as any).__clientTest.emit({
+          type: "settings",
+          settings: {
+            ...settings,
+            lyrics_pinned_footer: "no_writers",
+            lyric_size: 20,
+          },
+        }),
+      emptyState.settings,
+    );
+    const line = (start: number, text: string) => ({
+      text,
+      start_ms: start,
+      end_ms: start + 2000,
+      background: false,
+      opposite: false,
+      words: [],
+      translation: "",
+      romanization: "",
+    });
+    const lines = [
+      ...Array.from({ length: 30 }, (_, index) =>
+        line(1000 + index * 2000, `Line ${index}`),
+      ),
+      line(75000, "Closing line"),
+      line(77000, "Closing line two"),
+      line(79000, "Closing line three"),
+    ];
+    const emitAt = (progress: number) =>
+      page.evaluate(
+        ({ track, playback, progress }) =>
+          (window as any).__clientTest.emit({
+            type: "playback",
+            playback: {
+              ...playback,
+              item: { ...track, duration_ms: 84000 },
+              is_playing: false,
+              progress_ms: progress,
+            },
+            observed_at: Date.now(),
+            changed: true,
+          }),
+        { track, playback: emptyState.playback, progress },
+      );
+    await emitAt(58000);
+    await page.evaluate(
+      ({ track, lines }) =>
+        (window as any).__clientTest.emit({
+          type: "lyrics",
+          uri: track.uri,
+          lyrics: {
+            source: "spotify",
+            synced: true,
+            instrumental: false,
+            lines,
+            songwriters: ["Writer One", "Writer Two"],
+          },
+        }),
+      { track, lines },
+    );
+    await page.getByTitle("Lyrics", { exact: true }).click();
+    const scroller = page.locator(".lyrics-page .lyric-scroll");
+    const credits = page.locator(
+      ".lyrics-page .lyric-scroll > .lyric-end-credits",
+    );
+    const overhang = () =>
+      page.evaluate(() => {
+        const box = document
+          .querySelector(".lyrics-page .lyric-scroll")!
+          .getBoundingClientRect();
+        const end = document
+          .querySelector(".lyrics-page .lyric-scroll > .lyric-end-credits")!
+          .getBoundingClientRect();
+        return Math.round(end.bottom - box.bottom);
+      });
+    await expect(credits).toBeVisible();
+    await expect(scroller).toBeVisible();
+    await expect.poll(overhang).toBeLessThanOrEqual(1);
+    // Played on, not a seek: the last line before the pause scrolls in, then
+    // the dots open as it ends.
+    const resting = () =>
+      scroller.evaluate(
+        (box) =>
+          new Promise<number>((resolve) => {
+            const from = box.scrollTop;
+            setTimeout(() => resolve(Math.abs(box.scrollTop - from)), 300);
+          }),
+      );
+    await emitAt(59500);
+    await page.waitForTimeout(1500);
+    await expect.poll(resting).toBe(0);
+    await emitAt(60800);
+    // Read after layout, as painted: a later observer runs after the view's.
+    const worst = page.evaluate(
+      () =>
         new Promise<number>((resolve) => {
-          const from = box.scrollTop;
-          setTimeout(() => resolve(Math.abs(box.scrollTop - from)), 300);
+          const box = document.querySelector(".lyrics-page .lyric-scroll")!;
+          const end = box.querySelector(":scope > .lyric-end-credits")!;
+          let worst = 0;
+          const read = () => {
+            const off =
+              end.getBoundingClientRect().bottom -
+              box.getBoundingClientRect().bottom;
+            // The lyrics running into the pinned credits.
+            const into =
+              (
+                end.previousElementSibling as HTMLElement
+              ).getBoundingClientRect().bottom -
+              end.getBoundingClientRect().top;
+            worst = Math.max(worst, Math.abs(off - first), into - firstInto);
+          };
+          const firstInto =
+            (end.previousElementSibling as HTMLElement).getBoundingClientRect()
+              .bottom - end.getBoundingClientRect().top;
+          const first =
+            end.getBoundingClientRect().bottom -
+            box.getBoundingClientRect().bottom;
+          const observer = new ResizeObserver(read);
+          box
+            .querySelectorAll(".lyric-wait")
+            .forEach((row) => observer.observe(row));
+          setTimeout(() => {
+            observer.disconnect();
+            resolve(Math.round(worst * 100) / 100);
+          }, 1200);
         }),
     );
-  await emitAt(59500);
-  await page.waitForTimeout(1500);
-  await expect.poll(resting).toBe(0);
-  await emitAt(60800);
-  // Read after layout, as painted: a later observer runs after the view's.
-  const worst = page.evaluate(
-    () =>
-      new Promise<number>((resolve) => {
-        const box = document.querySelector(".lyrics-page .lyric-scroll")!;
-        const end = box.querySelector(":scope > .lyric-end-credits")!;
-        let worst = 0;
-        const read = () => {
-          const off = end.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
-          // The lyrics running into the pinned credits.
-          const into =
-            (end.previousElementSibling as HTMLElement).getBoundingClientRect().bottom -
-            end.getBoundingClientRect().top;
-          worst = Math.max(worst, Math.abs(off - first), into - firstInto);
-        };
-        const firstInto =
-          (end.previousElementSibling as HTMLElement).getBoundingClientRect().bottom -
-          end.getBoundingClientRect().top;
-        const first = end.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
-        const observer = new ResizeObserver(read);
-        box.querySelectorAll(".lyric-wait").forEach((row) => observer.observe(row));
-        setTimeout(() => {
-          observer.disconnect();
-          resolve(Math.round(worst * 100) / 100);
-        }, 1200);
-      }),
-  );
-  await emitAt(61600);
-  // The lyrics may graze the credits' top padding by a few pixels while
-  // the scroll catches up with the growth; the text never meets.
-  expect(await worst).toBeLessThanOrEqual(3);
-  // Held credits are at the end, so the bottom fade never covers them.
-  await expect(scroller).toHaveAttribute("data-hold-end", "");
-  await scroller.evaluate((box) => box.setAttribute("data-at-end", "false"));
-  await expect(scroller).toHaveCSS("--lyric-end-alpha", "1");
-  await expect(page.locator(".lyric-wait:not([aria-hidden='true'])")).toHaveCount(1);
-  await page.waitForTimeout(500);
-  await expect.poll(overhang).toBeLessThanOrEqual(1);
-});
+    await emitAt(61600);
+    // The lyrics may graze the credits' top padding by a few pixels while
+    // the scroll catches up with the growth; the text never meets.
+    expect(await worst).toBeLessThanOrEqual(3);
+    // Held credits are at the end, so the bottom fade never covers them.
+    await expect(scroller).toHaveAttribute("data-hold-end", "");
+    await scroller.evaluate((box) => box.setAttribute("data-at-end", "false"));
+    await expect(scroller).toHaveCSS("--lyric-end-alpha", "1");
+    await expect(
+      page.locator(".lyric-wait:not([aria-hidden='true'])"),
+    ).toHaveCount(1);
+    await page.waitForTimeout(500);
+    await expect.poll(overhang).toBeLessThanOrEqual(1);
+  });
 
 const noLyricsAs = async (page: Page, account: object) => {
   await page.addInitScript(
@@ -25329,7 +25868,9 @@ test("Trusted members send a song without lyrics as instrumental", async ({
       ]),
     )
     .toEqual([[null, track.uri]]);
-  await expect(page.getByText("Sent to Lyssna for review as instrumental.")).toBeVisible();
+  await expect(
+    page.getByText("Sent to Lyssna for review as instrumental."),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Open TTML Creator" }).click();
   await expect(
     page
@@ -25354,7 +25895,11 @@ test("admins can choose an account to upload lyrics as", async ({ page }) => {
       ...test.answers,
       lyssna_act_as: null,
       lyssna_act_as_find: [
-        { id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", username: "Reserved Artist", reserved: true },
+        {
+          id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
+          username: "Reserved Artist",
+          reserved: true,
+        },
       ],
       lyssna_act_as_set: {
         id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
@@ -25365,16 +25910,26 @@ test("admins can choose an account to upload lyrics as", async ({ page }) => {
   });
   await openSettings(page);
   const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
-  await expect(dialog.getByText("Upload as another account", { exact: true }).first()).toBeVisible();
+  await expect(
+    dialog.getByText("Upload as another account", { exact: true }).first(),
+  ).toBeVisible();
   await dialog.getByLabel("Account name or user ID").fill("Reserved");
   await dialog.getByRole("button", { name: "Reserved Artist" }).click();
-  await expect(dialog.getByText("Uploading as Reserved Artist", { exact: true }).first()).toBeVisible();
-  expect(await commandArgs(page, "lyssna_act_as_find")).toEqual([{ query: "Reserved" }]);
+  await expect(
+    dialog.getByText("Uploading as Reserved Artist", { exact: true }).first(),
+  ).toBeVisible();
+  expect(await commandArgs(page, "lyssna_act_as_find")).toEqual([
+    { query: "Reserved" },
+  ]);
   expect(await commandArgs(page, "lyssna_act_as_set")).toEqual([
     { id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", username: "Reserved Artist" },
   ]);
-  await dialog.getByRole("button", { name: "Stop uploading as Reserved Artist" }).click();
-  await expect(dialog.getByText("Upload as another account", { exact: true }).first()).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Stop uploading as Reserved Artist" })
+    .click();
+  await expect(
+    dialog.getByText("Upload as another account", { exact: true }).first(),
+  ).toBeVisible();
   expect(await commandArgs(page, "lyssna_act_as_clear")).toHaveLength(1);
 });
 
@@ -25425,7 +25980,10 @@ test("TTML Creator matches a local file to an ISRC before it can be submitted", 
     .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const submit = creator.getByRole("button", { name: /Submit to Lyssna/ });
-  await expect(submit).toHaveAttribute("title", "Match this local file to an ISRC first");
+  await expect(submit).toHaveAttribute(
+    "title",
+    "Match this local file to an ISRC first",
+  );
   await creator.getByLabel("ISRC or Spotify link").fill("USAT21811534");
   await creator.getByRole("button", { name: "Match", exact: true }).click();
   await expect(creator.getByLabel("ISRC or Spotify link")).toHaveCount(0);
@@ -25458,7 +26016,10 @@ test("TTML Creator clears the whole draft after a second click", async ({
   const clear = creator.getByRole("button", { name: "Clear draft" }).first();
   await clear.click();
   await expect(creator.locator(".ttml-card").first()).toBeVisible();
-  await creator.getByRole("button", { name: "Click again to clear" }).first().click();
+  await creator
+    .getByRole("button", { name: "Click again to clear" })
+    .first()
+    .click();
   await expect(creator.locator(".ttml-card")).toHaveCount(0);
   await page.waitForTimeout(300);
   await expect(creator.locator(".ttml-card")).toHaveCount(0);
@@ -25489,9 +26050,8 @@ test("the lyrics toolbar chooses the lyrics source for the playing song", async 
   const below = await menu.evaluate(
     (list) =>
       list.getBoundingClientRect().top >=
-      document
-        .querySelector('[data-icon="source"]')!
-        .getBoundingClientRect().bottom,
+      document.querySelector('[data-icon="source"]')!.getBoundingClientRect()
+        .bottom,
   );
   expect(below).toBe(true);
   await page.locator(".popover-dismiss").click();
@@ -25533,7 +26093,12 @@ test("backing vocals get their word layers before they start", async ({
       });
       host.emit({
         type: "playback",
-        playback: { ...playback, item: track, is_playing: false, progress_ms: 5000 },
+        playback: {
+          ...playback,
+          item: track,
+          is_playing: false,
+          progress_ms: 5000,
+        },
         observed_at: Date.now(),
         changed: false,
       });
@@ -25655,7 +26220,9 @@ test("Spotify Free caps quality at High and Soloist hides crossfade, keeping the
 }) => {
   await startClient(page);
   await openSettings(page, "Playback");
-  const crossfade = page.locator(".setting-row", { hasText: "Crossfade songs" });
+  const crossfade = page.locator(".setting-row", {
+    hasText: "Crossfade songs",
+  });
   await expect(crossfade).toBeVisible();
   await page.getByLabel("Play through Spotify Soloist").click();
   await page
@@ -25737,7 +26304,9 @@ test("snow falls behind a winter song's lyrics only in its season", async ({
 test("TTML Creator keeps Genius's sections when it starts from nothing", async ({
   page,
 }) => {
-  await page.addInitScript(() => ((window as any).__lyssnaAccount = { id: "me", role: "user" }));
+  await page.addInitScript(
+    () => ((window as any).__lyssnaAccount = { id: "me", role: "user" }),
+  );
   await startClient(page);
   await openSettings(page, "Tools");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
@@ -25757,7 +26326,10 @@ test("TTML Creator keeps Genius's sections when it starts from nothing", async (
       lyrics: { source: "none", synced: false, instrumental: false, lines: [] },
     }),
   );
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   await creator.getByRole("button", { name: "Genius", exact: true }).click();
   await creator
@@ -25807,7 +26379,10 @@ test("TTML Creator's Genius asks for a Lyssna sign-in and sends lines in the API
     (window as any).__lyssnaAccount = { id: "me", role: "user" };
     window.dispatchEvent(new Event("focus"));
   });
-  await page.locator(".player-extras").getByTitle("Lyrics", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("Lyrics", { exact: true })
+    .click();
   await page
     .locator(".player-extras")
     .getByTitle("TTML Creator", { exact: true })
@@ -25837,9 +26412,15 @@ test("Discord status for the TTML Creator needs a Discord-linked Lyssna account 
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
   const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
-  await dialog.getByRole("switch", { name: "TTML Creator", exact: true }).check();
-  const discord = dialog.getByRole("switch", { name: "Show syncing on Discord" });
-  await expect(dialog).toContainText("Sign in to Lyssna with Discord to use this.");
+  await dialog
+    .getByRole("switch", { name: "TTML Creator", exact: true })
+    .check();
+  const discord = dialog.getByRole("switch", {
+    name: "Show syncing on Discord",
+  });
+  await expect(dialog).toContainText(
+    "Sign in to Lyssna with Discord to use this.",
+  );
   await dialog.getByRole("button", { name: "Close settings" }).click();
   await page.evaluate(() => {
     (window as any).__lyssnaAccount = { id: "me", role: "user", discord: true };
@@ -25848,7 +26429,10 @@ test("Discord status for the TTML Creator needs a Discord-linked Lyssna account 
   await expect(dialog).not.toContainText("Sign in to Lyssna with Discord");
   await discord.check();
   await dialog.getByRole("button", { name: "Close settings" }).click();
-  await page.locator(".player-extras").getByTitle("TTML Creator", { exact: true }).click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
   await expect
     .poll(
       () =>
@@ -25928,7 +26512,9 @@ test("the profile chip beside search opens the Lyssna account", async ({
     return name.top + name.height / 2 - (box.top + box.height / 2);
   });
   expect(
-    await chip.locator("span").evaluate((name) => getComputedStyle(name).textBoxTrim),
+    await chip
+      .locator("span")
+      .evaluate((name) => getComputedStyle(name).textBoxTrim),
   ).toBe("trim-both");
   // Windows display scaling keeps the capitals centred too.
   const cdp = await page.context().newCDPSession(page);
@@ -26179,15 +26765,18 @@ test("a refused account opens the Soloist setup guide, which follows each step",
   await expect(keyStep.getByRole("alert")).toContainText(
     "doesn't look like a Soloist API key",
   );
-  await expect(keyStep.getByRole("button", { name: "Save key" })).toBeDisabled();
+  await expect(
+    keyStep.getByRole("button", { name: "Save key" }),
+  ).toBeDisabled();
   await key.fill("abcdEFGH1234_-.xyz");
   await keyStep.getByRole("button", { name: "Save key" }).click();
   await expect
     .poll(() =>
-      page.evaluate(() =>
-        (window as any).__clientTest.commands.find(
-          (entry: any) => entry.command === "soloist_key",
-        )?.args.key,
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands.find(
+            (entry: any) => entry.command === "soloist_key",
+          )?.args.key,
       ),
     )
     .toBe("abcdEFGH1234_-.xyz");
@@ -26205,4 +26794,222 @@ test("a refused account opens the Soloist setup guide, which follows each step",
   const done = page.getByRole("alertdialog", { name: "Soloist is ready" });
   await done.getByRole("button", { name: "Done" }).click();
   await expect(done).toHaveCount(0);
+});
+
+test("Connection pill shows each service and copies diagnostics", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__presetAnswers = {
+      connection_check: {
+        checked_at: Date.UTC(2026, 11, 21, 18, 4),
+        version: "0.9.0",
+        os: "windows",
+        arch: "x86_64",
+        probes: [
+          {
+            id: "lyssna_api",
+            label: "Lyssna API",
+            health: "ok",
+            status: 200,
+            latency_ms: 84,
+            detail: "Healthy",
+          },
+          {
+            id: "lyssna_key",
+            label: "App key",
+            health: "ok",
+            status: 200,
+            latency_ms: 91,
+            detail: "Accepted",
+          },
+          {
+            id: "lyssna_account",
+            label: "Lyssna account",
+            health: "down",
+            status: null,
+            latency_ms: 8003,
+            detail: "Cannot reach Lyssna: Timed out",
+          },
+          {
+            id: "website",
+            label: "lyssna.org",
+            health: "ok",
+            status: 200,
+            latency_ms: 62,
+            detail: "Reachable",
+          },
+          {
+            id: "updates",
+            label: "Update server",
+            health: "ok",
+            status: 200,
+            latency_ms: 47,
+            detail: "Reachable",
+          },
+          {
+            id: "spotify",
+            label: "Spotify Web API",
+            health: "ok",
+            status: 401,
+            latency_ms: 38,
+            detail: "Reachable",
+          },
+          {
+            id: "lyrics_provider",
+            label: "Lyrics provider",
+            health: "skipped",
+            status: null,
+            latency_ms: null,
+            detail: "Not configured",
+          },
+        ],
+      },
+    };
+  });
+  await startClient(page);
+  const pill = page.locator(".connection-pill");
+  await expect(pill).toHaveText("Issues", { timeout: 10_000 });
+  await pill.click();
+  const panel = page.getByRole("dialog", { name: "Connection status" });
+  await expect(panel).toContainText("Cannot reach Lyssna: Timed out");
+  await expect(panel).toContainText("Player");
+  await page.waitForTimeout(300);
+  if (process.env.CONNECTION_SHOTS)
+    await page.screenshot({
+      path: `${process.env.CONNECTION_SHOTS}/connection-dark.png`,
+      clip: { x: 960, y: 0, width: 640, height: 560 },
+    });
+  const offsets = await page.evaluate(() =>
+    [
+      [".connection-pill", ".connection-label"],
+      [".connection-pill", ".connection-dot"],
+      [".connection-copy", ".connection-copy span"],
+      [".connection-copy", ".connection-copy svg"],
+    ].map(([box, inner]) => {
+      const outer = document.querySelector(box)!.getBoundingClientRect();
+      const text = document.querySelector(inner)!.getBoundingClientRect();
+      return text.top + text.height / 2 - (outer.top + outer.height / 2);
+    }),
+  );
+  for (const offset of offsets) expect(Math.abs(offset)).toBeLessThan(0.6);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await panel.getByRole("button", { name: "Copy diagnostics" }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain(
+    "- Lyssna account: DOWN (8003 ms) — Cannot reach Lyssna: Timed out",
+  );
+  expect(copied).toContain("Version 0.9.0 · Windows x86_64");
+  if (process.env.CONNECTION_SHOTS) {
+    await page.evaluate(() =>
+      document.querySelector(".application")?.classList.add("liquid-glass"),
+    );
+    await page.waitForTimeout(300);
+    await page.screenshot({
+      path: `${process.env.CONNECTION_SHOTS}/connection-glass.png`,
+      clip: { x: 960, y: 0, width: 640, height: 560 },
+    });
+  }
+});
+
+test("Connection pill shows the API ping when everything is healthy", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const ok = (id: string, label: string, latency_ms: number) => ({
+      id,
+      label,
+      health: "ok",
+      status: 200,
+      latency_ms,
+      detail: "Reachable",
+    });
+    (window as any).__presetAnswers = {
+      connection_check: {
+        checked_at: Date.UTC(2026, 11, 21, 18, 4),
+        version: "0.9.0",
+        os: "windows",
+        arch: "x86_64",
+        probes: [
+          ok("lyssna_api", "Lyssna API", 84),
+          ok("lyssna_key", "App key", 91),
+          ok("website", "lyssna.org", 62),
+        ],
+      },
+    };
+  });
+  await startClient(page);
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "native",
+      ready: true,
+      status: "Lyssna (test) ready",
+    }),
+  );
+  const pill = page.locator(".connection-pill");
+  await expect(pill).toHaveText("84 ms", { timeout: 10_000 });
+  await expect(pill).toHaveClass(/\bok\b/);
+  if (process.env.CONNECTION_SHOTS) {
+    await pill.click();
+    await page.waitForTimeout(300);
+    await page.screenshot({
+      path: `${process.env.CONNECTION_SHOTS}/connection-ok.png`,
+      clip: { x: 960, y: 0, width: 640, height: 420 },
+    });
+  }
+});
+
+test("Connection pill says when a service is rate limiting", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__presetAnswers = {
+      connection_check: {
+        checked_at: Date.UTC(2026, 11, 21, 18, 4),
+        version: "0.9.0",
+        os: "windows",
+        arch: "x86_64",
+        probes: [
+          {
+            id: "lyssna_api",
+            label: "Lyssna API",
+            health: "ok",
+            status: 200,
+            latency_ms: 84,
+            detail: "Healthy",
+          },
+          {
+            id: "spotify",
+            label: "Spotify Web API",
+            health: "degraded",
+            status: 401,
+            latency_ms: 38,
+            detail:
+              "Rate limited by Spotify; retry in 12 min. Playback still works",
+          },
+        ],
+      },
+    };
+  });
+  await startClient(page);
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "native",
+      ready: true,
+      status: "Lyssna (test) ready",
+    }),
+  );
+  const pill = page.locator(".connection-pill");
+  await expect(pill).toHaveText("Rate limited", { timeout: 10_000 });
+  await pill.click();
+  await expect(
+    page.getByRole("dialog", { name: "Connection status" }),
+  ).toContainText("retry in 12 min");
+  if (process.env.CONNECTION_SHOTS) {
+    await page.waitForTimeout(300);
+    await page.screenshot({
+      path: `${process.env.CONNECTION_SHOTS}/connection-rate.png`,
+      clip: { x: 960, y: 0, width: 640, height: 300 },
+    });
+  }
 });

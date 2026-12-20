@@ -7769,6 +7769,24 @@ async fn lyssna_sign_in(
     Ok(account)
 }
 #[tauri::command]
+async fn connection_check() -> std::result::Result<crate::connection_check::Report, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::auth::http_client().map(|client| crate::connection_check::run(&client))
+    })
+    .await
+    .map_err(|_| "Connection check worker unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
+async fn connection_ping() -> std::result::Result<crate::connection_check::Probe, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::auth::http_client().map(|client| crate::connection_check::ping(&client))
+    })
+    .await
+    .map_err(|_| "Connection check worker unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
 fn lyssna_cancel_sign_in() {
     LYSSNA_SIGN_IN_CANCELLED.store(true, Ordering::Relaxed);
 }
@@ -13057,6 +13075,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_pulled_syncs,
             lyssna_sign_in,
             lyssna_cancel_sign_in,
+            connection_check,
+            connection_ping,
             lyssna_sign_out,
             lyssna_act_as,
             lyrics_song_source,

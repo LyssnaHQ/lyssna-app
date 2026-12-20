@@ -327,6 +327,7 @@
 
 /* Menus become frosted popovers. */
 .liquid-glass .popover,
+.liquid-glass .connection-panel,
 .liquid-glass .profile-menu,
 .liquid-glass .app-menu,
 .liquid-glass .app-submenu,
@@ -393,6 +394,7 @@
   background-position: 0 100%;
   background-repeat: no-repeat;
 }
+.liquid-glass .connection-panel,
 .liquid-glass .profile-menu,
 .liquid-glass .app-menu,
 .liquid-glass .app-submenu,

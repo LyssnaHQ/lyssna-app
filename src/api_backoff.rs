@@ -38,6 +38,25 @@ impl std::fmt::Display for CoolingDown {
     }
 }
 impl std::error::Error for CoolingDown {}
+/// Seconds left on the longest Spotify Web API cooldown any app id has saved.
+pub fn longest_remaining() -> u64 {
+    let Some(dir) = crate::config::data_dir()
+        .ok()
+        .map(|root| root.join("spotify-cooldown"))
+    else {
+        return 0;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| std::fs::read(entry.path()).ok())
+        .filter_map(|bytes| serde_json::from_slice::<u64>(&bytes).ok())
+        .map(|until| until.saturating_sub(now()))
+        .max()
+        .unwrap_or_default()
+}
 impl Backoff {
     pub fn new(client_id: &str) -> Self {
         let key = Sha256::digest(client_id)

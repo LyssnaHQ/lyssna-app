@@ -19,6 +19,7 @@ pub mod catalogue;
 pub mod chrome_release;
 pub mod collection;
 pub mod config;
+pub mod connection_check;
 mod creator_stream;
 pub mod credential;
 #[cfg(feature = "desktop")]

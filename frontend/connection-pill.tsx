@@ -1,0 +1,358 @@
+import { Copy, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { rpc } from "./bridge";
+import type { ProviderStatus } from "./types";
+
+export type Health = "ok" | "degraded" | "down" | "skipped";
+
+export interface Probe {
+  id: string;
+  label: string;
+  health: Health;
+  status: number | null;
+  latency_ms: number | null;
+  detail: string;
+}
+
+export interface ConnectionReport {
+  checked_at: number;
+  version: string;
+  os: string;
+  arch: string;
+  probes: Probe[];
+}
+
+export interface AppSide {
+  providers: ProviderStatus[];
+  loginIssue?: string | null;
+  nativeReady: boolean;
+  nativeStatus: string;
+  lyricError: string;
+  keysRefused: boolean;
+}
+
+interface Row {
+  label: string;
+  health: Health;
+  detail: string;
+  latency?: number | null;
+}
+
+const RECHECK_MS = 10 * 60 * 1000;
+const PING_MS = 60 * 1000;
+const OS_NAME: Record<string, string> = {
+  windows: "Windows",
+  macos: "macOS",
+  linux: "Linux",
+};
+export const osName = (os: string) => OS_NAME[os] ?? os;
+const PROVIDER_LABEL: Record<string, string> = {
+  spotify: "Spotify session",
+  youtube_music: "YouTube Music session",
+};
+// A probe that fails here breaks the whole app, not just one feature.
+const CRITICAL = new Set(["lyssna_api", "spotify"]);
+
+export function appRows(app: AppSide): Row[] {
+  const rows: Row[] = app.providers
+    .filter((provider) => provider.state !== "disconnected")
+    .map((provider) => ({
+      label: PROVIDER_LABEL[provider.id] ?? provider.id,
+      health:
+        provider.state === "connected"
+          ? "ok"
+          : provider.state === "error"
+            ? "down"
+            : "degraded",
+      detail:
+        provider.error ||
+        (provider.state === "connected"
+          ? `Signed in${provider.profile?.display_name ? ` as ${provider.profile.display_name}` : ""}`
+          : "Connecting"),
+    }));
+  if (app.loginIssue)
+    rows.push({ label: "Sign-in", health: "down", detail: app.loginIssue });
+  const settling = /connecting|starting|offline|retry|fail|error/i.test(
+    app.nativeStatus,
+  );
+  rows.push({
+    label: "Player",
+    health: app.keysRefused
+      ? "down"
+      : app.nativeReady && !settling
+        ? "ok"
+        : "degraded",
+    detail: app.keysRefused
+      ? "Spotify refused audio keys to this player"
+      : app.nativeStatus || (app.nativeReady ? "Ready" : "Starting"),
+  });
+  if (app.lyricError)
+    rows.push({ label: "Lyrics", health: "degraded", detail: app.lyricError });
+  return rows;
+}
+
+export function overall(
+  report: ConnectionReport | null,
+  app: AppSide,
+  online: boolean,
+): Health | "checking" {
+  if (!online) return "down";
+  const rows = appRows(app);
+  const probes = report?.probes ?? [];
+  if (
+    rows.some((row) => row.health === "down" && row.label !== "Lyrics") ||
+    probes.some((probe) => probe.health === "down" && CRITICAL.has(probe.id))
+  )
+    return "down";
+  if (
+    rows.some((row) => row.health !== "ok") ||
+    probes.some(
+      (probe) => probe.health === "down" || probe.health === "degraded",
+    )
+  )
+    return "degraded";
+  return report ? "ok" : "checking";
+}
+
+export function diagnosticsText(
+  report: ConnectionReport | null,
+  app: AppSide,
+  online: boolean,
+): string {
+  const line = (row: Row) =>
+    `- ${row.label}: ${row.health.toUpperCase()}${row.latency != null ? ` (${row.latency} ms)` : ""}${row.detail ? ` — ${row.detail}` : ""}`;
+  const lines = [
+    "Lyssna diagnostics",
+    report
+      ? `Version ${report.version} · ${osName(report.os)} ${report.arch}`
+      : "Version unknown",
+    `Checked ${report ? new Date(report.checked_at).toISOString() : "never"}`,
+    `Network: ${online ? "online" : "offline"}`,
+    "",
+    "Services",
+    ...(report?.probes ?? []).map((probe) =>
+      line({
+        label: probe.status
+          ? `${probe.label} [HTTP ${probe.status}]`
+          : probe.label,
+        health: probe.health,
+        detail: probe.detail,
+        latency: probe.latency_ms,
+      }),
+    ),
+    "",
+    "App",
+    ...appRows(app).map(line),
+  ];
+  return lines.join("\n");
+}
+
+const LABEL = {
+  ok: "Connected",
+  degraded: "Issues",
+  down: "Connection problem",
+  skipped: "Connected",
+  checking: "Checking",
+} as const;
+
+export function ConnectionPill({ app }: { app: AppSide }) {
+  const [report, setReport] = useState<ConnectionReport | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [online, setOnline] = useState(navigator.onLine);
+  const root = useRef<HTMLDivElement>(null);
+  const running = useRef(false);
+
+  const check = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    setChecking(true);
+    try {
+      setReport(await rpc<ConnectionReport>("connection_check"));
+      setFailure("");
+    } catch (error) {
+      setFailure(String(error));
+    } finally {
+      running.current = false;
+      setChecking(false);
+    }
+  }, []);
+
+  const ping = useCallback(async () => {
+    if (running.current) return;
+    try {
+      const probe = await rpc<Probe>("connection_ping");
+      setReport(
+        (current) =>
+          current && {
+            ...current,
+            probes: current.probes.map((old) =>
+              old.id === probe.id ? probe : old,
+            ),
+          },
+      );
+    } catch {
+      // The next full check reports why.
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void ping();
+    }, PING_MS);
+    return () => clearInterval(timer);
+  }, [ping]);
+
+  useEffect(() => {
+    const first = setTimeout(() => void check(), 4000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void check();
+    }, RECHECK_MS);
+    const up = () => {
+      setOnline(true);
+      void check();
+    };
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, [check]);
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  const state = overall(report, app, online);
+  const rows = appRows(app);
+  const latency = report?.probes.find(
+    (probe) => probe.id === "lyssna_api",
+  )?.latency_ms;
+  const rateLimited = report?.probes.some((probe) =>
+    probe.detail.startsWith("Rate limited"),
+  );
+  const label = !online
+    ? "Offline"
+    : state === "degraded" && rateLimited
+      ? "Rate limited"
+      : state === "ok" && latency != null
+        ? `${latency} ms`
+        : LABEL[state];
+
+  return (
+    <div className="connection-root" ref={root}>
+      <button
+        className={`connection-pill ${state}${open ? " open" : ""}`}
+        aria-label={`Connection status: ${label}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={
+          state === "ok" && latency != null
+            ? `Connected, Lyssna API ping ${latency} ms`
+            : "Connection status"
+        }
+        onClick={() => {
+          setOpen((value) => !value);
+          if (!open) void check();
+        }}
+      >
+        <span className="connection-dot" aria-hidden="true" />
+        <span className="connection-label">{label}</span>
+      </button>
+      {open && (
+        <div
+          className="connection-panel"
+          role="dialog"
+          aria-label="Connection status"
+        >
+          <div className="connection-head">
+            <strong>Connection</strong>
+            <button
+              className="icon-button"
+              title="Check again"
+              aria-label="Check again"
+              disabled={checking}
+              onClick={() => void check()}
+            >
+              <RefreshCw size={15} className={checking ? "spinning" : ""} />
+            </button>
+          </div>
+          {failure && <p className="connection-failure">{failure}</p>}
+          <h4>Services</h4>
+          <ul>
+            {(report?.probes ?? []).map((probe) => (
+              <li key={probe.id} className={probe.health}>
+                <span className="connection-dot" aria-hidden="true" />
+                <span className="connection-name">{probe.label}</span>
+                <span className="connection-meta">
+                  {probe.status ? `${probe.status} · ` : ""}
+                  {probe.latency_ms != null ? `${probe.latency_ms} ms` : ""}
+                </span>
+                {probe.detail && (
+                  <span className="connection-detail">{probe.detail}</span>
+                )}
+              </li>
+            ))}
+            {!report && (
+              <li className="skipped">
+                <span className="connection-dot" aria-hidden="true" />
+                <span className="connection-name">
+                  {checking ? "Checking services…" : "Not checked yet"}
+                </span>
+              </li>
+            )}
+          </ul>
+          <h4>This app</h4>
+          <ul>
+            {rows.map((row) => (
+              <li key={row.label} className={row.health}>
+                <span className="connection-dot" aria-hidden="true" />
+                <span className="connection-name">{row.label}</span>
+                <span className="connection-detail">{row.detail}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="connection-foot">
+            <span>
+              {report
+                ? `v${report.version} · ${osName(report.os)} · ${new Date(report.checked_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+                : ""}
+            </span>
+            <button
+              className="connection-copy"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(diagnosticsText(report, app, online))
+                  .then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  });
+              }}
+            >
+              <Copy size={13} />
+              <span>{copied ? "Copied" : "Copy diagnostics"}</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

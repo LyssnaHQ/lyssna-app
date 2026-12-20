@@ -97,6 +97,9 @@ pub fn configured() -> bool {
 pub fn builtin_configured() -> bool {
     option_env!("LYSSNA_SPICY_LYRICS_KEY").is_some_and(|key| validate_public_key(key).is_ok())
 }
+pub fn reachability_url() -> Option<String> {
+    load().ok().map(|provider| provider.host)
+}
 pub fn kind() -> Option<String> {
     load().ok().map(|provider| {
         if provider.spicy_api {
