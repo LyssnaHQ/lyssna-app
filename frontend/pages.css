@@ -1622,24 +1622,43 @@
 }
 .connection-dot {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #8a8a8a;
+  overflow: visible;
+  color: #8a8a8a;
+  fill: currentColor;
 }
 :is(.connection-pill, .connection-panel li).ok .connection-dot {
-  background: #1ed760;
+  color: #1ed760;
 }
 :is(.connection-pill, .connection-panel li).degraded .connection-dot {
-  background: #f5a623;
+  color: #f5a623;
 }
 :is(.connection-pill, .connection-panel li).down .connection-dot {
-  background: #f15e6c;
+  color: #f15e6c;
 }
-.connection-pill.checking .connection-dot {
-  animation: connection-pulse 1.2s ease-in-out infinite;
+.connection-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: connection-pulse 2s ease-out infinite;
+}
+:is(.connection-pill, .connection-panel li):is(.skipped) .connection-pulse,
+.reduce-motion .connection-pulse {
+  animation: none;
+  opacity: 0;
 }
 @keyframes connection-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+.connection-pill.checking .connection-dot {
+  animation: connection-wait 1.2s ease-in-out infinite;
+}
+@keyframes connection-wait {
   50% {
     opacity: 0.35;
   }
@@ -1686,7 +1705,7 @@
 }
 .connection-panel li {
   display: grid;
-  grid-template-columns: 8px 1fr auto;
+  grid-template-columns: 10px 1fr auto;
   column-gap: 10px;
   align-items: center;
   padding: 6px 0;

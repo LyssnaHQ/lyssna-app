@@ -38,8 +38,24 @@ interface Row {
   latency?: number | null;
 }
 
+function Dot() {
+  return (
+    <svg
+      className="connection-dot"
+      viewBox="0 0 10 10"
+      width="10"
+      height="10"
+      aria-hidden="true"
+    >
+      <circle className="connection-pulse" cx="5" cy="5" r="4" />
+      <circle cx="5" cy="5" r="4" />
+    </svg>
+  );
+}
+
 const RECHECK_MS = 10 * 60 * 1000;
-const PING_MS = 60 * 1000;
+const PING_MS = 5 * 1000;
+const IDLE_PING_MS = 30 * 1000;
 const OS_NAME: Record<string, string> = {
   windows: "Windows",
   macos: "macOS",
@@ -55,20 +71,18 @@ const CRITICAL = new Set(["lyssna_api", "spotify"]);
 
 export function appRows(app: AppSide): Row[] {
   const rows: Row[] = app.providers
-    .filter((provider) => provider.state !== "disconnected")
+    .filter(
+      (provider) =>
+        provider.state === "connected" || provider.state === "error",
+    )
     .map((provider) => ({
       label: PROVIDER_LABEL[provider.id] ?? provider.id,
-      health:
-        provider.state === "connected"
-          ? "ok"
-          : provider.state === "error"
-            ? "down"
-            : "degraded",
+      health: provider.state === "connected" ? "ok" : "down",
       detail:
         provider.error ||
         (provider.state === "connected"
           ? `Signed in${provider.profile?.display_name ? ` as ${provider.profile.display_name}` : ""}`
-          : "Connecting"),
+          : "Sign-in failed"),
     }));
   if (app.loginIssue)
     rows.push({ label: "Sign-in", health: "down", detail: app.loginIssue });
@@ -198,11 +212,22 @@ export function ConnectionPill({ app }: { app: AppSide }) {
     }
   }, []);
 
+  // Fast pings only while someone is looking: a minimised or background
+  // window would otherwise hit the API every few seconds for nothing.
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void ping();
-    }, PING_MS);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const visible = document.visibilityState === "visible";
+      timer = setTimeout(
+        () => {
+          if (visible) void ping();
+          next();
+        },
+        visible && document.hasFocus() ? PING_MS : IDLE_PING_MS,
+      );
+    };
+    next();
+    return () => clearTimeout(timer);
   }, [ping]);
 
   useEffect(() => {
@@ -274,7 +299,7 @@ export function ConnectionPill({ app }: { app: AppSide }) {
           if (!open) void check();
         }}
       >
-        <span className="connection-dot" aria-hidden="true" />
+        <Dot />
         <span className="connection-label">{label}</span>
       </button>
       {open && (
@@ -300,7 +325,7 @@ export function ConnectionPill({ app }: { app: AppSide }) {
           <ul>
             {(report?.probes ?? []).map((probe) => (
               <li key={probe.id} className={probe.health}>
-                <span className="connection-dot" aria-hidden="true" />
+                <Dot />
                 <span className="connection-name">{probe.label}</span>
                 <span className="connection-meta">
                   {probe.status ? `${probe.status} · ` : ""}
@@ -313,7 +338,7 @@ export function ConnectionPill({ app }: { app: AppSide }) {
             ))}
             {!report && (
               <li className="skipped">
-                <span className="connection-dot" aria-hidden="true" />
+                <Dot />
                 <span className="connection-name">
                   {checking ? "Checking services…" : "Not checked yet"}
                 </span>
@@ -324,7 +349,7 @@ export function ConnectionPill({ app }: { app: AppSide }) {
           <ul>
             {rows.map((row) => (
               <li key={row.label} className={row.health}>
-                <span className="connection-dot" aria-hidden="true" />
+                <Dot />
                 <span className="connection-name">{row.label}</span>
                 <span className="connection-detail">{row.detail}</span>
               </li>
