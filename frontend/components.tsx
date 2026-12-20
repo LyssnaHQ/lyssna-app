@@ -285,7 +285,7 @@ export function MotionVideo({ url }: { url: string }) {
       else element.pause();
     };
     const observer = new IntersectionObserver((entries) => {
-      visible = entries[0]?.isIntersecting ?? false;
+      visible = entries.at(-1)?.isIntersecting ?? false;
       update();
     });
     observer.observe(element);
@@ -3557,8 +3557,10 @@ function CanvasArtwork({
         void element.play().catch(() => {});
       else element.pause();
     };
+    // A panel sliding in reports off-screen then on-screen in one batch;
+    // only the newest entry is current.
     const observer = new IntersectionObserver((entries) => {
-      visible = entries[0]?.isIntersecting ?? false;
+      visible = entries.at(-1)?.isIntersecting ?? false;
       update();
     });
     observer.observe(element);

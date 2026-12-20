@@ -165,7 +165,7 @@ export const Ambience = memo(function Ambience({
     sizes.observe(canvas);
     resize();
     const observer = new IntersectionObserver((entries) => {
-      visible = entries[0]?.isIntersecting ?? false;
+      visible = entries.at(-1)?.isIntersecting ?? false;
       restart();
     });
     observer.observe(canvas);
