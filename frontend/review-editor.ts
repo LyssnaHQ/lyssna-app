@@ -39,6 +39,7 @@ let request: ReviewOpen | undefined;
 let quoteContext: ReviewQuoteContext | undefined;
 let draft: ReviewDraft | undefined;
 const listeners = new Set<() => void>();
+const decidedListeners = new Set<(id: string) => void>();
 const update = () => listeners.forEach((listener) => listener());
 
 export const reviewEditor = {
@@ -68,6 +69,15 @@ export const reviewEditor = {
     if (!request || request !== expected) return;
     request = undefined;
     update();
+  },
+  onDecided(listener: (id: string) => void) {
+    decidedListeners.add(listener);
+    return () => {
+      decidedListeners.delete(listener);
+    };
+  },
+  decided(id: string) {
+    decidedListeners.forEach((listener) => listener(id));
   },
   publish(next?: ReviewDraft) {
     if (draft === next) return;

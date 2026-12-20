@@ -1048,6 +1048,7 @@ function ReviewDetail({
         void reviewPublished(submission);
         return;
       }
+      reviewEditor.decided(id);
       if (action === "approve") void reviewPublished(submission);
       onDecided(
         action === "approve"

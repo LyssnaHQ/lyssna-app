@@ -474,6 +474,10 @@ const rememberedEdit: {
     baseline?: string;
   };
 } = {};
+// A decided submission is no longer open, so the song's own Check and Submit return.
+reviewEditor.onDecided((id) => {
+  if (rememberedEdit.current?.id === id) rememberedEdit.current = undefined;
+});
 
 /** Section names offered when naming a section; any other can be typed. */
 const SECTION_NAMES = [
@@ -4019,6 +4023,13 @@ export function TtmlCreator({
   useEffect(() => {
     rememberedEdit.current = reviewEdit;
   }, [reviewEdit]);
+  useEffect(
+    () =>
+      reviewEditor.onDecided((id) =>
+        setReviewEdit((edit) => (edit?.id === id ? undefined : edit)),
+      ),
+    [],
+  );
   useEffect(() => {
     if (!pendingReview) return;
     if (playing?.uri !== pendingReview.uri)

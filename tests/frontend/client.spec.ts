@@ -19706,6 +19706,89 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await expect(panel).toContainText("Nothing waiting here.");
 });
 
+test("approving the submission open in the TTML Creator brings back Submit", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { role: "reviewer" };
+    const submission = {
+      id: "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      song_id: "1b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      song_title: "Come & Go",
+      kind: "new",
+      head_revision_id: "2b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      submitter_id: "u2",
+      submitter_name: "newcomer",
+      submitter_tier: 1,
+      status: "pending",
+      proposed_links: [
+        { platform: "spotify", external_id: "0123456789abcdefghijkl" },
+      ],
+      major_rewrite: false,
+      light_review: false,
+      priority: true,
+      submitted_at: new Date().toISOString(),
+      head_score: 0,
+      head_votes: 0,
+    };
+    host.__lyssnaReview = (args: any) => {
+      if (args.path.startsWith("/v1/queue"))
+        return args.path.includes("priority") && !host.__decided
+          ? [submission]
+          : [];
+      if (args.path.endsWith("/approve")) host.__decided = true;
+      if (args.path.endsWith("/review-lock")) return { lock: null };
+      if (args.path.endsWith("/comments")) return [];
+      if (args.path.endsWith("/ttml")) return "<tt></tt>";
+      if (args.method === "get" && args.path.startsWith("/v1/submissions/"))
+        return submission;
+      return { ...submission, status: "approved" };
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page);
+  await page.getByRole("button", { name: /^Review submissions/ }).click();
+  const panel = page.getByRole("region", { name: "Review" });
+  await panel.getByRole("button", { name: /Come & Go/ }).click();
+  await page.evaluate(() => {
+    (window as any).__clientTest.answers = {
+      parse_lyric_file: {
+        lines: [
+          {
+            text: "submitted line",
+            start_ms: 1000,
+            end_ms: 2400,
+            words: [
+              { text: "submitted ", start_ms: 1000, end_ms: 1600 },
+              { text: "line", start_ms: 1600, end_ms: 2400 },
+            ],
+            romanization: "",
+            translation: "",
+            background: false,
+            opposite: false,
+          },
+        ],
+        source: "file",
+        instrumental: false,
+        synced: true,
+      },
+    };
+  });
+  await panel.getByRole("button", { name: "Open in editor" }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const submit = creator.locator("button", { hasText: "Submit to Lyssna" });
+  await expect(creator).toBeVisible();
+  await expect(submit).toHaveCount(0);
+  await panel.getByRole("radio", { name: "Approve" }).click();
+  await panel.getByRole("radio", { name: "Minor fixes" }).click();
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(
+    page.getByText("Approved Come & Go.", { exact: true }),
+  ).toBeVisible();
+  await expect(submit).toBeVisible();
+});
+
 test("review history filters decisions and opens older comments at their timestamps", async ({
   page,
 }) => {
