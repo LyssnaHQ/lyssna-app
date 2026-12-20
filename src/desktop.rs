@@ -544,6 +544,17 @@ fn refresh_ytm_library(inner: Arc<Inner>, app: tauri::AppHandle) {
     });
 }
 
+/// Search lists the service picked in the header first, so its version of
+/// each result leads and the other service's sits in the dropdown.
+fn search_preference(inner: &Inner) -> Option<crate::providers::ProviderId> {
+    inner
+        .snapshot
+        .lock()
+        .ok()
+        .map(|snapshot| selected_browse_provider(&snapshot))
+        .or_else(|| inner.providers.effective_preferred())
+}
+
 fn apply_merged_search(
     inner: &Inner,
     app: &tauri::AppHandle,
@@ -553,7 +564,7 @@ fn apply_merged_search(
     incoming: crate::search::SearchResults,
     message: String,
 ) {
-    let preferred = inner.providers.effective_preferred();
+    let preferred = search_preference(inner);
     let merged = {
         let Ok(mut slot) = inner.search_merge.lock() else {
             return;
@@ -11725,7 +11736,7 @@ async fn search_suggestions(
     }
     let controls = signed_in_controls(&state)?;
     let ytm_bridge = has_ytm.then(|| state.0.ytm_bridge.clone());
-    let preferred = state.0.providers.effective_preferred();
+    let preferred = search_preference(&state.0);
     tauri::async_runtime::spawn_blocking(move || {
         let mut sp = controls.run(async |session| crate::search::suggest(session, &query).await)?;
         if let Some(bridge) = ytm_bridge
