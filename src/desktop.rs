@@ -8078,7 +8078,13 @@ async fn ytm_match_spotify(
             .artists
             .first()
             .map_or("", |artist| artist.name.as_str());
-        let query = format!("{} {artist}", recording.name);
+        // "Title - Remastered 2011" finds nothing on YouTube Music.
+        let title = recording
+            .name
+            .split(" - ")
+            .next()
+            .unwrap_or(&recording.name);
+        let query = format!("{title} {artist}");
         let results = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)?;
         crate::local_isrc::ytm_match_for_recording(&client, &recording, &isrcs, &results.tracks)
             .with_context(|| format!("“{}” isn't on YouTube Music", recording.name))

@@ -486,39 +486,44 @@ fn close_word(typed: &str, word: &str) -> bool {
     row[b.len()] <= 1
 }
 
-/// How well a song answers the query: the share of typed words found in its
-/// title or artists, more when a credited artist was named or the title is
-/// only typed words, less for a version (slowed, remix…) not asked for.
+/// How well a song answers the query. Typed words that name one of its
+/// artists count toward the artist; the rest must be found in the title. A
+/// matching title counts most, more again with its artist named or nothing
+/// else in it, and a version (slowed, remix…) not asked for counts less.
 fn query_score(track: &Track, typed: &[String]) -> f32 {
-    let title = words(&track.name);
-    let artists: Vec<Vec<String>> = track
+    let mut title = words(&track.name);
+    // "(feat. …)" credits sit in the title on YouTube Music.
+    if let Some(credit) = title
+        .iter()
+        .position(|word| matches!(word.as_str(), "feat" | "ft" | "featuring"))
+    {
+        title.truncate(credit);
+    }
+    let artist_words: Vec<String> = track
         .artists
         .iter()
-        .map(|artist| words(&artist.name.replace(" - Topic", "")))
+        .flat_map(|artist| words(&artist.name.replace(" - Topic", "")))
+        .filter(|word| word.len() >= 3)
         .collect();
-    let found = typed
-        .iter()
-        .filter(|typed| {
-            title
-                .iter()
-                .chain(artists.iter().flatten())
-                .any(|word| close_word(typed, word))
-        })
-        .count();
-    let mut score = found as f32 / typed.len() as f32;
-    let named = |name: &Vec<String>| {
-        !name.is_empty()
-            && name
-                .iter()
-                .all(|word| typed.iter().any(|t| close_word(t, word)))
+    let in_title = |typed: &String| title.iter().any(|word| close_word(typed, word));
+    let names_artist = |typed: &String| {
+        !in_title(typed) && artist_words.iter().any(|word| close_word(typed, word))
     };
-    if artists.iter().any(named) {
-        score += 1.0;
+    let rest: Vec<&String> = typed.iter().filter(|typed| !names_artist(typed)).collect();
+    let title_hit = if rest.is_empty() {
+        0.0
+    } else {
+        rest.iter().filter(|typed| in_title(typed)).count() as f32 / rest.len() as f32
+    };
+    let mut score = title_hit * 2.0;
+    if typed.iter().any(names_artist) {
+        score += title_hit;
     }
     // Uploads often pad the title with the artist and extra tags.
-    if title
-        .iter()
-        .all(|word| typed.iter().any(|t| close_word(t, word)))
+    if title_hit == 1.0
+        && title
+            .iter()
+            .all(|word| typed.iter().any(|typed| close_word(typed, word)))
     {
         score += 0.5;
     }
@@ -618,10 +623,20 @@ mod tests {
             song("ytm:track:c", "One More - S3RL (Slowed)", "Eunoia"),
             song("ytm:track:d", "One More", "S3RL"),
             song("ytm:track:e", "One More", "ttexyss"),
+            song("ytm:track:f", "Dance More (DJ Edit) (feat. Ella)", "S3RL"),
+            song("ytm:track:g", "Dopamine (feat. Sara)", "S3RL"),
+            song(
+                "ytm:track:h",
+                "One More (feat. Hannah Fortune)",
+                "S3RL & Atef",
+            ),
         ];
         rank_by_query(&mut tracks, "one more s3lr");
-        assert_eq!(tracks[0].uri, "ytm:track:d");
-        assert_eq!(tracks.last().map(|t| t.uri.as_str()), Some("ytm:track:c"));
+        let order: Vec<&str> = tracks.iter().map(|t| &t.uri[10..]).collect();
+        assert_eq!(&order[..2], ["d", "h"]);
+        let position = |id: &str| order.iter().position(|o| *o == id).unwrap();
+        assert!(position("a") < position("g"));
+        assert!(position("b") < position("c"));
         assert!(close_word("s3lr", "s3rl"));
         assert!(close_word("weeknd", "weekend"));
         assert!(!close_word("one", "two"));
