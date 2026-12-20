@@ -57,6 +57,7 @@
 .liquid-glass .now-playing::after,
 .liquid-glass .player-bar::after,
 .liquid-glass .popover::after,
+.liquid-glass .connection-panel::after,
 .liquid-glass .profile-menu::after,
 .liquid-glass .app-menu::after,
 .liquid-glass .app-submenu::after,
@@ -283,6 +284,18 @@
 }
 .liquid-glass .home-button:hover {
   background: light-dark(#0000001f, #ffffff1f);
+}
+.liquid-glass :is(.connection-pill, .connection-copy) {
+  background: light-dark(#00000014, #ffffff14);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: 0 1px 0 #ffffff1f inset;
+}
+.liquid-glass :is(.connection-pill:hover, .connection-pill.open, .connection-copy:hover) {
+  background: light-dark(#0000001f, #ffffff1f);
+}
+.liquid-glass .connection-panel li {
+  border-top-color: light-dark(#0000000f, #ffffff0f);
 }
 .liquid-glass .avatar {
   border-color: light-dark(#00000014, #ffffff14);
