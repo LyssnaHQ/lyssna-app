@@ -431,8 +431,19 @@ pub fn aggregate_search(
             .take(LEADING_SONGS)
             .map(|track| track.uri.clone())
             .collect();
+        let typed = words(query);
+        // The other service's top songs sometimes share no word with the query.
+        let unrelated = |uri: &String| {
+            !typed.is_empty()
+                && tracks
+                    .iter()
+                    .find(|track| &track.uri == uri)
+                    .is_some_and(|track| query_score(track, &typed) <= 0.0)
+        };
         top_results.retain(|uri| {
-            !leading.contains(uri) && !(uri_from(uri, preferred) && uri.contains(":track:"))
+            !leading.contains(uri)
+                && !(uri_from(uri, preferred) && uri.contains(":track:"))
+                && !unrelated(uri)
         });
         let first = top_results
             .iter()
@@ -666,6 +677,73 @@ mod tests {
         assert!(close_word("s3lr", "s3rl"));
         assert!(close_word("weeknd", "weekend"));
         assert!(!close_word("one", "two"));
+    }
+
+    #[test]
+    fn search_ranks_a_misspelt_title_by_the_named_artist_first() {
+        let song = |uri: &str, name: &str, artist: &str| Track {
+            uri: uri.into(),
+            name: name.into(),
+            artists: vec![Artist {
+                name: artist.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut tracks = vec![
+            song(
+                "ytm:track:a",
+                "Thick of it - The Larping Tombstone Remix (Bass cover) [yes really]",
+                "Yulo",
+            ),
+            song(
+                "ytm:track:b",
+                "The Larping Tombstone - Looping the Rooms (Remix) (romaji) Lyrics",
+                "Blu Blu",
+            ),
+            song("ytm:track:c", "Thick Of It (Remix)", "KSI"),
+            song(
+                "spotify:track:d",
+                "Chant",
+                "Hadestown Original Broadway Company",
+            ),
+            song(
+                "ytm:track:e",
+                "The Larping Tombstone - \"Thick Of It (Thick Of HiT)\" (Remix)",
+                "The Larping Tombstone",
+            ),
+        ];
+        let query = "think of it remix the larping tombstone";
+        let ytm = SearchResults {
+            tracks: tracks
+                .iter()
+                .filter(|t| t.uri.starts_with("ytm:"))
+                .cloned()
+                .collect(),
+            ..Default::default()
+        };
+        let spotify = SearchResults {
+            top_results: vec!["spotify:track:d".into()],
+            tracks: tracks
+                .iter()
+                .filter(|t| t.uri.starts_with("spotify:"))
+                .cloned()
+                .collect(),
+            ..Default::default()
+        };
+        let merged = aggregate_search(
+            vec![
+                (ProviderId::YouTubeMusic, ytm),
+                (ProviderId::Spotify, spotify),
+            ],
+            Some(ProviderId::YouTubeMusic),
+            query,
+        );
+        assert_eq!(merged.top_results[0], "ytm:track:e");
+        assert!(!merged.top_results.contains(&"spotify:track:d".to_owned()));
+        rank_by_query(&mut tracks, query);
+        let order: Vec<&str> = tracks.iter().map(|t| &t.uri[t.uri.len() - 1..]).collect();
+        assert_eq!(order[0], "e", "{order:?}");
     }
 
     #[test]

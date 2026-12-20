@@ -654,6 +654,13 @@ fn push_search_list_item(
     results: &mut SearchResults,
     plays: &mut std::collections::HashMap<String, u64>,
 ) {
+    let kind = flex_column_runs(item, 1)
+        .and_then(|runs| runs.first())
+        .and_then(|run| run.get("text"))
+        .and_then(Value::as_str);
+    if matches!(kind, Some("Episode" | "Podcast")) {
+        return;
+    }
     if heading.contains("song") || heading.contains("video") {
         if let Some(track) = parse_list_item_track(item) {
             if let Some(count) = parse_plays_from_list_item(item) {
@@ -1443,8 +1450,26 @@ pub fn search_catalogue_with_plays(
     bridge: &YtmBridge,
     query: &str,
 ) -> Result<(SearchResults, std::collections::HashMap<String, u64>)> {
+    let public = std::thread::spawn({
+        let query = query.to_owned();
+        move || public_ytm_post("/youtubei/v1/search", json!({ "query": query }))
+    });
     let response = bridge.innertube("/youtubei/v1/search", json!({ "query": query }))?;
-    Ok(parse_search_response_with_plays(&response))
+    let (mut results, mut plays) = parse_search_response_with_plays(&response);
+    // Signed-in search sometimes leaves out the top result card's song that
+    // the public search leads with, so songs only it found are added.
+    if let Ok(Ok(public)) = public.join() {
+        let (extra, extra_plays) = parse_search_response_with_plays(&public);
+        for track in extra.tracks {
+            if !results.tracks.iter().any(|t| t.uri == track.uri) {
+                if let Some(count) = extra_plays.get(&track.uri) {
+                    plays.insert(track.uri.clone(), *count);
+                }
+                results.tracks.push(track);
+            }
+        }
+    }
+    Ok((results, plays))
 }
 
 pub fn search_suggestions(bridge: &YtmBridge, query: &str) -> Result<crate::search::Suggestions> {
