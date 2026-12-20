@@ -8177,10 +8177,21 @@ button.contributor-avatar {
     #000 calc(var(--canvas-width) + 5%)
   );
 }
-/* With no lyrics beside it, the bars span the page under an instrumental's
-   Canvas and title, as they do under its cover. */
+/* An instrumental's Canvas fades out over its outer 38% on each side. The
+   bars fade with it and are gone before its solid middle. */
 .canvas-lyrics.instrumental:not(.narrow, .no-artwork) > .lyrics-visualiser {
-  mask-image: none;
+  --edge: calc((100% - var(--canvas-width)) / 2);
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(var(--edge) + var(--canvas-width) * 0.04),
+    #0008 calc(var(--edge) + var(--canvas-width) * 0.14),
+    #0002 calc(var(--edge) + var(--canvas-width) * 0.24),
+    transparent calc(var(--edge) + var(--canvas-width) * 0.32),
+    transparent calc(var(--edge) + var(--canvas-width) * 0.68),
+    #0002 calc(var(--edge) + var(--canvas-width) * 0.76),
+    #0008 calc(var(--edge) + var(--canvas-width) * 0.86),
+    #000 calc(var(--edge) + var(--canvas-width) * 0.96)
+  );
 }
 .canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser + .lyrics-album::before {
   content: "";
