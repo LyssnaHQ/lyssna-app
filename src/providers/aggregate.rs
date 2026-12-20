@@ -420,7 +420,7 @@ pub fn aggregate_search(
     }
 
     let mut tracks = aggregate_tracks(track_buckets, preferred);
-    pair_translated_titles(&mut tracks, preferred);
+    pair_translated_titles(&mut tracks, preferred, query);
     rank_by_query(&mut tracks, query);
     // The page lists top results first; without this a service that names
     // few top results is buried under the other's, and YouTube Music's own
@@ -583,8 +583,10 @@ fn latin_title(track: &Track) -> bool {
 
 /// YouTube Music lists some songs under their original-script title
 /// (ループザルーム) where Spotify uses the English one (Looping the Rooms).
-/// Within one search the artist's only such song is taken to be the same one.
-fn pair_translated_titles(tracks: &mut Vec<Track>, preferred: Option<ProviderId>) {
+/// Within one search the artist's only such title is taken to be their
+/// release that best matches the query.
+fn pair_translated_titles(tracks: &mut Vec<Track>, preferred: Option<ProviderId>, query: &str) {
+    let typed = words(query);
     let mut index = 0;
     while index < tracks.len() {
         let track = &tracks[index];
@@ -600,8 +602,10 @@ fn pair_translated_titles(tracks: &mut Vec<Track>, preferred: Option<ProviderId>
             .filter(|other| {
                 other.provider_id() == provider && same_artist(other) && !latin_title(other)
             })
-            .count();
-        let partners: Vec<usize> = tracks
+            .map(|other| normalize_title(&other.name).0)
+            .collect::<BTreeSet<_>>()
+            .len();
+        let partners: Vec<(f32, usize)> = tracks
             .iter()
             .enumerate()
             .filter(|(_, other)| {
@@ -613,9 +617,15 @@ fn pair_translated_titles(tracks: &mut Vec<Track>, preferred: Option<ProviderId>
                         || other.duration_ms == 0
                         || track.duration_ms.abs_diff(other.duration_ms) <= TRACK_DURATION_SLACK_MS)
             })
-            .map(|(at, _)| at)
+            .map(|(at, other)| (query_score(other, &typed), at))
             .collect();
-        let [partner] = partners[..] else {
+        let best = partners.iter().map(|(score, _)| *score).fold(0.0, f32::max);
+        let top: Vec<usize> = partners
+            .iter()
+            .filter(|(score, _)| *score == best && best > 0.0)
+            .map(|(_, at)| *at)
+            .collect();
+        let [partner] = top[..] else {
             index += 1;
             continue;
         };
@@ -851,16 +861,30 @@ mod tests {
                     "rusino",
                     ProviderId::YouTubeMusic,
                 ),
+                song(
+                    "ytm:track:v",
+                    "ループザルーム (feat. Hatsune Miku)",
+                    "rusino",
+                    ProviderId::YouTubeMusic,
+                ),
             ],
             ..Default::default()
         };
         let spotify = SearchResults {
-            tracks: vec![song(
-                "spotify:track:c",
-                "Looping the Rooms",
-                "rusino",
-                ProviderId::Spotify,
-            )],
+            tracks: vec![
+                song(
+                    "spotify:track:c",
+                    "Looping the Rooms",
+                    "rusino",
+                    ProviderId::Spotify,
+                ),
+                song(
+                    "spotify:track:d",
+                    "Iello Elegy (feat. HATSUNE MIKU)",
+                    "rusino",
+                    ProviderId::Spotify,
+                ),
+            ],
             ..Default::default()
         };
         let merged = aggregate_search(
@@ -871,7 +895,7 @@ mod tests {
             Some(ProviderId::YouTubeMusic),
             "looping the rooms",
         );
-        assert_eq!(merged.tracks.len(), 2);
+        assert_eq!(merged.tracks.len(), 4);
         assert_eq!(merged.tracks[0].uri, "ytm:track:b");
         assert_eq!(merged.tracks[0].alternates[0].uri, "spotify:track:c");
         assert_eq!(merged.top_results[0], "ytm:track:b");
