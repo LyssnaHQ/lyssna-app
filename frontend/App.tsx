@@ -273,7 +273,7 @@ import { LoadTtml, type LoadMode, type SavedLyrics } from "./load-ttml";
 const PUBLISHING_ROLES = ["uploader", "reviewer", "moderator", "admin"];
 import type { BulkLyric } from "./bulk-ttml";
 import { TtmlCreator } from "./ttml-creator";
-import { dismissDraft, draftPreview } from "./ttml-working";
+import { dismissDraft, draftPreview, onDraftDismissed } from "./ttml-working";
 import {
   clearTemporaryLoad,
   markTemporaryLoad,
@@ -991,6 +991,11 @@ function App() {
   }, [ttmlOpen]);
   // A draft edited in the TTML Creator shows on the Lyrics page behind it.
   const [draftDismissed, setDraftDismissed] = useState(0);
+  // Approval drops the draft from outside App, so the published lyrics show.
+  useEffect(
+    () => onDraftDismissed(() => setDraftDismissed((count) => count + 1)),
+    [],
+  );
   const playingUri = state.playback.item?.uri;
   const draftLyrics = useMemo(
     () => (center === "lyrics" ? draftPreview(playingUri) : null),
@@ -4967,7 +4972,6 @@ function App() {
                       <button
                         onClick={() => {
                           dismissDraft(playingUri);
-                          setDraftDismissed((count) => count + 1);
                         }}
                       >
                         Original lyrics

@@ -16,8 +16,19 @@ export function forgetWorking(uri: string) {
   working.delete(uri);
 }
 
+const dismissals = new Set<() => void>();
+
+export function onDraftDismissed(listener: () => void) {
+  dismissals.add(listener);
+  return () => {
+    dismissals.delete(listener);
+  };
+}
+
 export function dismissDraft(uri: string) {
+  if (dismissed.has(uri)) return;
   dismissed.add(uri);
+  dismissals.forEach((listener) => listener());
 }
 
 const SHOW_KEY = "lyssna.ttml-show-preview";
