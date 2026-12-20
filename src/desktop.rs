@@ -8043,6 +8043,35 @@ async fn lyssna_mark_instrumental(
     lyssna_changed(&state, &track);
     Ok(result)
 }
+/// The YouTube Music track for a Spotify song, so a song picked outside the
+/// app keeps playing on YouTube Music while that is the service in use.
+#[tauri::command]
+async fn ytm_match_spotify(
+    uri: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<String, String> {
+    if !uri.starts_with("spotify:track:") {
+        return Err("Not a Spotify song".into());
+    }
+    let controls = state.0.controls.clone();
+    let bridge = state.0.ytm_bridge.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<String> {
+        let client = crate::auth::http_client()?;
+        let recording = controls.track(&uri)?;
+        let isrcs = spotify_upload_isrcs(&client, &controls, &uri, recording.isrc.as_deref());
+        let artist = recording
+            .artists
+            .first()
+            .map_or("", |artist| artist.name.as_str());
+        let query = format!("{} {artist}", recording.name);
+        let results = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)?;
+        crate::local_isrc::ytm_match_for_recording(&client, &recording, &isrcs, &results.tracks)
+            .with_context(|| format!("“{}” isn't on YouTube Music", recording.name))
+    })
+    .await
+    .map_err(|_| "YouTube Music worker unavailable".to_owned())?
+    .map_err(error)
+}
 #[tauri::command]
 async fn lyssna_request_lyrics(track: Track) -> std::result::Result<i64, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -12913,6 +12942,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_review_unwatch,
             lyssna_mark_instrumental,
             lyssna_request_lyrics,
+            ytm_match_spotify,
             lyssna_published,
             lyssna_backfill_isrc,
             creator_volume,

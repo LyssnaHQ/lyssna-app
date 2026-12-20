@@ -1296,8 +1296,16 @@ function App() {
           return;
         }
         // Listen on a creator's profile plays the song here.
+        // On YouTube Music it plays that service's copy of the recording
+        // rather than switching back to Spotify.
         if (event.type === "play_uri") {
-          playRef.current?.({ command: "play", uri: event.uri });
+          if (shownService(stateRef.current) !== "youtube_music") {
+            playRef.current?.({ command: "play", uri: event.uri });
+            return;
+          }
+          void rpc<string>("ytm_match_spotify", { uri: event.uri })
+            .then((uri) => playRef.current?.({ command: "play", uri }))
+            .catch((problem) => notify(String(problem), true));
           return;
         }
         // A `lyssna://` link: taken below once signed in and ready.

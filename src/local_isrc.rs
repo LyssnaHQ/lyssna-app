@@ -655,6 +655,44 @@ fn search_ytm_isrcs(client: &Client, track: &Track) -> Vec<String> {
     Vec::new()
 }
 
+/// The YouTube Music upload of a Spotify recording: the first search result
+/// whose ISRCs include one of the recording's, else one with the same title
+/// and length to within two seconds.
+pub(crate) fn ytm_match_for_recording(
+    client: &Client,
+    recording: &Track,
+    isrcs: &[String],
+    results: &[Track],
+) -> Option<String> {
+    let close = |candidate: &&Track| {
+        candidate.uri.starts_with("ytm:track:")
+            && (recording.duration_ms == 0
+                || candidate.duration_ms == 0
+                || candidate.duration_ms.abs_diff(recording.duration_ms) <= 10_000)
+    };
+    let candidates: Vec<&Track> = results.iter().filter(close).take(5).collect();
+    if !isrcs.is_empty() {
+        for candidate in &candidates {
+            if resolve_non_spotify_all(client, candidate)
+                .iter()
+                .any(|code| isrcs.contains(code))
+            {
+                return Some(candidate.uri.clone());
+            }
+        }
+    }
+    same_recording(recording, &candidates).map(|candidate| candidate.uri.clone())
+}
+
+fn same_recording<'a>(recording: &Track, candidates: &[&'a Track]) -> Option<&'a Track> {
+    let title = alnum_words(&recording.name);
+    candidates.iter().copied().find(|candidate| {
+        alnum_words(&candidate.name) == title
+            && (recording.duration_ms == 0
+                || candidate.duration_ms.abs_diff(recording.duration_ms) <= 2_000)
+    })
+}
+
 /// The ISRC Lyssna knows a local file by, if it can be told.
 pub fn isrc(client: &Client, track: &Track) -> Option<String> {
     if !track.is_local {
@@ -820,6 +858,30 @@ fn spotify_track_id(value: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::model::{Album, Artist};
+
+    #[test]
+    fn ytm_fallback_wants_the_same_title_and_length() {
+        let song = |uri: &str, name: &str, duration_ms| Track {
+            uri: uri.into(),
+            name: name.into(),
+            duration_ms,
+            ..Default::default()
+        };
+        let recording = song("spotify:track:x", "Blinding Lights", 200_040);
+        let video = song(
+            "ytm:track:aaaaaaaaaaa",
+            "Blinding Lights (Official Video)",
+            263_000,
+        );
+        let edit = song("ytm:track:bbbbbbbbbbb", "Blinding Lights", 205_000);
+        let upload = song("ytm:track:ccccccccccc", "Blinding lights", 201_000);
+        let picked = same_recording(&recording, &[&video, &edit, &upload]);
+        assert_eq!(
+            picked.map(|t| t.uri.as_str()),
+            Some("ytm:track:ccccccccccc")
+        );
+        assert!(same_recording(&recording, &[&video, &edit]).is_none());
+    }
 
     fn track() -> Track {
         Track {
