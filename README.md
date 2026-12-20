@@ -193,7 +193,7 @@ At the time of writing, 234 Rust tests, 185 frontend unit tests and 183 browser 
     <td align="center" valign="top" width="200">
       <a href="https://github.com/jevk"><img src="https://images.weserv.nl/?url=github.com/jevk.png&w=200&h=200&fit=cover&mask=circle&output=png" width="96" alt="Jevk"></a><br>
       <b>Jevk</b><br>
-      <sub>YouTube Music and TTML Creator</sub>
+      <sub>YouTube Music and TTML Creator fixes</sub>
     </td>
   </tr>
 </table>

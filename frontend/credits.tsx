@@ -20,7 +20,7 @@ export const PEOPLE = [
     name: "Toxic_Cookie",
     role: "YouTube Music integration",
   },
-  { login: "jevk", name: "Jevk", role: "YouTube Music and TTML Creator" },
+  { login: "jevk", name: "Jevk", role: "YouTube Music and TTML Creator fixes" },
 ] as const;
 
 /** Who Lyssna builds on, and under which licence. Shown in Settings and
