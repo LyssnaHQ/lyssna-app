@@ -655,73 +655,47 @@ fn search_ytm_isrcs(client: &Client, track: &Track) -> Vec<String> {
     Vec::new()
 }
 
-/// The YouTube Music upload of a Spotify recording: the first search result
-/// whose ISRCs include one of the recording's, else one with the same title
-/// and artist, and the same length when YouTube Music gives one.
-pub(crate) fn ytm_match_for_recording(
-    client: &Client,
+/// The other service's copy of a recording among `results`: the same
+/// version of the song by the same artist, confirmed by ISRC when `isrcs_of`
+/// can tell one, else the first with a compatible length.
+pub(crate) fn match_recording(
     recording: &Track,
     isrcs: &[String],
     results: &[Track],
+    uri_prefix: &str,
+    isrcs_of: impl Fn(&Track) -> Vec<String>,
 ) -> Option<String> {
-    let close = |candidate: &&Track| {
-        candidate.uri.starts_with("ytm:track:")
-            && (recording.duration_ms == 0
-                || candidate.duration_ms == 0
-                || candidate.duration_ms.abs_diff(recording.duration_ms) <= 10_000)
-    };
-    let candidates: Vec<&Track> = results.iter().filter(close).take(5).collect();
-    if !isrcs.is_empty() {
-        // Each check is a network lookup; the match is nearly always among the
-        // first results.
-        for candidate in candidates.iter().take(2) {
-            if resolve_non_spotify_all(client, candidate)
-                .iter()
-                .any(|code| isrcs.contains(code))
-            {
-                return Some(candidate.uri.clone());
-            }
-        }
-    }
-    same_recording(recording, &candidates).map(|candidate| candidate.uri.clone())
-}
-
-fn same_recording<'a>(recording: &Track, candidates: &[&'a Track]) -> Option<&'a Track> {
-    // Spotify names remasters "Title - Remastered 2011"; YouTube Music
-    // usually lists the plain title.
-    let base = |name: &str| {
-        let name = name.split(" - ").next().unwrap_or(name);
-        alnum_words(name.split(" (").next().unwrap_or(name))
-    };
-    let title = base(&recording.name);
     let artist = recording
         .artists
         .first()
         .map(|artist| alnum_words(&clean_ytm_artist(&artist.name)));
-    let same = |candidate: &&Track, title_of: &dyn Fn(&str) -> String, title: &str| {
-        title_of(&candidate.name) == title
-            && artist.as_ref().is_none_or(|artist| {
-                candidate
-                    .artists
-                    .iter()
-                    .any(|other| alnum_words(&clean_ytm_artist(&other.name)) == *artist)
-            })
-            // YouTube Music search often leaves the length out.
-            && (recording.duration_ms == 0
-                || candidate.duration_ms == 0
-                || candidate.duration_ms.abs_diff(recording.duration_ms) <= 2_000)
-    };
-    let full = alnum_words(&recording.name);
-    candidates
+    let candidates: Vec<&Track> = results
         .iter()
-        .copied()
-        .find(|candidate| same(candidate, &alnum_words, &full))
-        .or_else(|| {
-            candidates
-                .iter()
-                .copied()
-                .find(|candidate| same(candidate, &base, &title))
+        .filter(|candidate| {
+            candidate.uri.starts_with(uri_prefix)
+                && crate::providers::aggregate::same_version(&recording.name, &candidate.name)
+                && artist.as_ref().is_none_or(|artist| {
+                    candidate
+                        .artists
+                        .iter()
+                        .any(|other| alnum_words(&clean_ytm_artist(&other.name)) == *artist)
+                })
+                // YouTube Music search often leaves the length out.
+                && (recording.duration_ms == 0
+                    || candidate.duration_ms == 0
+                    || candidate.duration_ms.abs_diff(recording.duration_ms) <= 3_000)
         })
+        .take(3)
+        .collect();
+    if !isrcs.is_empty() {
+        // Each check can be a network lookup; the match is nearly always first.
+        for candidate in candidates.iter().take(2) {
+            if isrcs_of(candidate).iter().any(|code| isrcs.contains(code)) {
+                return Some(candidate.uri.clone());
+            }
+        }
+    }
+    candidates.first().map(|candidate| candidate.uri.clone())
 }
 
 /// The ISRC Lyssna knows a local file by, if it can be told.
@@ -891,7 +865,7 @@ mod tests {
     use crate::model::{Album, Artist};
 
     #[test]
-    fn ytm_fallback_wants_the_same_title_artist_and_length() {
+    fn matches_the_same_version_by_the_same_artist() {
         let song = |uri: &str, name: &str, artist: &str, duration_ms| Track {
             uri: uri.into(),
             name: name.into(),
@@ -902,33 +876,55 @@ mod tests {
             duration_ms,
             ..Default::default()
         };
-        let recording = song("spotify:track:x", "Blinding Lights", "The Weeknd", 200_040);
-        let video = song(
-            "ytm:track:a",
-            "Blinding Lights (Official Video)",
-            "The Weeknd",
-            0,
+        let none = |_: &Track| Vec::new();
+        let pick = |recording: &Track, list: &[Track]| {
+            match_recording(recording, &[], list, "ytm:track:", none)
+        };
+        let dopamine = song("spotify:track:x", "Dopamine", "S3RL", 178_000);
+        let edit = song("spotify:track:y", "Dopamine - DJ Edit", "S3RL", 230_000);
+        let remix = song(
+            "spotify:track:z",
+            "Dopamine - Roski Veair Remix",
+            "S3RL",
+            250_000,
         );
-        let edit = song("ytm:track:b", "Blinding Lights", "The Weeknd", 205_000);
-        let cover = song("ytm:track:c", "Blinding Lights", "Someone Else", 0);
-        let upload = song("ytm:track:d", "Blinding lights", "The Weeknd - Topic", 0);
-        let picked = |list: &[&Track]| same_recording(&recording, list).map(|t| t.uri.clone());
-        assert_eq!(
-            picked(&[&video, &edit, &cover, &upload]).as_deref(),
-            Some("ytm:track:d")
-        );
-        assert_eq!(picked(&[&video, &edit]).as_deref(), Some("ytm:track:a"));
-        assert!(picked(&[&edit, &cover]).is_none());
+        let results = [
+            song("ytm:track:a", "Dopamine (feat. Sara)", "S3RL - Topic", 0),
+            song("ytm:track:b", "Dopamine", "Someone Else", 0),
+        ];
+        assert_eq!(pick(&dopamine, &results).as_deref(), Some("ytm:track:a"));
+        assert!(pick(&edit, &results).is_none());
+        assert!(pick(&remix, &results).is_none());
         let remaster = song(
-            "spotify:track:y",
+            "spotify:track:q",
             "Bohemian Rhapsody - Remastered 2011",
             "Queen",
-            354_320,
+            354_000,
         );
-        let plain = song("ytm:track:e", "Bohemian Rhapsody", "Queen", 0);
+        let plain = [song("ytm:track:e", "Bohemian Rhapsody", "Queen", 0)];
+        assert_eq!(pick(&remaster, &plain).as_deref(), Some("ytm:track:e"));
+        let confirmed = |track: &Track| {
+            if track.uri.ends_with('b') {
+                vec!["AU1".to_owned()]
+            } else {
+                Vec::new()
+            }
+        };
+        let renamed = song("spotify:track:r", "Dopamine", "S3RL", 0);
+        let both = [
+            song("ytm:track:a", "Dopamine", "S3RL", 0),
+            song("ytm:track:b", "Dopamine", "S3RL", 0),
+        ];
         assert_eq!(
-            same_recording(&remaster, &[&plain]).map(|t| t.uri.as_str()),
-            Some("ytm:track:e")
+            match_recording(
+                &renamed,
+                &["AU1".to_owned()],
+                &both,
+                "ytm:track:",
+                confirmed
+            )
+            .as_deref(),
+            Some("ytm:track:b")
         );
     }
 

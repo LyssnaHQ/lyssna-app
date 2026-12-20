@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { rpc } from "./bridge";
 import {
   CircleCheck,
@@ -32,6 +32,18 @@ import {
   type SearchEntry,
 } from "./search-results";
 import "./SearchPage.css";
+
+// The other service's copy of a song, or null once known to be missing.
+// Kept for the session so revisiting a search asks again for nothing.
+const counterparts = new Map<string, Track | null>();
+const COUNTERPART_ROWS = 6;
+
+function findCounterpart(track: Track): Promise<Track | null> {
+  const request = track.uri.startsWith("ytm:track:")
+    ? rpc<Track>("spotify_match_ytm", { track })
+    : rpc<Track>("ytm_match_spotify", { uri: track.uri });
+  return request.catch(() => null);
+}
 
 export function SearchPage({
   state,
@@ -83,6 +95,45 @@ export function SearchPage({
   const [loadingMore, setLoadingMore] = useState(false);
   const top = entries[0];
   const preview = entries.slice(1, 6);
+  // Search pages from each service rarely list the same songs, so the
+  // service dropdown for the leading songs is filled in by a direct lookup.
+  const bothServices = ["spotify", "youtube_music"].every((id) =>
+    state.connected_providers?.some(
+      (p) => p.id === id && p.state === "connected",
+    ),
+  );
+  const [, setFound] = useState(0);
+  const lone = entries
+    .filter((entry) => entry.track)
+    .slice(0, COUNTERPART_ROWS)
+    .map((entry) => entry.track!)
+    .filter(
+      (track) =>
+        !track.alternates?.length &&
+        /^(spotify|ytm):track:/.test(track.uri) &&
+        !counterparts.has(track.uri),
+    );
+  const loneKey = lone.map((track) => track.uri).join(" ");
+  useEffect(() => {
+    if (!bothServices || !lone.length) return;
+    let current = true;
+    for (const track of lone) {
+      counterparts.set(track.uri, null);
+      void findCounterpart(track).then((match) => {
+        counterparts.set(track.uri, match);
+        if (match && current) setFound((count) => count + 1);
+      });
+    }
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loneKey, bothServices]);
+  const alternatesOf = (track: Track) => {
+    if (track.alternates?.length) return track.alternates;
+    const match = counterparts.get(track.uri);
+    return match ? [match] : [];
+  };
   const previewUris = new Set([top?.uri, ...preview.map((entry) => entry.uri)]);
   const busy = state.loading || state.search_playlists_loading;
   const playbackReady =
@@ -213,7 +264,7 @@ export function SearchPage({
         </div>
         {!featured && <span className="search-result-kind">{entry.kind}</span>}
         <div className="search-result-actions">
-          {entry.track?.alternates && entry.track.alternates.length > 0 && (
+          {entry.track && alternatesOf(entry.track).length > 0 && (
             <AlternatePicker
               label={entry.name}
               primary={{
@@ -221,7 +272,7 @@ export function SearchPage({
                 provider: entry.track.provider,
                 uri: entry.track.uri,
               }}
-              alternates={entry.track.alternates.map((alt) => ({
+              alternates={alternatesOf(entry.track).map((alt) => ({
                 item: alt,
                 provider: alt.provider,
                 uri: alt.uri,

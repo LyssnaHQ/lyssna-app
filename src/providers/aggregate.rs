@@ -28,6 +28,7 @@ const VERSION_QUALIFIERS: &[&str] = &[
     "speed up",
     "nightcore",
     "radio edit",
+    "dj edit",
     "extended",
     "karaoke",
     "demo",
@@ -172,6 +173,31 @@ fn primary_artist_of_track(track: &Track) -> String {
 fn same_isrc(a: &Track, b: &Track) -> bool {
     matches!((a.isrc.as_deref(), b.isrc.as_deref()), (Some(a), Some(b))
         if !a.is_empty() && a.eq_ignore_ascii_case(b))
+}
+
+/// Same song and the same version of it: remixes, edits and slowed cuts
+/// stay apart, while "Title - Remastered 2011" still meets "Title".
+pub(crate) fn same_version(a: &str, b: &str) -> bool {
+    let (title_a, qual_a) = normalize_title(a);
+    let (title_b, qual_b) = normalize_title(b);
+    !title_a.is_empty()
+        && qual_a == qual_b
+        && (title_a == title_b
+            || remaster_of(&title_a, &title_b)
+            || remaster_of(&title_b, &title_a))
+}
+
+fn remaster_of(long: &str, short: &str) -> bool {
+    long.strip_prefix(short)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .is_some_and(|rest| {
+            rest.split(' ').any(|word| word.starts_with("remaster"))
+                && rest.split(' ').all(|word| {
+                    word.starts_with("remaster")
+                        || matches!(word, "mono" | "stereo" | "version" | "mix" | "edition")
+                        || (word.len() == 4 && word.bytes().all(|b| b.is_ascii_digit()))
+                })
+        })
 }
 
 fn tracks_match(a: &Track, b: &Track) -> bool {

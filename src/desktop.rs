@@ -8058,39 +8058,103 @@ async fn lyssna_mark_instrumental(
     lyssna_changed(&state, &track);
     Ok(result)
 }
-/// The YouTube Music track for a Spotify song, so a song picked outside the
-/// app keeps playing on YouTube Music while that is the service in use.
+/// A search query for the other service: drops a remaster note, which
+/// finds nothing there, but keeps versions such as "- DJ Edit".
+fn counterpart_query(track: &Track) -> String {
+    let title = match track.name.split_once(" - ") {
+        Some((head, tail)) if tail.to_lowercase().contains("remaster") => head,
+        _ => track.name.as_str(),
+    };
+    let artist = track
+        .artists
+        .first()
+        .map_or("", |artist| artist.name.trim_end_matches(" - Topic"));
+    format!("{title} {artist}")
+}
+/// The YouTube Music copy of a Spotify song, so a song picked outside the
+/// app keeps playing on YouTube Music while that is the service in use, and
+/// search can offer it in the service dropdown.
 #[tauri::command]
 async fn ytm_match_spotify(
     uri: String,
     state: State<'_, Desktop>,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<Track, String> {
     if !uri.starts_with("spotify:track:") {
         return Err("Not a Spotify song".into());
     }
     let controls = state.0.controls.clone();
     let bridge = state.0.ytm_bridge.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Track> {
         let client = crate::auth::http_client()?;
         let recording = controls.track(&uri)?;
         let isrcs = spotify_upload_isrcs(&client, &controls, &uri, recording.isrc.as_deref());
-        let artist = recording
-            .artists
-            .first()
-            .map_or("", |artist| artist.name.as_str());
-        // "Title - Remastered 2011" finds nothing on YouTube Music.
-        let title = recording
-            .name
-            .split(" - ")
-            .next()
-            .unwrap_or(&recording.name);
-        let query = format!("{title} {artist}");
-        let results = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)?;
-        crate::local_isrc::ytm_match_for_recording(&client, &recording, &isrcs, &results.tracks)
+        let results = crate::providers::ytm::innertube::search_catalogue(
+            &bridge,
+            &counterpart_query(&recording),
+        )?;
+        let found = crate::local_isrc::match_recording(
+            &recording,
+            &isrcs,
+            &results.tracks,
+            "ytm:track:",
+            |candidate| crate::local_isrc::resolve_non_spotify_all(&client, candidate),
+        );
+        found
+            .and_then(|uri| results.tracks.into_iter().find(|track| track.uri == uri))
             .with_context(|| format!("“{}” isn't on YouTube Music", recording.name))
     })
     .await
     .map_err(|_| "YouTube Music worker unavailable".to_owned())?
+    .map_err(error)
+}
+/// The Spotify copy of a YouTube Music song: found by its ISRC when Lyssna
+/// can tell it, else by title and artist.
+#[tauri::command]
+async fn spotify_match_ytm(
+    track: Track,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Track, String> {
+    if !track.uri.starts_with("ytm:track:") {
+        return Err("Not a YouTube Music song".into());
+    }
+    let controls = signed_in_controls(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Track> {
+        let client = crate::auth::http_client()?;
+        let isrcs = crate::local_isrc::resolve_non_spotify_all(&client, &track);
+        let search = |query: String| {
+            controls.run(async move |session| crate::search::catalogue(session, &query).await)
+        };
+        let no_isrcs = |_: &Track| Vec::new();
+        for code in isrcs.iter().take(2) {
+            let results = search(format!("isrc:{code}"))?;
+            if let Some(uri) = crate::local_isrc::match_recording(
+                &track,
+                &[],
+                &results.tracks,
+                "spotify:track:",
+                no_isrcs,
+            ) {
+                return results
+                    .tracks
+                    .into_iter()
+                    .find(|found| found.uri == uri)
+                    .context("Spotify match vanished");
+            }
+        }
+        let results = search(counterpart_query(&track))?;
+        let found = crate::local_isrc::match_recording(
+            &track,
+            &isrcs,
+            &results.tracks,
+            "spotify:track:",
+            |candidate| controls.isrcs(&candidate.uri).unwrap_or_default(),
+        );
+        found
+            .and_then(|uri| results.tracks.into_iter().find(|found| found.uri == uri))
+            .with_context(|| format!("“{}” isn't on Spotify", track.name))
+    })
+    .await
+    .map_err(|_| "Spotify worker unavailable".to_owned())?
     .map_err(error)
 }
 #[tauri::command]
@@ -12965,6 +13029,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_mark_instrumental,
             lyssna_request_lyrics,
             ytm_match_spotify,
+            spotify_match_ytm,
             lyssna_published,
             lyssna_backfill_isrc,
             creator_volume,

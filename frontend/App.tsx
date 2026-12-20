@@ -1303,8 +1303,8 @@ function App() {
             playRef.current?.({ command: "play", uri: event.uri });
             return;
           }
-          void rpc<string>("ytm_match_spotify", { uri: event.uri })
-            .then((uri) => playRef.current?.({ command: "play", uri }))
+          void rpc<Track>("ytm_match_spotify", { uri: event.uri })
+            .then(({ uri }) => playRef.current?.({ command: "play", uri }))
             .catch((problem) => notify(String(problem), true));
           return;
         }
