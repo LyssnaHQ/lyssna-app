@@ -47,6 +47,21 @@
   :is(.lyrics-fullscreen-controls, .lyrics-toolbar) {
   pointer-events: auto;
 }
+/* Full screen moves the toolbar into the artwork, out of reach of the
+   page's direct-child wake rule, so it shows here with the controls. */
+.immersive
+  .lyrics-page:is(
+    [data-tools="awake"],
+    [data-seeking="true"],
+    :has(:focus-visible)
+  )
+  .lyrics-toolbar {
+  visibility: visible;
+  transition:
+    opacity 250ms ease,
+    visibility 0s,
+    background 0.2s;
+}
 /* Appearing, the song details rise at once, ahead of the fading-in
    controls; hiding, the controls fade before the details settle back, so the
    two never overlap mid-move. */
