@@ -392,13 +392,40 @@ pub fn aggregate_search(
         }
     }
 
+    let tracks = aggregate_tracks(track_buckets, preferred);
+    // The page lists top results first; without this a service that names
+    // few top results is buried under the other's.
+    if let Some(preferred) = preferred {
+        let leading: Vec<String> = tracks
+            .iter()
+            .filter(|track| track.provider == Some(preferred))
+            .take(LEADING_SONGS)
+            .map(|track| track.uri.clone())
+            .collect();
+        top_results.retain(|uri| !leading.contains(uri));
+        let first = top_results
+            .iter()
+            .position(|uri| !uri_from(uri, preferred))
+            .unwrap_or(top_results.len());
+        top_results.splice(first..first, leading);
+    }
+
     SearchResults {
-        tracks: aggregate_tracks(track_buckets, preferred),
+        tracks,
         albums: aggregate_albums(album_buckets, preferred),
         artists: aggregate_artists(artist_buckets, preferred),
         playlists,
         users,
         top_results,
+    }
+}
+
+const LEADING_SONGS: usize = 5;
+
+fn uri_from(uri: &str, provider: ProviderId) -> bool {
+    match provider {
+        ProviderId::YouTubeMusic => uri.starts_with("ytm:"),
+        ProviderId::Spotify => uri.starts_with("spotify:"),
     }
 }
 
@@ -445,6 +472,49 @@ pub fn merge_home_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_leads_with_the_preferred_services_songs() {
+        let song = |uri: &str, name: &str| Track {
+            uri: uri.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let spotify = SearchResults {
+            tracks: vec![
+                song("spotify:track:a", "Alpha"),
+                song("spotify:track:b", "Beta"),
+            ],
+            top_results: vec![
+                "spotify:artist:x".into(),
+                "spotify:track:a".into(),
+                "spotify:track:b".into(),
+            ],
+            ..Default::default()
+        };
+        let ytm = SearchResults {
+            tracks: vec![song("ytm:track:c", "Gamma"), song("ytm:track:d", "Delta")],
+            top_results: vec!["ytm:track:c".into()],
+            ..Default::default()
+        };
+        let merged = aggregate_search(
+            vec![
+                (ProviderId::Spotify, spotify),
+                (ProviderId::YouTubeMusic, ytm),
+            ],
+            Some(ProviderId::YouTubeMusic),
+        );
+        assert_eq!(
+            merged.top_results,
+            [
+                "ytm:track:c",
+                "ytm:track:d",
+                "spotify:artist:x",
+                "spotify:track:a",
+                "spotify:track:b"
+            ]
+        );
+    }
 
     fn mk_track(
         provider: ProviderId,
