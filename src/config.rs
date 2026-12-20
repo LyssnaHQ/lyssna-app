@@ -379,6 +379,7 @@ pub struct Settings {
     /// Hide settings: whether rows can be hidden, whether each shows a hide
     /// button, and the hidden rows' IDs.
     pub settings_allow_hiding: bool,
+    pub show_connection_status: bool,
     pub settings_hide_buttons: bool,
     pub hidden_settings: Vec<String>,
     /// Effects with a toggle on the lyrics toolbar, in the order pinned.
@@ -552,6 +553,7 @@ impl Default for Settings {
             settings_remember_place: true,
             developer_mode: false,
             settings_allow_hiding: false,
+            show_connection_status: false,
             settings_hide_buttons: true,
             hidden_settings: Vec::new(),
             pinned_lyric_effects: Vec::new(),

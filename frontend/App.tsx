@@ -4418,16 +4418,18 @@ function App() {
           </div>
         </div>
         <div className="top-actions">
-          <ConnectionPill
-            app={{
-              providers: state.connected_providers ?? [],
-              loginIssue: state.login_issue?.message,
-              nativeReady: state.native_ready,
-              nativeStatus: state.native_status,
-              lyricError: state.lyric_error,
-              keysRefused: Boolean(state.keys_refused),
-            }}
-          />
+          {state.settings.show_connection_status && (
+            <ConnectionPill
+              app={{
+                providers: state.connected_providers ?? [],
+                loginIssue: state.login_issue?.message,
+                nativeReady: state.native_ready,
+                nativeStatus: state.native_status,
+                lyricError: state.lyric_error,
+                keysRefused: Boolean(state.keys_refused),
+              }}
+            />
+          )}
           {(followingNightly || installingNightly) && (
             <NightlyButton
               status={

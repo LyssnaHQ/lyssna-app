@@ -280,6 +280,7 @@ export interface Settings {
   settings_remember_place?: boolean;
   developer_mode?: boolean;
   settings_allow_hiding?: boolean;
+  show_connection_status?: boolean;
   settings_hide_buttons?: boolean;
   hidden_settings?: string[];
   pinned_lyric_effects?: (

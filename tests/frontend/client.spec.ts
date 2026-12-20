@@ -26796,6 +26796,17 @@ test("a refused account opens the Soloist setup guide, which follows each step",
   await expect(done).toHaveCount(0);
 });
 
+async function showConnectionPill(page: Page) {
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, show_connection_status: true },
+      }),
+    emptyState.settings,
+  );
+}
+
 test("Connection pill shows each service and copies diagnostics", async ({
   page,
 }) => {
@@ -26868,6 +26879,8 @@ test("Connection pill shows each service and copies diagnostics", async ({
     };
   });
   await startClient(page);
+  await expect(page.locator(".connection-pill")).toHaveCount(0);
+  await showConnectionPill(page);
   const pill = page.locator(".connection-pill");
   await expect(pill).toHaveText("Issues", { timeout: 10_000 });
   await pill.click();
@@ -26939,6 +26952,7 @@ test("Connection pill shows the API ping when everything is healthy", async ({
     };
   });
   await startClient(page);
+  await showConnectionPill(page);
   await page.evaluate(() =>
     (window as any).__clientTest.emit({
       type: "native",
@@ -26992,6 +27006,7 @@ test("Connection pill says when a service is rate limiting", async ({
     };
   });
   await startClient(page);
+  await showConnectionPill(page);
   await page.evaluate(() =>
     (window as any).__clientTest.emit({
       type: "native",
@@ -27012,4 +27027,26 @@ test("Connection pill says when a service is rate limiting", async ({
       clip: { x: 960, y: 0, width: 640, height: 300 },
     });
   }
+});
+
+test("Advanced settings turn the connection pill on, off by default", async ({
+  page,
+}) => {
+  await startClient(page);
+  await expect(page.locator(".connection-pill")).toHaveCount(0);
+  await openSettings(page, "Advanced");
+  const toggle = page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("switch", { name: "Show connection status" });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__clientTest.commands.some(
+          (entry: any) => entry.args?.settings?.show_connection_status === true,
+        ),
+      ),
+    )
+    .toBe(true);
 });

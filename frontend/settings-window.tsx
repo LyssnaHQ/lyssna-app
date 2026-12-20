@@ -1542,6 +1542,12 @@ export function SettingsWindow({
       "settings menu tab location remember reopen",
     ),
     flag(
+      "show_connection_status",
+      "Show connection status",
+      "Put a pill in the top bar with Lyssna's ping and a check of each service it connects to, for sharing when something isn't working.",
+      "connection status ping server api network diagnostics troubleshoot",
+    ),
+    flag(
       "settings_allow_hiding",
       "Allow hiding settings",
       "Hide settings you never change. Hidden ones are listed below, where they can be shown again.",
@@ -2443,6 +2449,7 @@ export function SettingsWindow({
     ],
     ["Tools", "Diagnostics", rowsFor("developer_mode", "devtools")],
     ["Advanced", "Backups", rowsFor("settings-transfer")],
+    ["Advanced", "Troubleshooting", rowsFor("show_connection_status")],
     [
       "Advanced",
       "Preferences",
