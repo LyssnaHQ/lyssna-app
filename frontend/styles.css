@@ -4950,9 +4950,9 @@ small {
 .lyric-preview:not(.expanded) .lyrics-display.compact .lyric-scroll {
   padding-top: var(--lyric-top-bleed);
 }
-.lyric-preview:not(.expanded)
-  .lyrics-display.compact
-  .lyric-scroll:not([data-at-end="true"], [data-hold-end]) {
+/* At the end the bottom fade lifts so the credits read, but the top keeps
+   hiding lines that scroll up under the header. */
+.lyric-preview:not(.expanded) .lyrics-display.compact .lyric-scroll {
   mask-image: linear-gradient(
     transparent min(var(--scrolled, 0px), var(--lyric-top-bleed)),
     #000
@@ -4961,7 +4961,7 @@ small {
           min(var(--scrolled, 0px), 9%)
       ),
     #000 80%,
-    transparent
+    rgb(0 0 0 / var(--lyric-end-alpha))
   );
 }
 /* The card keeps its height; a pinned footer takes its room from the

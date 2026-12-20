@@ -5985,6 +5985,25 @@ test("the Now playing card fades its top only once lyrics scroll", async ({
     .toMatch(/min\((1[0-9]{2}|[1-9][0-9])px/);
 });
 
+test("the Now playing card keeps its top fade at the end of the lyrics", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page);
+  const scroller = page.locator(".lyric-preview .lyric-scroll");
+  await scroller.evaluate((node) => {
+    node.scrollTop = 120;
+    node.dispatchEvent(new Event("scroll"));
+    node.setAttribute("data-at-end", "true");
+  });
+  const mask = () =>
+    scroller.evaluate((node) => getComputedStyle(node).maskImage);
+  await expect
+    .poll(mask)
+    .toMatch(/^linear-gradient\(rgba\(0, 0, 0, 0\) 28px, .*rgb\(0, 0, 0\)\)$/);
+  await expect(scroller).toHaveCSS("--lyric-end-alpha", "1");
+});
+
 test("ambience warps the animated cover while it plays", async ({ page }) => {
   const clip = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
