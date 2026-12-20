@@ -1,7 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronRight, Info, type LucideIcon } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  ChevronRight,
+  Info,
+  type LucideIcon,
+} from "lucide-react";
+import { rpc } from "./bridge";
+import { guide } from "./syllable-guide";
 import {
   type LearnedSplits,
+  cutAt,
   learnedKey,
   fitSplitToTiming,
   learnFrom,
@@ -11,6 +20,7 @@ import {
   type CreatorUnit,
   type GeniusChanges,
   romajiSyllables,
+  wordBounds,
 } from "./ttml-creator-model";
 
 export interface MenuAction {
@@ -405,22 +415,198 @@ export function ReplaceDialog({
   );
 }
 
+function SplitPoints({
+  word,
+  cuts,
+  onChange,
+  disabled,
+}: {
+  word: string;
+  cuts: Set<number>;
+  onChange: (cuts: Set<number>) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="ttml-splitter" aria-label="Split points">
+      {Array.from(word, (char, index) => (
+        <span key={index} className="ttml-split-char">
+          {index > 0 && (
+            <button
+              className={`ttml-split-gap${cuts.has(index) ? " on" : ""}`}
+              disabled={disabled}
+              aria-label={`Split before letter ${index + 1}`}
+              aria-pressed={cuts.has(index)}
+              onClick={() => {
+                const next = new Set(cuts);
+                if (!next.delete(index)) next.add(index);
+                onChange(next);
+              }}
+            />
+          )}
+          {char}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SharedSplit({
+  word,
+  initial,
+  onBack,
+  onSaved,
+}: {
+  word: string;
+  initial: number[];
+  onBack: () => void;
+  onSaved: () => void;
+}) {
+  const [cuts, setCuts] = useState(() => new Set(initial));
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const parts = cutAt(
+    word,
+    [...cuts].sort((a, b) => a - b),
+  );
+  const entry = guide.dictionary.get(word);
+  let at = 0;
+  const current =
+    entry === undefined
+      ? undefined
+      : cutAt(
+          word,
+          (Array.isArray(entry) ? entry : [entry])
+            .filter((n) => n > 0)
+            .map((n) => (at += n)),
+        );
+  const save = async () => {
+    if (saving || saved) return;
+    setSaving(true);
+    setError("");
+    try {
+      await rpc("lyssna_review", {
+        method: "put",
+        path: `/v1/admin/syllables/words/${word}`,
+        body: { parts, note: note.trim() || undefined },
+      });
+      // Use the acknowledged edit while the next guide version propagates.
+      const lengths = parts.slice(0, -1).map((part) => part.length);
+      guide.dictionary.set(
+        word,
+        lengths.length > 1 ? lengths : (lengths[0] ?? 0),
+      );
+      setSaved(true);
+      onSaved();
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : typeof reason === "string"
+            ? reason
+            : "Couldn't save the shared split.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      <h3>Shared syllable dictionary</h3>
+      <p className="ttml-dialog-note">
+        <Info size={16} />
+        Changes apply to everyone using Lyssna. This does not edit your draft or
+        personal splits.
+      </p>
+      <SplitPoints
+        word={word}
+        cuts={cuts}
+        onChange={setCuts}
+        disabled={saving || saved}
+      />
+      {saved ? (
+        <p role="status">
+          Saved <strong>{parts.join("/")}</strong> for everyone.
+        </p>
+      ) : (
+        <>
+          <div className="ttml-dialog-row ttml-shared-current">
+            <span>
+              {current
+                ? `Current split: ${current.join("/")}`
+                : "No shared entry"}
+            </span>
+            <button
+              type="button"
+              disabled={saving || !cuts.size}
+              onClick={() => setCuts(new Set())}
+            >
+              Keep whole
+            </button>
+          </div>
+          <label className="ttml-field">
+            Reason (optional)
+            <input
+              value={note}
+              maxLength={300}
+              disabled={saving}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+        </>
+      )}
+      <div className="ttml-dialog-row end">
+        <button type="button" disabled={saving} onClick={onBack}>
+          Back to split
+        </button>
+        {!saved && (
+          <button
+            className="primary"
+            type="button"
+            disabled={saving || current?.join("/") === parts.join("/")}
+            onClick={save}
+          >
+            {saving
+              ? "Saving..."
+              : `${current ? "Update" : "Add"} ${parts.join("/")} for everyone`}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
 export function SplitDialog({
-  unit,
+  units,
+  index,
   learned,
+  moderator = false,
   onConfirm,
   onClose,
   onForget,
 }: {
-  unit: CreatorUnit;
+  units: CreatorUnit[];
+  index: number;
   learned: LearnedSplits;
+  /** Moderators can edit the shared syllable dictionary from here. */
+  moderator?: boolean;
   onConfirm: (choice: SplitChoice) => void;
   onClose: () => void;
   /** Drops the remembered split for this word. */
   onForget?: (key: string) => void;
 }) {
+  const unit = units[index];
   const word = unit.text;
-  const chars = Array.from(word);
+  const { start, end } = wordBounds(units, index);
+  const whole = units
+    .slice(start, end)
+    .map((part) => part.text)
+    .join("");
+  const sharedKey = learnedKey(whole);
+  const canShare = moderator && /^[a-z]{1,40}$/.test(sharedKey);
+  const [shared, setShared] = useState<number[]>();
   const [remembered, setRemembered] = useState(
     () => !!onForget && learnedKey(word) in learned,
   );
@@ -441,12 +627,6 @@ export function SplitDialog({
     suggestion.every((at) => offsets.has(at));
   const update = (patch: Partial<typeof options>) =>
     setOptions((current) => ({ ...current, ...patch }));
-  const toggle = (at: number) =>
-    setOffsets((current) => {
-      const next = new Set(current);
-      if (!next.delete(at)) next.add(at);
-      return next;
-    });
   const confirm = () => {
     const list = [...offsets].sort((a, b) => a - b);
     saveChoices(SPLIT_KEY, options);
@@ -474,103 +654,130 @@ export function SplitDialog({
   return (
     <div className="ttml-dialog-backdrop" onClick={onClose}>
       <div
-        className="ttml-dialog"
+        className="ttml-dialog ttml-word-split"
         role="dialog"
-        aria-label="Split word"
+        aria-label={
+          canShare && shared ? "Shared syllable dictionary" : "Split word"
+        }
         onClick={(event) => event.stopPropagation()}
       >
-        <h3>Split word</h3>
-        <p className="ttml-dialog-note">
-          <Info size={16} />
-          {suggestion.length < full.length
-            ? suggestion.length
-              ? "Fewer splits are suggested to fit this word's timing. You can adjust the split points."
-              : "This word is too quick for an automatic split. You can still split it manually."
-            : "After splitting, the new syllables evenly divide the original word's start and end time."}
-        </p>
-        <div className="ttml-splitter" aria-label="Split points">
-          {chars.map((char, index) => (
-            <span key={index} className="ttml-split-char">
-              {index > 0 && (
+        {canShare && shared ? (
+          <SharedSplit
+            word={sharedKey}
+            initial={shared}
+            onBack={() => setShared(undefined)}
+            onSaved={() => {
+              if (end - start !== 1 || remembered) return;
+              const next = suggestSplit(word, {});
+              setFull(next);
+              setOffsets(new Set(fitSplitToTiming(word, next, unit)));
+            }}
+          />
+        ) : (
+          <>
+            <h3>Split word</h3>
+            <p className="ttml-dialog-note">
+              <Info size={16} />
+              {suggestion.length < full.length
+                ? suggestion.length
+                  ? "Fewer splits are suggested to fit this word's timing. You can adjust the split points."
+                  : "This word is too quick for an automatic split. You can still split it manually."
+                : "After splitting, the new syllables evenly divide the original word's start and end time."}
+            </p>
+            <SplitPoints word={word} cuts={offsets} onChange={setOffsets} />
+            <div className="ttml-dialog-row end">
+              {canShare && (
                 <button
-                  className={`ttml-split-gap${offsets.has(index) ? " on" : ""}`}
-                  aria-label={`Split before letter ${index + 1}`}
-                  aria-pressed={offsets.has(index)}
-                  onClick={() => toggle(index)}
-                />
+                  type="button"
+                  onClick={() => {
+                    let at = 0;
+                    const cuts =
+                      end - start === 1
+                        ? suggested
+                          ? full
+                          : [...offsets].sort((a, b) => a - b)
+                        : units
+                            .slice(start, end - 1)
+                            .map(
+                              (part) => (at += Array.from(part.text).length),
+                            );
+                    setShared(learnFrom(whole, cuts).offsets);
+                  }}
+                >
+                  <BookOpen size={15} /> Shared dictionary
+                </button>
               )}
-              {char}
-            </span>
-          ))}
-        </div>
-        <div className="ttml-dialog-row end">
-          <button
-            disabled={!suggestion.length || suggested}
-            onClick={() => setOffsets(new Set(suggestion))}
-            title={
-              suggestion.length
-                ? "Fill in the suggested syllable splits"
-                : full.length
-                  ? "Too fast for an automatic split"
-                  : "No syllable split found for this word"
-            }
-          >
-            Syllable split
-          </button>
-          {remembered && (
-            <button
-              title="Stop suggesting the split you saved for this word"
-              onClick={() => {
-                onForget?.(learnedKey(word));
-                setRemembered(false);
-                const fresh = suggestSplit(word, {});
-                setFull(fresh);
-                setOffsets(new Set(fitSplitToTiming(word, fresh, unit)));
-              }}
-            >
-              Forget split
-            </button>
-          )}
-        </div>
-        <label className="ttml-check">
-          <input
-            type="checkbox"
-            checked={options.applyAll}
-            onChange={(event) => update({ applyAll: event.target.checked })}
-          />
-          {suggested
-            ? "Split all identical words using each word's timing"
-            : "Apply this split to all identical words"}
-        </label>
-        <label className="ttml-check">
-          <input
-            type="checkbox"
-            checked={options.remember}
-            onChange={(event) => update({ remember: event.target.checked })}
-          />
-          {suggested && suggestion.length < full.length
-            ? "Remember the full split for slower words"
-            : "Remember this split"}
-        </label>
-        <label className={`ttml-check${options.applyAll ? "" : " off"}`}>
-          <input
-            type="checkbox"
-            checked={options.ignoreCase}
-            disabled={!options.applyAll}
-            onChange={(event) => update({ ignoreCase: event.target.checked })}
-          />
-          Ignore case
-        </label>
-        <div className="ttml-dialog-row end">
-          <button onClick={onClose}>Cancel</button>
-          <button
-            className="primary"
-            disabled={!offsets.size}
-            onClick={confirm}
-          >
-            Confirm
-          </button>
-        </div>
+              <button
+                disabled={!suggestion.length || suggested}
+                onClick={() => setOffsets(new Set(suggestion))}
+                title={
+                  suggestion.length
+                    ? "Fill in the suggested syllable splits"
+                    : full.length
+                      ? "Too fast for an automatic split"
+                      : "No syllable split found for this word"
+                }
+              >
+                Syllable split
+              </button>
+              {remembered && (
+                <button
+                  title="Stop suggesting the split you saved for this word"
+                  onClick={() => {
+                    onForget?.(learnedKey(word));
+                    setRemembered(false);
+                    const fresh = suggestSplit(word, {});
+                    setFull(fresh);
+                    setOffsets(new Set(fitSplitToTiming(word, fresh, unit)));
+                  }}
+                >
+                  Forget split
+                </button>
+              )}
+            </div>
+            <label className="ttml-check">
+              <input
+                type="checkbox"
+                checked={options.applyAll}
+                onChange={(event) => update({ applyAll: event.target.checked })}
+              />
+              {suggested
+                ? "Split all identical words using each word's timing"
+                : "Apply this split to all identical words"}
+            </label>
+            <label className="ttml-check">
+              <input
+                type="checkbox"
+                checked={options.remember}
+                onChange={(event) => update({ remember: event.target.checked })}
+              />
+              {suggested && suggestion.length < full.length
+                ? "Remember the full split for slower words"
+                : "Remember this split"}
+            </label>
+            <label className={`ttml-check${options.applyAll ? "" : " off"}`}>
+              <input
+                type="checkbox"
+                checked={options.ignoreCase}
+                disabled={!options.applyAll}
+                onChange={(event) =>
+                  update({ ignoreCase: event.target.checked })
+                }
+              />
+              Ignore case
+            </label>
+            <div className="ttml-dialog-row end">
+              <button onClick={onClose}>Cancel</button>
+              <button
+                className="primary"
+                disabled={!offsets.size}
+                onClick={confirm}
+              >
+                Confirm
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

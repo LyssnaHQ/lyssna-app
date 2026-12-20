@@ -6001,8 +6001,10 @@ export function TtmlCreator({
       )}
       {splitting && lines[splitting.line]?.units[splitting.unit] && (
         <SplitDialog
-          unit={lines[splitting.line].units[splitting.unit]}
+          units={lines[splitting.line].units}
+          index={splitting.unit}
           learned={learned}
+          moderator={moderator}
           onClose={() => setSplitting(null)}
           onConfirm={(choice) => confirmSplit(splitting, choice)}
           onForget={(key) => {

@@ -1287,6 +1287,9 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Delete, ["v1", "admin", "format-check", "album-styles", id]) => {
             plain && is_id(id)
         }
+        (ReviewMethod::Put, ["v1", "admin", "syllables", "words", word]) => {
+            plain && (1..=40).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_lowercase())
+        }
         _ => false,
     };
     ensure!(allowed, "Invalid review request");
@@ -1798,6 +1801,16 @@ mod tests {
         assert!(!ok(ReviewMethod::Get, "/v1/me/notifications?limit=999"));
         assert!(!ok(ReviewMethod::Post, "/v1/me/notifications"));
         assert!(!ok(ReviewMethod::Get, "/v1/users/someone"));
+        assert!(ok(ReviewMethod::Put, "/v1/admin/syllables/words/beautiful"));
+        assert!(!ok(
+            ReviewMethod::Put,
+            "/v1/admin/syllables/words/Beautiful"
+        ));
+        assert!(!ok(ReviewMethod::Put, "/v1/admin/syllables/words/don%27t"));
+        assert!(!ok(
+            ReviewMethod::Get,
+            "/v1/admin/syllables/words/beautiful"
+        ));
         assert!(!ok(ReviewMethod::Get, "/v1/me/sessions"));
         assert!(!ok(
             ReviewMethod::Post,

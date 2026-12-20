@@ -22687,6 +22687,66 @@ test("TTML Creator split dialog forgets a remembered split", async ({
   ).toBe('{"line":[2]}');
 });
 
+test("TTML Creator lets moderators edit the shared syllable dictionary", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "moderator" };
+    host.__sharedSplits = [];
+    host.__lyssnaReview = (args: any) => {
+      if (args.method !== "put") return [];
+      host.__sharedSplits.push(args);
+      return null;
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await creator
+    .locator(".ttml-card")
+    .first()
+    .getByRole("button", { name: "lyric", exact: true })
+    .click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Word actions" })
+    .getByRole("menuitem", { name: "Split word…" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Split word" })
+    .getByRole("button", { name: "Shared dictionary" })
+    .click();
+  const shared = page.getByRole("dialog", {
+    name: "Shared syllable dictionary",
+  });
+  await shared
+    .getByRole("button", { name: "Split before letter 4" })
+    .click();
+  await shared.getByLabel("Reason (optional)").fill("Sung as ly-ric");
+
+  await shared.getByRole("button", { name: /for everyone$/ }).click();
+  await expect(shared.getByRole("status")).toContainText("for everyone");
+  expect(await page.evaluate(() => (window as any).__sharedSplits)).toEqual([
+    {
+      method: "put",
+      path: "/v1/admin/syllables/words/lyric",
+      body: { parts: ["ly", "r", "ic"], note: "Sung as ly-ric" },
+    },
+  ]);
+  await shared.getByRole("button", { name: "Back to split" }).click();
+  await expect(page.getByRole("dialog", { name: "Split word" })).toBeVisible();
+});
+
 test("TTML Creator auto-splits a new draft and forgets all splits", async ({
   page,
 }) => {
