@@ -104,15 +104,8 @@ fn upload_with_wrangler(client: &reqwest::blocking::Client, path: &str, file: &P
         "Version already exists"
     );
     let file = fs::canonicalize(file)?;
-    let mut command = if cfg!(windows) {
-        let mut command = Command::new("cmd");
-        command.args(["/C", "npx"]);
-        command
-    } else {
-        Command::new("npx")
-    };
-    let status = command
-        .args(["--yes", "wrangler", "r2", "object", "put"])
+    let status = wrangler()
+        .args(["r2", "object", "put"])
         .arg(format!("{RELEASE_BUCKET}/{path}"))
         .arg("--file")
         .arg(&file)
@@ -123,11 +116,129 @@ fn upload_with_wrangler(client: &reqwest::blocking::Client, path: &str, file: &P
             "--cache-control",
             "public, max-age=31536000, immutable",
         ])
-        .current_dir(Path::new("infra").join("updates"))
         .status()
         .context("Cannot run wrangler")?;
     ensure!(status.success(), "Release upload through wrangler failed");
     Ok(())
+}
+
+fn wrangler() -> Command {
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "npx"]);
+        command
+    } else {
+        Command::new("npx")
+    };
+    command
+        .args(["--yes", "wrangler"])
+        .current_dir(Path::new("infra").join("updates"));
+    command
+}
+
+const KEEP_RELEASES: usize = 5;
+const RELEASE_FILES: [&str; 7] = [
+    "windows-x86_64/lyssna.exe",
+    "windows-x86_64/spotiflex.exe",
+    "windows-x86_64/source.zip",
+    "macos-universal/Lyssna.app.zip",
+    "linux-x86_64/Lyssna.AppImage",
+    "linux-x86_64/lyssna.deb",
+    "linux-x86_64/lyssna.tar.gz",
+];
+const ALL_CHANNELS: [&str; 6] = [
+    CHANNEL,
+    LEGACY_CHANNEL,
+    MACOS_CHANNEL,
+    LINUX_APPIMAGE_CHANNEL,
+    LINUX_DEB_CHANNEL,
+    LINUX_TAR_CHANNEL,
+];
+
+// Wrangler cannot list a bucket, so every version Cargo.toml has ever had is a
+// candidate and HEAD requests show which ones were published.
+fn released_versions() -> Result<Vec<semver::Version>> {
+    let output = Command::new("git")
+        .args(["log", "--format=", "-p", "--", "Cargo.toml"])
+        .output()
+        .context("Cannot read version history")?;
+    ensure!(output.status.success(), "Cannot read version history");
+    let mut versions: Vec<_> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("+version = \""))
+        .filter_map(|rest| semver::Version::parse(rest.trim_end_matches('"')).ok())
+        .collect();
+    versions.push(semver::Version::parse(env!("CARGO_PKG_VERSION"))?);
+    versions.sort();
+    versions.dedup();
+    Ok(versions)
+}
+
+fn channel_versions(client: &reqwest::blocking::Client) -> Result<Vec<String>> {
+    let mut versions = Vec::new();
+    for channel in ALL_CHANNELS {
+        let response = client
+            .get(format!("{BASE_URL}/{channel}"))
+            .send()
+            .context("Cannot read release channel")?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            continue;
+        }
+        let envelope: Envelope = response.error_for_status()?.json()?;
+        let manifest: Manifest = serde_json::from_slice(&STANDARD.decode(envelope.payload)?)?;
+        versions.push(manifest.version);
+    }
+    Ok(versions)
+}
+
+fn prune(client: &reqwest::blocking::Client, dry_run: bool) -> Result<()> {
+    let live = channel_versions(client)?;
+    let mut published = Vec::new();
+    for version in released_versions()? {
+        let mut files = Vec::new();
+        for file in RELEASE_FILES {
+            let path = format!("releases/{version}/{file}");
+            let response = client
+                .head(format!("{BASE_URL}/{path}"))
+                .send()
+                .context("Cannot check release artifact")?;
+            if response.status().is_success() {
+                files.push(path);
+            }
+        }
+        if !files.is_empty() {
+            published.push((version, files));
+        }
+    }
+    let old = published.len().saturating_sub(KEEP_RELEASES);
+    for (version, files) in published.into_iter().take(old) {
+        if live.contains(&version.to_string()) {
+            println!("Keeping {version}: a release channel still points at it.");
+            continue;
+        }
+        if dry_run {
+            println!("Would remove release {version}: {}", files.join(", "));
+            continue;
+        }
+        for path in files {
+            let status = wrangler()
+                .args(["r2", "object", "delete"])
+                .arg(format!("{RELEASE_BUCKET}/{path}"))
+                .arg("--remote")
+                .status()
+                .context("Cannot run wrangler")?;
+            ensure!(status.success(), "Cannot delete {path}");
+        }
+        println!("Removed release {version} from R2.");
+    }
+    Ok(())
+}
+
+fn release_client() -> Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(600))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
 }
 
 fn upload(client: &reqwest::blocking::Client, path: &str, file: &Path, token: &str) -> Result<()> {
@@ -221,10 +332,7 @@ fn publish(arguments: &[String], upload_files: bool) -> Result<()> {
     );
     if upload_files {
         let token = secret("publish-token")?;
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(600))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let client = release_client()?;
         upload(&client, &manifest.artifact, executable, &token)?;
         upload(
             &client,
@@ -240,6 +348,7 @@ fn publish(arguments: &[String], upload_files: bool) -> Result<()> {
             upload(&client, LEGACY_CHANNEL, &legacy_channel, &token)?;
         }
         println!("Published signed version {version} to R2.");
+        prune(&client, false)?;
     } else {
         println!(
             "Prepared signed version {version} in {}.",
@@ -298,10 +407,7 @@ fn publish_macos(arguments: &[String], upload_files: bool) -> Result<()> {
     signed_channel(&key, &manifest, &channel)?;
     if upload_files {
         let token = secret("publish-token")?;
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(600))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let client = release_client()?;
         upload(&client, &manifest.artifact, archive, &token)?;
         upload(&client, MACOS_CHANNEL, &channel, &token)?;
         println!("Published signed macOS version {version} to R2.");
@@ -384,10 +490,7 @@ fn publish_linux(arguments: &[String], upload_files: bool) -> Result<()> {
     signed_channel(&key, &tar_manifest, &tar_channel)?;
     if upload_files {
         let token = secret("publish-token")?;
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(600))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let client = release_client()?;
         upload(&client, &appimage_manifest.artifact, appimage, &token)?;
         upload(&client, &deb_manifest.artifact, deb, &token)?;
         upload(&client, &tar_manifest.artifact, tarball, &token)?;
@@ -420,8 +523,12 @@ fn main() -> Result<()> {
         Some("publish-macos") => publish_macos(&arguments[1..], true),
         Some("prepare-linux") => publish_linux(&arguments[1..], false),
         Some("publish-linux") => publish_linux(&arguments[1..], true),
+        Some("prune") => prune(
+            &release_client()?,
+            arguments.iter().any(|argument| argument == "--dry-run"),
+        ),
         _ => bail!(
-            "Commands: setup-keys, sync-github, prepare, publish, prepare-macos, publish-macos, prepare-linux, publish-linux"
+            "Commands: setup-keys, sync-github, prepare, publish, prepare-macos, publish-macos, prepare-linux, publish-linux, prune"
         ),
     }
 }
