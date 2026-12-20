@@ -54,8 +54,8 @@ function Dot() {
 }
 
 const RECHECK_MS = 10 * 60 * 1000;
-const PING_MS = 5 * 1000;
-const IDLE_PING_MS = 30 * 1000;
+// The API's owner allows one ping per client every 30 seconds.
+const PING_MS = 30 * 1000;
 const OS_NAME: Record<string, string> = {
   windows: "Windows",
   macos: "macOS",
@@ -212,22 +212,22 @@ export function ConnectionPill({ app }: { app: AppSide }) {
     }
   }, []);
 
-  // Fast pings only while someone is looking: a minimised or background
-  // window would otherwise hit the API every few seconds for nothing.
+  // A minimised window skips its pings. Each ping waits for the last, so a
+  // slow server never stacks requests.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
+    let live = true;
     const next = () => {
-      const visible = document.visibilityState === "visible";
-      timer = setTimeout(
-        () => {
-          if (visible) void ping();
-          next();
-        },
-        visible && document.hasFocus() ? PING_MS : IDLE_PING_MS,
-      );
+      timer = setTimeout(async () => {
+        if (document.visibilityState === "visible") await ping();
+        if (live) next();
+      }, PING_MS);
     };
     next();
-    return () => clearTimeout(timer);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [ping]);
 
   useEffect(() => {
