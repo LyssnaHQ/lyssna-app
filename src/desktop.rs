@@ -4147,6 +4147,53 @@ fn set_preferred_provider(
 }
 
 #[tauri::command]
+fn release_ytm_ad(
+    app: tauri::AppHandle,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let inner = &state.0;
+    if !inner
+        .providers
+        .is_connected(crate::providers::ProviderId::Spotify)
+    {
+        return Ok(());
+    }
+    let mut snapshot = lock(&inner.snapshot).map_err(error)?;
+    if snapshot.playback.ad.is_none() && !inner.ytm_bridge.snapshot().ad_playing {
+        return Ok(());
+    }
+    let _ = inner.ytm_bridge.send_command("stopAd", vec![]);
+    if let Ok(mut coord) = inner.coordinator.lock() {
+        coord.set_active_provider(Some(crate::providers::ProviderId::Spotify));
+    }
+    crate::audio::clear_external_meters();
+    snapshot.playback.ad = None;
+    snapshot.playback.is_playing = false;
+    if snapshot
+        .playback
+        .item
+        .as_ref()
+        .is_some_and(|t| !t.uri.starts_with("spotify:"))
+    {
+        snapshot.playback.item = None;
+        snapshot.playback.progress_ms = None;
+        snapshot.playback.context = None;
+    }
+    snapshot.observed_at = now_ms();
+    let _ = app.emit(
+        "lyssna",
+        json!({
+            "type": "playback",
+            "playback": snapshot.playback,
+            "observed_at": snapshot.observed_at,
+            "changed": true,
+        }),
+    );
+    drop(snapshot);
+    inner.commands.send(Command::Refresh).map_err(error)
+}
+
+#[tauri::command]
 fn dismiss_default_provider_prompt(
     app: tauri::AppHandle,
     state: State<'_, Desktop>,
@@ -12969,6 +13016,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             connect_provider,
             disconnect_provider,
             set_preferred_provider,
+            release_ytm_ad,
             ytm_video_frames,
             ytm_rtc_offer,
             ytm_rtc_close,

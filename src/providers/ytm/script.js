@@ -917,6 +917,11 @@
       case "pause":
         playerApi.pauseVideo();
         break;
+      case "stopAd":
+        playerApi.pauseVideo();
+        // pauseVideo can miss the ad's own <video>, so pause every element directly.
+        document.querySelectorAll("video").forEach((el) => el.pause());
+        break;
       case "next":
         playerApi.nextVideo();
         break;

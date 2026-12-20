@@ -4173,6 +4173,8 @@ function App() {
               onChange={(service) => {
                 updateSettings({ browse_provider: service });
                 refreshHome(service);
+                if (service === "spotify" && stateRef.current.playback.ad)
+                  void call("release_ytm_ad");
                 if (stateRef.current.route === "liked")
                   navigate("liked", false);
               }}
