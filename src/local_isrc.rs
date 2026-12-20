@@ -657,7 +657,7 @@ fn search_ytm_isrcs(client: &Client, track: &Track) -> Vec<String> {
 
 /// The YouTube Music upload of a Spotify recording: the first search result
 /// whose ISRCs include one of the recording's, else one with the same title
-/// and length to within two seconds.
+/// and artist, and the same length when YouTube Music gives one.
 pub(crate) fn ytm_match_for_recording(
     client: &Client,
     recording: &Track,
@@ -672,7 +672,9 @@ pub(crate) fn ytm_match_for_recording(
     };
     let candidates: Vec<&Track> = results.iter().filter(close).take(5).collect();
     if !isrcs.is_empty() {
-        for candidate in &candidates {
+        // Each check is a network lookup; the match is nearly always among the
+        // first results.
+        for candidate in candidates.iter().take(2) {
             if resolve_non_spotify_all(client, candidate)
                 .iter()
                 .any(|code| isrcs.contains(code))
@@ -685,12 +687,41 @@ pub(crate) fn ytm_match_for_recording(
 }
 
 fn same_recording<'a>(recording: &Track, candidates: &[&'a Track]) -> Option<&'a Track> {
-    let title = alnum_words(&recording.name);
-    candidates.iter().copied().find(|candidate| {
-        alnum_words(&candidate.name) == title
+    // Spotify names remasters "Title - Remastered 2011"; YouTube Music
+    // usually lists the plain title.
+    let base = |name: &str| {
+        let name = name.split(" - ").next().unwrap_or(name);
+        alnum_words(name.split(" (").next().unwrap_or(name))
+    };
+    let title = base(&recording.name);
+    let artist = recording
+        .artists
+        .first()
+        .map(|artist| alnum_words(&clean_ytm_artist(&artist.name)));
+    let same = |candidate: &&Track, title_of: &dyn Fn(&str) -> String, title: &str| {
+        title_of(&candidate.name) == title
+            && artist.as_ref().is_none_or(|artist| {
+                candidate
+                    .artists
+                    .iter()
+                    .any(|other| alnum_words(&clean_ytm_artist(&other.name)) == *artist)
+            })
+            // YouTube Music search often leaves the length out.
             && (recording.duration_ms == 0
+                || candidate.duration_ms == 0
                 || candidate.duration_ms.abs_diff(recording.duration_ms) <= 2_000)
-    })
+    };
+    let full = alnum_words(&recording.name);
+    candidates
+        .iter()
+        .copied()
+        .find(|candidate| same(candidate, &alnum_words, &full))
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .find(|candidate| same(candidate, &base, &title))
+        })
 }
 
 /// The ISRC Lyssna knows a local file by, if it can be told.
@@ -860,27 +891,45 @@ mod tests {
     use crate::model::{Album, Artist};
 
     #[test]
-    fn ytm_fallback_wants_the_same_title_and_length() {
-        let song = |uri: &str, name: &str, duration_ms| Track {
+    fn ytm_fallback_wants_the_same_title_artist_and_length() {
+        let song = |uri: &str, name: &str, artist: &str, duration_ms| Track {
             uri: uri.into(),
             name: name.into(),
+            artists: vec![Artist {
+                name: artist.into(),
+                ..Default::default()
+            }],
             duration_ms,
             ..Default::default()
         };
-        let recording = song("spotify:track:x", "Blinding Lights", 200_040);
+        let recording = song("spotify:track:x", "Blinding Lights", "The Weeknd", 200_040);
         let video = song(
-            "ytm:track:aaaaaaaaaaa",
+            "ytm:track:a",
             "Blinding Lights (Official Video)",
-            263_000,
+            "The Weeknd",
+            0,
         );
-        let edit = song("ytm:track:bbbbbbbbbbb", "Blinding Lights", 205_000);
-        let upload = song("ytm:track:ccccccccccc", "Blinding lights", 201_000);
-        let picked = same_recording(&recording, &[&video, &edit, &upload]);
+        let edit = song("ytm:track:b", "Blinding Lights", "The Weeknd", 205_000);
+        let cover = song("ytm:track:c", "Blinding Lights", "Someone Else", 0);
+        let upload = song("ytm:track:d", "Blinding lights", "The Weeknd - Topic", 0);
+        let picked = |list: &[&Track]| same_recording(&recording, list).map(|t| t.uri.clone());
         assert_eq!(
-            picked.map(|t| t.uri.as_str()),
-            Some("ytm:track:ccccccccccc")
+            picked(&[&video, &edit, &cover, &upload]).as_deref(),
+            Some("ytm:track:d")
         );
-        assert!(same_recording(&recording, &[&video, &edit]).is_none());
+        assert_eq!(picked(&[&video, &edit]).as_deref(), Some("ytm:track:a"));
+        assert!(picked(&[&edit, &cover]).is_none());
+        let remaster = song(
+            "spotify:track:y",
+            "Bohemian Rhapsody - Remastered 2011",
+            "Queen",
+            354_320,
+        );
+        let plain = song("ytm:track:e", "Bohemian Rhapsody", "Queen", 0);
+        assert_eq!(
+            same_recording(&remaster, &[&plain]).map(|t| t.uri.as_str()),
+            Some("ytm:track:e")
+        );
     }
 
     fn track() -> Track {
