@@ -49,12 +49,12 @@ const CHECKS: [(&str, &str, Check); 7] = [
     ("lyssna_account", "Lyssna account", lyssna_account),
     ("website", "lyssna.org", website),
     ("updates", "Update server", updates),
-    ("spotify", "Spotify Web API", spotify),
+    ("spotify", "Spotify servers", spotify),
     ("lyrics_provider", "Lyrics provider", lyrics_provider),
 ];
 
 pub fn run(client: &Client) -> Report {
-    let probes = thread::scope(|scope| {
+    let mut probes: Vec<Probe> = thread::scope(|scope| {
         let handles: Vec<_> = CHECKS
             .iter()
             .map(|&(id, label, check)| scope.spawn(move || check(client, probe(id, label))))
@@ -71,6 +71,7 @@ pub fn run(client: &Client) -> Report {
             })
             .collect()
     });
+    probes.extend(web_api_cooldown());
     Report {
         checked_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -267,24 +268,34 @@ fn updates(client: &Client, probe: Probe) -> Probe {
 }
 
 fn spotify(client: &Client, probe: Probe) -> Probe {
-    let (mut probe, response) = send(probe, client.get("https://api.spotify.com/v1/"));
-    // Without a token Spotify answers 401, which still proves the route works.
-    if let Some(response) = response {
-        if response.status().is_server_error() {
-            return by_status(probe, response, "");
-        }
-        probe.health = Health::Ok;
-        probe.detail = "Reachable".into();
-    }
-    let cooldown = crate::api_backoff::longest_remaining();
-    if cooldown > 0 && probe.health != Health::Down {
+    // How the player finds Spotify's servers when it signs in and plays.
+    let (probe, response) = send(
+        probe,
+        client.get("https://apresolve.spotify.com/?type=accesspoint&type=spclient"),
+    );
+    let mut probe = match response {
+        Some(response) => by_status(probe, response, "Reachable"),
+        None => probe,
+    };
+    if probe.health == Health::Ok && librespot_playback::player::keys_throttled() {
         probe.health = Health::Degraded;
-        probe.detail = format!(
-            "{}. Playback still works",
-            rate_limited(Some(cooldown)).replace("Rate limited", "Rate limited by Spotify")
-        );
+        probe.detail = "Rate limited by Spotify: songs unlock slowly after many quick skips".into();
     }
     probe
+}
+
+/// Only the developer sign-in uses Spotify's Web API, so its row appears
+/// only while that API has this app waiting.
+fn web_api_cooldown() -> Option<Probe> {
+    let cooldown = crate::api_backoff::longest_remaining();
+    (cooldown > 0).then(|| Probe {
+        health: Health::Degraded,
+        detail: format!(
+            "{}. Playback still works",
+            rate_limited(Some(cooldown)).replace("Rate limited", "Rate limited by Spotify")
+        ),
+        ..probe("spotify_web_api", "Spotify Web API")
+    })
 }
 
 fn lyrics_provider(client: &Client, probe: Probe) -> Probe {

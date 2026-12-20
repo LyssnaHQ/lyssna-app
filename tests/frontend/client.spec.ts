@@ -26879,7 +26879,7 @@ test("Connection pill shows each service and copies diagnostics", async ({
           },
           {
             id: "spotify",
-            label: "Spotify Web API",
+            label: "Spotify servers",
             health: "ok",
             status: 401,
             latency_ms: 38,
@@ -26968,7 +26968,7 @@ test("Connection pill shows the API ping when everything is healthy", async ({
           ok("lyssna_account", "Lyssna account", 781),
           ok("website", "lyssna.org", 75),
           ok("updates", "Update server", 68),
-          ok("spotify", "Spotify Web API", 129),
+          ok("spotify", "Spotify servers", 129),
           ok("lyrics_provider", "Lyrics provider", 20),
         ],
       },
@@ -27016,7 +27016,7 @@ test("Connection pill says when a service is rate limiting", async ({
             detail: "Healthy",
           },
           {
-            id: "spotify",
+            id: "spotify_web_api",
             label: "Spotify Web API",
             health: "degraded",
             status: 401,
