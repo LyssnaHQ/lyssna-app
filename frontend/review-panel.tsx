@@ -42,6 +42,7 @@ import {
   reviewSubmission,
   revisionTtml,
   reviewTimeline,
+  tierName,
   timelineComments,
   type DiffRow,
   type EditKind,
@@ -592,7 +593,7 @@ function ReviewSongRow({
             : submission.kind === "edit"
               ? "Edit"
               : "New"}{" "}
-          · {who(submission)} · Tier {submission.submitter_tier} ·{" "}
+          · {who(submission)} · {tierName(submission.submitter_tier)} ·{" "}
           {ago(submission.submitted_at)}
           {submission.major_rewrite
             ? " · Major rewrite"
@@ -1193,7 +1194,7 @@ function ReviewDetail({
         ) : (
           who(submission)
         )}{" "}
-        · Tier {submission.submitter_tier} · {ago(submission.submitted_at)}
+        · {tierName(submission.submitter_tier)} · {ago(submission.submitted_at)}
       </p>
       {submission.status === "pending" && !fixPending && (
         <ReviewLockBar view={lock} />

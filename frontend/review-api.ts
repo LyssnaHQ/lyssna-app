@@ -16,6 +16,10 @@ export const REJECT_REASONS: [RejectReason, string][] = [
   ["spam", "Spam"],
   ["other", "Other"],
 ];
+// Mirrors the API's tier ladder; submissions only carry the index.
+const TIER_NAMES = ["Lyssner", "Syncer", "Regular", "Trusted"];
+export const tierName = (tier: number) => TIER_NAMES[tier] ?? `Tier ${tier}`;
+
 export const GRADES: [1 | 2 | 3, string][] = [
   [3, "Clean"],
   [2, "Minor fixes"],
