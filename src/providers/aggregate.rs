@@ -367,6 +367,7 @@ pub fn aggregate_artists(
 pub fn aggregate_search(
     results: Vec<(ProviderId, SearchResults)>,
     preferred: Option<ProviderId>,
+    query: &str,
 ) -> SearchResults {
     let ordered = order_buckets(results, preferred);
     let mut track_buckets = Vec::new();
@@ -392,9 +393,11 @@ pub fn aggregate_search(
         }
     }
 
-    let tracks = aggregate_tracks(track_buckets, preferred);
+    let mut tracks = aggregate_tracks(track_buckets, preferred);
+    rank_by_query(&mut tracks, query);
     // The page lists top results first; without this a service that names
-    // few top results is buried under the other's.
+    // few top results is buried under the other's, and YouTube Music's own
+    // top song is often a stranger's upload.
     if let Some(preferred) = preferred {
         let leading: Vec<String> = tracks
             .iter()
@@ -402,7 +405,9 @@ pub fn aggregate_search(
             .take(LEADING_SONGS)
             .map(|track| track.uri.clone())
             .collect();
-        top_results.retain(|uri| !leading.contains(uri));
+        top_results.retain(|uri| {
+            !leading.contains(uri) && !(uri_from(uri, preferred) && uri.contains(":track:"))
+        });
         let first = top_results
             .iter()
             .position(|uri| !uri_from(uri, preferred))
@@ -421,6 +426,129 @@ pub fn aggregate_search(
 }
 
 const LEADING_SONGS: usize = 5;
+
+/// Versions a listener gets only when they ask for them.
+const VERSION_WORDS: &[&str] = &[
+    "slowed",
+    "sped",
+    "speed",
+    "nightcore",
+    "reverb",
+    "remix",
+    "cover",
+    "karaoke",
+    "instrumental",
+    "8d",
+    "lofi",
+    "boosted",
+    "phonk",
+    "mashup",
+];
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Same word, a prefix of one being typed, or one slip (or swapped pair) in
+/// a longer word.
+fn close_word(typed: &str, word: &str) -> bool {
+    if typed == word || (typed.len() >= 3 && word.starts_with(typed)) {
+        return true;
+    }
+    if typed.len() < 4 || typed.len().abs_diff(word.len()) > 1 {
+        return false;
+    }
+    let (a, b): (Vec<char>, Vec<char>) = (typed.chars().collect(), word.chars().collect());
+    if a.len() == b.len() {
+        let differ: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+        if let [i, j] = differ[..]
+            && j == i + 1
+            && a[i] == b[j]
+            && a[j] == b[i]
+        {
+            return true;
+        }
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let substitute = previous + usize::from(ca != cb);
+            previous = row[j + 1];
+            row[j + 1] = substitute.min(row[j] + 1).min(row[j + 1] + 1);
+        }
+    }
+    row[b.len()] <= 1
+}
+
+/// How well a song answers the query: the share of typed words found in its
+/// title or artists, more when a credited artist was named or the title is
+/// only typed words, less for a version (slowed, remix…) not asked for.
+fn query_score(track: &Track, typed: &[String]) -> f32 {
+    let title = words(&track.name);
+    let artists: Vec<Vec<String>> = track
+        .artists
+        .iter()
+        .map(|artist| words(&artist.name.replace(" - Topic", "")))
+        .collect();
+    let found = typed
+        .iter()
+        .filter(|typed| {
+            title
+                .iter()
+                .chain(artists.iter().flatten())
+                .any(|word| close_word(typed, word))
+        })
+        .count();
+    let mut score = found as f32 / typed.len() as f32;
+    let named = |name: &Vec<String>| {
+        !name.is_empty()
+            && name
+                .iter()
+                .all(|word| typed.iter().any(|t| close_word(t, word)))
+    };
+    if artists.iter().any(named) {
+        score += 1.0;
+    }
+    // Uploads often pad the title with the artist and extra tags.
+    if title
+        .iter()
+        .all(|word| typed.iter().any(|t| close_word(t, word)))
+    {
+        score += 0.5;
+    }
+    if title
+        .iter()
+        .any(|word| VERSION_WORDS.contains(&word.as_str()) && !typed.iter().any(|t| t == word))
+    {
+        score -= 0.75;
+    }
+    score
+}
+
+/// Orders songs by `query_score`, keeping each service's order among equals.
+fn rank_by_query(tracks: &mut [Track], query: &str) {
+    let typed = words(query);
+    if typed.is_empty() {
+        return;
+    }
+    let mut scored: Vec<(f32, usize)> = tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| (query_score(track, &typed), index))
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let order: Vec<Track> = scored
+        .iter()
+        .map(|(_, index)| tracks[*index].clone())
+        .collect();
+    tracks.clone_from_slice(&order);
+}
 
 fn uri_from(uri: &str, provider: ProviderId) -> bool {
     match provider {
@@ -474,6 +602,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_ranks_the_named_artists_song_above_versions_and_strangers() {
+        let song = |uri: &str, name: &str, artist: &str| Track {
+            uri: uri.into(),
+            name: name.into(),
+            artists: vec![Artist {
+                name: artist.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut tracks = vec![
+            song("ytm:track:a", "one more s3rl hardtekk", "ahmet özen"),
+            song("ytm:track:b", "One More (Slowed)", "S3RL"),
+            song("ytm:track:c", "One More - S3RL (Slowed)", "Eunoia"),
+            song("ytm:track:d", "One More", "S3RL"),
+            song("ytm:track:e", "One More", "ttexyss"),
+        ];
+        rank_by_query(&mut tracks, "one more s3lr");
+        assert_eq!(tracks[0].uri, "ytm:track:d");
+        assert_eq!(tracks.last().map(|t| t.uri.as_str()), Some("ytm:track:c"));
+        assert!(close_word("s3lr", "s3rl"));
+        assert!(close_word("weeknd", "weekend"));
+        assert!(!close_word("one", "two"));
+    }
+
+    #[test]
     fn search_leads_with_the_preferred_services_songs() {
         let song = |uri: &str, name: &str| Track {
             uri: uri.into(),
@@ -503,6 +657,7 @@ mod tests {
                 (ProviderId::YouTubeMusic, ytm),
             ],
             Some(ProviderId::YouTubeMusic),
+            "",
         );
         assert_eq!(
             merged.top_results,

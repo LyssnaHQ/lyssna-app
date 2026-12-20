@@ -578,7 +578,11 @@ fn apply_merged_search(
         };
         entry.retain(|(id, _)| *id != provider);
         entry.push((provider, incoming));
-        crate::providers::aggregate::aggregate_search(entry.clone(), preferred)
+        crate::providers::aggregate::aggregate_search(
+            entry.clone(),
+            preferred,
+            key.strip_prefix("search:").unwrap_or_default(),
+        )
     };
     if let Ok(mut snapshot) = inner.snapshot.lock() {
         if snapshot.generation != generation || snapshot.route != key {
@@ -11753,6 +11757,7 @@ async fn search_suggestions(
                     (crate::providers::ProviderId::YouTubeMusic, ytm.results),
                 ],
                 preferred,
+                &query,
             );
         }
         Ok::<_, anyhow::Error>(sp)
