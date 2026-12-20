@@ -1,4 +1,7 @@
 import { rpc } from "./bridge";
+// Offline snapshot from Lyssna Lyrics (lyssna-lyrics-api guide d81d7b77fc6177da).
+// Dictionary derived from amll-dev/amll-editor via spicylyrics/ttml-tool (AGPL-3.0).
+import bootstrap from "./syllable-guide.en.json?raw";
 
 type Entry = number | number[];
 type Pattern = { source: string; flags: string };
@@ -86,13 +89,17 @@ export function installGuide(data: GuideData) {
   return true;
 }
 
+installGuide(JSON.parse(bootstrap));
+
 const key = "lyssna.syllables.en";
 let etag = "";
 let refreshing = false;
+let cacheRead = false;
 export async function refreshGuide(version?: string) {
   if (refreshing || (version && version === guide.version)) return;
   refreshing = true;
-  if (!guide.version) {
+  if (!cacheRead) {
+    cacheRead = true;
     try {
       const cached = JSON.parse(localStorage.getItem(key) ?? "null");
       if (cached && installGuide(cached.data)) etag = cached.etag;
