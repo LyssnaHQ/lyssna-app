@@ -294,7 +294,7 @@
 .liquid-glass :is(.connection-pill:hover, .connection-pill.open, .connection-copy:hover) {
   background: light-dark(#0000001f, #ffffff1f);
 }
-.liquid-glass .connection-panel li {
+.liquid-glass .connection-group li {
   border-top-color: light-dark(#0000000f, #ffffff0f);
 }
 .liquid-glass .avatar {

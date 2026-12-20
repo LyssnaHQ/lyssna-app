@@ -38,13 +38,13 @@ interface Row {
   latency?: number | null;
 }
 
-function Dot() {
+function Dot({ size = 10 }: { size?: number }) {
   return (
     <svg
       className="connection-dot"
       viewBox="0 0 10 10"
-      width="10"
-      height="10"
+      width={size}
+      height={size}
       aria-hidden="true"
     >
       <circle className="connection-pulse" cx="5" cy="5" r="4" />
@@ -169,6 +169,17 @@ const LABEL = {
   checking: "Checking",
 } as const;
 
+const speed = (ms: number) =>
+  ms < 300 ? "fast" : ms < 1000 ? "slow" : "very-slow";
+
+function Latency({ ms }: { ms: number | null | undefined }) {
+  if (ms == null) return <span />;
+  return <span className={`connection-latency ${speed(ms)}`}>{ms} ms</span>;
+}
+
+const time = (at: number) =>
+  new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
 export function ConnectionPill({ app }: { app: AppSide }) {
   const [report, setReport] = useState<ConnectionReport | null>(null);
   const [checking, setChecking] = useState(false);
@@ -282,6 +293,22 @@ export function ConnectionPill({ app }: { app: AppSide }) {
         ? `${latency} ms`
         : LABEL[state];
 
+  const issues =
+    (report?.probes ?? []).filter(
+      (probe) => probe.health === "down" || probe.health === "degraded",
+    ).length + rows.filter((row) => row.health !== "ok").length;
+  const headline = !online
+    ? "You're offline"
+    : state === "checking"
+      ? "Checking connection…"
+      : state === "ok"
+        ? "Everything's working"
+        : rateLimited && issues === 1
+          ? "Rate limited"
+          : state === "down"
+            ? "Connection problem"
+            : `${issues} ${issues === 1 ? "issue" : "issues"} found`;
+
   return (
     <div className="connection-root" ref={root}>
       <button
@@ -308,8 +335,17 @@ export function ConnectionPill({ app }: { app: AppSide }) {
           role="dialog"
           aria-label="Connection status"
         >
-          <div className="connection-head">
-            <strong>Connection</strong>
+          <div className={`connection-head ${online ? state : "down"}`}>
+            <Dot size={12} />
+            <div className="connection-summary">
+              <strong>{headline}</strong>
+              <span>
+                {latency != null && `Lyssna API ${latency} ms · `}
+                {report
+                  ? `Checked ${time(report.checked_at)}`
+                  : "Not checked yet"}
+              </span>
+            </div>
             <button
               className="icon-button"
               title="Check again"
@@ -317,49 +353,56 @@ export function ConnectionPill({ app }: { app: AppSide }) {
               disabled={checking}
               onClick={() => void check()}
             >
-              <RefreshCw size={15} className={checking ? "spinning" : ""} />
+              <RefreshCw size={16} className={checking ? "spinning" : ""} />
             </button>
           </div>
           {failure && <p className="connection-failure">{failure}</p>}
           <h4>Services</h4>
-          <ul>
+          <ul className="connection-group">
             {(report?.probes ?? []).map((probe) => (
-              <li key={probe.id} className={probe.health}>
+              <li
+                key={probe.id}
+                className={probe.health}
+                title={probe.status ? `HTTP ${probe.status}` : undefined}
+              >
                 <Dot />
-                <span className="connection-name">{probe.label}</span>
-                <span className="connection-meta">
-                  {probe.status ? `${probe.status} · ` : ""}
-                  {probe.latency_ms != null ? `${probe.latency_ms} ms` : ""}
+                <span className="connection-text">
+                  <span className="connection-name">{probe.label}</span>
+                  {probe.detail && (
+                    <span className="connection-detail">{probe.detail}</span>
+                  )}
                 </span>
-                {probe.detail && (
-                  <span className="connection-detail">{probe.detail}</span>
-                )}
+                <Latency ms={probe.latency_ms} />
               </li>
             ))}
             {!report && (
               <li className="skipped">
                 <Dot />
-                <span className="connection-name">
-                  {checking ? "Checking services…" : "Not checked yet"}
+                <span className="connection-text">
+                  <span className="connection-name">
+                    {checking ? "Checking services…" : "Not checked yet"}
+                  </span>
                 </span>
+                <span />
               </li>
             )}
           </ul>
           <h4>This app</h4>
-          <ul>
+          <ul className="connection-group">
             {rows.map((row) => (
               <li key={row.label} className={row.health}>
                 <Dot />
-                <span className="connection-name">{row.label}</span>
-                <span className="connection-detail">{row.detail}</span>
+                <span className="connection-text">
+                  <span className="connection-name">{row.label}</span>
+                  <span className="connection-detail">{row.detail}</span>
+                </span>
+                <span />
               </li>
             ))}
           </ul>
           <div className="connection-foot">
             <span>
-              {report
-                ? `v${report.version} · ${osName(report.os)} · ${new Date(report.checked_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-                : ""}
+              {report ? `Lyssna ${report.version} · ${osName(report.os)}` : ""}
             </span>
             <button
               className="connection-copy"

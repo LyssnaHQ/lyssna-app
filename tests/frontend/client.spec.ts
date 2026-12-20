@@ -26910,7 +26910,7 @@ test("Connection pill shows each service and copies diagnostics", async ({
   if (process.env.CONNECTION_SHOTS)
     await page.screenshot({
       path: `${process.env.CONNECTION_SHOTS}/connection-dark.png`,
-      clip: { x: 960, y: 0, width: 640, height: 560 },
+      clip: { x: 900, y: 0, width: 700, height: 700 },
     });
   const offsets = await page.evaluate(() =>
     [
@@ -26939,7 +26939,7 @@ test("Connection pill shows each service and copies diagnostics", async ({
     await page.waitForTimeout(300);
     await page.screenshot({
       path: `${process.env.CONNECTION_SHOTS}/connection-glass.png`,
-      clip: { x: 960, y: 0, width: 640, height: 560 },
+      clip: { x: 900, y: 0, width: 700, height: 700 },
     });
   }
 });
@@ -26964,8 +26964,12 @@ test("Connection pill shows the API ping when everything is healthy", async ({
         arch: "x86_64",
         probes: [
           ok("lyssna_api", "Lyssna API", 84),
-          ok("lyssna_key", "App key", 91),
-          ok("website", "lyssna.org", 62),
+          ok("lyssna_key", "App key", 16),
+          ok("lyssna_account", "Lyssna account", 781),
+          ok("website", "lyssna.org", 75),
+          ok("updates", "Update server", 68),
+          ok("spotify", "Spotify Web API", 129),
+          ok("lyrics_provider", "Lyrics provider", 20),
         ],
       },
     };
@@ -26987,7 +26991,7 @@ test("Connection pill shows the API ping when everything is healthy", async ({
     await page.waitForTimeout(300);
     await page.screenshot({
       path: `${process.env.CONNECTION_SHOTS}/connection-ok.png`,
-      clip: { x: 960, y: 0, width: 640, height: 420 },
+      clip: { x: 900, y: 0, width: 700, height: 640 },
     });
   }
 });
