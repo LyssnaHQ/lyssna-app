@@ -17,6 +17,30 @@ function samples(audio: AudioContext) {
   );
 }
 
+/** Open air: a few echoes off buildings, then a dark, thinning tail. */
+function outdoors(audio: AudioContext) {
+  const rate = audio.sampleRate;
+  const impulse = audio.createBuffer(2, rate * 2, rate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = impulse.getChannelData(channel);
+    let dark = 0;
+    for (let i = 0; i < data.length; i++) {
+      const t = i / rate;
+      dark += 0.16 * (Math.random() * 2 - 1 - dark);
+      data[i] = dark * Math.min(1, t / 0.05) * Math.exp(-t / 0.4);
+    }
+    for (const [delay, level] of [
+      [0.11, 0.5],
+      [0.23, 0.35],
+      [0.42, 0.22],
+    ])
+      data[Math.round((delay + channel * 0.013) * rate)] += level;
+  }
+  const reverb = audio.createConvolver();
+  reverb.buffer = impulse;
+  return reverb;
+}
+
 /** Firework sounds, scaled by the player's own volume so muting the song
  *  mutes them too. */
 export function fireworkAudio(playerVolume: () => number) {
@@ -29,7 +53,14 @@ export function fireworkAudio(playerVolume: () => number) {
   let closed = false;
   const master = audio.createGain();
   master.gain.value = 0;
-  master.connect(audio.destination);
+  // Distance takes the edge off each burst and leaves its echo.
+  const air = audio.createBiquadFilter();
+  air.type = "lowpass";
+  air.frequency.value = 3800;
+  const echo = audio.createGain();
+  echo.gain.value = 0.7;
+  master.connect(air).connect(audio.destination);
+  air.connect(outdoors(audio)).connect(echo).connect(audio.destination);
   let volume = 0;
   const update = () => {
     const level = Math.min(1, Math.max(0, playerVolume() || 0));

@@ -185,7 +185,13 @@ export function SeasonalEffects({
     (city) => city.time <= now && now < city.time + cityMs,
   );
   const shown = useSyncExternalStore(onWindowShown, windowShown);
-  const counting = countdown && !!midnight && shown && spotlight;
+  // From a second early, so the recording is ready for the first number.
+  const counting =
+    countdown &&
+    !!midnight &&
+    shown &&
+    now >= finaleAt - 11_000 &&
+    now < finaleAt + finaleMs;
   const player = useRef({ playerVolume, onVolume, elsewhere, playing });
   player.current = { playerVolume, onVolume, elsewhere, playing };
   // Effects keep the loudness the listener chose while the music is lower.

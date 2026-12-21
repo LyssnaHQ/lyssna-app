@@ -2690,7 +2690,7 @@ export function SettingsWindow({
             range(
               "lyrics_new_year_firework_volume",
               "New Year sound volume",
-              "Hear the last ten seconds count down, then the fireworks. Set to 0% for silence. Always silent while Lyssna is minimized.",
+              "Hear a distant crowd count down the last ten seconds and cheer, then the fireworks. Set to 0% for silence. Always silent while Lyssna is minimized.",
               "seasonal new year firework countdown audio sound effects",
               [0, 100, 1],
               30,

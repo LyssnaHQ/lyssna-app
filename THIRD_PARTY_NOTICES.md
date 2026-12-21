@@ -475,6 +475,10 @@ The Settings footer uses the official [Discord symbol](https://discord.com/brand
 
 The New Year world countdown shows city flags from [country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons) by catamphetamine, released under the MIT License. Copyright (c) 2020 @catamphetamine.
 
+## New Year countdown crowd
+
+`frontend/countdown.ogg` trims, layers and mixes four [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) recordings from Freesound: [New Year's Eve countdown](https://freesound.org/people/TRP/sounds/573624/) by TRP, [distant fireworks and shouts](https://freesound.org/people/Matteo_Fusi/sounds/843937/) by Matteo_Fusi, [New Year's Eve in Athens](https://freesound.org/people/felix.blume/sounds/372088/) by felix.blume and [distant crowds in Brisbane](https://freesound.org/people/Yoyodaman234/sounds/667594/) by Yoyodaman234.
+
 ## Firework sound effects
 
 `frontend/fireworks.ogg` trims and mixes three [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) recordings from Freesound: [whistle and pop](https://freesound.org/people/Rudmer_Rotteveel/sounds/336008/) by Rudmer_Rotteveel, [aerial burst](https://freesound.org/people/johnnyguitar01/sounds/422079/) by johnnyguitar01 and [crackle](https://freesound.org/people/LukaCafuka/sounds/750682/) by LukaCafuka. The clip and `frontend/winter-frost.svg` come from Lyssna Lyrics.
