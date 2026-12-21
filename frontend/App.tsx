@@ -4593,7 +4593,10 @@ function App() {
         <aside
           className={`library-panel ${state.settings.compact_library ? "compact-library" : ""}`}
         >
-          <DownloadingBar status={downloads.status} />
+          <DownloadingBar
+            status={downloads.status}
+            compact={state.settings.compact_library}
+          />
           <div className="library-heading">
             <button
               className="text-link"

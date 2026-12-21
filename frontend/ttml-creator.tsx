@@ -4919,12 +4919,16 @@ export function TtmlCreator({
                       : formatCheck.error
                         ? "Couldn't check the formatting. Open Check to try again"
                         : formatCheck.blocked
-                          ? "Fix the problems in Check before submitting"
-                          : "Send these lyrics to Lyssna so everyone gets them")
+                          ? "Fix the problems in Check, or mark them as right, before submitting"
+                          : formatCheck.advisory
+                            ? `${formatCheck.blocking} formatting ${formatCheck.blocking === 1 ? "problem goes" : "problems go"} to the reviewer as ${formatCheck.blocking === 1 ? "it is" : "they are"}`
+                            : "Send these lyrics to Lyssna so everyone gets them")
                 }
               >
                 <Send size={15} />
-                <span className="ttml-label">Submit to Lyssna</span>
+                <span className="ttml-label">
+                  {formatCheck.advisory ? "Submit anyway" : "Submit to Lyssna"}
+                </span>
               </button>
             </>
           )}

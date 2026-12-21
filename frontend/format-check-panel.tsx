@@ -25,8 +25,14 @@ import {
   categoriesOf,
   categoryName,
   blocks,
+  disputeEntry,
+  disputeKey,
+  disputeNote,
   formatLine,
+  isDisputeEntry,
+  orphanedDisputes,
   type ContentVersionName,
+  type DisputeEntry,
   type FormatCheck,
   type FormatChoice,
   type FormatIssue,
@@ -43,13 +49,16 @@ export interface FormatCheckState {
   /** The reviewer is not running on the server, so nothing waits on it. */
   offline: boolean;
   error?: string;
-  /** Submitting waits until the latest draft passed. */
+  /** Submitting waits for the check, and for it to pass while enforced. */
   blocked: boolean;
   blocking: number;
+  /** Problems are open but Lyssna takes the upload anyway. */
+  advisory: boolean;
   choice: FormatChoice;
   setVersion: (version: ContentVersionName | undefined) => void;
-  notes: Record<string, string>;
+  disputes: Record<string, DisputeEntry>;
   dispute: (issue: FormatIssue, note: string | null) => void;
+  forget: (key: string) => void;
   retry: () => void;
 }
 
@@ -83,6 +92,44 @@ function saveVersion(uri: string, version?: ContentVersionName) {
   }
 }
 
+const DISPUTES_KEY = "lyssna.ttml-format-disputes";
+const MAX_SAVED_DISPUTE_SONGS = 50;
+
+type SavedDisputes = [string, Record<string, DisputeEntry>][];
+
+function savedDisputeSongs(): SavedDisputes {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DISPUTES_KEY) ?? "[]");
+    if (!Array.isArray(saved)) return [];
+    return saved.flatMap((song): SavedDisputes => {
+      if (!Array.isArray(song) || typeof song[0] !== "string") return [];
+      const entries = Object.entries(song[1] ?? {}).filter(([, entry]) =>
+        isDisputeEntry(entry),
+      ) as [string, DisputeEntry][];
+      return [[song[0], Object.fromEntries(entries)]];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function savedDisputes(uri?: string): Record<string, DisputeEntry> {
+  return savedDisputeSongs().find(([song]) => song === uri)?.[1] ?? {};
+}
+
+function saveDisputes(uri: string, disputes: Record<string, DisputeEntry>) {
+  const others = savedDisputeSongs().filter(([song]) => song !== uri);
+  if (Object.keys(disputes).length) others.push([uri, disputes]);
+  try {
+    localStorage.setItem(
+      DISPUTES_KEY,
+      JSON.stringify(others.slice(-MAX_SAVED_DISPUTE_SONGS)),
+    );
+  } catch {
+    // Without storage disputes still last while this song stays open.
+  }
+}
+
 export function useFormatCheck({
   track,
   ttml,
@@ -98,27 +145,24 @@ export function useFormatCheck({
 }): FormatCheckState {
   const uri = track?.uri;
   const [version, setVersion] = useState(() => savedVersion(uri));
-  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [disputes, setDisputes] = useState(() => savedDisputes(uri));
   const [result, setResult] = useState<Result>();
   const [attempt, setAttempt] = useState(0);
   // A retry or a style change asks again at once; edits wait for typing to settle.
   const now = useRef(false);
   useEffect(() => {
     setVersion(savedVersion(uri));
-    setNotes({});
+    setDisputes(savedDisputes(uri));
     setResult(undefined);
   }, [uri]);
   const choice = useMemo<FormatChoice>(
     () => ({
       contentVersion: version,
-      disputes: Object.entries(notes).map(([issue_id, note]) => ({
-        issue_id,
-        ...(note.trim() && { note: note.trim() }),
-      })),
+      disputes: Object.values(disputes).map((entry) => entry.dispute),
     }),
-    [version, notes],
+    [version, disputes],
   );
-  const disputed = Object.keys(notes).sort().join(",");
+  const disputed = JSON.stringify(choice.disputes);
   const key =
     active && track
       ? JSON.stringify([
@@ -191,6 +235,7 @@ export function useFormatCheck({
   const error = current ? result?.error : undefined;
   const check = result?.check ?? undefined;
   const blocking = check?.issues.filter(blocks).length ?? 0;
+  const enforced = !!check?.enforced;
   // Spotify's explicit tag answers the version question when Lyssna can't;
   // only once per song, so picking Clean afterwards sticks.
   const autoPicked = useRef<string | undefined>(undefined);
@@ -212,21 +257,32 @@ export function useFormatCheck({
     checking,
     offline,
     error,
-    blocked: !!key && !offline && (checking || !!error || !check?.passed),
+    blocked:
+      !!key &&
+      !offline &&
+      (checking || !!error || (enforced && !check?.passed)),
     blocking,
+    advisory: current && !offline && !error && !enforced && blocking > 0,
     choice,
     setVersion: (next) => {
       if (uri) saveVersion(uri, next);
       setVersion(next);
     },
-    notes,
-    dispute: (issue, note) =>
-      setNotes((all) => {
-        const next = { ...all };
-        if (note === null) delete next[issue.id];
-        else next[issue.id] = note;
-        return next;
-      }),
+    disputes,
+    dispute: (issue, note) => {
+      const next = { ...disputes };
+      if (note === null) delete next[disputeKey(issue)];
+      else next[disputeKey(issue)] = disputeEntry(issue, note);
+      now.current = true;
+      if (uri) saveDisputes(uri, next);
+      setDisputes(next);
+    },
+    forget: (key) => {
+      const next = { ...disputes };
+      delete next[key];
+      if (uri) saveDisputes(uri, next);
+      setDisputes(next);
+    },
     retry: () => {
       now.current = true;
       setAttempt((count) => count + 1);
@@ -315,11 +371,13 @@ export function FormatCheckButton({
         ? `Couldn't check the formatting: ${error}`
         : checking && !check
           ? "Checking the formatting…"
-          : blocking
-            ? `${blocking} formatting ${blocking === 1 ? "problem" : "problems"} to fix before submitting`
-            : warnings
-              ? `${warnings} formatting ${warnings === 1 ? "warning" : "warnings"}. You can still submit.`
-              : "The formatting follows Lyssna's style";
+          : blocking && !check?.enforced
+            ? `${blocking} formatting ${blocking === 1 ? "problem" : "problems"} open. Lyssna isn't enforcing the check yet, so you can submit anyway: the problems go to the reviewer as they are.`
+            : blocking
+              ? `${blocking} formatting ${blocking === 1 ? "problem" : "problems"} to fix or mark as right before submitting`
+              : warnings
+                ? `${warnings} formatting ${warnings === 1 ? "warning" : "warnings"}. You can still submit.`
+                : "The formatting follows Lyssna's style";
 
   return (
     <span className="ttml-export format-check" ref={root}>
@@ -426,6 +484,14 @@ function FormatResults({
     .filter((group) => group.issues.length);
   const version = check.content_version;
   const chosen = state.choice.contentVersion;
+  const flagsOf = new Map<string, number>();
+  for (const issue of check.issues) {
+    const key = disputeKey(issue);
+    flagsOf.set(key, (flagsOf.get(key) ?? 0) + 1);
+  }
+  const orphaned = state.checking
+    ? []
+    : orphanedDisputes(check, state.disputes);
   return (
     <>
       <div className="format-version">
@@ -550,6 +616,18 @@ function FormatResults({
           </button>
         ))}
       </div>
+      {orphaned.map(([key, entry]) => (
+        <p key={key} className="format-note format-orphan" role="status">
+          {entry.line === null
+            ? "A"
+            : `Line ${entry.line + 1} changed, so your`}{" "}
+          mark on <q>{shown(entry.text)}</q> no longer applies. If it's still
+          flagged, mark it as right again.
+          <button className="format-link" onClick={() => state.forget(key)}>
+            Dismiss
+          </button>
+        </p>
+      ))}
       {!groups.length && (
         <p className="format-note">
           No {filter === "all" ? "problems" : filter + "s"} found.
@@ -566,7 +644,10 @@ function FormatResults({
               key={issue.id}
               check={check}
               issue={issue}
-              note={state.notes[issue.id]}
+              note={disputeNote(state.disputes[disputeKey(issue)])}
+              sharedWith={
+                issue.word?.trim() ? (flagsOf.get(disputeKey(issue)) ?? 1) : 1
+              }
               fixable={canFix(issue)}
               row={lineOf(issue)}
               onFix={(replacement) => onFix(issue, replacement)}
@@ -732,6 +813,7 @@ function FormatIssueRow({
   check,
   issue,
   note,
+  sharedWith,
   fixable,
   row,
   onFix,
@@ -741,6 +823,8 @@ function FormatIssueRow({
   check: FormatCheck;
   issue: FormatIssue;
   note?: string;
+  /** Flags of this word in the song that one dispute covers. */
+  sharedWith: number;
   fixable: boolean;
   row: number | null;
   onFix: (replacement: string) => void;
@@ -749,6 +833,7 @@ function FormatIssueRow({
 }) {
   const [arguing, setArguing] = useState(false);
   const [draft, setDraft] = useState(note ?? "");
+  useEffect(() => setDraft(note ?? ""), [note]);
   const line = formatLine(check, issue);
   const fixes = [
     ...new Set(
@@ -764,7 +849,7 @@ function FormatIssueRow({
       : `Line ${(row ?? issue.line) + 1}${issue.background ? " · backing vocal" : ""}`;
   return (
     <details
-      className={`format-issue ${blocks(issue) ? "error" : disputed ? "disputed" : "warning"}`}
+      className={`format-issue ${disputed ? "disputed" : blocks(issue) ? "error" : "warning"}`}
     >
       <summary>
         <span className="format-dot" aria-hidden />
@@ -827,7 +912,9 @@ function FormatIssueRow({
           issue.severity === "error" &&
           (disputed ? (
             <p className="format-disputed">
-              Sent as right as written. A reviewer will check it.
+              {sharedWith > 1
+                ? `Marked as right in all ${sharedWith} places in the song. A reviewer checks it when you submit.`
+                : "Marked as right. A reviewer checks it when you submit."}
               <button className="format-link" onClick={() => onDispute(null)}>
                 Undo
               </button>
@@ -844,7 +931,7 @@ function FormatIssueRow({
               <textarea
                 value={draft}
                 maxLength={300}
-                placeholder="Why is it right? A reviewer reads this."
+                placeholder="Why is it right? A reviewer reads this when you submit."
                 onChange={(event) => setDraft(event.target.value)}
               />
               <span>
@@ -852,7 +939,9 @@ function FormatIssueRow({
                   Cancel
                 </button>
                 <button type="submit" className="primary">
-                  Send to a reviewer
+                  {sharedWith > 1
+                    ? `Mark all ${sharedWith} as right`
+                    : "Mark as right"}
                 </button>
               </span>
             </form>

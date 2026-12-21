@@ -5,7 +5,11 @@ import {
   autoFix,
   categoriesOf,
   categoryName,
+  disputeEntry,
+  disputeKey,
   fixTarget,
+  isDisputeEntry,
+  orphanedDisputes,
   issueCursor,
   spanEdit,
   type FormatCheck,
@@ -387,5 +391,57 @@ describe("syllable warnings", () => {
       word("who", 0),
       word("a", 100, true),
     ]);
+  });
+});
+
+describe("format disputes", () => {
+  const spelling = (id: string, line: number) =>
+    issue({
+      id,
+      rule: "spelling",
+      category: "spelling",
+      disputable: true,
+      line,
+      text: "Speedrunning",
+      word: "speedrunning",
+      suggestion: null,
+    });
+
+  it("disputes every flag of a word once, by rule and word", () => {
+    const first = spelling("a", 15);
+    const again = { ...spelling("b", 40), word: "Speedrunning" };
+    expect(disputeKey(first)).toBe(disputeKey(again));
+    expect(disputeEntry(first, " a game term ").dispute).toEqual({
+      rule: "spelling",
+      word: "speedrunning",
+      note: "a game term",
+    });
+  });
+
+  it("disputes a flag without a word by its id", () => {
+    const flag = issue({ id: "abc", disputable: true });
+    expect(disputeKey(flag)).toBe("id:abc");
+    expect(disputeEntry(flag, "").dispute).toEqual({ issue_id: "abc" });
+  });
+
+  it("finds id disputes whose line changed", () => {
+    const gone = disputeEntry(issue({ id: "old" }), "");
+    const kept = disputeEntry(issue({ id: "x" }), "");
+    const word = disputeEntry(spelling("w", 3), "");
+    const current = { ...check, issues: [issue({})] };
+    expect(
+      orphanedDisputes(current, { "id:old": gone, "id:x": kept, w: word }),
+    ).toEqual([["id:old", gone]]);
+  });
+
+  it("accepts only well-formed saved disputes", () => {
+    expect(isDisputeEntry(disputeEntry(spelling("a", 1), "n"))).toBe(true);
+    expect(
+      isDisputeEntry({ dispute: { rule: "spelling" }, line: 1, text: "" }),
+    ).toBe(false);
+    expect(
+      isDisputeEntry({ dispute: { issue_id: "a" }, line: "1", text: "" }),
+    ).toBe(false);
+    expect(isDisputeEntry(null)).toBe(false);
   });
 });

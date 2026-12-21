@@ -8123,6 +8123,48 @@ async fn lyssna_mark_instrumental(
     lyssna_changed(&state, &track);
     Ok(result)
 }
+/// Lyssna's seasonal calendar, so songs with lyrics from elsewhere get
+/// the effects too.
+#[tauri::command]
+async fn lyssna_gimmicks() -> std::result::Result<Option<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::lyssna_lyrics::seasonal_calendar(&crate::auth::http_client()?)
+    })
+    .await
+    .map_err(|_| "Lyssna worker unavailable".to_owned())?
+    .map_err(error)
+}
+/// An admin's decision that a song is a winter song (`true`), never one
+/// (`false`), or back to automatic (`None`). Marks the Lyssna song when
+/// there is one, else every ISRC of the recording.
+#[tauri::command]
+async fn lyssna_mark_winter(
+    track: Track,
+    song_id: Option<String>,
+    fits: Option<bool>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<serde_json::Value, String> {
+    if track.is_local && song_id.is_none() {
+        return Err("Only Spotify songs can be marked as winter songs".into());
+    }
+    let controls = state.0.controls.clone();
+    let uri = track.uri.clone();
+    let known = track.isrc.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let client = crate::auth::http_client()?;
+        let isrcs = if song_id.is_some() {
+            Vec::new()
+        } else {
+            spotify_upload_isrcs(&client, &controls, &uri, known.as_deref())
+        };
+        crate::lyssna_account::mark_winter(&client, song_id.as_deref(), &isrcs, fits)
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)?;
+    lyssna_changed(&state, &track);
+    Ok(result)
+}
 /// A search query for the other service: drops a remaster note, which
 /// finds nothing there, but keeps versions such as "- DJ Edit".
 fn counterpart_query(track: &Track) -> String {
@@ -8151,8 +8193,28 @@ async fn ytm_match_spotify(
     let bridge = state.0.ytm_bridge.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<Track> {
         let client = crate::auth::http_client()?;
-        let recording = controls.track(&uri)?;
-        let isrcs = spotify_upload_isrcs(&client, &controls, &uri, recording.isrc.as_deref());
+        let catalogue = crate::local_isrc::spotify_catalogue_track(&client, &uri).ok().flatten();
+        let recording = controls
+            .track(&uri)
+            .or_else(|_| {
+                catalogue
+                    .as_ref()
+                    .map(|entry| entry.track.clone())
+                    .context("Spotify track metadata unavailable")
+            })?;
+        let mut isrcs = spotify_upload_isrcs(
+            &client,
+            &controls,
+            &uri,
+            recording.isrc.as_deref(),
+        );
+        if let Some(entry) = &catalogue {
+            for isrc in &entry.isrcs {
+                if !isrcs.contains(isrc) {
+                    isrcs.push(isrc.clone());
+                }
+            }
+        }
         let results = crate::providers::ytm::innertube::search_catalogue(
             &bridge,
             &counterpart_query(&recording),
@@ -11688,7 +11750,12 @@ fn offline_download(
         .controls
         .scoped(&account)
         .and_then(|controls| controls.session())
-        .map_err(|_| "Downloads need a connection to Spotify".to_owned())?;
+        .map_err(|failure| {
+            crate::native::diagnostic(&format!(
+                "event download refused {uri}: no Spotify session: {failure:#}"
+            ));
+            "Downloads need a connection to Spotify".to_owned()
+        })?;
     let mut seen = std::collections::HashSet::new();
     let tracks = tracks
         .into_iter()
@@ -11712,11 +11779,17 @@ fn start_download(
     let _ = std::thread::Builder::new()
         .name("lyssna-downloads".into())
         .spawn(move || {
+            let uri = collection.uri.clone();
+            crate::native::diagnostic(&format!(
+                "event download start {uri}: {} songs",
+                collection.tracks.len()
+            ));
             let result = crate::offline_sync::download(&session, collection, || {
                 emit_downloads(&app, &account)
             });
             emit_downloads(&app, &account);
             if let Err(failure) = result {
+                crate::native::diagnostic(&format!("event download failed {uri}: {failure:#}"));
                 let _ = app.emit(
                     "lyssna",
                     json!({"type":"notice","message":format!("{failure:#}"),"error":true}),
@@ -12032,13 +12105,57 @@ async fn resolve_review_youtube_music(
         else {
             return Ok(None);
         };
-        let query = format!("{} {}", track.name, artist.name);
-        let results = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)
-            .or_else(|_| crate::providers::ytm::innertube::public_search_catalogue(&query))?;
-        let candidates = results
-            .tracks
+        let search_title: String = track
+            .name
+            .chars()
+            .map(|ch| if ch.is_alphanumeric() { ch } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut queries = vec![
+            format!("{} {}", track.name, artist.name),
+            track.name.clone(),
+            format!("{search_title} {}", artist.name),
+            search_title,
+        ];
+        if track.artists.len() > 1 {
+            let artists = track
+                .artists
+                .iter()
+                .map(|artist| artist.name.trim())
+                .filter(|name| !name.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !artists.is_empty() {
+                queries.push(format!("{} {artists}", track.name));
+            }
+        }
+        queries.dedup();
+
+        let mut candidates = Vec::new();
+        for query in queries {
+            if let Ok(results) = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)
+            {
+                candidates.extend(results.tracks);
+            }
+            if let Ok(results) = crate::providers::ytm::innertube::search_videos(&bridge, &query) {
+                candidates.extend(results.tracks);
+            }
+            if let Ok(results) =
+                crate::providers::ytm::innertube::public_search_catalogue(&query)
+            {
+                candidates.extend(results.tracks);
+            }
+            if let Ok(results) =
+                crate::providers::ytm::innertube::public_search_videos(&query)
+            {
+                candidates.extend(results.tracks);
+            }
+        }
+        let candidates = candidates
             .iter()
-            .filter(|track| crate::providers::strip_ytm_track_uri(&track.uri).is_some());
+            .filter(|candidate| crate::providers::strip_ytm_track_uri(&candidate.uri).is_some());
         Ok::<_, anyhow::Error>(
             crate::providers::aggregate::sync_match(&track, candidates)
                 .map(|track| track.uri.clone()),
@@ -13105,6 +13222,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_review_watch,
             lyssna_review_unwatch,
             lyssna_mark_instrumental,
+            lyssna_mark_winter,
+            lyssna_gimmicks,
             lyssna_request_lyrics,
             ytm_match_spotify,
             spotify_match_ytm,

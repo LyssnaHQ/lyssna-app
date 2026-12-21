@@ -54,15 +54,100 @@ function show(target: Piece, values: Float64Array, at: number) {
     write(
       target,
       "--glow",
-      `0 0 ${Math.max(4, radius).toFixed(2)}px rgb(var(--voice-rgb, 255 255 255) / ${opacity.toFixed(1)}%)`,
+      `0 0 ${Math.max(4, radius).toFixed(2)}px rgb(var(--voice-rgb, var(--lyric-glow-rgb, 255 255 255)) / ${opacity.toFixed(1)}%)`,
     );
 }
+
+const playbackClocks = new WeakMap<Element, LyricAnimator>();
+const wordRevealMs = 250;
 
 /** Drives syllable springs on rendered lyric lines. Lines being sung, and
  * lines whose springs are still settling, are stepped every frame by the Rust
  * lyric engine and written straight to the DOM. Other lines rest on static
  * styles. */
 export class LyricAnimator {
+  static forRoot(root: Element) {
+    return playbackClocks.get(root);
+  }
+  private launched = new WeakSet<HTMLElement>();
+  private missing = new Map<HTMLElement, { start: number; end: number }>();
+  /** Hides a word that flies off as a New Year firework. It comes back
+   *  shortly before it is sung again. */
+  launchWord(word: HTMLElement, start: number, end: number, flightMs: number) {
+    if (this.launched.has(word)) return false;
+    // Leave enough time for the word to fly away before it is needed.
+    if (start > this.time && start - this.time < flightMs + wordRevealMs)
+      return false;
+    this.launched.add(word);
+    this.missing.set(word, { start, end });
+    word.setAttribute("data-lyric-launched", "");
+    return true;
+  }
+  private setTime(time: number) {
+    if (this.missing.size) this.revealWords(time);
+    this.time = time;
+  }
+  private revealWords(time: number) {
+    const rewind = time < this.time - 80;
+    const due: { word: HTMLElement; start: number }[] = [];
+    for (const [word, { start, end }] of this.missing) {
+      if (!word.isConnected) {
+        word.removeAttribute("data-lyric-launched");
+        this.missing.delete(word);
+        continue;
+      }
+      if (start - time > wordRevealMs) continue;
+      if (start <= this.time && !(rewind && time <= end)) continue;
+      due.push({ word, start });
+      this.missing.delete(word);
+    }
+    if (!due.length) return;
+    const animate =
+      !this.reduceMotion &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Launch order is random. Use lyric order for shared timestamps and
+    // compress the stagger when a seek crosses many cues in one frame.
+    due.sort(
+      (a, b) =>
+        a.start - b.start ||
+        (a.word.compareDocumentPosition(b.word) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+          ? -1
+          : 1),
+    );
+    const step = Math.min(55, 180 / Math.max(1, due.length - 1));
+    due.forEach(({ word, start }, index) => {
+      word.removeAttribute("data-lyric-launched");
+      if (!animate) return;
+      const delay = index * step;
+      const duration = Math.max(
+        130,
+        Math.min(wordRevealMs, start - time - delay),
+      );
+      const rtl = word.matches(":dir(rtl)");
+      word.animate(
+        [
+          {
+            opacity: 0,
+            clipPath: rtl
+              ? "inset(-50% 0 -50% 100%)"
+              : "inset(-50% 100% -50% 0)",
+          },
+          { opacity: 1, clipPath: "inset(-50% -25%)" },
+        ],
+        { delay, duration, fill: "backwards", easing: "ease-out" },
+      );
+    });
+  }
+  /** Lets New Year fireworks find this animator from the lyrics root. */
+  attachClock(root: Element | null) {
+    if (root) playbackClocks.set(root, this);
+    return () => {
+      if (root && playbackClocks.get(root) === this)
+        playbackClocks.delete(root);
+      this.dispose();
+    };
+  }
   private live = new Map<number, Syllable[]>();
   /** Finished lines whose words still hold their layers. */
   private layered = new Set<number>();
@@ -107,7 +192,7 @@ export class LyricAnimator {
   /** Sets song time and steps. Keeps stepping on its own while springs
    * settle, such as after a pause or a seek. */
   update(time: number) {
-    this.time = time;
+    this.setTime(time);
     this.run();
   }
   /** Reads song time on every frame from `clock`, or stops when undefined. */
@@ -144,6 +229,9 @@ export class LyricAnimator {
   }
 
   dispose() {
+    for (const word of this.missing.keys())
+      word.removeAttribute("data-lyric-launched");
+    this.missing.clear();
     this.clock = undefined;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
@@ -167,7 +255,7 @@ export class LyricAnimator {
     }
     const seconds = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
-    if (this.clock) this.time = this.clock();
+    if (this.clock) this.setTime(this.clock());
     this.frame =
       this.step(seconds) || this.clock ? requestAnimationFrame(this.run) : 0;
   };

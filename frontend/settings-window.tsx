@@ -58,6 +58,8 @@ import {
   UserRound,
   Wrench,
   X,
+  Snowflake,
+  createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
 import type { AppState } from "./state";
@@ -82,6 +84,13 @@ import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
 import { LyssnaAccount, type Account } from "./lyssna-account";
+import { WinterGimmickSetting } from "./seasonal-admin";
+import {
+  previewSeason,
+  seasonalSettings,
+  useNewYear,
+  type SeasonalPreview,
+} from "./new-year";
 import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
@@ -145,7 +154,23 @@ const TABS = [
   ["Tools", Wrench],
   ["Advanced", SlidersHorizontal],
 ] as const;
+const Firework = createLucideIcon("Firework", [
+  [
+    "path",
+    {
+      d: "M12 22v-8m0-8V2M9 7 6 4m9 3 3-3M8 10Q4 8 2 11m14-1q4-2 6 1M9 13q-3 1-3 4m9-4q3 1 3 4",
+      key: "burst",
+    },
+  ],
+  [
+    "path",
+    { d: "M12 10h.01M2 6h.01M22 6h.01M2 16h.01M22 16h.01", key: "sparks" },
+  ],
+]);
 const SECTION_ICONS: Record<string, LucideIcon> = {
+  Admin: FlaskConical,
+  Winter: Snowflake,
+  "New Year": Firework,
   Account: UserRound,
   "Startup and window behaviour": Power,
   Updates: RefreshCw,
@@ -186,7 +211,10 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   "Hidden settings": EyeOff,
 };
 /** About opens from the footer card rather than the tab bar. */
-export type SettingsTab = (typeof TABS)[number][0] | "About";
+export type SettingsTab =
+  | (typeof TABS)[number][0]
+  | "About"
+  | "Seasonal effects";
 type Tab = SettingsTab;
 
 /** Settings reopen on the tab and scroll position they were left at. */
@@ -197,7 +225,9 @@ function readPlace(): { tab: Tab; scroll: number } {
     if (place?.tab === "Layout") return { tab: "Views", scroll: 0 };
     if (
       place &&
-      [...TABS.map(([label]) => label), "About"].includes(place.tab) &&
+      [...TABS.map(([label]) => label), "About", "Seasonal effects"].includes(
+        place.tab,
+      ) &&
       Number.isFinite(place.scroll)
     )
       return { tab: place.tab, scroll: Math.max(0, place.scroll) };
@@ -569,6 +599,36 @@ export function SettingsWindow({
       </SettingRow>
     );
   };
+  const admin = lyssna?.role === "admin";
+  const seasonal = seasonalSettings(settings);
+  const { midnight: newYear, preview: newYearPreview } = useNewYear();
+  const SeasonalIcon = newYear ? Firework : Snowflake;
+  const canBurst = seasonal.fireworks && !seasonal.reduceMotion;
+  const canCelebrate = seasonal.countdown || canBurst;
+  const previews: [SeasonalPreview, string, boolean][] = [
+    ["snow", "Snowfall", seasonal.snowfall],
+    ["countdown", "Countdown", seasonal.countdown],
+    ["midnight", "Local midnight", canCelebrate],
+    ["hour", "Full hour", canCelebrate],
+    ["half", "Half hour", canCelebrate],
+    ["fireworks", "Fireworks", canBurst],
+  ];
+  /** A toggle whose shown value may come from another setting while unset. */
+  const seasonalFlag = (
+    key: Flag,
+    checked: boolean,
+    label: string,
+    help: string,
+    keywords: string,
+  ) => (
+    <SettingRow key={key} label={label} help={help} keywords={keywords}>
+      <Toggle
+        label={label}
+        checked={checked}
+        onChange={(value) => onSettings({ [key]: value })}
+      />
+    </SettingRow>
+  );
   const flag = (
     key: Flag,
     label: string,
@@ -969,9 +1029,9 @@ export function SettingsWindow({
     ),
     flag(
       "lyrics_snowfall",
-      "Winter snowfall",
-      "Snow drifts behind the lyrics of winter songs while Lyssna's winter season runs.",
-      "snow snowfall christmas winter seasonal festive holiday effect",
+      "Enable seasonal effects",
+      "Show snowfall on winter songs and a countdown and fireworks for New Year.",
+      "snow snowflake winter christmas seasonal new year fireworks countdown",
     ),
     settings.lyrics_visualiser && !soloistPlays
       ? range(
@@ -1739,6 +1799,14 @@ export function SettingsWindow({
           signInRequested={lyssnaSignIn}
           onSignInRequestHandled={() => setLyssnaSignIn(false)}
         />,
+        lyssna?.role === "admin" ? (
+          <WinterGimmickSetting
+            key={`winter:${state.playback.item?.uri ?? ""}`}
+            track={state.playback.item ?? undefined}
+            songId={state.playback.item ? state.lyrics?.song_id : undefined}
+            onNotice={onNotice}
+          />
+        ) : null,
         !state.can_follow ? (
           <SettingRow
             key="follow"
@@ -2391,11 +2459,178 @@ export function SettingsWindow({
     [
       "Effects",
       "Music effects",
-      rowsFor(
-        "lyrics_snowfall",
-        "lyrics_visualiser",
-        "lyrics_visualiser_opacity",
-      ),
+      rowsFor("lyrics_visualiser", "lyrics_visualiser_opacity"),
+    ],
+    [
+      "Seasonal effects",
+      "Admin",
+      admin
+        ? [
+            <SettingRow
+              key="seasonal-preview"
+              stacked
+              label="Preview seasonal events"
+              help={
+                newYearPreview
+                  ? `${previews.find(([mode]) => mode === newYearPreview)?.[1]} is running on this computer only.`
+                  : "Start a preview on this computer only. Enable the effects below first. Midnight previews start 12 seconds before the event."
+              }
+              keywords="test snow countdown fireworks local midnight hour half stop"
+            >
+              <div className="settings-actions">
+                {previews.map(([mode, label, enabled]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="pill outline"
+                    aria-pressed={newYearPreview === mode}
+                    disabled={!enabled}
+                    onClick={() => {
+                      previewSeason(mode);
+                      onClose();
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="pill outline"
+                  disabled={!newYearPreview}
+                  onClick={() => previewSeason()}
+                >
+                  Stop preview
+                </button>
+              </div>
+            </SettingRow>,
+          ]
+        : [],
+    ],
+    [
+      "Seasonal effects",
+      "Winter",
+      [
+        <SettingRow
+          key="lyrics_snowfall"
+          label="Snowfall"
+          help="Choose which songs get winter effects during the winter event. Reduce motion keeps the snow still."
+          keywords="snow snowflake winter christmas seasonal all songs off"
+        >
+          <select
+            className="settings-select"
+            aria-label="Snowfall"
+            value={
+              !seasonal.snowfall ? "off" : seasonal.snowAll ? "all" : "winter"
+            }
+            onChange={(event) =>
+              onSettings({
+                lyrics_snowfall: event.target.value !== "off",
+                lyrics_snow_all: event.target.value === "all",
+              })
+            }
+          >
+            <option value="winter">Winter songs</option>
+            <option value="all">All songs</option>
+            <option value="off">Off</option>
+          </select>
+        </SettingRow>,
+        range(
+          "lyrics_snow_density",
+          "Snow density",
+          "Adjust how many flakes appear.",
+          "winter snowfall amount",
+          [25, 200, 5],
+          100,
+          "%",
+        ),
+        range(
+          "lyrics_snow_size",
+          "Flake size",
+          "Choose fine snow or larger crystals.",
+          "winter snowfall",
+          [50, 200, 5],
+          100,
+          "%",
+        ),
+        range(
+          "lyrics_snow_speed",
+          "Fall speed",
+          "Set how quickly snow falls.",
+          "winter snowfall",
+          [25, 200, 5],
+          100,
+          "%",
+        ),
+        range(
+          "lyrics_snow_wind",
+          "Wind",
+          "Negative values blow flakes left. Positive values blow them right.",
+          "winter snowfall drift",
+          [-100, 100, 5],
+          0,
+          "%",
+        ),
+        seasonalFlag(
+          "lyrics_snow_music",
+          seasonal.music,
+          "React to music",
+          "Let snow brighten, drift and fall faster with the beat.",
+          "winter snowfall bass",
+        ),
+        seasonalFlag(
+          "lyrics_snow_frost",
+          seasonal.frost,
+          "Frosted edges",
+          "Add frost around the lyrics view.",
+          "winter snowfall ice",
+        ),
+        seasonalFlag(
+          "lyrics_snow_glow",
+          seasonal.glow,
+          "Icy lyric glow",
+          "Give the words being sung a cool blue glow.",
+          "winter snowfall frost",
+        ),
+      ],
+    ],
+    [
+      "Seasonal effects",
+      "New Year",
+      newYear || admin
+        ? [
+            seasonalFlag(
+              "lyrics_new_year_countdown",
+              seasonal.countdown,
+              "New Year countdown",
+              "Count down to local midnight and follow the next cities until every time zone reaches New Year.",
+              "seasonal clock",
+            ),
+            seasonalFlag(
+              "lyrics_new_year_fireworks",
+              seasonal.fireworks,
+              "New Year fireworks",
+              "Celebrate midnight in each time zone, including half-hour and quarter-hour offsets. Reduce motion turns off fireworks.",
+              "seasonal",
+            ),
+            range(
+              "lyrics_new_year_firework_volume",
+              "Firework sound volume",
+              "Add whistles, booms and crackles to fireworks. Set to 0% for silence.",
+              "seasonal new year fireworks audio sound effects",
+              [0, 100, 1],
+              30,
+              "%",
+              !seasonal.fireworks,
+            ),
+            seasonalFlag(
+              "lyrics_new_year_every_midnight",
+              seasonal.everyMidnight,
+              "Full celebration in every time zone",
+              "Show the big ten-second countdown, New Year greeting and 30-second fireworks finale at every midnight. Uses your countdown and fireworks settings.",
+              "seasonal stream friends world",
+            ),
+          ]
+        : [],
     ],
     [
       "Views",
@@ -2498,7 +2733,12 @@ export function SettingsWindow({
     ([tab]) => tab !== "Tools" && tab !== "Advanced",
   ))
     section[2] = section[2].map((row) => {
-      if (!isValidElement(row) || row.type !== SettingRow || row.key === null)
+      if (
+        !isValidElement(row) ||
+        row.type !== SettingRow ||
+        row.key === null ||
+        row.key === "seasonal-preview"
+      )
         return row;
       const id = String(row.key),
         label = (row as ReactElement<{ label: unknown }>).props.label;
@@ -2544,7 +2784,9 @@ export function SettingsWindow({
           ],
     ]);
   const about = tab === "About" && !searching;
-  const visible = sections.filter(([key]) => searching || key === tab);
+  const visible = sections.filter(
+    ([key, , rows]) => rows.length > 0 && (searching || key === tab),
+  );
   const status =
     state.update_status === "Up to date"
       ? ["latest", "Latest"]
@@ -2570,6 +2812,16 @@ export function SettingsWindow({
             Lyssna settings
           </h2>
           <div className="lyrics-settings-head-actions">
+            <button
+              type="button"
+              className="lyrics-settings-seasonal"
+              title="Seasonal effects"
+              aria-label="Seasonal effects"
+              aria-pressed={tab === "Seasonal effects" && !searching}
+              onClick={() => select("Seasonal effects")}
+            >
+              <SeasonalIcon size={18} aria-hidden="true" />
+            </button>
             <button
               type="button"
               className="lyrics-settings-account"

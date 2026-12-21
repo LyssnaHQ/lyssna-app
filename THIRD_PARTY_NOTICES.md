@@ -470,3 +470,11 @@ The Apple, Android, Linux and PlayStation marks on device icons in `frontend/dev
 ## Discord and Ko-fi marks
 
 The Settings footer uses the official [Discord symbol](https://discord.com/branding) and [Ko-fi cup](https://more.ko-fi.com/brand-assets) as link icons, with custom outlines for their idle states, in `frontend/footer-logos`. The marks belong to their respective owners.
+
+## country-flag-icons 1.6.20
+
+The New Year world countdown shows city flags from [country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons) by catamphetamine, released under the MIT License. Copyright (c) 2020 @catamphetamine.
+
+## Firework sound effects
+
+`frontend/fireworks.ogg` trims and mixes three [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) recordings from Freesound: [whistle and pop](https://freesound.org/people/Rudmer_Rotteveel/sounds/336008/) by Rudmer_Rotteveel, [aerial burst](https://freesound.org/people/johnnyguitar01/sounds/422079/) by johnnyguitar01 and [crackle](https://freesound.org/people/LukaCafuka/sounds/750682/) by LukaCafuka. The clip and `frontend/winter-frost.svg` come from Lyssna Lyrics.
