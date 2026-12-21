@@ -207,6 +207,7 @@ import { setWindowActivity, setWindowPosition } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import { SongSortMenu } from "./song-sort-menu";
 import { ProfileMenu } from "./profile-menu";
+import { SeasonalAdmin } from "./seasonal-admin";
 import { ProfilePage } from "./profile-page";
 import { SetupAmbience } from "./setup-ambience";
 import { coverJpeg } from "./playlist-cover";
@@ -4501,6 +4502,13 @@ function App() {
               </span>
             )}
           </button>
+          {lyssnaRole === "admin" && (
+            <SeasonalAdmin
+              track={state.playback.item ?? undefined}
+              songId={state.lyrics?.song_id}
+              winterNow={!!state.lyrics?.winter}
+            />
+          )}
           <ProfileMenu
             name={profileName}
             image={profileImage}
