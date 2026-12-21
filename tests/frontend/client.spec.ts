@@ -4232,10 +4232,17 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
     const footer = card
       .querySelector(".lyric-pinned-footer")!
       .getBoundingClientRect();
-    return { height: box.height, overflow: footer.bottom - box.bottom };
+    const left = (selector: string) =>
+      card.querySelector(selector)!.getBoundingClientRect().left;
+    return {
+      height: box.height,
+      overflow: footer.bottom - box.bottom,
+      inset: left(".lyric-pinned-footer .lyric-source") - left(".lyric-line"),
+    };
   });
   expect(fit.height).toBe(328);
   expect(fit.overflow).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(fit.inset)).toBeLessThanOrEqual(0.5);
   await preview.screenshot({
     path: "target/diagnostics/npv-lyrics-footer.png",
   });
