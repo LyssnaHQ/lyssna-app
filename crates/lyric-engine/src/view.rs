@@ -93,11 +93,12 @@ pub fn ends_on_right(lines: &[Line], mirrored: bool) -> bool {
         .is_some_and(|line| (line.opposite == 1.0) != mirrored)
 }
 
-/// Where the current line rests: the Now playing card keeps one faded line
-/// above it, everywhere else centres it.
+/// Where the current line rests: the Now playing card keeps room above it
+/// for a section heading clear of the header's fade, everywhere else
+/// centres it.
 pub fn focus(card: bool, client_height: f64) -> f64 {
     if card {
-        (client_height * 0.14).min(40.0)
+        (client_height * 0.2).min(76.0)
     } else {
         client_height / 2.0
     }
@@ -300,7 +301,7 @@ mod tests {
             scroll_target(2900.0, 40.0, true, 300.0, 600.0, 3000.0),
             2400.0
         );
-        assert_eq!(focus(true, 600.0), 40.0);
+        assert_eq!(focus(true, 600.0), 76.0);
         assert_eq!(
             lead_top(false, false, true, 600.0, 0.28, 300.0, 80.0),
             260.0
