@@ -360,7 +360,7 @@ export function NewYearFireworks({
           sound.current?.rocket(shell.time - time, shell.x / width);
         }
         // Launch in pairs at midnight, then build to a faster closing volley.
-        const interval = remaining < 5300 ? 320 : index % 2 ? 230 : 840;
+        const interval = remaining < 4300 ? 320 : index % 2 ? 230 : 840;
         next = time + (finale ? interval : 950);
       }
       shells = shells.filter((shell) => time - shell.time < 2150);

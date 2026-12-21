@@ -7,6 +7,10 @@ import { useNewYear, type SeasonalSettings } from "./new-year";
 import type { Line } from "./types";
 import { worldMidnights } from "./world-midnights";
 
+/** How long the fireworks run: at a full celebration, and for other cities. */
+const finaleMs = 12_000;
+const cityMs = 5000;
+
 function clockText(seconds: number) {
   return [
     Math.floor(seconds / 3600),
@@ -124,15 +128,15 @@ export function SeasonalEffects({
       setNow(time);
       if (view.document.hidden) return;
       let delay = Infinity;
-      if (midnight && time < last + 30_000) {
+      if (midnight && time < last + finaleMs) {
         if (countdown) delay = (((last - time) % 1000) + 1000) % 1000 || 1000;
         else {
-          const duration = everyMidnight ? 30_000 : 10_000;
+          const duration = everyMidnight ? finaleMs : cityMs;
           const next = schedule.find((city) => city.time + duration > time);
           if (next)
             delay =
               (next.time > time ? next.time : next.time + duration) - time;
-          for (const edge of [midnight, midnight + 30_000]) {
+          for (const edge of [midnight, midnight + finaleMs]) {
             if (edge > time) delay = Math.min(delay, edge - time);
           }
         }
@@ -151,14 +155,14 @@ export function SeasonalEffects({
   // Keep the same midnight through the greeting and finale even as the next city changes.
   const finaleAt = everyMidnight
     ? (schedule.find(
-        (city) => now >= city.time - 11_000 && now < city.time + 30_000,
+        (city) => now >= city.time - 11_000 && now < city.time + finaleMs,
       )?.time ?? midnight)
     : midnight;
   const spotlight = now >= finaleAt - 10_000 && now < finaleAt + 7000;
   const exiting = now >= finaleAt - 11_000 && now < finaleAt - 10_000;
   const next = schedule.find((city) => city.time > now);
   const current = schedule.find(
-    (city) => city.time <= now && now < city.time + 10_000,
+    (city) => city.time <= now && now < city.time + cityMs,
   );
   const showClock =
     countdown && !!midnight && (!!next || !!current || spotlight);
@@ -174,15 +178,15 @@ export function SeasonalEffects({
   ) : null;
   if (!midnight) return flakes;
 
-  const finale = now >= finaleAt && now < finaleAt + 30_000;
+  const finale = now >= finaleAt && now < finaleAt + finaleMs;
   const celebrating = spotlight ? now >= finaleAt : !next && now >= midnight;
   const local = now < midnight;
   const target = spotlight ? finaleAt : local ? midnight : (next?.time ?? now);
   const seconds = Math.max(0, Math.ceil((target - now) / 1000));
   const showEnd = finale
-    ? finaleAt + 30_000
+    ? finaleAt + finaleMs
     : current
-      ? current.time + 10_000
+      ? current.time + cityMs
       : 0;
   const places = (next ?? current)?.places ?? [];
   const label = local

@@ -2701,7 +2701,7 @@ export function SettingsWindow({
               "lyrics_new_year_every_midnight",
               seasonal.everyMidnight,
               "Full celebration in every time zone",
-              "Show the big ten-second countdown, New Year greeting and 30-second fireworks finale at every midnight. Uses your countdown and fireworks settings.",
+              "Show the big ten-second countdown, New Year greeting and 12-second fireworks finale at every midnight. Uses your countdown and fireworks settings.",
               "seasonal stream friends world",
             ),
           ]
