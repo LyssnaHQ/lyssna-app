@@ -12052,13 +12052,57 @@ async fn resolve_review_youtube_music(
         else {
             return Ok(None);
         };
-        let query = format!("{} {}", track.name, artist.name);
-        let results = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)
-            .or_else(|_| crate::providers::ytm::innertube::public_search_catalogue(&query))?;
-        let candidates = results
-            .tracks
+        let search_title: String = track
+            .name
+            .chars()
+            .map(|ch| if ch.is_alphanumeric() { ch } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut queries = vec![
+            format!("{} {}", track.name, artist.name),
+            track.name.clone(),
+            format!("{search_title} {}", artist.name),
+            search_title,
+        ];
+        if track.artists.len() > 1 {
+            let artists = track
+                .artists
+                .iter()
+                .map(|artist| artist.name.trim())
+                .filter(|name| !name.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !artists.is_empty() {
+                queries.push(format!("{} {artists}", track.name));
+            }
+        }
+        queries.dedup();
+
+        let mut candidates = Vec::new();
+        for query in queries {
+            if let Ok(results) = crate::providers::ytm::innertube::search_catalogue(&bridge, &query)
+            {
+                candidates.extend(results.tracks);
+            }
+            if let Ok(results) = crate::providers::ytm::innertube::search_videos(&bridge, &query) {
+                candidates.extend(results.tracks);
+            }
+            if let Ok(results) =
+                crate::providers::ytm::innertube::public_search_catalogue(&query)
+            {
+                candidates.extend(results.tracks);
+            }
+            if let Ok(results) =
+                crate::providers::ytm::innertube::public_search_videos(&query)
+            {
+                candidates.extend(results.tracks);
+            }
+        }
+        let candidates = candidates
             .iter()
-            .filter(|track| crate::providers::strip_ytm_track_uri(&track.uri).is_some());
+            .filter(|candidate| crate::providers::strip_ytm_track_uri(&candidate.uri).is_some());
         Ok::<_, anyhow::Error>(
             crate::providers::aggregate::sync_match(&track, candidates)
                 .map(|track| track.uri.clone()),
