@@ -226,11 +226,48 @@ export function DownloadedMark() {
 }
 
 /** Spotify's "Downloading 8 of 11" strip above Your Library. */
-export function DownloadingBar({ status }: { status: DownloadStatus }) {
+export function DownloadingBar({
+  status,
+  compact = false,
+}: {
+  status: DownloadStatus;
+  compact?: boolean;
+}) {
   const running = status.collections.filter(pending);
   if (!running.length) return null;
   const done = running.reduce((sum, item) => sum + item.done, 0);
   const total = running.reduce((sum, item) => sum + item.total, 0);
+  const share = total ? done / total : 0;
+  if (compact) {
+    return (
+      <div
+        className="downloading-bar compact"
+        role="status"
+        aria-label={`Downloading ${done} of ${total}`}
+        title={`Downloading ${done} of ${total}`}
+      >
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+          <circle className="downloading-ring-base" cx="12" cy="12" r="10" />
+          <circle
+            className="downloading-ring"
+            cx="12"
+            cy="12"
+            r="10"
+            pathLength={100}
+            strokeDasharray={`${Math.max(2, share * 100)} 100`}
+            transform="rotate(-90 12 12)"
+          />
+          <path
+            className="downloading-arrow"
+            d="M12 7v9m-3.5-3.5L12 16l3.5-3.5"
+          />
+        </svg>
+        <small>
+          {done}/{total}
+        </small>
+      </div>
+    );
+  }
   return (
     <div className="downloading-bar" role="status">
       <div>
@@ -240,7 +277,7 @@ export function DownloadingBar({ status }: { status: DownloadStatus }) {
         </strong>
       </div>
       <div className="downloading-track">
-        <div style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+        <div style={{ width: `${share * 100}%` }} />
       </div>
     </div>
   );

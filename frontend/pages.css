@@ -1503,6 +1503,38 @@
     transform: translateY(-4px);
   }
 }
+.downloading-bar.compact {
+  justify-items: center;
+  gap: 4px;
+  padding: 12px 4px 6px;
+}
+.downloading-bar.compact svg {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.downloading-ring-base {
+  stroke: light-dark(#d9d9d9, #4d4d4d);
+}
+.downloading-ring {
+  stroke: var(--spotify-green);
+  transition: stroke-dasharray 0.3s ease;
+}
+.downloading-arrow {
+  stroke: light-dark(#000, #fff);
+}
+.downloading-bar.compact small {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(#000, #fff);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .downloading-track {
   height: 4px;
   border-radius: 2px;
