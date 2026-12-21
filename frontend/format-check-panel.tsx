@@ -53,6 +53,36 @@ export interface FormatCheckState {
   retry: () => void;
 }
 
+const VERSIONS_KEY = "lyssna.ttml-song-versions";
+const MAX_SAVED_VERSIONS = 1000;
+
+function savedVersions(): unknown[][] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(VERSIONS_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved.filter(Array.isArray) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savedVersion(uri?: string): ContentVersionName | undefined {
+  const version = savedVersions().find(([song]) => song === uri)?.[1];
+  return version === "explicit" || version === "clean" ? version : undefined;
+}
+
+function saveVersion(uri: string, version?: ContentVersionName) {
+  const others = savedVersions().filter(([song]) => song !== uri);
+  if (version) others.push([uri, version]);
+  try {
+    localStorage.setItem(
+      VERSIONS_KEY,
+      JSON.stringify(others.slice(-MAX_SAVED_VERSIONS)),
+    );
+  } catch {
+    // Without storage the choice still lasts until the creator closes.
+  }
+}
+
 export function useFormatCheck({
   track,
   ttml,
@@ -66,15 +96,15 @@ export function useFormatCheck({
   reviewIsrc?: string;
   spotifyUri?: string;
 }): FormatCheckState {
-  const [version, setVersion] = useState<ContentVersionName>();
+  const uri = track?.uri;
+  const [version, setVersion] = useState(() => savedVersion(uri));
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [result, setResult] = useState<Result>();
   const [attempt, setAttempt] = useState(0);
   // A retry or a style change asks again at once; edits wait for typing to settle.
   const now = useRef(false);
-  const uri = track?.uri;
   useEffect(() => {
-    setVersion(undefined);
+    setVersion(savedVersion(uri));
     setNotes({});
     setResult(undefined);
   }, [uri]);
@@ -185,7 +215,10 @@ export function useFormatCheck({
     blocked: !!key && !offline && (checking || !!error || !check?.passed),
     blocking,
     choice,
-    setVersion,
+    setVersion: (next) => {
+      if (uri) saveVersion(uri, next);
+      setVersion(next);
+    },
     notes,
     dispute: (issue, note) =>
       setNotes((all) => {

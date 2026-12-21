@@ -20795,10 +20795,9 @@ test("TTML Creator marks an explicit song's version for the check", async ({
   await expect(creator.locator(".format-check .format-ok")).toBeVisible({
     timeout: 15000,
   });
-  expect(await page.evaluate(() => (window as any).__versions)).toEqual([
-    undefined,
-    "explicit",
-  ]);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__versions))
+    .toEqual([undefined, "explicit"]);
   await creator.locator(".format-check > button").click();
   const panel = page.getByRole("dialog", { name: "Formatting check" });
   await expect(panel).toContainText("Censoring follows the explicit version");
@@ -20810,6 +20809,23 @@ test("TTML Creator marks an explicit song's version for the check", async ({
   expect(await page.evaluate(() => (window as any).__versions.at(-1))).toBe(
     "clean",
   );
+
+  // The choice belongs to the song, so reopening the creator keeps it.
+  await creator.locator(".format-check > button").click();
+  await expect(panel).toBeHidden();
+  const toggle = page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true });
+  await toggle.click();
+  await expect(creator).toBeHidden();
+  await page.evaluate(() => ((window as any).__versions = []));
+  await toggle.click();
+  await expect(creator.locator(".format-check .format-ok")).toBeVisible({
+    timeout: 15000,
+  });
+  expect(
+    await page.evaluate(() => [...new Set((window as any).__versions)]),
+  ).toEqual(["clean"]);
 });
 
 test("TTML Creator fixes house-style text by itself", async ({ page }) => {
