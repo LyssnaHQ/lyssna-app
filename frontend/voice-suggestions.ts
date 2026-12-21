@@ -1,0 +1,167 @@
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { rpc } from "./bridge";
+import { artistNames, voicesOf } from "./song-parts";
+import {
+  artistKey,
+  suggestVoiceColors,
+  validVoiceColor,
+  voiceKey,
+  type StoredVoiceColor,
+} from "./voice-palette";
+
+export type VoiceColorAnswer = Record<string, StoredVoiceColor>;
+
+// Artists' colours and the suggestions turned down, until the app closes.
+let state = {
+  stored: new Map<string, StoredVoiceColor>() as ReadonlyMap<
+    string,
+    StoredVoiceColor
+  >,
+  dismissed: new Map<string, ReadonlySet<string>>() as ReadonlyMap<
+    string,
+    ReadonlySet<string>
+  >,
+};
+const asked = new Set<string>();
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+const update = (next: Partial<typeof state>) => {
+  state = { ...state, ...next };
+  listeners.forEach((listener) => listener());
+};
+
+export function learnVoiceColors(answer?: VoiceColorAnswer | null) {
+  const found = Object.values(answer ?? {}).filter(
+    (each) => each?.name && validVoiceColor(each.color ?? ""),
+  );
+  if (!found.length) return;
+  const stored = new Map(state.stored);
+  // Keyed again here: Go and JavaScript lowercase a few letters differently.
+  for (const each of found)
+    stored.set(artistKey(each.name), {
+      ...each,
+      color: each.color.toLowerCase(),
+    });
+  update({ stored });
+}
+
+const API_NAMES = 100;
+
+async function fetchVoiceColors(names: ReadonlyMap<string, string>) {
+  const wanted = [...names].filter(
+    ([key, name]) =>
+      key && name.length <= 200 && !asked.has(key) && !state.stored.has(key),
+  );
+  for (let at = 0; at < wanted.length; at += API_NAMES) {
+    const batch = wanted.slice(at, at + API_NAMES);
+    batch.forEach(([key]) => asked.add(key));
+    try {
+      const answer = await rpc<{ colors?: VoiceColorAnswer } | null>(
+        "lyssna_voice_colors",
+        { names: batch.map(([, name]) => name) },
+      );
+      // A default saved meanwhile is newer than this answer.
+      learnVoiceColors(
+        Object.fromEntries(
+          Object.entries(answer?.colors ?? {}).filter(
+            ([, each]) => !state.stored.has(artistKey(each.name)),
+          ),
+        ),
+      );
+    } catch {
+      // Suggestions are optional; the next edit asks again.
+      batch.forEach(([key]) => asked.delete(key));
+    }
+  }
+}
+
+const voiceColorPath = (name: string) =>
+  `/v1/voice-colors/${encodeURIComponent(name)}`;
+
+export async function saveVoiceColor(name: string, color: string) {
+  await rpc("lyssna_review", {
+    method: "put",
+    path: voiceColorPath(name),
+    body: { color },
+  });
+  learnVoiceColors({ [name]: { name, color, source: "reviewer" } });
+}
+
+export async function clearVoiceColor(name: string) {
+  await rpc("lyssna_review", { method: "delete", path: voiceColorPath(name) });
+  const stored = new Map(state.stored);
+  stored.delete(artistKey(name));
+  asked.add(artistKey(name));
+  update({ stored });
+}
+
+export function dismissSuggestions(
+  uri: string,
+  changes: ReadonlyMap<string, boolean>,
+) {
+  if (!changes.size) return;
+  const keys = new Set(state.dismissed.get(uri));
+  for (const [key, dismissed] of changes)
+    if (dismissed) keys.add(key);
+    else keys.delete(key);
+  update({ dismissed: new Map(state.dismissed).set(uri, keys) });
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+export function useStoredVoiceColors(uri?: string) {
+  const { stored, dismissed } = useSyncExternalStore(subscribe, () => state);
+  return { stored, dismissed: (uri && dismissed.get(uri)) || NONE };
+}
+
+/** Asks for the colours of a song's artists once a run of edits settles. */
+export function useVoiceColorFetch(voices: readonly string[]) {
+  const names = useMemo(() => {
+    if (new Set(voices.map(voiceKey).filter(Boolean)).size < 2) return "";
+    return JSON.stringify(
+      [
+        ...new Map(
+          voices
+            .flatMap((voice) => artistNames(voice))
+            .map((name) => [artistKey(name), name] as const),
+        ),
+      ].sort(([a], [b]) => (a < b ? -1 : 1)),
+    );
+  }, [voices]);
+  useEffect(() => {
+    if (!names) return;
+    const timer = window.setTimeout(
+      () => void fetchVoiceColors(new Map(JSON.parse(names))),
+      400,
+    );
+    return () => window.clearTimeout(timer);
+  }, [names]);
+}
+
+export const headingVoices = (
+  lines: readonly { part?: string; singer?: string }[],
+) =>
+  lines.flatMap((line) =>
+    line.part && line.singer ? voicesOf(line.singer) : [],
+  );
+
+/** A song's picks with the suggestions it shows where nothing is picked. */
+export function shownVoicePalette(
+  voices: readonly string[],
+  picked: ReadonlyMap<string, string>,
+  stored: ReadonlyMap<string, StoredVoiceColor>,
+  dismissed: ReadonlySet<string>,
+): ReadonlyMap<string, string> {
+  const shown = new Map(picked);
+  for (const [key, { color }] of suggestVoiceColors(
+    voices,
+    picked,
+    stored,
+    dismissed,
+  ))
+    if (!picked.has(key) && !dismissed.has(key)) shown.set(key, color);
+  return shown;
+}

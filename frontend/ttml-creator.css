@@ -3121,6 +3121,24 @@ body.creator-syncing .topbar > :not(.window-controls) {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
+.ttml-singer-swatch[data-suggested] i {
+  outline: 1px dashed #ffffffa6;
+  outline-offset: 2px;
+}
+.ttml-color-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.ttml-color-suggestion span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .ttml-singer-color {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(210px, 1.1fr);

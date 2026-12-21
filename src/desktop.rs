@@ -8258,6 +8258,15 @@ async fn lyssna_backfill_isrc(
     .map_err(error)
 }
 #[tauri::command]
+async fn lyssna_voice_colors(names: Vec<String>) -> std::result::Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::lyssna_account::voice_colors(&crate::auth::http_client()?, &names)
+    })
+    .await
+    .map_err(|_| "Singer colours unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
 async fn genius_lyrics(track: Track) -> std::result::Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::genius::lyrics(&crate::auth::http_client()?, &track)
@@ -13067,6 +13076,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             creator_sync,
             creator_sync_cancel,
             creator_release_audio,
+            lyssna_voice_colors,
             genius_lyrics,
             genius_align,
             genius_romanized,

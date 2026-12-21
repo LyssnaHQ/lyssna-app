@@ -283,6 +283,13 @@ import {
 import "./ttml-creator.css";
 import { dismissOnBackdrop } from "./backdrop";
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
+import {
+  dismissSuggestions,
+  headingVoices,
+  shownVoicePalette,
+  useStoredVoiceColors,
+  useVoiceColorFetch,
+} from "./voice-suggestions";
 import { SuggestionInput } from "./suggestion-input";
 import {
   boxColor,
@@ -1771,9 +1778,33 @@ export function TtmlCreator({
     </span>
   );
   const [previewOn, setPreviewOn] = useState(showsPreview);
+  const [reviewEdit, setReviewEdit] = useState(() => rememberedEdit.current);
+  const reviewing = !!reviewEdit && reviewEdit.uri === track?.uri;
+  const songVoices = useMemo(() => headingVoices(lines), [lines]);
+  useVoiceColorFetch(songVoices);
+  const { stored: storedColors, dismissed: dismissedColors } =
+    useStoredVoiceColors(track?.uri);
+  // Suggestions stay out of `lines`, so an answer from Lyssna is never an
+  // edit to undo or save.
+  const withSuggestions = (draft: CreatorLine[]) =>
+    reviewing
+      ? draft
+      : applyVoicePalette(
+          draft,
+          shownVoicePalette(
+            headingVoices(draft),
+            voicePalette(draft),
+            storedColors,
+            dismissedColors,
+          ),
+        );
+  const coloured = useMemo(
+    () => withSuggestions(lines),
+    [lines, reviewing, storedColors, dismissedColors],
+  );
   useEffect(() => {
-    if (track) showLive(track.uri, lines);
-  }, [track, lines]);
+    if (track) showLive(track.uri, coloured);
+  }, [track, coloured]);
   const previewToggle = (
     <button
       aria-pressed={previewOn}
@@ -1840,8 +1871,8 @@ export function TtmlCreator({
   );
   const previewing = classic && tab === "preview";
   const preview = useMemo(
-    () => (previewing ? toLyrics(lines) : null),
-    [previewing, lines],
+    () => (previewing ? toLyrics(coloured) : null),
+    [previewing, coloured],
   );
   // Word starts picked with Ctrl or Shift, dragged as one bunch.
   const [group, setGroup] = useState<Cursor[]>([]);
@@ -2547,7 +2578,7 @@ export function TtmlCreator({
       return {
         section: line.part,
         section_singer: line.singer,
-        voice_colors: line.voiceColors,
+        voice_colors: coloured[index].voiceColors,
         sung_by:
           voice === TOGETHER
             ? "together"
@@ -2564,7 +2595,7 @@ export function TtmlCreator({
       lineSpans: spans,
       lineHasSplitReading: hasSplit,
     };
-  }, [lines]);
+  }, [lines, coloured]);
   const voiceStyle = (rgb?: string) =>
     rgb ? ({ "--voice-rgb": rgb } as CSSProperties) : undefined;
   const wordRgb = (at: Cursor) => {
@@ -4020,7 +4051,7 @@ export function TtmlCreator({
     [metadata, track],
   );
   const ttml = (draft = lines) =>
-    track ? toTtml(draft, meta(track), entries) : "";
+    track ? toTtml(withSuggestions(draft), meta(track), entries) : "";
   const uploadBlock = youtubeMusicUploadBlock(
     playing?.uri === track?.uri && playing?.ytm_video_type ? playing : track,
   );
@@ -4029,7 +4060,6 @@ export function TtmlCreator({
     reviewEditor.subscribe,
     reviewEditor.request,
   );
-  const [reviewEdit, setReviewEdit] = useState(() => rememberedEdit.current);
   useEffect(() => {
     rememberedEdit.current = reviewEdit;
   }, [reviewEdit]);
@@ -4301,8 +4331,8 @@ export function TtmlCreator({
       : track.uri.startsWith("spotify:track:") ||
         track.uri.startsWith("ytm:track:"));
   const draftTtml = useMemo(
-    () => (track ? toTtml(lines, meta(track), entries) : ""),
-    [lines, track, entries],
+    () => (track ? toTtml(coloured, meta(track), entries) : ""),
+    [coloured, track, entries],
   );
   const formatCheck = useFormatCheck({
     track,
@@ -5966,11 +5996,14 @@ export function TtmlCreator({
                 ...voicesOf(String(pending ?? "")).map((name) => ({ name })),
               ];
               const colors = new Map(sectionEdit.colors);
+              const turnedDown = new Map<string, boolean>();
               for (const box of sectionEdit.singers) {
                 const key = voiceKey(box.name);
                 const color = boxColor(box, sectionEdit.colors);
                 if (color) colors.set(key, color);
                 else if (color === null) colors.delete(key);
+                if (box.automatic !== undefined)
+                  turnedDown.set(key, box.automatic);
               }
               setLines(
                 setSectionSingers(
@@ -5980,6 +6013,7 @@ export function TtmlCreator({
                 ),
                 colors,
               );
+              if (track) dismissSuggestions(track.uri, turnedDown);
               setSectionEdit(null);
             }}
           >
@@ -6005,6 +6039,10 @@ export function TtmlCreator({
               sectionIndex={sectionEdit.line}
               artists={knownArtists()}
               colors={sectionEdit.colors}
+              uri={track?.uri}
+              applySuggestions={!reviewing}
+              reviewer={reviewer}
+              notify={notify}
               onChange={(singers) =>
                 setSectionEdit({ ...sectionEdit, singers })
               }

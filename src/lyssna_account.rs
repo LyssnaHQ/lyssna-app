@@ -1290,6 +1290,10 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Put, ["v1", "admin", "syllables", "words", word]) => {
             plain && (1..=40).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_lowercase())
         }
+        // Percent-encoded: 200 characters of up to four bytes each.
+        (ReviewMethod::Put | ReviewMethod::Delete, ["v1", "voice-colors", name]) => {
+            plain && (1..=2400).contains(&name.len())
+        }
         _ => false,
     };
     ensure!(allowed, "Invalid review request");
@@ -1701,6 +1705,19 @@ pub fn genius_translation(client: &Client, title: &str, artist: &str) -> Result<
     )
 }
 
+/// The colours stored for these artists, which anyone may read.
+pub fn voice_colors(client: &Client, names: &[String]) -> Result<serde_json::Value> {
+    ensure!((1..=100).contains(&names.len()), "Invalid singer names");
+    let query: Vec<(&str, &str)> = names.iter().map(|name| ("name", name.as_str())).collect();
+    let response = keyed(client.get(format!("{API}/v1/voice-colors")).query(&query))
+        .send()
+        .context("Cannot reach Lyssna")?;
+    if !response.status().is_success() {
+        return Err(rejection(response).into_error());
+    }
+    Ok(response.json()?)
+}
+
 /// Genius's sections, lyrics fixes or a fresh draft for the creator's lines.
 pub fn genius_align(client: &Client, body: &serde_json::Value) -> Result<serde_json::Value> {
     genius_call(
@@ -1848,6 +1865,13 @@ mod tests {
             "/v1/admin/format-check/rules/spelling"
         ));
         assert!(!ok(ReviewMethod::Put, "/v1/admin/format-check/enforce"));
+        for method in [ReviewMethod::Put, ReviewMethod::Delete] {
+            assert!(ok(method, "/v1/voice-colors/AC%2FDC"));
+            assert!(!ok(method, "/v1/voice-colors/"));
+            assert!(!ok(method, "/v1/voice-colors/AC/DC"));
+            assert!(!ok(method, "/v1/voice-colors/Mira?x=1"));
+        }
+        assert!(!ok(ReviewMethod::Post, "/v1/voice-colors/Mira"));
     }
 
     #[test]

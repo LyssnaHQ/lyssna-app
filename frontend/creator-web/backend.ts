@@ -933,6 +933,14 @@ async function invoke(command: string, args: any = {}) {
       } catch {}
       emit({ type: "lyssna_account" });
       return null;
+    case "lyssna_voice_colors": {
+      const names = (args.names as string[]).map((name) => ["name", name]);
+      const answer = await lyssna(
+        `/v1/voice-colors?${new URLSearchParams(names)}`,
+      );
+      if (answer?.failed) throw new Error(`Lyssna answered ${answer.failed}`);
+      return answer;
+    }
     case "genius_lyrics":
       return genius(
         `/v1/genius/lyrics?${new URLSearchParams(songQuery(args.track))}`,

@@ -1301,6 +1301,8 @@ async function startClient(
               artists: [{ name: "Juice WRLD" }, { name: "Marshmello" }],
               album: { name: "Come & Go", images: [] },
             };
+          if (command === "lyssna_voice_colors")
+            return { colors: (window as any).__voiceColors ?? {} };
           if (command === "genius_lyrics")
             return {
               song: geniusSong,
@@ -21523,6 +21525,102 @@ test("TTML Creator names sections from Genius without touching timings", async (
   ]);
   await expect(review).toBeHidden();
   await expect(creator.locator(".ttml-part")).toHaveCount(2);
+});
+
+test("TTML Creator suggests artists' stored colours and blends groups", async ({
+  page,
+}) => {
+  test.slow();
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "reviewer" };
+    host.__voiceColors = {
+      ren: { name: "Ren", color: "#ff4455", source: "upload" },
+      mira: { name: "Mira", color: "#3366ff", source: "upload" },
+    };
+    host.__defaults = [];
+    host.__lyssnaReview = (args: any) => {
+      if (args.path.startsWith("/v1/voice-colors/")) host.__defaults.push(args);
+      return null;
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await creator.locator(".ttml-line").first().click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Line actions" })
+    .getByRole("menuitem", { name: /^Start a section here/ })
+    .click();
+  const dialog = page.getByRole("form", { name: "Edit song section" });
+  await dialog.getByRole("combobox", { name: "Section name" }).fill("Verse");
+  const adder = dialog.getByRole("combobox", { name: "Add singer" });
+  const swatch = (name: string) =>
+    dialog.getByRole("button", { name: `Color for ${name}`, exact: true });
+  const add = async (name: string) => {
+    await adder.fill(name);
+    await adder.press("Enter");
+    await adder.press("Escape");
+  };
+  await add("Ren");
+  await expect(swatch("Ren")).not.toHaveAttribute("data-suggested");
+  await add("Mira");
+  await add("Mira & Ren,");
+  await expect(swatch("Ren").locator("i")).toHaveCSS(
+    "background-color",
+    "rgb(255, 68, 85)",
+  );
+  await swatch("Mira & Ren").click();
+  const blend = dialog.getByRole("group", { name: "Color for Mira & Ren" });
+  await expect(blend).toContainText("Blended from Mira & Ren");
+  await expect(blend.getByRole("button", { name: /default/ })).toHaveCount(0);
+  const blended = await blend
+    .getByRole("textbox", { name: "Hex color" })
+    .inputValue();
+  await swatch("Mira").click();
+  const mira = dialog.getByRole("group", { name: "Color for Mira" });
+  await expect(mira).toContainText("Suggested for Mira");
+  if (process.env.SUGGEST_SHOT)
+    await page.screenshot({ path: process.env.SUGGEST_SHOT });
+  await mira.getByRole("button", { name: "Use #87e39a" }).click();
+  await mira.getByRole("button", { name: "Save as Mira's default" }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__defaults))
+    .toEqual([
+      {
+        method: "put",
+        path: "/v1/voice-colors/Mira",
+        body: { color: "#87e39a" },
+      },
+    ]);
+  await swatch("Mira & Ren").click();
+  await expect(
+    blend.getByRole("textbox", { name: "Hex color" }),
+  ).not.toHaveValue(blended);
+  await swatch("Ren").click();
+  const ren = dialog.getByRole("group", { name: "Color for Ren" });
+  await ren.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(ren.getByRole("button", { name: "Use", exact: true })).toBeVisible();
+  await expect(swatch("Mira & Ren")).not.toHaveAttribute("data-suggested");
+  await ren.getByRole("button", { name: "Use", exact: true }).click();
+  await ren
+    .getByRole("button", { name: "Restore suggested color" })
+    .click();
+  await expect(ren).toContainText("Suggested for Ren");
+  await dialog.getByRole("button", { name: "Save section" }).click();
+  const voices = creator.locator(".ttml-part").first().locator(".ttml-voice");
+  await expect(voices.nth(0)).toHaveCSS("color", "rgb(255, 68, 85)");
+  await expect(voices.nth(1)).toHaveCSS("color", "rgb(135, 227, 154)");
 });
 
 test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({

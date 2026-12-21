@@ -10,14 +10,26 @@ import {
 } from "./song-parts";
 import { songCombinedVoices, type CreatorLine } from "./ttml-creator-model";
 import { resolveSongVoices } from "./voice-colors";
-import { rgbToHex, voiceKey } from "./voice-palette";
+import {
+  artistKey,
+  rgbToHex,
+  suggestVoiceColors,
+  voiceKey,
+} from "./voice-palette";
+import {
+  headingVoices,
+  useStoredVoiceColors,
+  useVoiceColorFetch,
+} from "./voice-suggestions";
 
 export interface SingerBox {
   id: number;
   original?: string;
   name: string;
-  /** Null restores the automatic colour. */
+  /** Null takes the picked colour away. */
   color?: string | null;
+  /** Turns the suggested colour down, or takes it back. */
+  automatic?: boolean;
 }
 
 export function boxColor(box: SingerBox, colors: ReadonlyMap<string, string>) {
@@ -38,6 +50,10 @@ export function SectionSingers({
   sectionIndex,
   artists,
   colors,
+  uri,
+  applySuggestions,
+  reviewer,
+  notify,
   onChange,
 }: {
   boxes: SingerBox[];
@@ -45,6 +61,11 @@ export function SectionSingers({
   sectionIndex: number;
   artists: readonly string[];
   colors: ReadonlyMap<string, string>;
+  uri?: string;
+  /** Off while reviewing, so a submission shows the colours it was sent with. */
+  applySuggestions: boolean;
+  reviewer: boolean;
+  notify: (message: string, error?: boolean) => void;
   onChange: (boxes: SingerBox[]) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -67,6 +88,31 @@ export function SectionSingers({
         palette.set(voiceKey(name), rgbToHex(rgb));
     return palette;
   }, [lines, heading, sectionIndex]);
+  const voices = useMemo(
+    () => [
+      ...headingVoices(lines.filter((_, index) => index !== sectionIndex)),
+      ...boxes.map((box) => box.name.trim()).filter(Boolean),
+    ],
+    [lines, sectionIndex, boxes],
+  );
+  useVoiceColorFetch(voices);
+  const { stored, dismissed } = useStoredVoiceColors(uri);
+  const turnedDown = (box: SingerBox) =>
+    box.automatic ?? dismissed.has(voiceKey(box.name));
+  const suggestions = useMemo(() => {
+    const picked = new Map(colors);
+    const down = new Set(dismissed);
+    for (const box of boxes) {
+      const key = voiceKey(box.name);
+      const color = boxColor(box, colors);
+      if (color) picked.set(key, color);
+      else picked.delete(key);
+      if (box.automatic) down.add(key);
+      else if (box.automatic === false) down.delete(key);
+    }
+    return suggestVoiceColors(voices, picked, stored, down);
+  }, [voices, boxes, colors, stored, dismissed]);
+  const severalVoices = new Set(voices.map(voiceKey)).size > 1;
   const options = useMemo(() => {
     const seen = new Set(boxes.map((box) => box.name.trim().toLowerCase()));
     const names: string[] = [];
@@ -117,6 +163,10 @@ export function SectionSingers({
     onChange(next);
     setQuery("");
   };
+  const recolor = (box: SingerBox, change: Partial<SingerBox>) =>
+    onChange(
+      boxes.map((each) => (each === box ? { ...each, ...change } : each)),
+    );
   const names = boxes.map((box) => box.name);
   return (
     <div className="ttml-field ttml-singers" role="group" aria-label="Singers">
@@ -141,6 +191,10 @@ export function SectionSingers({
         {boxes.map((box, index) => {
           const { id, name } = box;
           const color = boxColor(box, colors);
+          const suggestion =
+            !color && applySuggestions && !turnedDown(box)
+              ? suggestions.get(voiceKey(name))
+              : undefined;
           return (
             <div
               key={id}
@@ -198,7 +252,12 @@ export function SectionSingers({
                   type="button"
                   className="ttml-singer-swatch"
                   aria-label={`Color for ${name}`}
-                  title={`Choose a color for ${name} throughout this song`}
+                  title={
+                    suggestion
+                      ? `Suggested for ${suggestion.from.join(" & ")}`
+                      : `Choose a color for ${name} throughout this song`
+                  }
+                  data-suggested={!!suggestion || undefined}
                   aria-expanded={editingColor === id}
                   disabled={!name.trim()}
                   onClick={() =>
@@ -208,7 +267,10 @@ export function SectionSingers({
                   <i
                     style={{
                       backgroundColor:
-                        color || automatic.get(voiceKey(name)) || "#ffffff",
+                        color ||
+                        suggestion?.color ||
+                        automatic.get(voiceKey(name)) ||
+                        "#ffffff",
                     }}
                   />
                 </button>
@@ -275,10 +337,28 @@ export function SectionSingers({
           name={active.name}
           color={boxColor(active, colors)}
           automatic={automatic.get(voiceKey(active.name)) || "#ffffff"}
-          onChange={(color) =>
-            onChange(
-              boxes.map((box) => (box === active ? { ...box, color } : box)),
-            )
+          suggestion={suggestions.get(voiceKey(active.name))}
+          suggested={
+            applySuggestions &&
+            !boxColor(active, colors) &&
+            !turnedDown(active) &&
+            suggestions.has(voiceKey(active.name))
+          }
+          artist={
+            reviewer && severalVoices && artistNames(active.name).length === 1
+              ? {
+                  name: artistNames(active.name)[0],
+                  stored: stored.get(artistKey(artistNames(active.name)[0])),
+                }
+              : undefined
+          }
+          notify={notify}
+          onChange={(color) => recolor(active, { color, automatic: false })}
+          onReset={() =>
+            recolor(active, {
+              color: null,
+              automatic: !boxColor(active, colors),
+            })
           }
           onClose={() => setEditingColor(undefined)}
         />

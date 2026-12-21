@@ -1,11 +1,17 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Check, Pipette, RotateCcw, X } from "lucide-react";
-import { validVoiceColor } from "./voice-palette";
+import {
+  validVoiceColor,
+  type StoredVoiceColor,
+  type VoiceSuggestion,
+} from "./voice-palette";
+import { clearVoiceColor, saveVoiceColor } from "./voice-suggestions";
 
 const presets = [
   "#ff808b",
@@ -55,18 +61,31 @@ export function SingerColor({
   name,
   color,
   automatic,
+  suggestion,
+  suggested,
+  artist,
   onChange,
+  onReset,
   onClose,
+  notify,
 }: {
   name: string;
   color?: string | null;
   automatic: string;
-  onChange(color: string | null): void;
+  suggestion?: VoiceSuggestion;
+  /** The suggestion is the colour shown. */
+  suggested: boolean;
+  /** The artist whose default a reviewer may change. */
+  artist?: { name: string; stored?: StoredVoiceColor };
+  onChange(color: string): void;
+  onReset(): void;
   onClose(): void;
+  notify(message: string, error?: boolean): void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const system = useRef<HTMLInputElement>(null);
-  const hex = color || automatic;
+  const hex = color || (suggested && suggestion?.color) || automatic;
+  const [saving, setSaving] = useState(false);
   const [hsv, setHsv] = useState(() => fromHex(hex));
   const [draft, setDraft] = useState<string>();
   const close = useRef(onClose);
@@ -107,11 +126,24 @@ export function SingerColor({
       window.removeEventListener("keydown", escape, true);
     };
   }, []);
-  const choose = (value: string | null) => {
+  // Suggestions and resets change the colour from outside; a drag keeps the
+  // hue and saturation that black or grey would lose.
+  useEffect(() => {
+    setHsv((now) => (toHex(now) === hex ? now : fromHex(hex, now.h)));
+  }, [hex]);
+  const choose = (value: string) => {
     setDraft(undefined);
-    setHsv(fromHex(value || automatic, hsv.h));
     onChange(value);
   };
+  const changeDefault = (change: Promise<void>, done: string) => {
+    setSaving(true);
+    change
+      .then(() => notify(done))
+      .catch((error) => notify(String(error), true))
+      .finally(() => setSaving(false));
+  };
+  const resetLabel =
+    color && suggestion ? "Restore suggested color" : "Restore automatic color";
   const adjust = (next: typeof hsv) => {
     setHsv(next);
     setDraft(undefined);
@@ -158,10 +190,13 @@ export function SingerColor({
           <strong title={name}>{name}</strong>
           <button
             type="button"
-            title="Restore automatic color"
-            aria-label="Restore automatic color"
-            disabled={!color}
-            onClick={() => choose(null)}
+            title={resetLabel}
+            aria-label={resetLabel}
+            disabled={!color && !suggested}
+            onClick={() => {
+              setDraft(undefined);
+              onReset();
+            }}
           >
             <RotateCcw size={14} />
           </button>
@@ -238,6 +273,73 @@ export function SingerColor({
           />
         </div>
       </div>
+      {!color && suggestion && (
+        <div className="ttml-color-suggestion">
+          <i
+            className="ttml-color-preview"
+            style={{ backgroundColor: suggestion.color }}
+          />
+          <span>
+            {suggestion.from.length > 1
+              ? `Blended from ${suggestion.from.join(" & ")}`
+              : `Suggested for ${suggestion.from[0]}`}
+          </span>
+          <button
+            type="button"
+            title={
+              suggested
+                ? "Keep this color for this song, even if the suggestion changes"
+                : "Use the suggested color for this song"
+            }
+            onClick={() => choose(suggestion.color)}
+          >
+            {suggested ? "Keep" : "Use"}
+          </button>
+          {suggested && (
+            <button
+              type="button"
+              title="Use the automatic color instead"
+              onClick={onReset}
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      )}
+      {artist && (artist.stored || color) && (
+        <div className="ttml-color-suggestion">
+          {color && color !== artist.stored?.color && (
+            <button
+              type="button"
+              disabled={saving}
+              title={`Suggest this color for ${artist.name} in every song`}
+              onClick={() =>
+                changeDefault(
+                  saveVoiceColor(artist.name, color),
+                  `Saved ${artist.name}'s default color.`,
+                )
+              }
+            >
+              Save as {artist.name}'s default
+            </button>
+          )}
+          {artist.stored && (
+            <button
+              type="button"
+              disabled={saving}
+              title={`Stop suggesting a color for ${artist.name} until another song sets one`}
+              onClick={() =>
+                changeDefault(
+                  clearVoiceColor(artist.name),
+                  `Cleared ${artist.name}'s default color.`,
+                )
+              }
+            >
+              Clear {artist.name}'s default
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
