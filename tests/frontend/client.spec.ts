@@ -20496,7 +20496,7 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
       const start = text.indexOf("lyric");
       return {
         passed: !flagged,
-        enforced: false,
+        enforced: true,
         lines: [{ index: 0, begin_ms: 10000, text, spans: [], background: [] }],
         issues: flagged
           ? [
@@ -20584,7 +20584,7 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await check.click();
   const panel = page.getByRole("dialog", { name: "Formatting check" });
   await expect(panel).toContainText(
-    "1 formatting problem to fix before submitting",
+    "1 formatting problem to fix or mark as right before submitting",
   );
   await expect(panel.getByRole("button", { name: "All (2)" })).toHaveAttribute(
     "aria-pressed",
@@ -20708,6 +20708,133 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await expect(
     creator.getByRole("button", { name: "Submit to Lyssna" }),
   ).toBeEnabled();
+});
+
+test("TTML Creator lets a song through the check while it isn't enforced", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const texts = [1, 2].map((n) => `I am just a lyric line number ${n}`);
+    const start = texts[0].indexOf("lyric");
+    (window as any).__formatCheck = (args: any) => {
+      const disputed = (args.format?.disputes ?? []).some(
+        (d: any) => d.rule === "spelling" && d.word === "lyric",
+      );
+      return {
+        passed: disputed,
+        enforced: false,
+        lines: texts.map((text, index) => ({
+          index,
+          begin_ms: 10000 + index * 3000,
+          text,
+          spans: [],
+          background: [],
+        })),
+        issues: texts.map((_, line) => ({
+          id: `spelling-${line}`,
+          rule: "spelling",
+          category: "spelling",
+          severity: "error",
+          disputable: true,
+          line,
+          start,
+          end: start + 5,
+          spans: null,
+          background: false,
+          text: "lyric",
+          message: "“lyric” isn't in the word list.",
+          suggestion: null,
+          alternatives: [],
+          word: "lyric",
+          disputed,
+        })),
+        skipped: [],
+        needs_version: false,
+        content_version: {
+          used: "explicit",
+          detected: "explicit",
+          source: "spotify",
+          override: false,
+        },
+      };
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const check = creator.locator(".format-check > button");
+  await expect(check.locator(".format-count")).toHaveText("2");
+  await expect(
+    creator.getByRole("button", { name: "Submit anyway" }),
+  ).toBeEnabled();
+  await check.click();
+  const panel = page.getByRole("dialog", { name: "Formatting check" });
+  await expect(panel).toContainText(
+    "the problems go to the reviewer as they are",
+  );
+  const flags = panel.locator(".format-issue");
+  await flags.first().locator("summary").click();
+  await flags
+    .first()
+    .getByRole("button", { name: "This is right as written" })
+    .click();
+  await flags.first().locator("textarea").fill("A gaming word");
+  await flags
+    .first()
+    .getByRole("button", { name: "Mark all 2 as right" })
+    .click();
+  await flags.nth(1).locator("summary").click();
+  await expect(panel.locator(".format-disputed")).toHaveCount(2);
+  await expect(panel.locator(".format-disputed").first()).toContainText(
+    "Marked as right in all 2 places in the song. A reviewer checks it when you submit.",
+  );
+  await expect(check.locator(".format-ok")).toBeVisible();
+  const last = (command: string) =>
+    page.evaluate(
+      (command) =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === command)
+          .at(-1)?.args,
+      command,
+    );
+  const disputes = [{ rule: "spelling", word: "lyric", note: "A gaming word" }];
+  expect((await last("lyssna_format_check")).format.disputes).toEqual(disputes);
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("lyssna.ttml-format-disputes") ?? "[]"),
+    ),
+  ).toEqual([
+    [
+      "spotify:track:0123456789abcdefghijkl",
+      {
+        "word:spelling:lyric": {
+          dispute: disputes[0],
+          line: 0,
+          text: "lyric",
+        },
+      },
+    ],
+  ]);
+  await page.keyboard.press("Escape");
+  await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  await expect
+    .poll(async () => (await last("lyssna_submit"))?.format.disputes)
+    .toEqual(disputes);
+  await check.click();
+  await flags.nth(1).locator("summary").click();
+  await panel.getByRole("button", { name: "Undo" }).click();
+  await expect(panel.locator(".format-disputed")).toHaveCount(0);
+  await expect(check.locator(".format-count")).toHaveText("2");
 });
 
 test("TTML Creator keeps a held word lit under the next one", async ({

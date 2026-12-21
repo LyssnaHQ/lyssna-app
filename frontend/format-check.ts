@@ -101,9 +101,78 @@ export interface FormatCheck {
   };
 }
 
+export type FormatDispute =
+  | { issue_id: string; note?: string }
+  | { rule: string; word: string; note?: string };
+
 export interface FormatChoice {
   contentVersion?: ContentVersionName;
-  disputes: { issue_id: string; note?: string }[];
+  disputes: FormatDispute[];
+}
+
+/** A dispute the person made, with what it was about for when it no longer
+ *  matches anything. */
+export interface DisputeEntry {
+  dispute: FormatDispute;
+  line: number | null;
+  text: string;
+}
+
+// The server's NormalizeWord, so one key per dispute it would match.
+const normalWord = (word: string) =>
+  word
+    .trim()
+    .toLowerCase()
+    .replace(/[\u2019\u2018\u02bc]/g, "'");
+
+/** Word rules dispute every flag of the word in the song at once. */
+export const disputeKey = (issue: Pick<FormatIssue, "id" | "rule" | "word">) =>
+  issue.word?.trim()
+    ? `word:${issue.rule}:${normalWord(issue.word)}`
+    : `id:${issue.id}`;
+
+export function disputeEntry(issue: FormatIssue, note: string): DisputeEntry {
+  const trimmed = note.trim();
+  const noted = trimmed ? { note: trimmed } : {};
+  return {
+    dispute: issue.word?.trim()
+      ? { rule: issue.rule, word: normalWord(issue.word), ...noted }
+      : { issue_id: issue.id, ...noted },
+    line: issue.line,
+    text: issue.text,
+  };
+}
+
+export const disputeNote = (entry?: DisputeEntry) =>
+  entry ? (entry.dispute.note ?? "") : undefined;
+
+/** Disputes by issue id whose problem is gone from the check, most often
+ *  because the line was edited and its problems got new ids. */
+export function orphanedDisputes(
+  check: FormatCheck,
+  entries: Record<string, DisputeEntry>,
+): [string, DisputeEntry][] {
+  const ids = new Set(check.issues.map((issue) => issue.id));
+  return Object.entries(entries).filter(
+    ([, { dispute }]) => "issue_id" in dispute && !ids.has(dispute.issue_id),
+  );
+}
+
+export function isDisputeEntry(value: unknown): value is DisputeEntry {
+  if (!value || typeof value !== "object") return false;
+  const { dispute, line, text } = value as Record<string, unknown>;
+  if (!dispute || typeof dispute !== "object") return false;
+  const d = dispute as Record<string, unknown>;
+  const named =
+    typeof d.issue_id === "string"
+      ? !!d.issue_id
+      : typeof d.rule === "string" && typeof d.word === "string" && !!d.word;
+  return (
+    named &&
+    (d.note === undefined || typeof d.note === "string") &&
+    (line === null || typeof line === "number") &&
+    typeof text === "string"
+  );
 }
 
 export const CATEGORY_NAMES: Record<FormatCategory, string> = {
