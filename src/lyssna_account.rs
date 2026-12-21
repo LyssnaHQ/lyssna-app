@@ -528,7 +528,43 @@ fn submission_body(
     Ok(body)
 }
 
+/// The API's open_limit message ("you have 3 open submissions; your tier
+/// allows 3") carries the numbers only in its wording.
+fn open_limit_text(message: Option<&str>) -> String {
+    let numbers: Vec<u64> = message
+        .unwrap_or_default()
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    let reached = match numbers.as_slice() {
+        [_, 1] => "You already have a submission waiting for review, and your account can have 1 open at a time".to_owned(),
+        [open, limit] => format!(
+            "You have {open} submissions waiting for review, and your account can have {limit} open at a time"
+        ),
+        _ => "You have as many submissions waiting for review as your account can have open at a time".to_owned(),
+    };
+    format!(
+        "{reached}. Submit this once a reviewer approves or rejects one of them. The limit goes up as more of your lyrics are approved"
+    )
+}
+
 fn submit_failure(rejected: Rejection) -> anyhow::Error {
+    match rejected.code.as_deref() {
+        Some("open_limit") => {
+            return anyhow::anyhow!("{}", open_limit_text(rejected.message.as_deref()));
+        }
+        Some("rate_limited") => {
+            return anyhow::anyhow!(
+                "{}",
+                match seconds(rejected.retry_after.as_deref()) {
+                    Some(wait) =>
+                        format!("You're submitting too quickly. Try again in {wait} seconds"),
+                    None => "You're submitting too quickly. Try again in a moment".to_owned(),
+                }
+            );
+        }
+        _ => {}
+    }
     let known = match rejected.code.as_deref() {
         Some("unverified") => Some("Confirm your email on lyssna.org before submitting lyrics"),
         Some("pending_exists") => Some("This song already has lyrics waiting for review"),
@@ -2180,6 +2216,41 @@ mod tests {
         let mut other = serde_json::json!({"apple_original": {}});
         assert!(!drops_apple_credit(&refused("no_changes"), &mut other));
         assert!(other.get("apple_original").is_some());
+    }
+
+    #[test]
+    fn the_open_submission_limit_says_what_to_do() {
+        let refused = |message: &str, retry_after: Option<&str>| {
+            submit_failure(Rejection {
+                status: StatusCode::TOO_MANY_REQUESTS,
+                retry_after: retry_after.map(str::to_owned),
+                code: Some("open_limit".into()),
+                message: Some(message.into()),
+            })
+            .to_string()
+        };
+        assert_eq!(
+            refused(
+                "you have 3 open submissions; your tier allows 3",
+                Some("60")
+            ),
+            "You have 3 submissions waiting for review, and your account can have 3 open at a time. Submit this once a reviewer approves or rejects one of them. The limit goes up as more of your lyrics are approved"
+        );
+        assert!(
+            refused("you have 1 open submissions; your tier allows 1", None)
+                .starts_with("You already have a submission waiting for review, and your account can have 1 open at a time.")
+        );
+        assert!(refused("something else", None).starts_with("You have as many submissions"));
+        let fast = submit_failure(Rejection {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            retry_after: Some("12".into()),
+            code: Some("rate_limited".into()),
+            message: None,
+        });
+        assert_eq!(
+            fast.to_string(),
+            "You're submitting too quickly. Try again in 12 seconds"
+        );
     }
 
     #[test]
