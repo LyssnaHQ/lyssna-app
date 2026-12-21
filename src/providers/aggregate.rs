@@ -46,6 +46,8 @@ const VERSION_QUALIFIERS: &[&str] = &[
 const NOISE_PHRASES: &[&str] = &[
     "official music video",
     "official lyric video",
+    "official visualizer",
+    "official visualiser",
     "official audio",
     "official video",
     "music video",
@@ -54,6 +56,7 @@ const NOISE_PHRASES: &[&str] = &[
     "lyrics",
     "visualizer",
     "visualiser",
+    "shot on photo booth",
     "hd",
     "4k",
     "hq",
@@ -106,7 +109,9 @@ fn normalize_title(raw: &str) -> (String, BTreeSet<&'static str>) {
                 let has_qual = VERSION_QUALIFIERS
                     .iter()
                     .any(|&q| contains_word_phrase(&seg_clean, q));
-                if is_feat || (is_noise && !has_qual) {
+                let at_title_edge = stripped.trim().is_empty()
+                    || chars[i + end + 2..].iter().all(|ch| ch.is_whitespace());
+                if is_feat || ((is_noise || at_title_edge) && !has_qual) {
                     i += end + 2;
                     continue;
                 }
@@ -170,6 +175,23 @@ fn primary_artist_of_track(track: &Track) -> String {
         .unwrap_or_default()
 }
 
+fn normalized_artist_credits(track: &Track) -> BTreeSet<String> {
+    track
+        .artists
+        .iter()
+        .flat_map(|artist| {
+            let name = artist.name.to_lowercase();
+            name
+                .split(',')
+                .flat_map(|part| part.split(" & "))
+                .flat_map(|part| part.split(" and "))
+                .map(|part| normalize_artist(part))
+                .collect::<Vec<_>>()
+        })
+        .filter(|artist| !artist.is_empty())
+        .collect()
+}
+
 fn same_isrc(a: &Track, b: &Track) -> bool {
     matches!((a.isrc.as_deref(), b.isrc.as_deref()), (Some(a), Some(b))
         if !a.is_empty() && a.eq_ignore_ascii_case(b))
@@ -207,9 +229,9 @@ fn tracks_match(a: &Track, b: &Track) -> bool {
     if same_isrc(a, b) {
         return true;
     }
-    let artist_a = primary_artist_of_track(a);
-    let artist_b = primary_artist_of_track(b);
-    if artist_a.is_empty() || artist_a != artist_b {
+    if normalized_artist_credits(a)
+        .is_disjoint(&normalized_artist_credits(b))
+    {
         return false;
     }
     let (title_a, qual_a) = normalize_title(&a.name);
