@@ -8123,6 +8123,48 @@ async fn lyssna_mark_instrumental(
     lyssna_changed(&state, &track);
     Ok(result)
 }
+/// Lyssna's shared New Year window, so songs with lyrics from elsewhere
+/// count down too.
+#[tauri::command]
+async fn lyssna_new_year() -> std::result::Result<Option<crate::lyrics::Season>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::lyssna_lyrics::new_year_calendar(&crate::auth::http_client()?)
+    })
+    .await
+    .map_err(|_| "Lyssna worker unavailable".to_owned())?
+    .map_err(error)
+}
+/// An admin's decision that a song is a winter song (`true`), never one
+/// (`false`), or back to automatic (`None`). Marks the Lyssna song when
+/// there is one, else every ISRC of the recording.
+#[tauri::command]
+async fn lyssna_mark_winter(
+    track: Track,
+    song_id: Option<String>,
+    fits: Option<bool>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<serde_json::Value, String> {
+    if track.is_local && song_id.is_none() {
+        return Err("Only Spotify songs can be marked as winter songs".into());
+    }
+    let controls = state.0.controls.clone();
+    let uri = track.uri.clone();
+    let known = track.isrc.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let client = crate::auth::http_client()?;
+        let isrcs = if song_id.is_some() {
+            Vec::new()
+        } else {
+            spotify_upload_isrcs(&client, &controls, &uri, known.as_deref())
+        };
+        crate::lyssna_account::mark_winter(&client, song_id.as_deref(), &isrcs, fits)
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)?;
+    lyssna_changed(&state, &track);
+    Ok(result)
+}
 /// A search query for the other service: drops a remaster note, which
 /// finds nothing there, but keeps versions such as "- DJ Edit".
 fn counterpart_query(track: &Track) -> String {
@@ -13116,6 +13158,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_review_watch,
             lyssna_review_unwatch,
             lyssna_mark_instrumental,
+            lyssna_mark_winter,
+            lyssna_new_year,
             lyssna_request_lyrics,
             ytm_match_spotify,
             spotify_match_ytm,

@@ -1513,6 +1513,48 @@ fn instrumental_body(isrcs: &[String], instrumental: Option<bool>) -> serde_json
     serde_json::json!({ "instrumental": instrumental, "isrcs": isrcs })
 }
 
+pub fn mark_winter(
+    client: &Client,
+    song_id: Option<&str>,
+    isrcs: &[String],
+    fits: Option<bool>,
+) -> Result<serde_json::Value> {
+    let body = winter_body(song_id, isrcs, fits)?;
+    let Some(token) = access_token(client)? else {
+        bail!("Sign in to Lyssna in Settings to mark winter songs");
+    };
+    let response = keyed(client.put(format!("{API}/v1/gimmicks/winter")))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .context("Cannot reach Lyssna")?;
+    if !response.status().is_success() {
+        let rejected = rejection(response);
+        if rejected.code.as_deref() == Some("forbidden") {
+            bail!("Only Lyssna reviewers and admins can mark winter songs");
+        }
+        return Err(rejected.into_error());
+    }
+    Ok(response.json()?)
+}
+
+fn winter_body(
+    song_id: Option<&str>,
+    isrcs: &[String],
+    fits: Option<bool>,
+) -> Result<serde_json::Value> {
+    Ok(match song_id {
+        Some(id) => {
+            ensure!(is_id(id), "Invalid Lyssna song");
+            serde_json::json!({ "fits": fits, "songs": [id] })
+        }
+        None => {
+            ensure!(!isrcs.is_empty(), "Spotify has no ISRC for this song");
+            serde_json::json!({ "fits": fits, "isrcs": isrcs })
+        }
+    })
+}
+
 /// The account an admin uploads as for a while. Kept in memory only, so it
 /// ends with the app, on sign-out or after four hours; the API honours it
 /// only for admins.
@@ -2017,6 +2059,21 @@ mod tests {
         assert!(authored_at("2026-11-19T11:59:30Z", now).is_none());
         assert!(authored_at("2026-11-19T11:58:00Z", now).is_some());
         assert!(authored_at("yesterday", now).is_none());
+    }
+
+    #[test]
+    fn winter_marks_name_the_song_or_else_its_isrcs() {
+        let song = "0b7e2f7c-1d2a-4c55-9a7e-2d8b6a1f3c11";
+        assert_eq!(
+            winter_body(Some(song), &["USRC17607839".into()], Some(true)).unwrap(),
+            serde_json::json!({"fits": true, "songs": [song]})
+        );
+        assert_eq!(
+            winter_body(None, &["USRC17607839".into()], None).unwrap(),
+            serde_json::json!({"fits": null, "isrcs": ["USRC17607839"]})
+        );
+        assert!(winter_body(None, &[], Some(false)).is_err());
+        assert!(winter_body(Some("../x"), &[], Some(false)).is_err());
     }
 
     #[test]

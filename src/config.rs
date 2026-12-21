@@ -313,8 +313,8 @@ pub struct Settings {
     pub lyrics_visualiser: bool,
     /// The visualiser's opacity, in percent.
     pub lyrics_visualiser_opacity: u8,
-    /// Snow behind the lyrics of songs Lyssna counts as winter songs, while
-    /// the season runs.
+    /// Seasonal effects: snow behind winter songs while the season runs, and
+    /// a countdown and fireworks at New Year.
     pub lyrics_snowfall: bool,
     /// In Minimal lyrics mode, lines sung over an earlier line stay dimmed.
     pub lyrics_keep_overlaps: bool,

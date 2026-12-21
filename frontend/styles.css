@@ -8192,11 +8192,27 @@ button.contributor-avatar {
    so over them but under the lyrics and artwork; tinted by the cover. */
 .lyrics-snowfall {
   color: light-dark(#6f9cc2, #e9f5ff);
+}
+.lyrics-snowfall,
+.lyrics-new-year-fireworks {
   position: absolute;
   inset: 0;
   z-index: -1;
   width: 100%;
   height: 100%;
+  pointer-events: none;
+}
+.lyrics-new-year-countdown {
+  position: absolute;
+  inset-block-start: 18px;
+  inset-inline-end: 18px;
+  z-index: 4;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: #0008;
+  color: #fff;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 .lyrics-visualiser {

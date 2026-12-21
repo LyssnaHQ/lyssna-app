@@ -374,11 +374,14 @@ export interface Lyrics {
   apple_original?: AppleOriginal;
   /** Lyssna counts the song as a winter song; snow falls in this window. */
   winter?: Season;
+  /** New Year: a countdown to midnight, then fireworks. */
+  new_year?: Season;
 }
 /** Local wall-clock times, YYYY-MM-DDTHH:MM:SS with no zone. */
 export interface Season {
   starts: string;
   ends: string;
+  countdown_to?: string;
 }
 /** A deleted account has no user_id, username or avatar_url. */
 export interface AppleOriginal {

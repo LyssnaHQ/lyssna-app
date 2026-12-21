@@ -35,6 +35,9 @@ pub struct Lyrics {
     /// while the season runs, if the song fits it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winter: Option<Season>,
+    /// Lyssna's New Year window: a countdown to midnight, then fireworks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_year: Option<Season>,
     /// lrc.red says a model timed this sync rather than a person.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub timing_by_model: bool,
@@ -46,31 +49,47 @@ pub struct Lyrics {
 pub struct Season {
     pub starts: String,
     pub ends: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countdown_to: Option<String>,
+}
+
+fn local_time(value: Option<&serde_json::Value>) -> Option<String> {
+    let value = value?.as_str()?;
+    let bytes = value.as_bytes();
+    (bytes.len() == 19
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            4 | 7 => *byte == b'-',
+            10 => *byte == b'T',
+            13 | 16 => *byte == b':',
+            _ => byte.is_ascii_digit(),
+        }))
+    .then(|| value.to_owned())
 }
 
 impl Season {
-    /// The song's winter season from a lyrics answer's gimmicks, when the
-    /// song fits it. Malformed gimmicks never cost the lyrics.
-    pub fn winter(gimmicks: Option<&serde_json::Value>) -> Option<Self> {
-        let winter = gimmicks?.get("winter")?;
-        if winter.get("fits")?.as_bool()? {
-            let local = |key: &str| {
-                let value = winter.get(key)?.as_str()?;
-                let bytes = value.as_bytes();
-                (bytes.len() == 19
-                    && bytes.iter().enumerate().all(|(index, byte)| match index {
-                        4 | 7 => *byte == b'-',
-                        10 => *byte == b'T',
-                        13 | 16 => *byte == b':',
-                        _ => byte.is_ascii_digit(),
-                    }))
-                .then(|| value.to_owned())
-            };
-            let (starts, ends) = (local("starts")?, local("ends")?);
-            (ends > starts).then_some(Self { starts, ends })
-        } else {
-            None
+    /// A gimmick's window when the song fits it. Malformed gimmicks never
+    /// cost the lyrics.
+    pub fn fitting(gimmick: Option<&serde_json::Value>) -> Option<Self> {
+        let gimmick = gimmick?;
+        if !gimmick.get("fits")?.as_bool()? {
+            return None;
         }
+        let starts = local_time(gimmick.get("starts"))?;
+        let ends = local_time(gimmick.get("ends"))?;
+        let countdown_to = local_time(gimmick.get("countdown_to"));
+        (ends > starts).then_some(Self {
+            starts,
+            ends,
+            countdown_to,
+        })
+    }
+
+    pub fn winter(gimmicks: Option<&serde_json::Value>) -> Option<Self> {
+        Self::fitting(gimmicks?.get("winter"))
+    }
+
+    pub fn new_year(gimmicks: Option<&serde_json::Value>) -> Option<Self> {
+        Self::fitting(gimmicks?.get("new_year"))
     }
 }
 

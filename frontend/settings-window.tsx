@@ -969,9 +969,9 @@ export function SettingsWindow({
     ),
     flag(
       "lyrics_snowfall",
-      "Winter snowfall",
-      "Snow drifts behind the lyrics of winter songs while Lyssna's winter season runs.",
-      "snow snowfall christmas winter seasonal festive holiday effect",
+      "Seasonal effects",
+      "Snow drifts behind winter songs in December, and a countdown and fireworks mark New Year.",
+      "snow snowfall snowflake christmas winter seasonal festive holiday effect new year fireworks countdown",
     ),
     settings.lyrics_visualiser && !soloistPlays
       ? range(

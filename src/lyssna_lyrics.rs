@@ -307,6 +307,7 @@ pub fn fetch_with_isrcs(
                     source: "lyssna".into(),
                     source_credit: view.credit.filter(|credit| !credit.text.trim().is_empty()),
                     winter: Season::winter(view.gimmicks.as_ref()),
+                    new_year: Season::new_year(view.gimmicks.as_ref()),
                     ..Lyrics::default()
                 });
             }
@@ -384,6 +385,7 @@ fn read_view(view: LyricsView, duration_ms: u64) -> Result<Lyrics> {
     lyrics.song_id = Some(view.song.id);
     lyrics.offset_ms = view.offset_ms;
     lyrics.winter = Season::winter(view.gimmicks.as_ref());
+    lyrics.new_year = Season::new_year(view.gimmicks.as_ref());
     Ok(lyrics)
 }
 
@@ -478,6 +480,7 @@ pub fn fetch_apple(
     lyrics.source_credit = view.credit.filter(|credit| !credit.text.trim().is_empty());
     lyrics.apple_original = apple_original(view.apple_id, &view.ttml);
     lyrics.winter = Season::winter(view.gimmicks.as_ref());
+    lyrics.new_year = Season::new_year(view.gimmicks.as_ref());
     Ok(lyrics)
 }
 
@@ -661,6 +664,22 @@ fn client_id() -> Option<String> {
     let id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let _ = fs::write(&file, &id);
     Some(id)
+}
+
+/// Lyssna's shared New Year window, for songs whose lyrics came from
+/// elsewhere and so brought no gimmicks.
+pub fn new_year_calendar(client: &Client) -> Result<Option<Season>> {
+    let url = format!("{}/v1/gimmicks", crate::lyssna_account::API);
+    let body: Option<serde_json::Value> = view(client, &url)?;
+    Ok(body.as_ref().and_then(calendar_new_year))
+}
+
+fn calendar_new_year(body: &serde_json::Value) -> Option<Season> {
+    let gimmick = body.get("gimmicks")?.as_array()?.iter().find(|item| {
+        item.get("name").and_then(|name| name.as_str()) == Some("new_year")
+            && item.get("per_song").and_then(|per_song| per_song.as_bool()) == Some(false)
+    })?;
+    Season::fitting(Some(gimmick))
 }
 
 /// Counts a play while Lyssna's lyrics show; the server keeps one per
@@ -850,6 +869,7 @@ mod tests {
             Some(Season {
                 starts: "2026-12-01T00:00:00".into(),
                 ends: "2026-12-27T00:00:00".into(),
+                countdown_to: None,
             })
         );
         assert!(
@@ -869,6 +889,43 @@ mod tests {
         );
         assert!(season(serde_json::json!({"new_year": {"fits": true}})).is_none());
         assert!(Season::winter(None).is_none());
+    }
+
+    #[test]
+    fn new_year_keeps_its_countdown() {
+        let gimmicks = serde_json::json!({"new_year": {"fits": true, "active": true,
+            "starts": "2026-12-31T06:00:00", "ends": "2027-01-01T12:00:00",
+            "countdown_to": "2027-01-01T00:00:00"}});
+        assert_eq!(
+            Season::new_year(Some(&gimmicks)),
+            Some(Season {
+                starts: "2026-12-31T06:00:00".into(),
+                ends: "2027-01-01T12:00:00".into(),
+                countdown_to: Some("2027-01-01T00:00:00".into()),
+            })
+        );
+        let malformed = serde_json::json!({"new_year": {"fits": true,
+            "starts": "2026-12-31T06:00:00", "ends": "2027-01-01T12:00:00",
+            "countdown_to": "midnight"}});
+        assert_eq!(
+            Season::new_year(Some(&malformed)).and_then(|season| season.countdown_to),
+            None
+        );
+    }
+
+    #[test]
+    fn the_calendar_reads_only_the_shared_new_year() {
+        let body = serde_json::json!({"gimmicks": [
+            {"name": "winter", "per_song": true, "fits": false, "active": false,
+                "starts": "2026-12-01T00:00:00", "ends": "2026-12-31T00:00:00"},
+            {"name": "new_year", "per_song": false, "fits": true, "active": true,
+                "starts": "2026-12-31T06:00:00", "ends": "2027-01-01T12:00:00",
+                "countdown_to": "2027-01-01T00:00:00"}]});
+        assert_eq!(
+            calendar_new_year(&body).map(|season| season.ends),
+            Some("2027-01-01T12:00:00".into())
+        );
+        assert!(calendar_new_year(&serde_json::json!({"gimmicks": []})).is_none());
     }
 
     #[test]
