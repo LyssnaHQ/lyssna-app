@@ -1,8 +1,7 @@
 import { windowActivity, onWindowActivity } from "./window-activity";
 
 const STORE_KEY = "lyssna.volume-duck";
-// The player spreads 50 dB over its 100 steps, so this is 8 dB.
-const DROP = 16;
+const DROP_DB = 10;
 const DOWN_MS = 2500;
 const UP_MS = 3500;
 
@@ -11,6 +10,15 @@ const UP_MS = 3500;
 export const loudness = (volume: number) =>
   Math.min(1, Math.max(0, volume) / 0.1) *
   10 ** (2.5 * (Math.min(1, Math.max(0.1, volume)) - 1));
+
+/** The slider position, 0 to 100, that sounds DROP_DB quieter. */
+function lowered(volume: number) {
+  const target = loudness(volume / 100) * 10 ** (-DROP_DB / 20);
+  const knee = loudness(0.1);
+  return Math.round(
+    target < knee ? (10 * target) / knee : 100 + 40 * Math.log10(target),
+  );
+}
 
 type Player = {
   /** The player's volume, 0 to 100. */
@@ -39,7 +47,7 @@ class VolumeDuck {
       const volume = Math.round(player.read());
       if (volume < 5) return;
       this.base = this.level = volume;
-      this.low = Math.max(volume - DROP, Math.round(volume / 2));
+      this.low = lowered(volume);
       this.remember();
     }
     this.ramp(this.low, DOWN_MS, stepMs);

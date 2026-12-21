@@ -106,6 +106,10 @@ function Clock({ seconds }: { seconds: number }) {
   );
 }
 
+// At the default 30%, puts the counting just under a loud song that has been
+// turned down, and the cheer a little over it.
+const CROWD_BOOST = 2.2;
+
 /** Snow on winter songs, and around New Year a countdown that follows
  *  midnight around the world with fireworks at each one. */
 export function SeasonalEffects({
@@ -213,9 +217,8 @@ export function SeasonalEffects({
   const audible = fireworkVolume > 0;
   useEffect(() => {
     if (!counting || !audible || Date.now() >= finaleAt) return;
-    return countdownAudio(
-      finaleAt,
-      () => (effectsVolume() * soundLevel.current) / 100,
+    return countdownAudio(finaleAt, () =>
+      Math.min(1, (CROWD_BOOST * effectsVolume() * soundLevel.current) / 100),
     );
   }, [counting, audible, finaleAt, effectsVolume]);
   const hushed =

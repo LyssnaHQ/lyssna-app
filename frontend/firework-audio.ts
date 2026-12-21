@@ -64,7 +64,7 @@ export function fireworkAudio(playerVolume: () => number) {
   let volume = 0;
   const update = () => {
     const level = Math.min(1, Math.max(0, playerVolume() || 0));
-    master.gain.value = level * volume * 0.45;
+    master.gain.value = Math.min(0.6, level * volume);
   };
   const resume = () => {
     if (audio.state === "suspended") void audio.resume().catch(() => {});
