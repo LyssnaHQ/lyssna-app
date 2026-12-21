@@ -7746,6 +7746,14 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   text-align: left;
   transform-origin: left center;
 }
+.lyrics-right .lyric-wait,
+.lyrics-flip-duet .lyric-wait {
+  justify-content: flex-end;
+}
+.lyrics-right .lyric-wait.opposite,
+.lyrics-flip-duet .lyric-wait.opposite {
+  justify-content: flex-start;
+}
 .lyrics-flip-duet .lyric-line,
 .lyrics-flip-duet .lyric-section {
   text-align: right;

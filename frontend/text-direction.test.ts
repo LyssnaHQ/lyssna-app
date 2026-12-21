@@ -31,6 +31,10 @@ describe("textDirection", () => {
     expect(lineDirection(line("دلم برای تو تنگ شده", "ltr"))).toBe("ltr");
     expect(lineDirection(line("دلم برای تو تنگ شده"))).toBe("rtl");
   });
+  it("reads romanized text left to right under a right-to-left declaration", () => {
+    const line = { text: "Ben haafel lanistar", words: [], direction: "rtl" };
+    expect(lineDirection(line as unknown as Line)).toBe("ltr");
+  });
   it("keeps cursive scripts joined", () => {
     expect(joinsLetters("دلتنگم")).toBe(true);
     expect(joinsLetters("ܫܠܡܐ")).toBe(true);

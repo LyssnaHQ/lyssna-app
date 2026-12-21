@@ -946,6 +946,7 @@ export function LyricsDisplay({
         playing={playing}
         reduceMotion={settings.reduce_motion}
         visible={visible}
+        rightToLeft={rightToLeft}
       />
     );
   };

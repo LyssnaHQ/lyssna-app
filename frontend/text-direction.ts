@@ -21,9 +21,15 @@ export function textDirection(text: string): TextDirection {
 export const lineText = (line: Line) =>
   line.words.length ? line.words.map((word) => word.text).join("") : line.text;
 
-/** A TTML's own tts:direction wins over the guess from the script. */
-export const lineDirection = (line: Line): TextDirection =>
-  line.direction ?? textDirection(lineText(line));
+/** A TTML's own tts:direction wins over the guess from the script, except on
+ *  text with no right-to-left letters: a romanized line keeps the original's
+ *  direction, which would lay its syllables out backwards. */
+export function lineDirection(line: Line): TextDirection {
+  const text = lineText(line);
+  if (line.direction === "rtl" && /\p{L}/u.test(text) && !text.match(RTL_LETTER))
+    return "ltr";
+  return line.direction ?? textDirection(text);
+}
 
 /** Most sung lines read right to left, as in Persian or Arabic songs: the
  *  main singer then takes the right side and the others the left. */

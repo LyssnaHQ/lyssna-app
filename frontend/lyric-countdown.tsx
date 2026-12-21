@@ -33,6 +33,7 @@ export const LyricCountdown = memo(function LyricCountdown({
   playing = false,
   reduceMotion = false,
   visible = true,
+  rightToLeft = false,
   className = "",
   ref,
 }: {
@@ -42,6 +43,7 @@ export const LyricCountdown = memo(function LyricCountdown({
   playing?: boolean;
   reduceMotion?: boolean;
   visible?: boolean;
+  rightToLeft?: boolean;
   className?: string;
   ref?: Ref<HTMLDivElement>;
 }) {
@@ -125,7 +127,7 @@ export const LyricCountdown = memo(function LyricCountdown({
       role="status"
       aria-label="Instrumental break"
     >
-      <span className="lyric-wait-dots">
+      <span className="lyric-wait-dots" dir={rightToLeft ? "rtl" : "ltr"}>
         {dots.map((dot, index) => (
           <i
             key={index}

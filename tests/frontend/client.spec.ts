@@ -15482,6 +15482,77 @@ test("Hebrew lyrics read right to left in Highlighter and Space Gravity", async 
   );
 });
 
+test("Hebrew songs keep romanization readable and waiting dots on the right", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.evaluate((uri) => {
+    const line = (parts: string[], start: number) => ({
+      text: parts.join(""),
+      start_ms: start,
+      end_ms: start + 2000,
+      translation: "",
+      romanization: "",
+      background: false,
+      opposite: false,
+      direction: "rtl",
+      words: parts.map((text, index) => ({
+        text,
+        start_ms: start + index * 300,
+        end_ms: start + index * 300 + 300,
+      })),
+    });
+    const api = (window as any).__clientTest;
+    api.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Imported TTML",
+        synced: true,
+        instrumental: false,
+        lines: [
+          {
+            ...line(["בין", " האפל", " לנסתר"], 10000),
+            reading: line(["Ben", " haa", "fel", " la", "ni", "star"], 10000),
+          },
+        ],
+      },
+    });
+    api.emit({
+      type: "native_position",
+      uri,
+      position_ms: 4000,
+      playing: false,
+      observed_at: Date.now(),
+    });
+  }, track.uri);
+  const reading = page.locator(".lyrics-page .lyric-romanization");
+  await expect(reading).toHaveCSS("direction", "ltr");
+  const lefts = await reading
+    .locator(".lyric-syllable")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect().left),
+    );
+  expect(lefts).toHaveLength(6);
+  expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
+  const wait = page.locator(".lyrics-page .lyric-wait[aria-hidden='false']");
+  await expect(wait).toBeVisible();
+  const dots = await wait.evaluate((row) => {
+    const box = row.getBoundingClientRect();
+    const group = row.querySelector(".lyric-wait-dots")!;
+    const [first, , last] = [...group.children].map(
+      (dot) => dot.getBoundingClientRect().left,
+    );
+    return {
+      gap: box.right - group.getBoundingClientRect().right,
+      firstOnRight: first > last,
+    };
+  });
+  expect(dots.gap).toBeLessThan(6);
+  expect(dots.firstOnRight).toBe(true);
+});
+
 test("a Persian word split into syllables keeps its letters joined", async ({
   page,
 }) => {
