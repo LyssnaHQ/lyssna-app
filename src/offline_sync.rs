@@ -388,19 +388,27 @@ pub fn download(
     }
     let _running = Running(uri.clone());
     let mut round = 0;
+    let mut saved = 0;
     loop {
         let mut missing = with(&account, |_, manifest| manifest.missing(&uri))?.unwrap_or_default();
         missing.retain(|track| !set_aside(track));
         if missing.is_empty() || cancelled() {
             break Ok(());
         }
-        let throttled =
+        let (throttled, fetched) =
             match fetch_missing(session, &account, &uri, missing, cancelled, &mut progress) {
-                Ok(throttled) => throttled,
+                Ok(round) => round,
                 Err(error) => break Err(error),
             };
+        saved += fetched;
         if !throttled {
             break Ok(());
+        }
+        // Some accounts get every key refused; retrying for minutes in
+        // silence looks like a stuck download.
+        if saved == 0 {
+            crate::native::diagnostic("event downloads refused by Spotify; nothing saved");
+            break Err(anyhow::anyhow!(REFUSED_MESSAGE));
         }
         let Some(wait) = RETRY_AFTER.get(round).copied() else {
             break Ok(());
@@ -417,6 +425,9 @@ pub fn download(
         }
     }
 }
+
+const REFUSED_MESSAGE: &str = "Spotify isn't letting this account download songs right now. \
+     Playing still works; Lyssna tries the download again next time it starts.";
 
 const RETRY_AFTER: [Duration; 5] = [
     Duration::from_secs(15),
@@ -446,7 +457,8 @@ fn refused(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Fetches one round; true when Spotify started refusing and it stopped.
+/// Fetches one round: whether Spotify started refusing and it stopped, and
+/// how many songs it saved.
 fn fetch_missing(
     session: &Session,
     account: &str,
@@ -454,15 +466,16 @@ fn fetch_missing(
     missing: Vec<String>,
     cancelled: impl Fn() -> bool,
     progress: &mut impl FnMut(),
-) -> Result<bool> {
+) -> Result<(bool, usize)> {
     let account = account.to_owned();
     let _turn = DOWNLOADING
         .lock()
         .map_err(|_| anyhow::anyhow!("Downloads unavailable"))?;
     let mut refusals = 0;
+    let mut saved = 0;
     for track in missing {
         if cancelled() {
-            return Ok(false);
+            return Ok((false, saved));
         }
         let wanted = with(&account, |_, manifest| {
             manifest.is_downloaded(uri).is_some() && !manifest.tracks.contains_key(&track)
@@ -476,7 +489,7 @@ fn fetch_missing(
                 .flatten()
         };
         match fetch(session, &track, known) {
-            Ok(_) if cancelled() => return Ok(false),
+            Ok(_) if cancelled() => return Ok((false, saved)),
             Ok((file_id, bytes, download)) => {
                 with(&account, |store, manifest| {
                     store.write_file(&file_id, &bytes)?;
@@ -487,6 +500,7 @@ fn fetch_missing(
                 })??;
                 publish(&account);
                 progress();
+                saved += 1;
                 refusals = 0;
             }
             // Spotify leaves a song it cannot fetch for a later attempt
@@ -497,13 +511,13 @@ fn fetch_missing(
                     note_refusal(&track);
                     refusals += 1;
                     if refusals >= 2 {
-                        return Ok(true);
+                        return Ok((true, saved));
                     }
                 }
             }
         }
     }
-    Ok(false)
+    Ok((false, saved))
 }
 
 /// Spotify relinks a song unavailable in this country to another release of
