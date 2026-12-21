@@ -101,8 +101,6 @@ export function suggestVoiceColors(
   const named = new Map(voices.map((voice) => [voiceKey(voice), voice]));
   named.delete("");
   const suggestions = new Map<string, VoiceSuggestion>();
-  // A song with one voice shows it in white.
-  if (named.size < 2) return suggestions;
   for (const [key, voice] of named) {
     const from = artistNames(voice);
     const colors = from.flatMap((name) => {

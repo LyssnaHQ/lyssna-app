@@ -42,10 +42,10 @@ describe("voice colour suggestions", () => {
     );
   });
 
-  it("suggests nothing for a song with one voice", () => {
-    expect(suggestVoiceColors(["Mira", "MIRA"], none, stored, kept).size).toBe(
-      0,
-    );
+  it("suggests a lone singer's stored colour", () => {
+    const found = suggestVoiceColors(["Mira", "MIRA"], none, stored, kept);
+    expect(found.size).toBe(1);
+    expect(found.get("mira")?.color).toBe("#3366ff");
   });
 
   it("blends a group only when every member has a colour", () => {
