@@ -461,6 +461,27 @@
   border-radius: 50%;
   object-fit: cover;
 }
+.seasonal-admin {
+  position: relative;
+  flex: none;
+}
+.lyrics-settings-head .seasonal-admin .icon-button.active {
+  color: light-dark(#2d6ea3, #bfe3ff);
+}
+.seasonal-admin-popover {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-start: 0;
+  z-index: 20;
+  width: min(420px, 80vw);
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: light-dark(#f2f2f2, #242424);
+  box-shadow:
+    0 16px 24px #0000004d,
+    0 6px 8px #00000033,
+    inset 0 0 0 1px light-dark(#0000001a, #ffffff1a);
+}
 .lyrics-settings-head .icon-button {
   justify-content: center;
   width: 32px;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Snowflake } from "lucide-react";
 import { rpc } from "./bridge";
 import {
   setSeasonalPreview,
@@ -25,6 +26,56 @@ const choiceOf = (decision?: Decision): Choice | "" =>
       : decision.fits
         ? "winter"
         : "excluded";
+
+type Props = Parameters<typeof SeasonalAdminSettings>[0];
+
+/** Admins only: the seasonal controls behind a snowflake in the Settings
+ *  header, beside the Lyssna account. */
+export function SeasonalAdminButton(props: Props) {
+  const [open, setOpen] = useState(false);
+  const { preview } = useSeasonalPreview();
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
+  return (
+    <div className="seasonal-admin" ref={root}>
+      <button
+        type="button"
+        className={`icon-button ${open || preview !== "off" ? "active" : ""}`}
+        title="Seasonal effects"
+        aria-label="Seasonal effects"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Snowflake size={16} />
+      </button>
+      {open && (
+        <div
+          className="seasonal-admin-popover"
+          role="dialog"
+          aria-label="Seasonal effects"
+        >
+          <SeasonalAdminSettings {...props} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Admins only: mark the playing song as a winter song, or preview an
  *  effect out of season. */
