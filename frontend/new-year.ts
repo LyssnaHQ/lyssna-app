@@ -20,6 +20,7 @@ export function seasonalSettings(settings: Settings) {
     fireworks: settings.lyrics_new_year_fireworks ?? snowfall,
     fireworkVolume: settings.lyrics_new_year_firework_volume ?? 30,
     everyMidnight: !!settings.lyrics_new_year_every_midnight,
+    lowerMusic: settings.lyrics_new_year_lower_music !== false,
     reduceMotion: !!settings.reduce_motion,
   };
 }

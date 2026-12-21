@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
+import { countdownAudio } from "./countdown-audio";
+import { onWindowShown, volumeDuck, windowShown } from "./volume-duck";
 import { useCountdownPlacement } from "./countdown-placement";
 import { NewYearFireworks } from "./new-year-fireworks";
 import { NewYearEmbers } from "./new-year-embers";
@@ -102,6 +111,8 @@ export function SeasonalEffects({
   lines,
   read,
   playerVolume,
+  onVolume,
+  elsewhere,
 }: {
   snowfall: boolean;
   settings: SeasonalSettings;
@@ -112,9 +123,18 @@ export function SeasonalEffects({
   read?: () => number;
   /** The player's volume, 0 to 1. */
   playerVolume: () => number;
+  onVolume: (percent: number) => void;
+  /** Playing on another device, whose volume changes over the network. */
+  elsewhere: boolean;
 }) {
-  const { countdown, fireworks, fireworkVolume, everyMidnight, reduceMotion } =
-    settings;
+  const {
+    countdown,
+    fireworks,
+    fireworkVolume,
+    everyMidnight,
+    lowerMusic,
+    reduceMotion,
+  } = settings;
   const view = window;
   const { midnight, year, utc } = useNewYear(countdown || fireworks);
   const schedule = useMemo(() => worldMidnights(year, utc), [year, utc]);
@@ -164,6 +184,46 @@ export function SeasonalEffects({
   const current = schedule.find(
     (city) => city.time <= now && now < city.time + cityMs,
   );
+  const shown = useSyncExternalStore(onWindowShown, windowShown);
+  const counting = countdown && !!midnight && shown && spotlight;
+  const player = useRef({ playerVolume, onVolume, elsewhere, playing });
+  player.current = { playerVolume, onVolume, elsewhere, playing };
+  // Effects keep the loudness the listener chose while the music is lower.
+  const [effectsVolume] = useState(
+    () => () =>
+      volumeDuck.chosen === undefined
+        ? player.current.playerVolume()
+        : volumeDuck.chosen / 100,
+  );
+  const soundLevel = useRef(fireworkVolume);
+  soundLevel.current = fireworkVolume;
+  const audible = fireworkVolume > 0;
+  useEffect(() => {
+    if (!counting || !audible || Date.now() >= finaleAt) return;
+    return countdownAudio(
+      finaleAt,
+      () => (effectsVolume() * soundLevel.current) / 100,
+    );
+  }, [counting, audible, finaleAt, effectsVolume]);
+  const hushed =
+    countdown &&
+    lowerMusic &&
+    !!midnight &&
+    shown &&
+    now >= finaleAt - 10_000 &&
+    now < finaleAt + (fireworks && !reduceMotion ? finaleMs : 5000);
+  useEffect(() => {
+    if (!hushed || !player.current.playing || Date.now() >= finaleAt) return;
+    const step = player.current.elsewhere ? 500 : 50;
+    volumeDuck.lower(
+      {
+        read: () => player.current.playerVolume() * 100,
+        send: (percent) => player.current.onVolume(percent),
+      },
+      step,
+    );
+    return () => volumeDuck.restore(step);
+  }, [hushed, finaleAt]);
   const showClock =
     countdown && !!midnight && (!!next || !!current || spotlight);
   const clockRef = useCountdownPlacement(showClock && !spotlight, trackKey);
@@ -272,7 +332,7 @@ export function SeasonalEffects({
           finale={finale}
           ends={showEnd}
           volume={fireworkVolume}
-          playerVolume={playerVolume}
+          playerVolume={effectsVolume}
         />
       )}
     </>

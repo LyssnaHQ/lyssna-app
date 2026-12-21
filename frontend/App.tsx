@@ -1,3 +1,4 @@
+import { volumeDuck } from "./volume-duck";
 import { IS_MAC, MODIFIER } from "./platform";
 import { useBackgroundBrightness } from "./ambience";
 import { useMacMenu } from "./mac-menu";
@@ -1740,6 +1741,7 @@ function App() {
     (request: PlayerRequest) => {
       if (creatorTransport.current?.handle(request)) return;
       if (controlSongVideo(request)) return;
+      if (request.command === "volume") volumeDuck.noticed();
       // The native side takes whole milliseconds; seek bars and the
       // interpolated song clock report fractions.
       if (request.positionMs !== undefined)
@@ -1792,6 +1794,14 @@ function App() {
   );
   const playRef = useRef(play);
   playRef.current = play;
+  const volumeKnown = state.playback.device.volume_percent !== undefined;
+  useEffect(() => {
+    if (!volumeKnown) return;
+    volumeDuck.recover({
+      read: () => stateRef.current.playback.device.volume_percent ?? 0,
+      send: (volume) => playRef.current({ command: "volume", volume }),
+    });
+  }, [volumeKnown]);
   // Never leave the play button spinning forever if a remote/Soloist start is dropped silently.
   const pendingAt = state.pending?.at;
   useEffect(() => {

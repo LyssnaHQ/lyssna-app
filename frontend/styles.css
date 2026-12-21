@@ -8450,18 +8450,12 @@ button.contributor-avatar {
   inset: 0;
   z-index: 3;
   background: radial-gradient(
-    55% 75% at var(--finale-x, 23.5%) 48%,
+    60% 75% at center,
     oklch(from var(--new-year-cover) 0.3 min(c, 0.1) h),
     #000
   );
   opacity: 0;
   pointer-events: none;
-}
-.artwork-right .new-year-lights {
-  --finale-x: 76.5%;
-}
-:is(.narrow, .no-artwork, .no-lyrics) .new-year-lights {
-  --finale-x: 50%;
 }
 .new-year-embers {
   position: absolute;
@@ -8473,7 +8467,7 @@ button.contributor-avatar {
   pointer-events: none;
 }
 .new-year-lights[data-on] {
-  opacity: 0.68;
+  opacity: 0.8;
 }
 .new-year-lights[data-motion] {
   transition: opacity 0.9s ease;
@@ -8482,10 +8476,10 @@ button.contributor-avatar {
   opacity: 0;
 }
 .new-year-finale {
-  --finale-size: min(15.5cqw, 34vh);
+  --finale-size: min(19cqw, 34vh);
   position: absolute;
-  top: 48%;
-  left: 23.5%;
+  top: 50%;
+  left: 50%;
   z-index: 4;
   display: grid;
   justify-items: center;
@@ -8501,12 +8495,8 @@ button.contributor-avatar {
   pointer-events: none;
   user-select: none;
 }
-.artwork-right .new-year-finale {
-  left: 76.5%;
-}
 :is(.narrow, .no-artwork, .no-lyrics) .new-year-finale {
   --finale-size: min(26cqw, 30vh);
-  left: 50%;
 }
 .new-year-greeting {
   font-size: calc(var(--finale-size) * 0.2);

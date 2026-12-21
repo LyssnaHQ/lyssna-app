@@ -3130,6 +3130,13 @@ function SongLyricsPage({
             lines={state.lyrics?.lines}
             read={readTime}
             playerVolume={readPlayerVolume}
+            onVolume={(volume) => onPlayer({ command: "volume", volume })}
+            elsewhere={
+              state.playback.device.is_active === true &&
+              state.playback.device.id !== "ytm" &&
+              !!state.playback.device.name &&
+              state.playback.device.name !== state.local_device_name
+            }
           />
         )}
       {state.settings.lyrics_visualiser && (

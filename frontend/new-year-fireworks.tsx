@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { fireworkAudio } from "./firework-audio";
 import { frameDue } from "./frame-cap";
+import { onWindowShown, windowShown } from "./volume-duck";
 import { LyricAnimator } from "./lyric-animator";
 
 const palettes = [
@@ -331,7 +332,6 @@ export function NewYearFireworks({
     const view = canvas?.ownerDocument.defaultView;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !view || !ctx) return;
-    const page = canvas.ownerDocument;
     const reduced = view.matchMedia("(prefers-reduced-motion: reduce)");
     let shells: ReturnType<typeof rocket>[] = [];
     let activeFont = "";
@@ -340,7 +340,7 @@ export function NewYearFireworks({
       last = -Infinity,
       index = 0;
     const tick = (time: number) => {
-      if (page.hidden || reduced.matches) return;
+      if (!windowShown() || reduced.matches) return;
       frame = view.requestAnimationFrame(tick);
       if (!frameDue(last, time)) return;
       last = time;
@@ -385,7 +385,7 @@ export function NewYearFireworks({
       activeFont = "";
       canvas.style.opacity = "";
       next = index = 0;
-      if (!page.hidden && !reduced.matches && canvas.width && canvas.height)
+      if (windowShown() && !reduced.matches && canvas.width && canvas.height)
         frame = view.requestAnimationFrame(tick);
     };
     const size = new ResizeObserver(([entry]) => {
@@ -399,13 +399,18 @@ export function NewYearFireworks({
       restart();
     });
     size.observe(canvas);
-    page.addEventListener("visibilitychange", restart);
+    let shown = windowShown();
+    const stopWatching = onWindowShown(() => {
+      if (shown === windowShown()) return;
+      shown = !shown;
+      restart();
+    });
     reduced.addEventListener("change", restart);
     return () => {
       sound.current?.close();
       sound.current = undefined;
       size.disconnect();
-      page.removeEventListener("visibilitychange", restart);
+      stopWatching();
       reduced.removeEventListener("change", restart);
       view.cancelAnimationFrame(frame);
     };

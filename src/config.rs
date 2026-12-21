@@ -333,6 +333,7 @@ pub struct Settings {
     pub lyrics_new_year_fireworks: Option<bool>,
     pub lyrics_new_year_firework_volume: u8,
     pub lyrics_new_year_every_midnight: bool,
+    pub lyrics_new_year_lower_music: bool,
     /// In Minimal lyrics mode, lines sung over an earlier line stay dimmed.
     pub lyrics_keep_overlaps: bool,
     /// Unique Word Filters: "off", "gibberish", or "lower" or "upper" case.
@@ -544,6 +545,7 @@ impl Default for Settings {
             lyrics_new_year_fireworks: None,
             lyrics_new_year_firework_volume: 30,
             lyrics_new_year_every_midnight: false,
+            lyrics_new_year_lower_music: true,
             lyrics_keep_overlaps: true,
             lyrics_word_filter: "off".into(),
             lyrics_line_hover: false,

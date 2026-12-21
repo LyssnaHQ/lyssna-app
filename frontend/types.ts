@@ -250,6 +250,7 @@ export interface Settings {
   lyrics_new_year_fireworks?: boolean;
   lyrics_new_year_firework_volume?: number;
   lyrics_new_year_every_midnight?: boolean;
+  lyrics_new_year_lower_music?: boolean;
   ttml_discord_presence?: boolean;
   ytm_discord_presence?: boolean;
   lyrics_visualiser_opacity?: number;
