@@ -8151,8 +8151,28 @@ async fn ytm_match_spotify(
     let bridge = state.0.ytm_bridge.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<Track> {
         let client = crate::auth::http_client()?;
-        let recording = controls.track(&uri)?;
-        let isrcs = spotify_upload_isrcs(&client, &controls, &uri, recording.isrc.as_deref());
+        let catalogue = crate::local_isrc::spotify_catalogue_track(&client, &uri).ok().flatten();
+        let recording = controls
+            .track(&uri)
+            .or_else(|_| {
+                catalogue
+                    .as_ref()
+                    .map(|entry| entry.track.clone())
+                    .context("Spotify track metadata unavailable")
+            })?;
+        let mut isrcs = spotify_upload_isrcs(
+            &client,
+            &controls,
+            &uri,
+            recording.isrc.as_deref(),
+        );
+        if let Some(entry) = &catalogue {
+            for isrc in &entry.isrcs {
+                if !isrcs.contains(isrc) {
+                    isrcs.push(isrc.clone());
+                }
+            }
+        }
         let results = crate::providers::ytm::innertube::search_catalogue(
             &bridge,
             &counterpart_query(&recording),
