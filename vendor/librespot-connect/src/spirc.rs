@@ -2875,6 +2875,9 @@ impl SpircTask {
                 within_load_timeout(self.context_resolver.get_next_context(Vec::new)).await?;
             if resumed && let Some(track) = options.playing_track.as_ref() {
                 let offset = options.relative_offset.max(0) as usize;
+                // DJ sessions page without end, so a restored song from an old
+                // set kept every command waiting while each page was fetched.
+                let deadline = tokio::time::Instant::now() + LOAD_FETCH_TIMEOUT;
                 for _ in 0..MAX_REQUESTED_TRACK_PAGES {
                     if !requested_track_unloaded(&context, track, offset) {
                         break;
@@ -2887,8 +2890,18 @@ impl SpircTask {
                     else {
                         break;
                     };
-                    let page =
-                        within_load_timeout(self.session.spclient().get_context_page(url)).await?;
+                    let Ok(page) = tokio::time::timeout_at(
+                        deadline,
+                        self.session.spclient().get_context_page(url),
+                    )
+                    .await
+                    else {
+                        warn!(
+                            "stopped paging for the requested track after {LOAD_FETCH_TIMEOUT:?}"
+                        );
+                        break;
+                    };
+                    let page = page?;
                     if page.tracks.is_empty() {
                         break;
                     }
