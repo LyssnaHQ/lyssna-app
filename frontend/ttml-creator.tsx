@@ -192,6 +192,10 @@ import {
   togetherOf,
   setSection,
   setSectionSingers,
+  DEFAULT_PRIMARY_SHARE,
+  duetsFromSingers,
+  onlyTimingDiffers,
+  withLatestTimings,
   sectionEnd,
   TOGETHER,
   fixSplits,
@@ -207,7 +211,13 @@ import { MetadataDialog } from "./ttml-metadata";
 import { CreatorSpeed, TtmlWave } from "./ttml-bar";
 import { PauseIcon, PlayIcon } from "./player-icons";
 import { TtmlSpectrogram } from "./ttml-spectrogram";
-import { saveBeat, savedBeat, tidyBeat } from "./ttml-beat-controls";
+import {
+  AUTO_BPM_KEY,
+  findTempos,
+  saveBeat,
+  savedBeat,
+  tidyBeat,
+} from "./ttml-beat-controls";
 import { snapTime, type Beat } from "./beat-tempo";
 import {
   readTimingAssistance,
@@ -315,6 +325,9 @@ const LINE_GUESS_PX = 72;
 const OFFSET_KEY = "lyssna.ttml-offset";
 const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
 const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
+const AUTOMATE_KEY = "lyssna.ttml-automate-new-drafts";
+const SUGGEST_DUET_KEY = "lyssna.ttml-suggest-duet";
+const PRIMARY_SHARE_KEY = "lyssna.ttml-duet-primary-share";
 const AUTO_SPLIT_KEY = "lyssna.ttml-auto-split-new-drafts";
 const FIX_SPLITS_KEY = "lyssna.ttml-show-fix-ing-splits";
 const REPLAY_ON_DOUBLE_CLICK_KEY = "lyssna.ttml-replay-on-double-click";
@@ -1058,36 +1071,107 @@ export function TtmlCreator({
   );
 
   const editedFor = useRef<string | undefined>(undefined);
-  // Apple Music's lyrics carry no sections, so a draft seeded from them
-  // asks Genius for its sections once, without a word to the user either
-  // way, and only lands while the draft is still untouched.
-  const quietSections = useRef(new Set<string>());
-  const sectionQuietly = (
-    song: Track,
-    seeded: CreatorLine[],
-    again = false,
-  ) => {
-    if (signedOut) return;
-    if (quietSections.current.has(song.uri) && !again) return;
-    quietSections.current.add(song.uri);
-    const start = joinHyphenated(seeded);
-    // Sent as they are now, so timings land back unchanged.
-    const sent = linesNow.current;
-    if (toText(sent) !== toText(start)) return;
-    const untouched = () =>
-      current.current.uri === song.uri && linesNow.current === sent;
-    void geniusAlign(song, {
-      mode: "sections",
-      main_artist: song.artists[0]?.name ?? "",
-      lines: sent,
-    })
-      .then((found) => {
-        if (!untouched() || !found.changed) return;
-        setLinesRaw(found.lines);
-        setText(toText(found.lines));
-      })
-      .catch(() => {});
+  const [automate, setAutomate] = useState(
+    () => readStorage(AUTOMATE_KEY) !== "0",
+  );
+  const [suggestDuet, setSuggestDuet] = useState(
+    () => readStorage(SUGGEST_DUET_KEY) !== "0",
+  );
+  const [primaryShare, setPrimaryShare] = useState(() => {
+    const share = Number(
+      readStorage(PRIMARY_SHARE_KEY) ?? DEFAULT_PRIMARY_SHARE,
+    );
+    return Number.isInteger(share) && share >= 0 && share <= 100
+      ? share
+      : DEFAULT_PRIMARY_SHARE;
+  });
+  const creditSingers = (draft: CreatorLine[], song: Track) =>
+    duetsFromSingers(draft, song.artists, suggestDuet, primaryShare);
+  // Lyssna puts lines on sides by the main artist; without one it leaves them.
+  const mainArtistOf = (song?: Track) =>
+    suggestDuet ? (song?.artists[0]?.name ?? "") : "";
+  // The new draft still waiting for Genius's sections. Timing it meanwhile is
+  // fine; any other edit drops them.
+  const sectionSeed = useRef<CreatorLine[]>(undefined);
+  const sectionQuietly = async (song: Track, automatic = false) => {
+    const seed = linesNow.current;
+    if (
+      !automateNow.current ||
+      signedOut ||
+      !seed.length ||
+      seed.some((line) => line.part)
+    )
+      return;
+    sectionSeed.current = seed;
+    const waiting = () => {
+      const now = linesNow.current;
+      return (
+        automateNow.current &&
+        geniusFor.current === song.uri &&
+        !reviewingNow.current &&
+        !textModeNow.current &&
+        !!sectionSeed.current &&
+        onlyTimingDiffers(sectionSeed.current, now)
+      );
+    };
+    // A later draft's request owns the seed once it replaces this one.
+    const asked = ++sectionAsk.current;
+    let genius: string | undefined;
+    let retried = false;
+    try {
+      for (let pass = 0; pass < 4; pass++) {
+        const sent = linesNow.current;
+        let found: Awaited<ReturnType<typeof geniusAlign>>;
+        try {
+          found = await geniusAlign(song, {
+            mode: "sections",
+            main_artist: mainArtistOf(song),
+            lines: sent,
+            ...(genius !== undefined && { genius_text: genius }),
+          });
+        } catch (error) {
+          if (asked !== sectionAsk.current || !waiting()) return;
+          if (!/busy|could not be reached|cannot reach/i.test(String(error)))
+            return;
+          if (retried) {
+            notify(
+              "Genius is unavailable. Try again later with Genius > Sections from Genius.",
+              true,
+            );
+            return;
+          }
+          retried = true;
+          await new Promise((resolve) => window.setTimeout(resolve, 1500));
+          if (asked !== sectionAsk.current || !waiting()) return;
+          continue;
+        }
+        if (asked !== sectionAsk.current || !waiting() || !found.changed)
+          return;
+        genius = found.genius_text;
+        const now = linesNow.current;
+        const placed =
+          now === sent
+            ? found.lines
+            : onlyTimingDiffers(sent, now)
+              ? withLatestTimings(found.lines, now)
+              : undefined;
+        if (!placed) continue;
+        const tagged = creditSingers(placed, song);
+        if (automatic && now === seed) setLinesRaw(tagged);
+        else setLines(tagged);
+        setText(toText(tagged));
+        return;
+      }
+    } finally {
+      if (asked === sectionAsk.current) sectionSeed.current = undefined;
+    }
   };
+  const sectionAsk = useRef(0);
+  const automateNow = useRef(automate);
+  automateNow.current = automate;
+  const reviewingNow = useRef(false);
+  const textModeNow = useRef(false);
+  useEffect(() => () => void sectionAsk.current++, []);
   // Assigned once auto-split settings exist further down.
   const prepareDraft = useRef<(draft: CreatorLine[]) => CreatorLine[]>(
     (draft) => draft,
@@ -1113,8 +1197,7 @@ export function TtmlCreator({
     setCursor(cursorAt(seeded, read()));
     setText(toText(seeded));
     saved.current.content = contentOf(seeded, toText(seeded), metadata);
-    if (lyrics.source === "apple_music" || lyrics.apple_original)
-      sectionQuietly(track, seeded);
+    void sectionQuietly(track, true);
   }, [
     track,
     here,
@@ -1580,7 +1663,8 @@ export function TtmlCreator({
   const [fetching, setFetching] = useState(false);
   const geniusFor = useRef(track?.uri);
   geniusFor.current = track?.uri;
-  const mainArtist = track?.artists[0]?.name ?? "";
+  const mainArtist = mainArtistOf(track);
+  textModeNow.current = textMode;
   const needsSignIn = () => {
     if (!signedOut) return false;
     if (__LYSSNA_WEB__) askSignIn();
@@ -1628,7 +1712,11 @@ export function TtmlCreator({
         }
         // Missing lines and differences are worth a look even when no
         // line changed.
-        const proposed = found.changed ? found.lines : before;
+        const proposed = !found.changed
+          ? before
+          : kind === "sections"
+            ? creditSingers(found.lines, track)
+            : found.lines;
         if (found.changed) setLines(proposed);
         reviewAsk.current++;
         setReview({
@@ -1681,7 +1769,7 @@ export function TtmlCreator({
       geniusAlign(song, {
         mode: base.changes.kind,
         genius_text: base.genius,
-        main_artist: song.artists[0]?.name ?? "",
+        main_artist: mainArtistOf(song),
         lines: next,
         before: base.before,
       })
@@ -1780,6 +1868,7 @@ export function TtmlCreator({
   const [previewOn, setPreviewOn] = useState(showsPreview);
   const [reviewEdit, setReviewEdit] = useState(() => rememberedEdit.current);
   const reviewing = !!reviewEdit && reviewEdit.uri === track?.uri;
+  reviewingNow.current = reviewing;
   const songVoices = useMemo(() => headingVoices(lines), [lines]);
   useVoiceColorFetch(songVoices);
   const { stored: storedColors, dismissed: dismissedColors } =
@@ -1837,9 +1926,20 @@ export function TtmlCreator({
     writeStorage(timingAssistanceKey, JSON.stringify(next));
   }, []);
   const beatUri = track?.uri;
-  const [beat, setBeatState] = useState(() =>
+  const [ownBeat, setBeatState] = useState(() =>
     beatUri ? savedBeat(beatUri) : undefined,
   );
+  const [autoBpm, setAutoBpm] = useState(
+    () => readStorage(AUTO_BPM_KEY) !== "0",
+  );
+  const [foundBeat, setFoundBeat] = useState<{ uri: string; beat: Beat }>();
+  // Clearing or changing the grid by hand outlasts what was detected.
+  const [beatEdited, setBeatEdited] = useState<string>();
+  const beat =
+    ownBeat ??
+    (automate && autoBpm && beatEdited !== beatUri && foundBeat?.uri === beatUri
+      ? foundBeat?.beat
+      : undefined);
   useEffect(() => {
     setBeatState(beatUri ? savedBeat(beatUri) : undefined);
   }, [beatUri]);
@@ -1847,6 +1947,7 @@ export function TtmlCreator({
     (next?: Beat) => {
       const tidy = tidyBeat(next);
       setBeatState(tidy);
+      setBeatEdited(beatUri);
       if (beatUri) saveBeat(beatUri, tidy);
     },
     [beatUri],
@@ -2038,8 +2139,17 @@ export function TtmlCreator({
         `Not a Genius section, so left out: ${[...new Set(unknown)].slice(0, 3).join(", ")}`,
         true,
       );
-    const parsed = keepTimings(lines, parseText(text));
+    let parsed = keepTimings(lines, parseText(text));
+    const fresh = !lines.length;
+    if (fresh) {
+      parsed = prepareDraft.current(parsed);
+      if (automate && track) parsed = creditSingers(parsed, track);
+    }
     setLines(parsed);
+    if (fresh && track && !reviewing) {
+      textModeNow.current = false;
+      void sectionQuietly(track);
+    }
     // Timing picks up at the first word still waiting for a tap.
     const line = parsed.findIndex((each) =>
       each.units.some((unit) => unit.start === undefined),
@@ -2094,7 +2204,7 @@ export function TtmlCreator({
     () => readStorage(FIX_SPLITS_KEY) === "1",
   );
   prepareDraft.current = (draft) =>
-    autoSplit
+    automate && autoSplit
       ? splitAllWords(draft, (unit) =>
           cutAt(unit.text, suggestSplit(unit.text, learned, unit)),
         )
@@ -3121,6 +3231,7 @@ export function TtmlCreator({
       setMetadata(undefined);
       setAppleOriginal(lyrics.apple_original);
       setCursor(cursorAt(seeded, read()));
+      void sectionQuietly(track);
       notify(
         `Reset to ${lyricSourceName(lyrics.source)}. ${MODIFIER}+Z brings the lines back.`,
       );
@@ -3138,11 +3249,7 @@ export function TtmlCreator({
     setLines(seeded);
     setText(toText(seeded));
     setCursor({ line: 0, unit: 0 });
-    if (
-      track &&
-      (state.lyrics.source === "apple_music" || state.lyrics.apple_original)
-    )
-      sectionQuietly(track, seeded, true);
+    if (track) void sectionQuietly(track);
   };
 
   const tap = useCallback(
@@ -3926,6 +4033,27 @@ export function TtmlCreator({
     peaks?.source,
   ]);
   const spectral = spectrogram && !!track && !awaitingRecording;
+  const wantsBeat =
+    automate &&
+    autoBpm &&
+    here &&
+    !awaitingRecording &&
+    !ownBeat &&
+    beatEdited !== beatUri &&
+    foundBeat?.uri !== beatUri;
+  useEffect(() => {
+    if (!wantsBeat || !beatUri) return;
+    let stale = false;
+    void findTempos(beatUri, shownAudioId)
+      .then(({ candidates }) => {
+        const found = tidyBeat(candidates[0]);
+        if (!stale && found) setFoundBeat({ uri: beatUri, beat: found });
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [wantsBeat, beatUri, shownAudioId]);
   const barSpans = useMemo(
     () =>
       lines.flatMap((line, index) => {
@@ -4369,7 +4497,11 @@ export function TtmlCreator({
     });
     if (!held) autoFixed.current = checked;
     if (!fixed) return;
+    const seeded =
+      !!sectionSeed.current && onlyTimingDiffers(sectionSeed.current, lines);
     setLines(next);
+    // Genius's sections still fit a draft only the check has corrected.
+    if (seeded) sectionSeed.current = linesNow.current;
     notify(
       fixed === 1
         ? "Fixed 1 formatting problem for you."
@@ -6183,6 +6315,29 @@ export function TtmlCreator({
           onPredictAfterPause={(on) => {
             setPredictAfterPause(on);
             writeStorage(PREDICT_AFTER_PAUSE_KEY, on ? null : "0");
+          }}
+          automate={automate}
+          onAutomate={(on) => {
+            setAutomate(on);
+            writeStorage(AUTOMATE_KEY, on ? null : "0");
+          }}
+          autoBpm={autoBpm}
+          onAutoBpm={(on) => {
+            setAutoBpm(on);
+            writeStorage(AUTO_BPM_KEY, on ? null : "0");
+          }}
+          suggestDuet={suggestDuet}
+          onSuggestDuet={(on) => {
+            setSuggestDuet(on);
+            writeStorage(SUGGEST_DUET_KEY, on ? null : "0");
+          }}
+          primaryShare={primaryShare}
+          onPrimaryShare={(share) => {
+            setPrimaryShare(share);
+            writeStorage(
+              PRIMARY_SHARE_KEY,
+              share === DEFAULT_PRIMARY_SHARE ? null : String(share),
+            );
           }}
           autoSplit={autoSplit}
           onAutoSplit={(on) => {

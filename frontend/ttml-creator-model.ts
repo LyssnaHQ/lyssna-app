@@ -3301,3 +3301,174 @@ export function assignUnitArtist(
   }
   return next;
 }
+
+export const DEFAULT_PRIMARY_SHARE = 40;
+
+const singerKey = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+// Nicknames that can't be recovered from spelling alone. Only match credited artists.
+const singerAliases = new Map([["numi", "nihmune"]]);
+
+/** Genius's short singer names as the song credits them, with lines changing
+ *  sides when the lead singer does. */
+export function duetsFromSingers(lines: CreatorLine[], artists: readonly { name: string }[], suggest: boolean, primaryShare: number): CreatorLine[] {
+  if (!artists.length) return lines;
+  const credits = artists.map(({ name }, rank) => ({
+    name, rank, key: singerKey(name), parts: name.split(/[^\p{L}\p{N}]+/u).map(singerKey),
+  }));
+  const match = (name: string) => {
+    const key = singerKey(name);
+    if (!key) return;
+    const exact = credits.find(artist => artist.name.toLowerCase() === name.toLowerCase());
+    if (exact) return exact;
+    const normalized = credits.filter(artist => artist.key === key);
+    if (normalized.length) return normalized.length === 1 ? normalized[0] : undefined;
+    const alias = singerAliases.get(key);
+    if (alias) {
+      const credited = credits.find(artist => artist.key === alias);
+      if (credited) return credited;
+    }
+    // Require a unique complete name fragment, e.g. Bao or Neuro, never "Ann" in "Joanne".
+    if (key.length < 3 || ["the", "all", "both", "and"].includes(key)) return;
+    const candidates = credits.filter(artist => artist.parts.includes(key));
+    return candidates.length === 1 ? candidates[0] : undefined;
+  };
+  type Voice = { name: string; rank: number };
+  const resolved = new Map<string, Voice>();
+  const resolve = (raw: string) => {
+    const cached = resolved.get(raw);
+    if (cached) return cached;
+    const members = artistNames(raw).map(name => match(name) ?? { name, rank: Infinity });
+    if (suggest) members.sort((a, b) => a.rank - b.rank);
+    const voice = {
+      name: [...new Set(members.map(member => member.name))].join(" & ") || raw,
+      rank: members[0]?.rank ?? Infinity,
+    };
+    resolved.set(raw, voice);
+    return voice;
+  };
+  let originalLead: Voice | undefined;
+  let lead: Voice | undefined;
+  const leads: { index: number; name: string; primary: boolean; opposite: boolean }[] = [];
+  const tagged = lines.map((line, index) => {
+    let singer = line.singer;
+    if (line.part) {
+      const voices = voicesOf(singer ?? "").map(resolve);
+      originalLead = voices[0];
+      if (suggest) voices.sort((a, b) => a.rank - b.rank);
+      lead = voices[0];
+      const names = [...new Set(voices.map(voice => voice.name))];
+      if (names.length) singer = singerList(names);
+    }
+    // Genius styling refers to the original order. Keep implicit vocals attached
+    // to their singer even if Spotify orders the voices differently.
+    const voice = line.sungBy ? resolve(line.sungBy) : originalLead;
+    const sungBy = !line.sungBy && voice?.name === lead?.name ? undefined : voice?.name;
+    if (suggest && voice && !line.background && line.units.length) {
+      leads.push({ index, name: voice.name.toLowerCase(), primary: voice.rank === 0, opposite: false });
+    }
+    const units = line.units.some(unit => unit.sungBy) ? line.units.map(unit => {
+      if (!unit.sungBy) return unit;
+      const name = resolve(unit.sungBy).name;
+      return name === unit.sungBy ? unit : { ...unit, sungBy: name };
+    }) : line.units;
+    return singer === line.singer && sungBy === line.sungBy && units === line.units
+      ? line
+      : {
+          ...line,
+          ...(singer !== line.singer && { singer }),
+          ...(sungBy !== line.sungBy && { sungBy }),
+          units,
+        };
+  });
+  if (!leads.length) return tagged;
+
+  // Count named lead lines only. When the first credit has a small part,
+  // anchor the most frequent singer instead. Ties follow first appearance.
+  const primaryLines = leads.filter(lead => lead.primary).length;
+  if (primaryLines * 100 < primaryShare * leads.length) {
+    const counts = new Map<string, number>();
+    for (const { name } of leads) counts.set(name, (counts.get(name) ?? 0) + 1);
+    let main = leads[0].name;
+    for (const [name, count] of counts) if (count > counts.get(main)!) main = name;
+    for (const lead of leads) lead.primary = lead.name === main;
+  }
+  // Work outward from the main singer so guest intros alternate into it.
+  const anchor = Math.max(0, leads.findIndex(lead => lead.primary));
+  for (const step of [-1, 1]) {
+    for (let i = anchor + step; i >= 0 && i < leads.length; i += step) {
+      const previous = leads[i - step];
+      const current = leads[i];
+      current.opposite = !current.primary &&
+        (current.name === previous.name ? previous.opposite : !previous.opposite);
+    }
+  }
+  for (const { index, opposite } of leads) {
+    if (tagged[index].opposite !== opposite) tagged[index] = { ...tagged[index], opposite };
+  }
+
+  // Match the preview's lead/background pairing without changing who sings each part.
+  let side = tagged.find(line => !line.background && line.units.length)?.opposite ?? false;
+  return tagged.map(line => {
+    if (!line.background && line.units.length) side = line.opposite;
+    return line.background && line.opposite !== side ? { ...line, opposite: side } : line;
+  });
+}
+
+const sameRoles = (a: CreatorLine, b: CreatorLine) =>
+  a.part === b.part &&
+  a.singer === b.singer &&
+  a.sungBy === b.sungBy &&
+  a.background === b.background &&
+  a.opposite === b.opposite &&
+  a.translation === b.translation &&
+  a.romanization === b.romanization;
+
+/** The same words sung by the same voices, whatever their timing. */
+export const onlyTimingDiffers = (before: CreatorLine[], after: CreatorLine[]) =>
+  before === after ||
+  (before.length === after.length &&
+    before.every((line, index) => {
+      const other = after[index];
+      return (
+        line === other ||
+        (sameRoles(line, other) &&
+          line.units.length === other.units.length &&
+          line.units.every(
+            (unit, at) =>
+              unit.text === other.units[at].text &&
+              unit.joined === other.units[at].joined &&
+              unit.sungBy === other.units[at].sungBy &&
+              unit.roman === other.units[at].roman,
+          ))
+      );
+    }));
+
+/** `placed`, worked out on older timings, with the timings `latest` has now.
+ *  Undefined when its words no longer pair up one to one. */
+export function withLatestTimings(
+  placed: CreatorLine[],
+  latest: CreatorLine[],
+): CreatorLine[] | undefined {
+  const units = latest.flatMap((line) => line.units);
+  if (
+    latest.some((line) => line.lineTiming) ||
+    placed.some((line) => line.lineTiming)
+  )
+    return;
+  let at = 0;
+  const next = placed.map((line) => ({
+    ...line,
+    units: line.units.map((unit) => {
+      const timed = units[at++];
+      if (timed?.text !== unit.text) at = Infinity;
+      const { sungBy: _, ...rest } = timed ?? unit;
+      return unit.sungBy ? { ...rest, sungBy: unit.sungBy } : rest;
+    }),
+  }));
+  return at === units.length ? next : undefined;
+}

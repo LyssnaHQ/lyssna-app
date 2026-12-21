@@ -22,7 +22,13 @@ import {
 } from "lucide-react";
 import { CreatorAccount, CreatorAccountButton } from "./creator-account";
 import { IS_MAC, MODIFIER } from "./platform";
-import { SettingRow, SettingsQuery, Toggle } from "./setting-row";
+import {
+  SettingRow,
+  SettingsQuery,
+  SettingsRange,
+  Toggle,
+} from "./setting-row";
+import { DEFAULT_PRIMARY_SHARE } from "./ttml-creator-model";
 import {
   SettingsSections,
   SettingsTabs,
@@ -248,6 +254,14 @@ export function CreatorSettingsDialog({
   onPredictAfterPause,
   replayOnDoubleClick,
   onReplayOnDoubleClick,
+  automate,
+  onAutomate,
+  autoBpm,
+  onAutoBpm,
+  suggestDuet,
+  onSuggestDuet,
+  primaryShare,
+  onPrimaryShare,
   autoSplit,
   onAutoSplit,
   learnedCount,
@@ -267,6 +281,14 @@ export function CreatorSettingsDialog({
   onPredictAfterPause: (on: boolean) => void;
   replayOnDoubleClick: boolean;
   onReplayOnDoubleClick: (on: boolean) => void;
+  automate: boolean;
+  onAutomate: (on: boolean) => void;
+  autoBpm: boolean;
+  onAutoBpm: (on: boolean) => void;
+  suggestDuet: boolean;
+  onSuggestDuet: (on: boolean) => void;
+  primaryShare: number;
+  onPrimaryShare: (share: number) => void;
   autoSplit: boolean;
   onAutoSplit: (on: boolean) => void;
   learnedCount: number;
@@ -335,6 +357,24 @@ export function CreatorSettingsDialog({
   const sections: SettingsSection<Tab>[] = [
     [
       "Settings",
+      "New drafts",
+      [
+        <SettingRow
+          key="automate"
+          label="Automate new drafts"
+          keywords="automation automatic genius sections singers splits syllables bpm tempo disable"
+          help="Starts new drafts with sections and singers from Genius, split syllables and the song's BPM. Turn this off to do each step yourself. Saved drafts are never changed."
+        >
+          <Toggle
+            label="Automate new drafts"
+            checked={automate}
+            onChange={onAutomate}
+          />
+        </SettingRow>,
+      ],
+    ],
+    [
+      "Settings",
       "Timing",
       [
         <SettingRow
@@ -360,6 +400,19 @@ export function CreatorSettingsDialog({
           />
         </SettingRow>,
         <SettingRow
+          key="auto-bpm"
+          label="Detect BPM automatically"
+          keywords="tempo beat grid"
+          help="Finds the song's tempo from its audio when the creator opens. A tempo you set yourself is kept."
+        >
+          <Toggle
+            label="Detect BPM automatically"
+            checked={automate && autoBpm}
+            disabled={!automate}
+            onChange={onAutoBpm}
+          />
+        </SettingRow>,
+        <SettingRow
           key="auto-split"
           label="Auto-split new drafts"
           keywords="syllables automatic segment words"
@@ -367,7 +420,8 @@ export function CreatorSettingsDialog({
         >
           <Toggle
             label="Auto-split new drafts"
-            checked={autoSplit}
+            checked={automate && autoSplit}
+            disabled={!automate}
             onChange={onAutoSplit}
           />
         </SettingRow>,
@@ -411,6 +465,41 @@ export function CreatorSettingsDialog({
               Forget all splits
             </button>
           )}
+        </SettingRow>,
+      ],
+    ],
+    [
+      "Settings",
+      "Vocals",
+      [
+        <SettingRow
+          key="suggest-duet"
+          label="Use suggested Duet"
+          keywords="singers Genius artists sides"
+          help="Switches sides when the lead singer changes in sections from Genius. Background vocals follow the lead."
+        >
+          <Toggle
+            label="Use suggested Duet"
+            checked={suggestDuet}
+            onChange={onSuggestDuet}
+          />
+        </SettingRow>,
+        <SettingRow
+          key="primary-share"
+          label="Minimum lead share for main artist"
+          keywords="singers Genius duet threshold"
+          help="If the song's first artist sings less than this share of the lead lines, whoever sings most takes the main side. At 0% the first artist always does."
+        >
+          <SettingsRange
+            label="Minimum lead share for main artist"
+            min={0}
+            max={100}
+            value={primaryShare}
+            fallback={DEFAULT_PRIMARY_SHARE}
+            onChange={onPrimaryShare}
+          >
+            {primaryShare}%
+          </SettingsRange>
         </SettingRow>,
       ],
     ],

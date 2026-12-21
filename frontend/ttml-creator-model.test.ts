@@ -29,6 +29,9 @@ vi.mock("./bridge", () => ({
 }));
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
+  duetsFromSingers,
+  onlyTimingDiffers,
+  withLatestTimings,
   geniusBackgrounds,
   breakLine,
   splitBrackets,
@@ -1973,5 +1976,68 @@ describe("TTML Creator and Lyssna's Genius alignment", () => {
     expect(unmarkGenius("\uE000soft\uE001 and \uE002loud\uE003")).toBe(
       "soft and loud",
     );
+  });
+});
+
+describe("new draft automation", () => {
+  const credits = [{ name: "Neuro-sama" }, { name: "Bao The Whale" }];
+  const sung = (text: string) => timeAll(text);
+
+  it("credits short singer names in full and alternates duet sides", () => {
+    const next = duetsFromSingers(
+      sung("[Verse - Neuro]\none\n[Verse - Bao]\ntwo\n[Chorus - Neuro]\nthree"),
+      credits,
+      true,
+      40,
+    );
+    expect(next.filter((line) => line.part).map((line) => line.singer)).toEqual(
+      ["Neuro-sama", "Bao The Whale", "Neuro-sama"],
+    );
+    expect(next.map((line) => line.opposite)).toEqual([false, true, false]);
+  });
+
+  it("only credits names when duet sides are off", () => {
+    const next = duetsFromSingers(
+      sung("[Verse - Neuro]\none\n[Verse - Bao]\ntwo"),
+      credits,
+      false,
+      40,
+    );
+    expect(next[1].singer).toBe("Bao The Whale");
+    expect(next.some((line) => line.opposite)).toBe(false);
+  });
+
+  it("puts whoever leads most on the main side when the first artist barely sings", () => {
+    const next = duetsFromSingers(
+      sung("[Verse - Bao]\none\ntwo\nthree\n[Outro - Neuro]\nfour"),
+      credits,
+      true,
+      40,
+    );
+    expect(next.map((line) => line.opposite)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("keeps timing done while Genius was answering, but not other edits", () => {
+    const before = sung("one two");
+    const placed = before.map((line) => ({ ...line, part: "Verse" }));
+    const moved = before.map((line) => ({
+      ...line,
+      units: line.units.map((unit) => ({ ...unit, start: 77, end: 99 })),
+    }));
+    expect(onlyTimingDiffers(before, moved)).toBe(true);
+    const next = withLatestTimings(placed, moved)!;
+    expect(next[0].part).toBe("Verse");
+    expect(next[0].units.map((unit) => unit.start)).toEqual([77, 77]);
+    const edited = moved.map((line) => ({
+      ...line,
+      units: line.units.map((unit) => ({ ...unit, text: "no" })),
+    }));
+    expect(onlyTimingDiffers(before, edited)).toBe(false);
+    expect(withLatestTimings(placed, edited)).toBeUndefined();
   });
 });

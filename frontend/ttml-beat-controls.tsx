@@ -28,6 +28,7 @@ export const tidyBeat = (beat?: Beat): Beat | undefined =>
   };
 
 const BEATS_KEY = "lyssna.ttml-beats";
+export const AUTO_BPM_KEY = "lyssna.ttml-auto-detect-bpm";
 
 /** Each song's beat grid, kept between sessions. */
 export function savedBeat(uri: string): Beat | undefined {
@@ -55,7 +56,7 @@ export function saveBeat(uri: string, beat?: Beat) {
   }
 }
 
-async function findTempos(uri: string, audioId?: number, hint?: TapFit) {
+export async function findTempos(uri: string, audioId?: number, hint?: TapFit) {
   const { onsets, audioMs } = await rpc<{ onsets: number[]; audioMs: number }>(
     "track_onsets",
     { uri, audioId },

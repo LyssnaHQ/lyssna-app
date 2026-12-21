@@ -21527,6 +21527,93 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(creator.locator(".ttml-part")).toHaveCount(2);
 });
 
+test("a new TTML Creator draft gets sections, duet sides and a tempo by itself", async ({
+  page,
+}) => {
+  test.slow();
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "user" };
+    host.__geniusAlign = (request: any) => {
+      if (request.mode !== "sections") throw "Unexpected request";
+      host.__firstAsk ??= Date.now();
+      if (Date.now() - host.__firstAsk < 1000)
+        throw "Genius is busy. Try again in a moment";
+      return {
+        song: null,
+        genius_text: "text",
+        unknown_sections: [],
+        mode: "sections",
+        changed: true,
+        lines: request.lines.map((line: any, at: number) =>
+          at === 0
+            ? { ...line, part: "Verse", singer: "Juice" }
+            : at === 4
+              ? { ...line, part: "Chorus", singer: "Marshmello" }
+              : line,
+        ),
+        sources: request.lines.map((_: any, at: number) => at),
+        draft_text: "",
+        changes: {
+          kind: "sections",
+          sections: [],
+          backgrounds: [],
+          singers: [],
+          mixed: [],
+          leads: [],
+          echoes: [],
+          missing: [],
+          commas: [],
+          differs: [],
+          earlier: [],
+        },
+      };
+    };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await expect(creator.locator(".ttml-part")).toHaveText([
+    "Verse - Juice WRLD",
+    "Chorus - Marshmello",
+  ]);
+  const duet = (line: number) =>
+    creator
+      .locator(".ttml-line")
+      .nth(line)
+      .getByRole("button", { name: "Duet" });
+  // Marshmello sings most of the lines, so Juice WRLD takes the second side.
+  await expect(duet(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(duet(4)).toHaveAttribute("aria-pressed", "false");
+  await page.getByTitle("Show the spectrogram").click();
+  await expect(
+    page.getByRole("button", { name: "Tempo and beat grid" }),
+  ).toContainText("120 BPM");
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
+  const automate = page.getByRole("switch", { name: "Automate new drafts" });
+  await expect(automate).toBeChecked();
+  if (process.env.AUTOMATE_SHOT)
+    await page.screenshot({ path: process.env.AUTOMATE_SHOT });
+  await automate.uncheck();
+  await expect(
+    page.getByRole("switch", { name: "Auto-split new drafts" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Tempo and beat grid" }),
+  ).not.toContainText("BPM");
+});
+
 test("TTML Creator suggests artists' stored colours and blends groups", async ({
   page,
 }) => {

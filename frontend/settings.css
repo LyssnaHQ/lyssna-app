@@ -141,6 +141,10 @@
 .toggle:checked {
   background: #1ed760;
 }
+.toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .toggle:checked:hover {
   background: #3be477;
 }
