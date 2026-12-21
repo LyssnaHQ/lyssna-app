@@ -4,11 +4,11 @@ import { frameDue } from "./frame-cap";
 import { LyricAnimator } from "./lyric-animator";
 
 const palettes = [
-  ["#1ed760", "#caffdb"],
-  ["#23f5bd", "#a4ffda"],
-  ["#96ef38", "#f3ffbe"],
-  ["#38ec84", "#d9fff0"],
-  ["#19dbaa", "#93ffb2"],
+  ["#ffb84d", "#fff1d0"],
+  ["#ff5d7a", "#ffd9df"],
+  ["#5cb8ff", "#e0f2ff"],
+  ["#b48cff", "#efe5ff"],
+  ["#4fe0c0", "#dcfff6"],
 ];
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -91,7 +91,7 @@ function renderWord(
   ctx.textBaseline = "middle";
   ctx.shadowBlur = 14;
   ctx.shadowColor = colour;
-  ctx.fillStyle = "#e1ffed";
+  ctx.fillStyle = "#ffffff";
   ctx.fillText(word.text, image.width / 2, image.height / 2, word.width);
   return image;
 }
@@ -120,7 +120,7 @@ function rocket(
   const radius =
     Math.min(width * 0.29, height * 0.39, 290) * (0.68 + Math.random() * 0.32);
   const colours = palettes[index % palettes.length];
-  const count = finale ? 94 : 68;
+  const count = finale ? 170 : 120;
   const sparks = Array.from({ length: count }, (_, i) => {
     const angle = i * 2.39996;
     const inner = i % 3 === 0;
@@ -171,7 +171,7 @@ function glow(
   colour: string,
 ) {
   const light = ctx.createRadialGradient(x, y, 0, x, y, size);
-  light.addColorStop(0, "#edfff4");
+  light.addColorStop(0, "#ffffff");
   light.addColorStop(0.2, colour);
   light.addColorStop(1, colour + "00");
   ctx.fillStyle = light;
@@ -234,7 +234,7 @@ function draw(
     else {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = "#e1ffed";
+      ctx.fillStyle = "#ffffff";
       ctx.fillText(word.text, 0, 0, word.width);
     }
     ctx.restore();
@@ -260,8 +260,8 @@ function draw(
     glow(ctx, x, y, radius * (0.32 + age), colours[0]);
   }
   // Air resistance shortens trails as gravity bends the falling embers.
-  ctx.fillStyle = "#eafff2";
-  const tail = Math.max(0, age - 0.065);
+  ctx.fillStyle = "#ffffff";
+  const tail = Math.max(0, age - 0.13);
   const distance = 1 - Math.exp(-age * 2.25);
   const previous = 1 - Math.exp(-tail * 2.25);
   const gravity = radius * 0.18;

@@ -1,7 +1,7 @@
-import { MicVocal } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useCountdownPlacement } from "./countdown-placement";
 import { NewYearFireworks } from "./new-year-fireworks";
+import { NewYearEmbers } from "./new-year-embers";
 import { LyricsSnowfall } from "./lyrics-snowfall";
 import { useNewYear, type SeasonalSettings } from "./new-year";
 import type { Line } from "./types";
@@ -17,92 +17,74 @@ function clockText(seconds: number) {
     .join(":");
 }
 
-const hour = 3_600_000;
-const ringRadii = { hour: 46, minute: 38, city: 30, finale: 46 };
-
-function CountdownRing({
-  kind,
-  end,
-  now,
-  duration,
-  motion,
-}: {
-  kind: keyof typeof ringRadii;
-  end: number;
-  now: number;
-  duration: number;
-  motion: boolean;
-}) {
-  const ring = useRef<SVGGElement>(null);
-  const arc = useRef<SVGCircleElement>(null);
-  const radius = ringRadii[kind];
-  useLayoutEffect(() => {
-    const element = ring.current;
-    const page = element?.ownerDocument;
-    const progress = arc.current;
-    if (!element || !progress || !page?.defaultView || !motion) return;
-    const reduced = page.defaultView.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    );
-    const sweeps: Animation[] = [];
-    const cancel = () => sweeps.splice(0).forEach((sweep) => sweep.cancel());
-    const sync = () => {
-      cancel();
-      if (page.hidden || reduced.matches) return;
-      const left = end - Date.now();
-      const elapsed = duration - left;
-      if (kind !== "finale" && left > 0) {
-        // Fade only at the edges. The ring occupies the same space throughout.
-        const edge = Math.min(380 / left, 0.5);
-        sweeps.push(
-          element.animate(
-            [
-              { opacity: 0, transform: "scale(.86)" },
-              { opacity: 1, transform: "scale(1)", offset: edge },
-              { opacity: 1, transform: "scale(1)", offset: 1 - edge },
-              { opacity: 0, transform: "scale(.86)" },
-            ],
-            { duration: left, fill: "both" },
-          ),
-        );
-      }
-      sweeps.push(
-        progress.animate(
-          [{ strokeDashoffset: "0px" }, { strokeDashoffset: "100px" }],
-          { duration, delay: -elapsed, easing: "linear", fill: "both" },
-        ),
-      );
-    };
-    sync();
-    page.addEventListener("visibilitychange", sync);
-    reduced.addEventListener("change", sync);
-    return () => {
-      cancel();
-      page.removeEventListener("visibilitychange", sync);
-      reduced.removeEventListener("change", sync);
-    };
-  }, [end, duration, motion, kind]);
-  const elapsed = 100 * Math.max(0, 1 - (end - now) / duration);
+/** One place of the clock. The old digit drops out as the new one drops in. */
+function Digit({ value }: { value: string }) {
+  const [shown, setShown] = useState({ value, last: "" });
+  if (shown.value !== value) setShown({ value, last: shown.value });
   return (
-    <g
-      data-ring={kind}
-      ref={ring}
-      stroke="currentColor"
-      strokeWidth={kind === "finale" ? 1.5 : 4.5}
+    <span className="new-year-digit">
+      <span key={value} data-roll={shown.last ? "in" : undefined}>
+        {value}
+      </span>
+      {shown.last && (
+        <span key={"last" + shown.last + value} data-roll="out">
+          {shown.last}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Midnight's way around the world: a mark for every time zone's New Year,
+ *  lit once it has passed, with the listener's own standing taller. */
+function WorldLine({
+  schedule,
+  home,
+  now,
+}: {
+  schedule: { time: number }[];
+  home: number;
+  now: number;
+}) {
+  const first = schedule[0]?.time ?? 0;
+  const span = (schedule.at(-1)?.time ?? 0) - first;
+  if (!span) return null;
+  const at = (time: number) =>
+    `${Math.min(100, Math.max(0, ((time - first) / span) * 100))}%`;
+  return (
+    <span
+      className="new-year-world"
+      aria-hidden="true"
+      style={{ "--world-now": at(now) } as CSSProperties}
     >
-      <circle cx="50" cy="50" r={radius} opacity=".19" />
-      <circle
-        ref={arc}
-        cx="50"
-        cy="50"
-        r={radius}
-        transform="rotate(-90 50 50)"
-        pathLength="100"
-        strokeDasharray="100 101"
-        strokeDashoffset={elapsed}
-        strokeLinecap="round"
-      />
-    </g>
+      {schedule.map(({ time }) => (
+        <i
+          key={time}
+          data-passed={time <= now || undefined}
+          data-home={Math.abs(time - home) < 60_000 || undefined}
+          style={{ left: at(time) }}
+        />
+      ))}
+      <b />
+    </span>
+  );
+}
+
+function Clock({ seconds }: { seconds: number }) {
+  const text = clockText(seconds);
+  const leading = text.search(/[1-9]/);
+  return (
+    <span className="new-year-clock">
+      {Array.from(text, (character, index) => (
+        <span
+          key={index}
+          data-idle={leading < 0 || index < leading || undefined}
+          className={character === ":" ? "new-year-colon" : undefined}
+        >
+          {character === ":" ? ":" : <Digit value={character} />}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -174,20 +156,13 @@ export function SeasonalEffects({
     : midnight;
   const spotlight = now >= finaleAt - 10_000 && now < finaleAt + 7000;
   const exiting = now >= finaleAt - 11_000 && now < finaleAt - 10_000;
-  const nextIndex = schedule.findIndex((city) => city.time > now);
-  const next = schedule[nextIndex];
+  const next = schedule.find((city) => city.time > now);
   const current = schedule.find(
     (city) => city.time <= now && now < city.time + 10_000,
   );
   const showClock =
     countdown && !!midnight && (!!next || !!current || spotlight);
-  const clockRef = useCountdownPlacement(
-    showClock && !spotlight,
-    trackKey,
-    exiting,
-    spotlight,
-    !reduceMotion,
-  );
+  const clockRef = useCountdownPlacement(showClock && !spotlight, trackKey);
   const flakes = snowfall ? (
     <LyricsSnowfall
       key={trackKey}
@@ -209,110 +184,82 @@ export function SeasonalEffects({
     : current
       ? current.time + 10_000
       : 0;
-  const digits = (text: string) =>
-    Array.from(text, (digit, index) => (
-      <span
-        key={index}
-        className={digit === ":" ? "new-year-separator" : undefined}
-      >
-        {digit}
-      </span>
-    ));
-  const city = next ?? current;
-  const cityTime =
-    local && next ? clockText(Math.ceil((next.time - now) / 1000)) : "";
-  // Keep the two clock rings on the listener's hour even after local midnight.
-  const hourEnd = midnight + (Math.floor((now - midnight) / hour) + 1) * hour;
-  const minuteEnd = now + ((hourEnd - now) % 60_000 || 60_000);
-  const cityEnd = next && next.time < hourEnd ? next.time : undefined;
-  const cityStart = Math.max(
-    hourEnd - hour,
-    schedule[nextIndex - 1]?.time ?? 0,
-  );
+  const places = (next ?? current)?.places ?? [];
+  const label = local
+    ? `New Year ${year}`
+    : next
+      ? "Next New Year"
+      : "Now celebrating";
   return (
     <>
       {flakes}
-      {showClock && (
+      {(spotlight || exiting) && showClock && (
         <div
-          ref={clockRef}
-          className="lyrics-new-year-countdown"
+          className="new-year-lights"
+          data-motion={!reduceMotion || undefined}
+          data-on={spotlight || undefined}
+          data-leaving={now >= finaleAt + 6000 || undefined}
+          aria-hidden="true"
+        />
+      )}
+      {showClock && spotlight && !reduceMotion && (
+        <NewYearEmbers key={`embers${finaleAt}`} at={finaleAt} />
+      )}
+      {showClock && spotlight && (
+        <div
+          key="finale"
+          className="new-year-finale"
           role="timer"
-          data-spotlight={spotlight || undefined}
-          data-countdown-exit={exiting || undefined}
           data-motion={!reduceMotion || undefined}
           data-midnight={celebrating || undefined}
+          data-leaving={now >= finaleAt + 6000 || undefined}
         >
-          <div className="new-year-dial" aria-hidden="true">
-            <svg className="new-year-ring" viewBox="0 0 100 100" fill="none">
-              {spotlight ? (
-                <CountdownRing
-                  kind="finale"
-                  end={finaleAt}
-                  now={celebrating ? finaleAt - 10_000 : now}
-                  duration={10_000}
-                  motion={!reduceMotion && !celebrating}
-                />
-              ) : (
-                <>
-                  <CountdownRing
-                    kind="hour"
-                    end={hourEnd}
-                    now={now}
-                    duration={hour}
-                    motion={!reduceMotion}
-                  />
-                  <CountdownRing
-                    kind="minute"
-                    end={minuteEnd}
-                    now={now}
-                    duration={60_000}
-                    motion={!reduceMotion}
-                  />
-                  {cityEnd && (
-                    <CountdownRing
-                      kind="city"
-                      end={cityEnd}
-                      now={now}
-                      duration={cityEnd - cityStart}
-                      motion={!reduceMotion}
-                    />
-                  )}
-                </>
-              )}
-            </svg>
-            {!spotlight && <MicVocal strokeWidth={1.8} />}
-          </div>
-          <div className="new-year-face">
-            <span>
-              {celebrating
-                ? "Happy New Year!"
-                : local || spotlight
-                  ? `New Year ${year}`
-                  : "World countdown"}
-            </span>
-            <strong key={spotlight ? seconds : "clock"}>
-              {celebrating
-                ? year
-                : spotlight
-                  ? seconds
-                  : digits(clockText(seconds))}
-            </strong>
-          </div>
-          {!spotlight && city && (
-            <div className="new-year-cities">
-              <span>{next ? "Up next" : "Now celebrating"}</span>
-              {city.places.map(({ name, Flag }) => (
-                <span key={name}>
-                  {Flag && <Flag aria-hidden="true" />}
-                  {name}
+          <span className="new-year-greeting">
+            {celebrating ? "Happy New Year" : `New Year ${year}`}
+          </span>
+          {celebrating ? (
+            <strong aria-label={String(year)} data-text={year}>
+              {Array.from(String(year), (digit, index) => (
+                <span
+                  key={index}
+                  aria-hidden="true"
+                  style={{ animationDelay: `${index * 80}ms` }}
+                >
+                  {digit}
                 </span>
               ))}
-              {cityTime && (
-                <time data-off-hour={cityEnd ? true : undefined}>
-                  {digits(cityTime)}
-                </time>
+            </strong>
+          ) : (
+            <strong key={seconds} data-text={seconds}>
+              <span>{seconds}</span>
+            </strong>
+          )}
+        </div>
+      )}
+      {showClock && !spotlight && (
+        <div
+          key="clock"
+          ref={clockRef}
+          className="new-year-countdown"
+          role="timer"
+          data-motion={!reduceMotion || undefined}
+          data-leaving={exiting || undefined}
+        >
+          <span className="new-year-label">{label}</span>
+          {next && <Clock seconds={seconds} />}
+          <WorldLine schedule={schedule} home={midnight} now={now} />
+          {!!places.length && (
+            <span className="new-year-next">
+              {places.map(({ name, Flag }) => (
+                <span key={name} className="new-year-place">
+                  {Flag && <Flag aria-hidden="true" />}
+                  <span>{name}</span>
+                </span>
+              ))}
+              {local && next && (
+                <time>{clockText(Math.ceil((next.time - now) / 1000))}</time>
               )}
-            </div>
+            </span>
           )}
         </div>
       )}
