@@ -181,11 +181,10 @@ fn normalized_artist_credits(track: &Track) -> BTreeSet<String> {
         .iter()
         .flat_map(|artist| {
             let name = artist.name.to_lowercase();
-            name
-                .split(',')
+            name.split(',')
                 .flat_map(|part| part.split(" & "))
                 .flat_map(|part| part.split(" and "))
-                .map(|part| normalize_artist(part))
+                .map(normalize_artist)
                 .collect::<Vec<_>>()
         })
         .filter(|artist| !artist.is_empty())
@@ -229,9 +228,7 @@ fn tracks_match(a: &Track, b: &Track) -> bool {
     if same_isrc(a, b) {
         return true;
     }
-    if normalized_artist_credits(a)
-        .is_disjoint(&normalized_artist_credits(b))
-    {
+    if normalized_artist_credits(a).is_disjoint(&normalized_artist_credits(b)) {
         return false;
     }
     let (title_a, qual_a) = normalize_title(&a.name);

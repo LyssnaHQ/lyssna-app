@@ -8193,21 +8193,16 @@ async fn ytm_match_spotify(
     let bridge = state.0.ytm_bridge.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<Track> {
         let client = crate::auth::http_client()?;
-        let catalogue = crate::local_isrc::spotify_catalogue_track(&client, &uri).ok().flatten();
-        let recording = controls
-            .track(&uri)
-            .or_else(|_| {
-                catalogue
-                    .as_ref()
-                    .map(|entry| entry.track.clone())
-                    .context("Spotify track metadata unavailable")
-            })?;
-        let mut isrcs = spotify_upload_isrcs(
-            &client,
-            &controls,
-            &uri,
-            recording.isrc.as_deref(),
-        );
+        let catalogue = crate::local_isrc::spotify_catalogue_track(&client, &uri)
+            .ok()
+            .flatten();
+        let recording = controls.track(&uri).or_else(|_| {
+            catalogue
+                .as_ref()
+                .map(|entry| entry.track.clone())
+                .context("Spotify track metadata unavailable")
+        })?;
+        let mut isrcs = spotify_upload_isrcs(&client, &controls, &uri, recording.isrc.as_deref());
         if let Some(entry) = &catalogue {
             for isrc in &entry.isrcs {
                 if !isrcs.contains(isrc) {
@@ -12142,14 +12137,10 @@ async fn resolve_review_youtube_music(
             if let Ok(results) = crate::providers::ytm::innertube::search_videos(&bridge, &query) {
                 candidates.extend(results.tracks);
             }
-            if let Ok(results) =
-                crate::providers::ytm::innertube::public_search_catalogue(&query)
-            {
+            if let Ok(results) = crate::providers::ytm::innertube::public_search_catalogue(&query) {
                 candidates.extend(results.tracks);
             }
-            if let Ok(results) =
-                crate::providers::ytm::innertube::public_search_videos(&query)
-            {
+            if let Ok(results) = crate::providers::ytm::innertube::public_search_videos(&query) {
                 candidates.extend(results.tracks);
             }
         }
