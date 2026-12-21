@@ -82,6 +82,7 @@ import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
 import { LyssnaAccount, type Account } from "./lyssna-account";
+import { SeasonalAdminSettings } from "./seasonal-admin";
 import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
@@ -1739,6 +1740,17 @@ export function SettingsWindow({
           signInRequested={lyssnaSignIn}
           onSignInRequestHandled={() => setLyssnaSignIn(false)}
         />,
+        lyssna?.role === "admin" ? (
+          <SeasonalAdminSettings
+            key="seasonal-admin"
+            track={state.playback.item ?? undefined}
+            songId={
+              state.playback.item ? state.lyrics?.song_id : undefined
+            }
+            winterNow={!!state.lyrics?.winter}
+            onNotice={onNotice}
+          />
+        ) : null,
         !state.can_follow ? (
           <SettingRow
             key="follow"

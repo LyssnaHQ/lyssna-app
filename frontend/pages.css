@@ -624,33 +624,6 @@
 .profile-menu > button svg {
   color: light-dark(#000000b3, #ffffffb3);
 }
-.seasonal-admin-menu {
-  width: 260px;
-}
-.seasonal-admin-menu > button[aria-checked] svg {
-  color: var(--accent, #1ed760);
-}
-.seasonal-admin-menu > button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.seasonal-admin-heading {
-  margin: 8px 12px 2px;
-  font-size: 12px;
-  font-weight: 700;
-  color: light-dark(#000000b3, #ffffffb3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.seasonal-admin-status {
-  margin: 0 12px 6px;
-  font-size: 12px;
-  color: var(--text-subdued);
-}
-.seasonal-admin-status.error {
-  color: #f15e6c;
-}
 /* Another account signed in here: switch to it, or remove it. */
 .profile-account {
   display: flex;
