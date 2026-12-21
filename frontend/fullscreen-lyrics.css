@@ -334,6 +334,36 @@
   right: auto;
   translate: -50% 0;
 }
+/* There, play sits on the centre line: the heart and the volume take
+   equal sides around the five transport buttons. */
+.immersive
+  .lyrics-page.instrumental.canvas-lyrics:not(.narrow)
+  .lyrics-fullscreen-controls {
+  --side: calc(var(--canvas-transport) * 5.6);
+  grid-template-columns: minmax(0, 1fr);
+}
+.immersive
+  .lyrics-page.instrumental.canvas-lyrics:not(.narrow)
+  .lyrics-fullscreen-buttons {
+  display: grid;
+  /* Shuffle and repeat draw at different widths; equal columns keep play
+     exactly between them. */
+  grid-template-columns:
+    minmax(var(--side), 1fr) var(--transport) auto auto auto var(--transport)
+    minmax(var(--side), 1fr);
+  justify-items: center;
+}
+.immersive
+  .lyrics-page.instrumental.canvas-lyrics:not(.narrow)
+  .lyrics-fullscreen-like {
+  justify-self: start;
+}
+.immersive
+  .lyrics-page.instrumental.canvas-lyrics:not(.narrow)
+  .lyrics-fullscreen-volume {
+  grid-column: 1;
+  justify-self: end;
+}
 .immersive
   .lyrics-page.instrumental.canvas-lyrics:not(.narrow)
   .lyrics-instrumental-note {

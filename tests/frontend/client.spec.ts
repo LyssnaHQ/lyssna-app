@@ -3414,6 +3414,58 @@ test("an instrumental song plays its Canvas centred on the lyrics page, labelled
   ).toHaveCount(0);
 });
 
+test("full screen instrumental Canvas puts play on the centre line, volume beside the transport", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2000, height: 1125 });
+  await startClient(page);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, fullscreen_volume: "right" },
+      }),
+    emptyState.settings,
+  );
+  await emitCanvas(page);
+  await showLyrics(page);
+  await page.evaluate((uri) => {
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: { source: "lyssna", synced: true, instrumental: true, lines: [] },
+    });
+  }, track.uri);
+  const section = page.locator(".lyrics-page");
+  await expect(section).toHaveClass(/\binstrumental\b/);
+  await page.keyboard.press("F11");
+  await expect(page.locator(".application")).toHaveClass(/immersive/);
+  await page.mouse.move(980, 500);
+  await page.mouse.move(1000, 520);
+  const play = section.locator(".lyrics-fullscreen-play");
+  const volume = section.locator(".lyrics-fullscreen-volume");
+  await expect(volume).toBeVisible();
+  const area = (await section.boundingBox())!;
+  await expect
+    .poll(async () => {
+      const box = (await play.boundingBox())!;
+      return Math.abs(box.x + box.width / 2 - (area.x + area.width / 2));
+    })
+    .toBeLessThan(0.5);
+  const playBox = (await play.boundingBox())!,
+    volumeBox = (await volume.boundingBox())!,
+    repeat = (await section
+      .locator(".lyrics-fullscreen-repeat")
+      .boundingBox())!;
+  // Same row, right of the transport.
+  expect(volumeBox.x).toBeGreaterThan(repeat.x + repeat.width);
+  expect(
+    Math.abs(
+      volumeBox.y + volumeBox.height / 2 - (playBox.y + playBox.height / 2),
+    ),
+  ).toBeLessThan(3);
+});
+
 test("Now playing ambience follows its own Canvas, not the lyrics page's", async ({
   page,
 }) => {
