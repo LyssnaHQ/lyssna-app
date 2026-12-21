@@ -1818,6 +1818,8 @@ struct Comparison {
 static COMPARISON: Mutex<Option<Comparison>> = Mutex::new(None);
 /// At most this many commits are listed.
 const CHANGES_SHOWN: usize = 30;
+/// Far past any real "Nightly:" line; only stops a runaway commit message.
+const CHANGE_CHARS: usize = 600;
 
 /// What the latest Nightly changes since this copy, newest first: one
 /// "abc1234 Subject" line per commit. Empty when GitHub couldn't say.
@@ -1929,8 +1931,12 @@ fn change(message: &str) -> Option<(&'static str, String)> {
     let mut text: String = text
         .chars()
         .filter(|character| !character.is_control())
-        .take(160)
         .collect();
+    if let Some((end, _)) = text.char_indices().nth(CHANGE_CHARS) {
+        text.truncate(end);
+        text.truncate(text.rfind(' ').unwrap_or(end));
+        text.push('…');
+    }
     if let Some(first) = text.chars().next() {
         text.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
     }
@@ -2796,6 +2802,13 @@ mod tests {
             change("perf!: faster lyrics"),
             Some(("other", "Faster lyrics".into()))
         );
+        let long = "word ".repeat(60);
+        assert_eq!(
+            change(&format!("fix: x\n\nNightly: {long}")),
+            Some(("fixed", format!("W{}", &long.trim()[1..])))
+        );
+        let (_, cut) = change(&"word ".repeat(300)).unwrap();
+        assert!(cut.ends_with("word…") && cut.chars().count() <= CHANGE_CHARS + 1);
         assert_eq!(
             change("Merge pull request #3 from fork: main"),
             Some(("other", "Merge pull request #3 from fork: main".into()))
