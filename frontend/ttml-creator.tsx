@@ -3782,9 +3782,11 @@ export function TtmlCreator({
     centre(cursor.line);
   }, [cursor.line, centre]);
 
-  const shownWord = useRef<(Cursor & { start: number }) | null>(null);
+  const shownWord = useRef<(Cursor & { start: number; end: number }) | null>(
+    null,
+  );
   const liveWord = useMemo(() => {
-    let next: (Cursor & { start: number }) | null = null;
+    let next: (Cursor & { start: number; end: number }) | null = null;
     lines.forEach((line, lineIndex) =>
       line.units.forEach((unit, unitIndex) => {
         if (
@@ -3793,17 +3795,25 @@ export function TtmlCreator({
           position >= unit.start &&
           position < unit.end
         )
-          next = { line: lineIndex, unit: unitIndex, start: unit.start };
+          next = {
+            line: lineIndex,
+            unit: unitIndex,
+            start: unit.start,
+            end: unit.end,
+          };
       }),
     );
     const shown = shownWord.current;
-    const found = next as (Cursor & { start: number }) | null;
+    const found = next as (Cursor & { start: number; end: number }) | null;
     // The clock can step back a few ms; only a real seek lights an earlier word.
+    // Once the playhead passes the shown word's end, an overlapping line's
+    // earlier word must take over or the old word stays lit.
     if (
       shown &&
       found &&
       found.start < shown.start &&
-      shown.start - position < 250
+      position > shown.start - 250 &&
+      position < shown.end
     )
       return shown;
     shownWord.current = found;
