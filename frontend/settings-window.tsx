@@ -82,7 +82,7 @@ import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
 import { LyssnaAccount, type Account } from "./lyssna-account";
-import { SeasonalAdminButton } from "./seasonal-admin";
+import { WinterGimmickSetting } from "./seasonal-admin";
 import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
@@ -970,9 +970,9 @@ export function SettingsWindow({
     ),
     flag(
       "lyrics_snowfall",
-      "Seasonal effects",
-      "Snow drifts behind winter songs in December, and a countdown and fireworks mark New Year.",
-      "snow snowfall snowflake christmas winter seasonal festive holiday effect new year fireworks countdown",
+      "Enable seasonal effects",
+      "Show snowfall on winter songs and a countdown and fireworks for New Year.",
+      "snow snowflake winter christmas seasonal new year fireworks countdown",
     ),
     settings.lyrics_visualiser && !soloistPlays
       ? range(
@@ -1740,6 +1740,14 @@ export function SettingsWindow({
           signInRequested={lyssnaSignIn}
           onSignInRequestHandled={() => setLyssnaSignIn(false)}
         />,
+        lyssna?.role === "admin" ? (
+          <WinterGimmickSetting
+            key={`winter:${state.playback.item?.uri ?? ""}`}
+            track={state.playback.item ?? undefined}
+            songId={state.playback.item ? state.lyrics?.song_id : undefined}
+            onNotice={onNotice}
+          />
+        ) : null,
         !state.can_follow ? (
           <SettingRow
             key="follow"
@@ -2571,16 +2579,6 @@ export function SettingsWindow({
             Lyssna settings
           </h2>
           <div className="lyrics-settings-head-actions">
-            {lyssna?.role === "admin" && (
-              <SeasonalAdminButton
-                track={state.playback.item ?? undefined}
-                songId={
-                  state.playback.item ? state.lyrics?.song_id : undefined
-                }
-                winterNow={!!state.lyrics?.winter}
-                onNotice={onNotice}
-              />
-            )}
             <button
               type="button"
               className="lyrics-settings-account"

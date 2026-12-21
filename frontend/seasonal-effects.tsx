@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { rpc } from "./bridge";
 import { cappedFps } from "./frame-cap";
 import { LyricsSnowfall } from "./lyrics-snowfall";
-import { useSeasonalPreview } from "./seasonal-preview";
 import type { Line, Season } from "./types";
 
 /** Lyssna's season edges are local wall-clock times with no zone. */
@@ -63,10 +62,8 @@ function useNewYearCalendar(enabled: boolean) {
   return season;
 }
 
-const PREVIEW_COUNTDOWN_MS = 10_000;
-
 /** Snow behind winter songs, and around New Year a countdown to midnight
- *  followed by fireworks. Admins can preview either out of season. */
+ *  followed by fireworks. */
 export function SeasonalEffects({
   enabled,
   reduceMotion,
@@ -84,19 +81,11 @@ export function SeasonalEffects({
   lines?: Line[];
   read?: () => number;
 }) {
-  const { preview, startedAt } = useSeasonalPreview();
   const shared = useNewYearCalendar(enabled && !newYear);
   const snowWindow = span(winter);
-  const yearWindow =
-    preview === "new-year"
-      ? {
-          starts: startedAt,
-          ends: startedAt + PREVIEW_COUNTDOWN_MS + 60_000,
-          midnight: startedAt + PREVIEW_COUNTDOWN_MS,
-        }
-      : enabled
-        ? span(newYear ?? shared ?? undefined)
-        : undefined;
+  const yearWindow = enabled
+    ? span(newYear ?? shared ?? undefined)
+    : undefined;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     let timer = 0;
@@ -160,7 +149,7 @@ export function SeasonalEffects({
       </div>
     );
   }
-  const snowing = preview === "snow" || (enabled && within(snowWindow, now));
+  const snowing = enabled && within(snowWindow, now);
   return snowing && !reduceMotion ? (
     <LyricsSnowfall playing={playing} lines={lines} read={read} />
   ) : null;
