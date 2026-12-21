@@ -3464,6 +3464,40 @@ test("full screen instrumental Canvas puts play on the centre line, volume besid
       volumeBox.y + volumeBox.height / 2 - (playBox.y + playBox.height / 2),
     ),
   ).toBeLessThan(3);
+  // Shuffle and repeat on: each dot sits centred a little below its glyph.
+  await page.evaluate((track) => {
+    (window as any).__clientTest.emit({
+      type: "playback",
+      playback: {
+        item: track,
+        is_playing: true,
+        progress_ms: 1000,
+        shuffle_state: true,
+        repeat_state: "context",
+        device: { name: "Lyssna", is_active: true },
+      },
+      observed_at: Date.now(),
+      changed: true,
+    });
+  }, track);
+  for (const name of ["shuffle", "repeat"]) {
+    const button = section.locator(`.lyrics-fullscreen-${name}`);
+    await expect(button).toHaveClass(/\bactive\b/);
+    const dot = await button.evaluate((element) => {
+      const box = element.getBoundingClientRect(),
+        glyph = element.querySelector("svg")!.getBoundingClientRect(),
+        after = getComputedStyle(element, "::after"),
+        width = parseFloat(after.width),
+        left = box.left + parseFloat(after.left) - width / 2,
+        top = box.top + parseFloat(after.top);
+      return {
+        offset: left + width / 2 - (glyph.left + glyph.width / 2),
+        gap: top - glyph.bottom,
+      };
+    });
+    expect(Math.abs(dot.offset)).toBeLessThan(0.5);
+    expect(dot.gap).toBeGreaterThan(2);
+  }
 });
 
 test("Now playing ambience follows its own Canvas, not the lyrics page's", async ({

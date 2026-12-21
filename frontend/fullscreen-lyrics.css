@@ -690,6 +690,16 @@
 .immersive .lyrics-fullscreen-buttons .icon-button.active {
   filter: drop-shadow(0 0 2px #ffffff80) drop-shadow(0 0 6px #ffffff47);
 }
+/* On, shuffle and repeat get a small dot centred a little below them. */
+.immersive .lyrics-fullscreen-buttons .icon-button.active:after {
+  left: 50%;
+  bottom: auto;
+  top: calc(100% + var(--transport) * 0.16);
+  width: max(4px, calc(var(--transport) * 0.12));
+  height: max(4px, calc(var(--transport) * 0.12));
+  translate: -50% 0;
+  background: #fff;
+}
 /* The heart fills once liked, and hints at it while hovered. */
 .immersive .lyrics-fullscreen-like .heart-fill {
   opacity: 0;
