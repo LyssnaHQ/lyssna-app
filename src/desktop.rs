@@ -11688,7 +11688,12 @@ fn offline_download(
         .controls
         .scoped(&account)
         .and_then(|controls| controls.session())
-        .map_err(|_| "Downloads need a connection to Spotify".to_owned())?;
+        .map_err(|failure| {
+            crate::native::diagnostic(&format!(
+                "event download refused {uri}: no Spotify session: {failure:#}"
+            ));
+            "Downloads need a connection to Spotify".to_owned()
+        })?;
     let mut seen = std::collections::HashSet::new();
     let tracks = tracks
         .into_iter()
@@ -11712,11 +11717,17 @@ fn start_download(
     let _ = std::thread::Builder::new()
         .name("lyssna-downloads".into())
         .spawn(move || {
+            let uri = collection.uri.clone();
+            crate::native::diagnostic(&format!(
+                "event download start {uri}: {} songs",
+                collection.tracks.len()
+            ));
             let result = crate::offline_sync::download(&session, collection, || {
                 emit_downloads(&app, &account)
             });
             emit_downloads(&app, &account);
             if let Err(failure) = result {
+                crate::native::diagnostic(&format!("event download failed {uri}: {failure:#}"));
                 let _ = app.emit(
                     "lyssna",
                     json!({"type":"notice","message":format!("{failure:#}"),"error":true}),

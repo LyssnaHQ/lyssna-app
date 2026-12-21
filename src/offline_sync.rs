@@ -378,8 +378,17 @@ pub fn download(
     if !first {
         return Ok(());
     }
+    struct Running(String);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            if let Ok(mut running) = RUNNING.lock() {
+                running.remove(&self.0);
+            }
+        }
+    }
+    let _running = Running(uri.clone());
     let mut round = 0;
-    let finished = loop {
+    loop {
         let mut missing = with(&account, |_, manifest| manifest.missing(&uri))?.unwrap_or_default();
         missing.retain(|track| !set_aside(track));
         if missing.is_empty() || cancelled() {
@@ -406,11 +415,7 @@ pub fn download(
         }) {
             break Ok(());
         }
-    };
-    if let Ok(mut running) = RUNNING.lock() {
-        running.remove(&uri);
     }
-    finished
 }
 
 const RETRY_AFTER: [Duration; 5] = [
