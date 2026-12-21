@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -19,11 +20,16 @@ export function SettingsTabs<T extends string>({
   tabs,
   active,
   onSelect,
+  unread,
+  onMenu,
 }: {
   tabs: readonly (readonly [T, LucideIcon])[];
   /** Null while searching or on a page outside the tabs. */
   active: T | null;
   onSelect: (tab: T) => void;
+  /** Tabs holding settings with an unread tag. */
+  unread?: ReadonlySet<string>;
+  onMenu?: (event: MouseEvent, tab: T) => void;
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const [marker, setMarker] = useState<{ left: number; width: number }>();
@@ -72,6 +78,9 @@ export function SettingsTabs<T extends string>({
           role="tab"
           aria-selected={active === label}
           className={active === label ? "active" : ""}
+          aria-label={unread?.has(label) ? `${label}, unread settings` : undefined}
+          data-unread={unread?.has(label) || undefined}
+          onContextMenu={onMenu && ((event) => onMenu(event, label))}
           onClick={() => onSelect(label)}
           onKeyDown={(event) => {
             const step =
@@ -117,11 +126,14 @@ export function SettingsSections({
   searching,
   icons,
   className = "",
+  onMenu,
 }: {
   sections: SettingsSection[];
   searching: boolean;
   icons: Record<string, LucideIcon>;
   className?: string;
+  /** Right-click on a section's heading. */
+  onMenu?: (event: MouseEvent, tab: string, title: string) => void;
 }) {
   return (
     <div role="tabpanel" className={className || undefined}>
@@ -129,7 +141,7 @@ export function SettingsSections({
         const Icon = icons[title];
         return (
           <section key={`${key}-${title}`} className="lyrics-settings-section">
-            <h3>
+            <h3 onContextMenu={onMenu && ((event) => onMenu(event, key, title))}>
               {Icon && <Icon size={14} aria-hidden="true" />}
               {searching && key !== title ? `${key} › ${title}` : title}
             </h3>

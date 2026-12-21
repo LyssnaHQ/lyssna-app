@@ -4,10 +4,37 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { EyeOff } from "lucide-react";
+import { Clock, EyeOff } from "lucide-react";
+import {
+  markSettingsRead,
+  settingBadgeExpiry,
+  settingBadgeLabel,
+} from "./settings-badges";
 
 /** Current settings search text; rows that do not match it are hidden. */
 export const SettingsQuery = createContext("");
+
+/** Settings whose New or Updated tag has not been read. */
+export const UnreadSettings = createContext<ReadonlySet<string>>(new Set());
+
+function SettingBadge({ id, name }: { id: string; name: string }) {
+  if (!useContext(UnreadSettings).has(id)) return null;
+  const badge = settingBadgeLabel(id);
+  const expiry = settingBadgeExpiry(id);
+  const title = `Mark ${name} as read${expiry ? `. Clears by itself ${new Date(expiry).toLocaleString()}` : ""}`;
+  return (
+    <button
+      type="button"
+      className="setting-badge"
+      title={title}
+      aria-label={`${badge}. ${title}`}
+      onClick={() => markSettingsRead([id])}
+    >
+      <span>{badge}</span>
+      {expiry && <Clock size={10} aria-hidden="true" />}
+    </button>
+  );
+}
 
 /** Hide settings, as in Spicy Lyrics: while hiding is allowed, chosen rows
  *  leave the settings window, and each row can offer a button to hide it. */
@@ -31,6 +58,7 @@ export function SettingRow({
   help,
   keywords,
   stacked = false,
+  settingId,
   hideId,
   unavailable,
   children,
@@ -39,6 +67,8 @@ export function SettingRow({
   help?: ReactNode;
   keywords?: string;
   stacked?: boolean;
+  /** Shows the New or Updated tag; set by the settings window. */
+  settingId?: string;
   /** Lets the row be hidden; set by the settings window. */
   hideId?: string;
   /** Greys the row out and says why it does nothing right now. */
@@ -59,6 +89,12 @@ export function SettingRow({
       <div className="setting-text">
         <span className="setting-label">
           {label}
+          {settingId && (
+            <SettingBadge
+              id={settingId}
+              name={typeof label === "string" ? label : "this setting"}
+            />
+          )}
           {hideId && hiding.allow && hiding.buttons && (
             <button
               className="setting-hide"

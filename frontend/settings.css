@@ -44,6 +44,43 @@
   color: light-dark(#4c4c4c, #b3b3b3);
   line-height: 1.4;
 }
+.setting-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  margin-inline-start: 7px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: light-dark(#d6f5e2, #173928);
+  color: var(--settings-badge-color);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.setting-badge > span,
+.settings-read-menu > button > span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.setting-badge:hover {
+  background: light-dark(#bceaca, #23553b);
+}
+.setting-badge:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.lyrics-settings {
+  --settings-badge-color: light-dark(#176133, #9befbe);
+}
+:is(.lyrics-settings-seasonal, .lyrics-settings-tabs button)[data-unread] svg {
+  color: var(--settings-badge-color);
+}
+.settings-read-menu {
+  min-width: 160px;
+}
 .setting-help {
   display: flex;
   align-items: center;

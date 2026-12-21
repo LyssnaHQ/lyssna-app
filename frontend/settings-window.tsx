@@ -5,7 +5,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
   Activity,
@@ -59,6 +61,7 @@ import {
   Wrench,
   X,
   Snowflake,
+  CheckCheck,
   createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -72,6 +75,7 @@ import type {
 import { NightlyDialog, nightlyProgress } from "./nightly-dialog";
 import {
   HiddenSettings,
+  UnreadSettings,
   SettingRow,
   SettingsQuery,
   SettingsRange,
@@ -85,6 +89,12 @@ import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
 import { LyssnaAccount, type Account } from "./lyssna-account";
 import { WinterGimmickSetting } from "./seasonal-admin";
+import {
+  expireSettingBadges,
+  markSettingsRead,
+  subscribeUnreadSettings,
+  unreadSettings,
+} from "./settings-badges";
 import {
   previewSeason,
   seasonalSettings,
@@ -242,6 +252,66 @@ function writePlace(tab: Tab, scroll: number) {
   } catch {
     // Remembering the place is a convenience only.
   }
+}
+/** Right-click menu that clears the New and Updated tags it was opened on. */
+function ReadMenu({
+  x,
+  y,
+  onClose,
+  onRead,
+}: {
+  x: number;
+  y: number;
+  onClose: () => void;
+  onRead: () => void;
+}) {
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (!element) return;
+    element.style.left = `${Math.max(8, Math.min(x, window.innerWidth - element.offsetWidth - 8))}px`;
+    element.style.top = `${Math.max(8, Math.min(y, window.innerHeight - element.offsetHeight - 8))}px`;
+    element.querySelector("button")?.focus({ preventScroll: true });
+  }, [x, y]);
+  return (
+    <div
+      style={{ display: "contents" }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div
+        className="popover-dismiss"
+        onClick={onClose}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          onClose();
+        }}
+      />
+      <div
+        ref={menu}
+        className="song-menu popover settings-read-menu"
+        role="menu"
+        aria-label="Setting tags"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }}
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onRead();
+            onClose();
+          }}
+        >
+          <CheckCheck size={16} aria-hidden="true" />
+          <span>Mark as read</span>
+        </button>
+      </div>
+    </div>
+  );
 }
 /** The tab Settings was last left on, or General when it should not be
  *  remembered. */
@@ -549,6 +619,11 @@ export function SettingsWindow({
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [buildMenu]);
+  const [readMenu, setReadMenu] = useState<{
+    ids: string[];
+    x: number;
+    y: number;
+  }>();
   const select = (next: Tab) => {
     setTab(next);
     setQuery("");
@@ -2747,6 +2822,42 @@ export function SettingsWindow({
         hideId: id,
       });
     });
+  const unread = useSyncExternalStore(subscribeUnreadSettings, unreadSettings);
+  const unreadIn = (category: string, title?: string) =>
+    sections
+      .filter(
+        ([key, name]) =>
+          key === category && (title === undefined || name === title),
+      )
+      .flatMap(([, , rows]) =>
+        rows.flatMap((row) =>
+          isValidElement(row) && unread.has(String(row.key))
+            ? [String(row.key)]
+            : [],
+        ),
+      );
+  const unreadTabs = new Set(
+    sections
+      .map(([key]) => key as string)
+      .filter((key) => unreadIn(key).length > 0),
+  );
+  const openedUnread = searching ? "" : unreadIn(tab).join(" ");
+  useEffect(() => {
+    if (openedUnread) expireSettingBadges(openedUnread.split(" "));
+  }, [openedUnread]);
+  const openReadMenu = (event: ReactMouseEvent, category: string, title?: string) => {
+    const ids = unreadIn(category, title);
+    if (!ids.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { left, bottom } = event.currentTarget.getBoundingClientRect();
+    const pointer = event.clientX || event.clientY;
+    setReadMenu({
+      ids,
+      x: pointer ? event.clientX : left,
+      y: pointer ? event.clientY : bottom,
+    });
+  };
   const hiding = {
     allow: !!settings.settings_allow_hiding,
     buttons: settings.settings_hide_buttons !== false,
@@ -2783,6 +2894,14 @@ export function SettingsWindow({
             />,
           ],
     ]);
+  for (const section of sections)
+    section[2] = section[2].map((row) =>
+      isValidElement(row) && row.type === SettingRow && row.key !== null
+        ? cloneElement(row as ReactElement<{ settingId?: string }>, {
+            settingId: String(row.key),
+          })
+        : row,
+    );
   const about = tab === "About" && !searching;
   const visible = sections.filter(
     ([key, , rows]) => rows.length > 0 && (searching || key === tab),
@@ -2816,7 +2935,13 @@ export function SettingsWindow({
               type="button"
               className="lyrics-settings-seasonal"
               title="Seasonal effects"
-              aria-label="Seasonal effects"
+              aria-label={
+                unreadTabs.has("Seasonal effects")
+                  ? "Seasonal effects, unread settings"
+                  : "Seasonal effects"
+              }
+              data-unread={unreadTabs.has("Seasonal effects") || undefined}
+              onContextMenu={(event) => openReadMenu(event, "Seasonal effects")}
               aria-pressed={tab === "Seasonal effects" && !searching}
               onClick={() => select("Seasonal effects")}
             >
@@ -2875,6 +3000,8 @@ export function SettingsWindow({
           tabs={TABS}
           active={searching || tab === "About" ? null : tab}
           onSelect={select}
+          unread={unreadTabs}
+          onMenu={openReadMenu}
         />
         <div
           className="lyrics-settings-scroll"
@@ -2884,6 +3011,7 @@ export function SettingsWindow({
           }}
         >
           <HiddenSettings.Provider value={hiding}>
+            <UnreadSettings.Provider value={unread}>
             <SettingsQuery.Provider value={query}>
               {about ? (
                 <section className="lyrics-settings-about" aria-label="About">
@@ -2901,9 +3029,11 @@ export function SettingsWindow({
                   sections={visible}
                   searching={searching}
                   icons={SECTION_ICONS}
+                  onMenu={openReadMenu}
                 />
               )}
             </SettingsQuery.Provider>
+            </UnreadSettings.Provider>
           </HiddenSettings.Provider>
         </div>
         <footer className="lyrics-settings-footer" ref={footer}>
@@ -2961,6 +3091,14 @@ export function SettingsWindow({
           </button>
         </footer>
       </section>
+      {readMenu && (
+        <ReadMenu
+          x={readMenu.x}
+          y={readMenu.y}
+          onClose={() => setReadMenu(undefined)}
+          onRead={() => markSettingsRead(readMenu.ids)}
+        />
+      )}
       {nightlyOpen && (
         <NightlyDialog
           report={nightlyStarting ? null : nightlyReport}
