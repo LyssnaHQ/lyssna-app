@@ -51,7 +51,6 @@ export function SectionSingers({
   artists,
   colors,
   uri,
-  applySuggestions,
   reviewer,
   notify,
   onChange,
@@ -62,8 +61,6 @@ export function SectionSingers({
   artists: readonly string[];
   colors: ReadonlyMap<string, string>;
   uri?: string;
-  /** Off while reviewing, so a submission shows the colours it was sent with. */
-  applySuggestions: boolean;
   reviewer: boolean;
   notify: (message: string, error?: boolean) => void;
   onChange: (boxes: SingerBox[]) => void;
@@ -192,7 +189,7 @@ export function SectionSingers({
           const { id, name } = box;
           const color = boxColor(box, colors);
           const suggestion =
-            !color && applySuggestions && !turnedDown(box)
+            !color && !turnedDown(box)
               ? suggestions.get(voiceKey(name))
               : undefined;
           return (
@@ -339,7 +336,6 @@ export function SectionSingers({
           automatic={automatic.get(voiceKey(active.name)) || "#ffffff"}
           suggestion={suggestions.get(voiceKey(active.name))}
           suggested={
-            applySuggestions &&
             !boxColor(active, colors) &&
             !turnedDown(active) &&
             suggestions.has(voiceKey(active.name))

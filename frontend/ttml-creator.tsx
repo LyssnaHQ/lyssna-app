@@ -298,6 +298,7 @@ import {
   dismissSuggestions,
   headingVoices,
   shownVoicePalette,
+  submissionPalette,
   useStoredVoiceColors,
   useVoiceColorFetch,
 } from "./voice-suggestions";
@@ -492,6 +493,8 @@ const rememberedEdit: {
     isrc?: string;
     spotifyUri?: string;
     offsetMs?: number;
+    /** Its lines and colours as sent. */
+    sent: CreatorLine[];
     baseline?: string;
   };
 } = {};
@@ -1904,20 +1907,18 @@ export function TtmlCreator({
   // Suggestions stay out of `lines`, so an answer from Lyssna is never an
   // edit to undo or save.
   const withSuggestions = (draft: CreatorLine[]) =>
-    reviewing
-      ? draft
-      : applyVoicePalette(
-          draft,
-          shownVoicePalette(
-            headingVoices(draft),
-            voicePalette(draft),
-            storedColors,
-            dismissedColors,
-          ),
-        );
+    applyVoicePalette(
+      draft,
+      shownVoicePalette(
+        headingVoices(draft),
+        voicePalette(draft),
+        storedColors,
+        dismissedColors,
+      ),
+    );
   const coloured = useMemo(
     () => withSuggestions(lines),
-    [lines, reviewing, storedColors, dismissedColors],
+    [lines, storedColors, dismissedColors],
   );
   useEffect(() => {
     if (track) showLive(track.uri, coloured);
@@ -4212,6 +4213,8 @@ export function TtmlCreator({
     playing?.uri === track?.uri && playing?.ytm_video_type ? playing : track,
   );
 
+  const openedTrack = useRef(track?.uri);
+  openedTrack.current = track?.uri;
   const pendingReview = useSyncExternalStore(
     reviewEditor.subscribe,
     reviewEditor.request,
@@ -4251,7 +4254,7 @@ export function TtmlCreator({
     }
     reviewEditor.cancel(open);
     void onParse("review.ttml", open.ttml, track.duration_ms)
-      .then((lyrics) => {
+      .then(async (lyrics) => {
         const canonical = fromLyrics(lyrics);
         const loaded = open.offsetMs
           ? shiftLines(
@@ -4261,7 +4264,13 @@ export function TtmlCreator({
               false,
             )
           : canonical;
-        setLines(loaded);
+        const colors = await submissionPalette(
+          open.uri,
+          headingVoices(loaded),
+          voicePalette(loaded),
+        );
+        if (openedTrack.current !== open.uri) return;
+        setLines(loaded, colors);
         setText(toText(loaded));
         setAppleOriginal(undefined);
         setCursor({ line: 0, unit: 0 });
@@ -4271,6 +4280,7 @@ export function TtmlCreator({
           isrc: open.isrc,
           spotifyUri: open.spotifyUri,
           offsetMs: open.offsetMs,
+          sent: joinHyphenated(loaded),
         });
         if (open.positionMs !== undefined)
           seek(open.positionMs + (open.offsetMs ?? 0));
@@ -4292,8 +4302,8 @@ export function TtmlCreator({
     return toTtml(canonical, { ...meta(track), spotifyId: undefined }, entries);
   };
   const reviewTtml = useMemo(
-    () => renderReviewTtml(lines),
-    [reviewEdit, track, lines, entries],
+    () => renderReviewTtml(coloured),
+    [reviewEdit, track, coloured, entries],
   );
   // What the editor makes of the submission untouched, to tell real fixes apart.
   useEffect(() => {
@@ -4302,7 +4312,10 @@ export function TtmlCreator({
       reviewEdit.baseline === undefined &&
       reviewTtml !== undefined
     )
-      setReviewEdit({ ...reviewEdit, baseline: reviewTtml });
+      setReviewEdit({
+        ...reviewEdit,
+        baseline: renderReviewTtml(reviewEdit.sent),
+      });
   }, [reviewEdit, reviewTtml]);
   const submitFix = useRef(async () => {});
   submitFix.current = async () => {
@@ -4311,7 +4324,7 @@ export function TtmlCreator({
     if (uploadBlock) throw new Error(uploadBlock);
     const draft = await sectionsForUpload(lines, track);
     await rpc<LyssnaSubmission>("lyssna_submit", {
-      ttml: renderReviewTtml(draft) ?? reviewTtml,
+      ttml: renderReviewTtml(withSuggestions(draft)) ?? reviewTtml,
       track,
       reviewIsrc: reviewEdit.isrc,
       spotifyUri: reviewEdit.spotifyUri,
@@ -4567,7 +4580,7 @@ export function TtmlCreator({
     try {
       const draft = await sectionsForUpload(lines, track);
       const result = await rpc<LyssnaSubmission>("lyssna_submit", {
-        ttml: renderReviewTtml(draft) ?? ttml(draft),
+        ttml: renderReviewTtml(withSuggestions(draft)) ?? ttml(draft),
         track,
         reviewIsrc: reviewTtml === undefined ? undefined : reviewEdit?.isrc,
         spotifyUri:
@@ -6204,7 +6217,6 @@ export function TtmlCreator({
               artists={knownArtists()}
               colors={sectionEdit.colors}
               uri={track?.uri}
-              applySuggestions={!reviewing}
               reviewer={reviewer}
               notify={notify}
               onChange={(singers) =>

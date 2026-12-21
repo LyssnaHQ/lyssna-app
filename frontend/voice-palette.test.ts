@@ -3,6 +3,7 @@ import {
   artistKey,
   averageVoiceColor,
   suggestVoiceColors,
+  withoutStoredColors,
   type StoredVoiceColor,
 } from "./voice-palette";
 import { shownVoicePalette } from "./voice-suggestions";
@@ -83,5 +84,20 @@ describe("voice colour suggestions", () => {
       new Set(["aiko"]),
     );
     expect([...shown]).toEqual([["mira", "#22cc55"]]);
+  });
+
+  it("drops a submission's colours where Lyssna stores one", () => {
+    const sent = new Map([
+      ["mira", "#22cc55"],
+      ["ren", "#ffda68"],
+      ["aiko & mira", "#ffffff"],
+      ["mira & ren", "#b59bff"],
+    ]);
+    const left = withoutStoredColors(
+      ["Mira", "Ren", "Mira & Aiko", "Mira & Ren"],
+      sent,
+      stored,
+    );
+    expect([...left.keys()]).toEqual(["ren", "mira & ren"]);
   });
 });

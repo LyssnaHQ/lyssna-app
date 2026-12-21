@@ -6,6 +6,7 @@ import {
   suggestVoiceColors,
   validVoiceColor,
   voiceKey,
+  withoutStoredColors,
   type StoredVoiceColor,
 } from "./voice-palette";
 
@@ -76,6 +77,51 @@ async function fetchVoiceColors(names: ReadonlyMap<string, string>) {
       batch.forEach(([key]) => asked.delete(key));
     }
   }
+}
+
+const REFRESH_MS = 3000;
+
+async function refreshVoiceColors(names: ReadonlyMap<string, string>) {
+  const wanted = [...names].filter(([key, name]) => key && name.length <= 200);
+  for (let at = 0; at < wanted.length; at += API_NAMES) {
+    const batch = wanted.slice(at, at + API_NAMES);
+    const answer = await rpc<{ colors?: VoiceColorAnswer } | null>(
+      "lyssna_voice_colors",
+      { names: batch.map(([, name]) => name) },
+    );
+    const stored = new Map(state.stored);
+    for (const [key] of batch) {
+      asked.add(key);
+      stored.delete(key);
+    }
+    update({ stored });
+    learnVoiceColors(answer?.colors);
+  }
+}
+
+/** The picked colours an opened submission keeps: Lyssna's stored colours,
+ *  asked for afresh, win over the ones it was sent with. */
+export async function submissionPalette(
+  uri: string,
+  voices: readonly string[],
+  sent: ReadonlyMap<string, string>,
+) {
+  const names = new Map(
+    voices
+      .flatMap((voice) => artistNames(voice))
+      .map((name) => [artistKey(name), name] as const),
+  );
+  if (names.size)
+    await Promise.race([
+      // Offline, the colours already known still apply.
+      refreshVoiceColors(names).catch(() => {}),
+      new Promise((resolve) => window.setTimeout(resolve, REFRESH_MS)),
+    ]);
+  dismissSuggestions(
+    uri,
+    new Map(voices.map((voice) => [voiceKey(voice), false])),
+  );
+  return withoutStoredColors(voices, sent, state.stored);
 }
 
 const voiceColorPath = (name: string) =>

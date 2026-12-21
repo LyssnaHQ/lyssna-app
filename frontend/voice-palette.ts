@@ -120,6 +120,16 @@ export function suggestVoiceColors(
   return suggestions;
 }
 
+/** A submission's own colours, without those Lyssna's stored ones replace. */
+export function withoutStoredColors(
+  voices: readonly string[],
+  sent: ReadonlyMap<string, string>,
+  stored: ReadonlyMap<string, StoredVoiceColor>,
+) {
+  const suggested = suggestVoiceColors(voices, new Map(), stored, new Set());
+  return new Map([...sent].filter(([key]) => !suggested.has(key)));
+}
+
 type Triple = [number, number, number];
 
 function hexToOklab(hex: string): Triple {
