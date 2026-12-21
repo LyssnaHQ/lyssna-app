@@ -21614,7 +21614,8 @@ test("a new TTML Creator draft gets sections, duet sides and a tempo by itself",
   ).not.toContainText("BPM");
 });
 
-test("line-synced lyrics start a TTML Creator draft with splits and sections", async ({
+for (const named of [false, true])
+test(`line-synced lyrics ${named ? "whose sections name no singers " : ""}start a TTML Creator draft with splits and sections`, async ({
   page,
 }) => {
   test.slow();
@@ -21628,7 +21629,7 @@ test("line-synced lyrics start a TTML Creator draft with splits and sections", a
   await startClient(page);
   await playLyricTrack(page, false);
   const emitLyrics = () =>
-    page.evaluate(() =>
+    page.evaluate((named) =>
       (window as any).__clientTest.emit({
         type: "lyrics",
         uri: "spotify:track:0123456789abcdefghijkl",
@@ -21642,6 +21643,7 @@ test("line-synced lyrics start a TTML Creator draft with splits and sections", a
             "Remember everything together",
           ].map((text, at) => ({
             text,
+            ...(named && { section: at ? "Chorus" : "Intro" }),
             start_ms: 1000 + at * 3000,
             end_ms: 3900 + at * 3000,
             background: false,
@@ -21657,6 +21659,7 @@ test("line-synced lyrics start a TTML Creator draft with splits and sections", a
           })),
         },
       }),
+      named,
     );
   await emitLyrics();
   await openSettings(page, "Tools");
@@ -21687,7 +21690,7 @@ test("line-synced lyrics start a TTML Creator draft with splits and sections", a
   await open();
   const parts = creator.locator(".ttml-part");
   await expect(creator.locator(".ttml-line").first()).toBeVisible();
-  await expect(parts).toHaveCount(0);
+  await expect(parts).toHaveText(named ? ["Intro", "Chorus"] : []);
   const saved = () =>
     page.evaluate(() =>
       localStorage.getItem(

@@ -30,6 +30,7 @@ vi.mock("./bridge", () => ({
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
   duetsFromSingers,
+  wantsSections,
   onlyTimingDiffers,
   withLatestTimings,
   geniusBackgrounds,
@@ -2040,4 +2041,19 @@ describe("new draft automation", () => {
     expect(onlyTimingDiffers(before, edited)).toBe(false);
     expect(withLatestTimings(placed, edited)).toBeUndefined();
   });
+});
+
+it("a new draft wants sections until its headings can't be bettered", () => {
+  const line = (extra: Partial<CreatorLine> = {}, start?: number) =>
+    ({
+      units: [{ text: "la", joined: false, ...(start !== undefined && { start }) }],
+      background: false,
+      opposite: false,
+      ...extra,
+    }) as CreatorLine;
+  expect(wantsSections([line()], 1)).toBe(true);
+  expect(wantsSections([line({ part: "Verse" })], 2)).toBe(true);
+  expect(wantsSections([line({ part: "Verse" })], 1)).toBe(false);
+  expect(wantsSections([line({ part: "Verse", singer: "Miku" })], 2)).toBe(false);
+  expect(wantsSections([line({ part: "Verse" }, 0)], 2)).toBe(false);
 });

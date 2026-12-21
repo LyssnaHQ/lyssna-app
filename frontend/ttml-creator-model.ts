@@ -3304,6 +3304,19 @@ export function assignUnitArtist(
 
 export const DEFAULT_PRIMARY_SHARE = 40;
 
+/** Whether a new draft still needs Genius's sections. Line-synced sources
+ *  often name the sections but not who sings them. */
+export function wantsSections(lines: CreatorLine[], artists: number) {
+  if (!lines.some((line) => line.part)) return true;
+  return (
+    artists > 1 &&
+    !lines.some(
+      (line) =>
+        line.singer || line.units.some((unit) => unit.start !== undefined),
+    )
+  );
+}
+
 const singerKey = (name: string) =>
   name
     .normalize("NFKD")

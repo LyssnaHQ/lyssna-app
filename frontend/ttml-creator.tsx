@@ -194,6 +194,7 @@ import {
   setSectionSingers,
   DEFAULT_PRIMARY_SHARE,
   duetsFromSingers,
+  wantsSections,
   onlyTimingDiffers,
   withLatestTimings,
   sectionEnd,
@@ -1099,7 +1100,7 @@ export function TtmlCreator({
       !automateNow.current ||
       signedOut ||
       !seed.length ||
-      seed.some((line) => line.part)
+      !wantsSections(seed, song.artists.length)
     )
       return;
     sectionSeed.current = seed;
@@ -1208,7 +1209,6 @@ export function TtmlCreator({
       if (
         !draft ||
         draft.metadata ||
-        source.some((line) => line.part) ||
         JSON.stringify(joinHyphenated(draft.lines)) !== now ||
         ![source, prepareDraft.current(source)].some(
           (untouched) => JSON.stringify(untouched) === now,
