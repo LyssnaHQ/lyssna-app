@@ -1011,6 +1011,21 @@ export function LyricsDisplay({
     timing,
     translations: settings.lyrics_translations,
   });
+  // Rows' screen positions just before the new words render, so a rewrap
+  // glides each row from where it was instead of jumping.
+  const reflow = useRef<Map<Element, number> | null>(null);
+  if (
+    scroll.current &&
+    !settings.reduce_motion &&
+    wording.current.timing === timing &&
+    (wording.current.lyrics !== lyrics ||
+      wording.current.translations !== settings.lyrics_translations)
+  ) {
+    const tops = new Map<Element, number>();
+    for (const row of scroll.current.children)
+      tops.set(row, row.getBoundingClientRect().top);
+    reflow.current = tops;
+  }
   useLayoutEffect(() => {
     const before = wording.current;
     let reworded =
@@ -1211,6 +1226,24 @@ export function LyricsDisplay({
       }
     };
     retarget();
+    const tops = reflow.current;
+    reflow.current = null;
+    if (tops) {
+      const view = container.getBoundingClientRect();
+      const near = (top: number) =>
+        top > view.top - view.height && top < view.bottom + view.height;
+      for (const row of container.children) {
+        const from = tops.get(row);
+        if (from === undefined) continue;
+        const to = row.getBoundingClientRect().top,
+          shift = from - to;
+        if (Math.abs(shift) < 0.5 || (!near(from) && !near(to))) continue;
+        row.animate([{ translate: `0 ${shift}px` }, { translate: "0 0" }], {
+          duration: 500,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        });
+      }
+    }
     const observer = new ResizeObserver(retarget);
     observer.observe(container);
     observer.observe(line);
