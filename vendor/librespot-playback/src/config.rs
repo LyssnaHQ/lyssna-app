@@ -148,24 +148,21 @@ impl Default for PlayerConfig {
 }
 
 // fields are intended for volume control range in dB
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub enum VolumeCtrl {
     Cubic(f64),
     Fixed,
     Linear,
     Log(f64),
+    /// The curve of Spotify's own Windows app.
+    #[default]
+    Spotify,
 }
 
 impl FromStr for VolumeCtrl {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::from_str_with_range(s, Self::DEFAULT_DB_RANGE)
-    }
-}
-
-impl Default for VolumeCtrl {
-    fn default() -> VolumeCtrl {
-        VolumeCtrl::Log(Self::DEFAULT_DB_RANGE)
     }
 }
 
@@ -182,6 +179,7 @@ impl VolumeCtrl {
             "fixed" => Ok(Fixed),
             "linear" => Ok(Linear),
             "log" => Ok(Log(db_range)),
+            "spotify" => Ok(Spotify),
             _ => Err(()),
         }
     }

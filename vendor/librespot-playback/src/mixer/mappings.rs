@@ -29,6 +29,9 @@ impl MappedCtrl for VolumeCtrl {
                     CubicMapping::linear_to_mapped(normalized_volume, db_range)
                 }
                 Self::Log(db_range) => LogMapping::linear_to_mapped(normalized_volume, db_range),
+                Self::Spotify => {
+                    SpotifyMapping::linear_to_mapped(normalized_volume, SpotifyMapping::DB_RANGE)
+                }
                 _ => normalized_volume,
             }
         } else {
@@ -60,6 +63,9 @@ impl MappedCtrl for VolumeCtrl {
             match *self {
                 Self::Cubic(db_range) => CubicMapping::mapped_to_linear(mapped_volume, db_range),
                 Self::Log(db_range) => LogMapping::mapped_to_linear(mapped_volume, db_range),
+                Self::Spotify => {
+                    SpotifyMapping::mapped_to_linear(mapped_volume, SpotifyMapping::DB_RANGE)
+                }
                 _ => mapped_volume,
             }
         } else {
@@ -68,7 +74,9 @@ impl MappedCtrl for VolumeCtrl {
             mapped_volume
         };
 
-        (unmapped_volume * Self::MAX_VOLUME as f64) as u16
+        // Connect reads the volume back on every play, so truncating here would
+        // let it creep down.
+        (unmapped_volume * Self::MAX_VOLUME as f64).round() as u16
     }
 
     fn db_range(&self) -> f64 {
@@ -76,6 +84,7 @@ impl MappedCtrl for VolumeCtrl {
             Self::Fixed => 0.0,
             Self::Linear => Self::DEFAULT_DB_RANGE, // arbitrary, could be anything > 0
             Self::Log(db_range) | Self::Cubic(db_range) => db_range,
+            Self::Spotify => SpotifyMapping::DB_RANGE,
         }
     }
 
@@ -121,6 +130,33 @@ impl LogMapping {
         let ideal_factor = f64::ln(db_ratio);
         (db_ratio, ideal_factor)
     }
+}
+
+/// Measured on Spotify's Windows app: linear for the bottom tenth, then 50 dB
+/// of logarithmic range.
+pub struct SpotifyMapping {}
+impl VolumeMapping for SpotifyMapping {
+    fn linear_to_mapped(normalized_volume: f64, db_range: f64) -> f64 {
+        let log = f64::powf(
+            10.0,
+            (normalized_volume.max(Self::KNEE) - 1.0) * db_range / 20.0,
+        );
+        log * (normalized_volume / Self::KNEE).min(1.0)
+    }
+
+    fn mapped_to_linear(mapped_volume: f64, db_range: f64) -> f64 {
+        let knee = f64::powf(10.0, (Self::KNEE - 1.0) * db_range / 20.0);
+        if mapped_volume < knee {
+            mapped_volume / knee * Self::KNEE
+        } else {
+            1.0 + 20.0 * mapped_volume.log10() / db_range
+        }
+    }
+}
+
+impl SpotifyMapping {
+    const DB_RANGE: f64 = 50.0;
+    const KNEE: f64 = 0.1;
 }
 
 // Ported from: https://github.com/alsa-project/alsa-utils/blob/master/alsamixer/volume_mapping.c

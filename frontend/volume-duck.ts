@@ -1,14 +1,16 @@
 import { windowActivity, onWindowActivity } from "./window-activity";
 
 const STORE_KEY = "lyssna.volume-duck";
-// The player spreads 60 dB over its 100 steps, so this is about 8 dB.
-const DROP = 13;
+// The player spreads 50 dB over its 100 steps, so this is 8 dB.
+const DROP = 16;
 const DOWN_MS = 2500;
 const UP_MS = 3500;
 
-/** How loud the player is at a volume from 0 to 1, on its own 60 dB curve. */
+/** How loud the player is at a volume from 0 to 1, on its own curve:
+ *  linear for the bottom tenth, then 50 dB, as in Spotify. */
 export const loudness = (volume: number) =>
-  volume > 0 ? 10 ** (3 * (Math.min(1, volume) - 1)) : 0;
+  Math.min(1, Math.max(0, volume) / 0.1) *
+  10 ** (2.5 * (Math.min(1, Math.max(0.1, volume)) - 1));
 
 type Player = {
   /** The player's volume, 0 to 100. */

@@ -1548,10 +1548,27 @@ mod tests {
         mixer.set_volume((u32::from(u16::MAX) * 70 / 100) as u16);
         buffer.set_mixer(mixer);
         let level = buffer.clip_packet(vec![1.0; 2]).next().unwrap();
-        // The player's 60 dB curve: 70% is about -18 dB.
-        assert!((level - 10f32.powf(3.0 * (0.7 - 1.0))).abs() < 0.002);
+        // Spotify's 50 dB curve: 70% is -15 dB.
+        assert!((level - 10f32.powf(2.5 * (0.7 - 1.0))).abs() < 0.002);
         buffer.set_temporary_volume(Some(25));
         assert_eq!(buffer.clip_packet(vec![1.0; 2]).next(), Some(0.25));
+    }
+    #[test]
+    fn volume_matches_spotify_and_reads_back_unchanged() {
+        use librespot_playback::{config::VolumeCtrl, mixer::mappings::MappedCtrl};
+        let curve = VolumeCtrl::default();
+        let db = |percent: u32| {
+            let volume = (u32::from(u16::MAX) * percent / 100) as u16;
+            20.0 * curve.to_mapped(volume).log10()
+        };
+        for (percent, expected) in [(5, -51.0), (10, -45.0), (20, -40.0), (50, -25.0)] {
+            assert!((db(percent) - expected).abs() < 0.1, "{percent}%");
+        }
+        assert_eq!(curve.to_mapped(0), 0.0);
+        assert_eq!(curve.to_mapped(u16::MAX), 1.0);
+        for volume in 0..=u16::MAX {
+            assert_eq!(curve.as_unmapped(curve.to_mapped(volume)), volume);
+        }
     }
     #[test]
     fn volume_changes_affect_already_buffered_audio() {

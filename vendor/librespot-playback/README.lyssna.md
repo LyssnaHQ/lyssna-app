@@ -10,6 +10,8 @@ Lyssna changes tag decoded narration packets. Its audio sink can identify speech
 
 The sink receives track identity before playback events or decoded samples. Lyssna uses this boundary to discard interrupted selections while keeping automatic track transitions gapless.
 
+The default volume control is `VolumeCtrl::Spotify`, the curve measured on Spotify's Windows app, so a slider position sounds the same in both. Reading a volume back rounds instead of truncating.
+
 Each player owns bounded five-minute metadata and audio-key caches in memory. New sessions clear them. Audio opening and key retrieval overlap; failures are never cached, and keys are never written to disk.
 
 Speech downloads use a bounded, account-scoped memory cache with shared pending requests. Music loading and speech preparation run concurrently. Short failure reuse prevents a failed speculative download from immediately adding another synthesis timeout.
