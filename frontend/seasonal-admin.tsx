@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "./bridge";
+import { applyWinterStatus } from "./new-year";
 import { SettingRow } from "./setting-row";
 import type { Track } from "./types";
 
@@ -66,7 +67,13 @@ export function WinterGimmickSetting({
     setSaving(choice);
     try {
       const fits = choices[choice];
-      await rpc("lyssna_mark_winter", { track, songId: songId ?? null, fits });
+      const result = await rpc<{
+        songs?: { fits: boolean }[];
+        isrcs?: { fits: boolean }[];
+      }>("lyssna_mark_winter", { track, songId: songId ?? null, fits });
+      const applies =
+        (songId ? result?.songs?.[0]?.fits : result?.isrcs?.[0]?.fits) ?? fits;
+      applyWinterStatus(track.uri, applies);
       setDecision({
         decided: fits !== null,
         fits: fits ?? decision?.fits ?? false,
@@ -98,9 +105,7 @@ export function WinterGimmickSetting({
   return (
     <SettingRow
       label="Mark song as winter"
-      help={
-        [title, status].filter(Boolean).join(" · ") || undefined
-      }
+      help={[title, status].filter(Boolean).join(" · ") || undefined}
       keywords="admin seasonal snow snowfall song gimmick christmas effect classification"
       unavailable={
         !track

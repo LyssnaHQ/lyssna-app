@@ -20,6 +20,7 @@
     "@tauri-apps/api": "~2.11.0",
     "compromise": "14.20.0",
     "compromise-speech": "0.2.0",
+    "country-flag-icons": "1.6.20",
     "lucide-react": "^0.577.0",
     "react": "^19",
     "react-dom": "^19"

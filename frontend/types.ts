@@ -237,6 +237,19 @@ export interface Settings {
   lyrics_minimal?: boolean;
   lyrics_visualiser?: boolean;
   lyrics_snowfall?: boolean;
+  lyrics_snow_all?: boolean;
+  lyrics_snow_density?: number;
+  lyrics_snow_size?: number;
+  lyrics_snow_speed?: number;
+  lyrics_snow_wind?: number;
+  lyrics_snow_music?: boolean;
+  lyrics_snow_frost?: boolean;
+  lyrics_snow_glow?: boolean;
+  /** Unset follows lyrics_snowfall. */
+  lyrics_new_year_countdown?: boolean;
+  lyrics_new_year_fireworks?: boolean;
+  lyrics_new_year_firework_volume?: number;
+  lyrics_new_year_every_midnight?: boolean;
   ttml_discord_presence?: boolean;
   ytm_discord_presence?: boolean;
   lyrics_visualiser_opacity?: number;

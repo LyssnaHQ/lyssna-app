@@ -666,20 +666,11 @@ fn client_id() -> Option<String> {
     Some(id)
 }
 
-/// Lyssna's shared New Year window, for songs whose lyrics came from
-/// elsewhere and so brought no gimmicks.
-pub fn new_year_calendar(client: &Client) -> Result<Option<Season>> {
+/// Lyssna's seasonal calendar: when winter and New Year run, for songs
+/// whose lyrics came from elsewhere and so brought no gimmicks.
+pub fn seasonal_calendar(client: &Client) -> Result<Option<serde_json::Value>> {
     let url = format!("{}/v1/gimmicks", crate::lyssna_account::API);
-    let body: Option<serde_json::Value> = view(client, &url)?;
-    Ok(body.as_ref().and_then(calendar_new_year))
-}
-
-fn calendar_new_year(body: &serde_json::Value) -> Option<Season> {
-    let gimmick = body.get("gimmicks")?.as_array()?.iter().find(|item| {
-        item.get("name").and_then(|name| name.as_str()) == Some("new_year")
-            && item.get("per_song").and_then(|per_song| per_song.as_bool()) == Some(false)
-    })?;
-    Season::fitting(Some(gimmick))
+    view(client, &url)
 }
 
 /// Counts a play while Lyssna's lyrics show; the server keeps one per
@@ -911,21 +902,6 @@ mod tests {
             Season::new_year(Some(&malformed)).and_then(|season| season.countdown_to),
             None
         );
-    }
-
-    #[test]
-    fn the_calendar_reads_only_the_shared_new_year() {
-        let body = serde_json::json!({"gimmicks": [
-            {"name": "winter", "per_song": true, "fits": false, "active": false,
-                "starts": "2026-12-01T00:00:00", "ends": "2026-12-31T00:00:00"},
-            {"name": "new_year", "per_song": false, "fits": true, "active": true,
-                "starts": "2026-12-31T06:00:00", "ends": "2027-01-01T12:00:00",
-                "countdown_to": "2027-01-01T00:00:00"}]});
-        assert_eq!(
-            calendar_new_year(&body).map(|season| season.ends),
-            Some("2027-01-01T12:00:00".into())
-        );
-        assert!(calendar_new_year(&serde_json::json!({"gimmicks": []})).is_none());
     }
 
     #[test]

@@ -8123,12 +8123,12 @@ async fn lyssna_mark_instrumental(
     lyssna_changed(&state, &track);
     Ok(result)
 }
-/// Lyssna's shared New Year window, so songs with lyrics from elsewhere
-/// count down too.
+/// Lyssna's seasonal calendar, so songs with lyrics from elsewhere get
+/// the effects too.
 #[tauri::command]
-async fn lyssna_new_year() -> std::result::Result<Option<crate::lyrics::Season>, String> {
+async fn lyssna_gimmicks() -> std::result::Result<Option<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        crate::lyssna_lyrics::new_year_calendar(&crate::auth::http_client()?)
+        crate::lyssna_lyrics::seasonal_calendar(&crate::auth::http_client()?)
     })
     .await
     .map_err(|_| "Lyssna worker unavailable".to_owned())?
@@ -13159,7 +13159,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_review_unwatch,
             lyssna_mark_instrumental,
             lyssna_mark_winter,
-            lyssna_new_year,
+            lyssna_gimmicks,
             lyssna_request_lyrics,
             ytm_match_spotify,
             spotify_match_ytm,

@@ -265,6 +265,7 @@ export const Cover = memo(function Cover({
 import { Ambience } from "./ambience";
 import { LyricsVisualiser } from "./lyrics-visualiser";
 import { SeasonalEffects } from "./seasonal-effects";
+import { seasonalSettings, useWinter } from "./new-year";
 import type { VisualiserFrame } from "./visualiser-frame";
 export { Ambience };
 
@@ -982,7 +983,7 @@ export function LyricsDisplay({
       !!settings.lyrics_simple,
     );
     animator.current = instance;
-    return () => instance.dispose();
+    return instance.attachClock(scroll.current);
   }, [lyrics, settings.reduce_motion, settings.lyrics_simple, tuning]);
   useLayoutEffect(() => {
     if (!lyrics.synced) return;
@@ -2023,6 +2024,8 @@ const LyricRow = memo(function LyricRow({
   return (
     <button
       ref={action.ref}
+      data-line-start={line.start_ms}
+      data-line-end={line.end_ms}
       className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${voiceRgb && voiceTail ? "voice-tail" : ""} ${past ? "past" : ""}`}
       style={
         {
@@ -2697,6 +2700,19 @@ function SongLyricsPage({
     track = state.playback.item;
   const shift = offset - wait;
   const readTime = useCallback(() => read() + shift, [read, shift]);
+  const seasonal = seasonalSettings(state.settings);
+  const winter = useWinter(
+    seasonal.snowfall,
+    seasonal.snowAll,
+    track?.uri,
+    state.lyrics?.winter,
+  );
+  const playerVolume = useRef(1);
+  playerVolume.current =
+    (state.playback.device.volume_percent ??
+      state.settings.volume_percent ??
+      100) / 100;
+  const readPlayerVolume = useCallback(() => playerVolume.current, []);
   const upNext = useUpNext(state);
   const upNextShown =
     !queueOpen &&
@@ -3050,6 +3066,8 @@ function SongLyricsPage({
   return (
     <section
       ref={page}
+      data-frost={(winter && seasonal.frost) || undefined}
+      data-icy-glow={(winter && seasonal.glow) || undefined}
       className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && isMusicVideo ? "has-video" : ""} ${canvas && isMusicVideo && state.settings.fullscreen_video_background ? "video-background" : ""} ${canvas && noLyrics && isMusicVideo ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {
@@ -3102,16 +3120,18 @@ function SongLyricsPage({
           aria-hidden="true"
         />
       )}
-      <SeasonalEffects
-        key={state.playback.item?.uri}
-        enabled={state.settings.lyrics_snowfall !== false}
-        reduceMotion={!!state.settings.reduce_motion}
-        winter={state.lyrics?.winter}
-        newYear={state.lyrics?.new_year}
-        playing={state.playback.is_playing}
-        lines={state.lyrics?.lines}
-        read={readTime}
-      />
+      {track &&
+        (seasonal.snowfall || seasonal.countdown || seasonal.fireworks) && (
+          <SeasonalEffects
+            snowfall={winter}
+            settings={seasonal}
+            trackKey={track.uri}
+            playing={state.playback.is_playing}
+            lines={state.lyrics?.lines}
+            read={readTime}
+            playerVolume={readPlayerVolume}
+          />
+        )}
       {state.settings.lyrics_visualiser && (
         <LyricsVisualiser
           playing={state.playback.is_playing}

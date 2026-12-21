@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
+import { rpc } from "./bridge";
 import { cappedFps } from "./frame-cap";
+import type { SeasonalSettings } from "./new-year";
 import type { Line } from "./types";
 
 function snowflake() {
@@ -31,13 +33,16 @@ function lastStartBefore(starts: number[], ms: number) {
   return found < 0 ? undefined : starts[found];
 }
 
-/** Snow drifting behind the lyrics. It keeps falling while paused and
- *  swells a little as each sung line starts. */
+/** Snow drifting behind the lyrics. With React to music it brightens,
+ *  drifts and falls faster with the bass, or with each sung line when
+ *  this computer isn't the one playing. */
 export function LyricsSnowfall({
+  settings,
   playing,
   lines,
   read,
 }: {
+  settings: SeasonalSettings;
   playing: boolean;
   lines?: Line[];
   /** Song time in ms, as the lyrics see it. */
@@ -57,15 +62,19 @@ export function LyricsSnowfall({
         .sort((a, b) => a - b),
     [lines],
   );
-  const playback = useRef({ playing, cues, read });
-  playback.current = { playing, cues, read };
+  const playback = useRef({ playing, cues, read, settings });
+  playback.current = { playing, cues, read, settings };
+  const redraw = useRef<() => void>(undefined);
+  useEffect(() => {
+    redraw.current?.();
+  }, [settings.density, settings.size, settings.music, settings.reduceMotion]);
   useEffect(() => {
     const canvas = surface.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     const shape = snowflake();
-    const flakes = Array.from({ length: 72 }, () => {
+    const flakes = Array.from({ length: 144 }, () => {
       const depth = Math.random();
       return {
         x: Math.random(),
@@ -82,21 +91,56 @@ export function LyricsSnowfall({
     let height = 0;
     let frame = 0;
     let last = -Infinity;
-    let drift = 0;
+    let driftTime = 0;
+    let fallTime = 0;
+    let wind = 0;
     let pulse = 0;
     let colour = "";
     let colourChecked = 0;
-    const pulseAt = () => {
+    let bass: number | undefined;
+    let polling = false;
+    let lastPoll = 0;
+    let active = true;
+
+    // The spectrum only exists while this computer plays; elsewhere the
+    // sung lines set the beat.
+    const poll = (now: number) => {
+      if (polling || now - lastPoll < 66) return;
+      polling = true;
+      lastPoll = now;
+      void rpc<number[]>("audio_spectrum")
+        .then((bytes) => {
+          if (!active) return;
+          if (!Array.isArray(bytes) || !bytes.some(Boolean)) {
+            bass = undefined;
+            return;
+          }
+          const bands = Math.min(8, bytes.length);
+          let sum = 0;
+          for (let index = 0; index < bands; index++) sum += bytes[index];
+          bass = sum / (bands * 255);
+        })
+        .catch(() => {
+          bass = undefined;
+        })
+        .finally(() => {
+          polling = false;
+        });
+    };
+    const pulseAt = (now: number) => {
       const { playing, cues, read } = playback.current;
-      if (!playing || !read || !cues.length) return 0;
+      if (!playing) return 0;
+      poll(now);
+      if (bass !== undefined) return bass;
+      if (!read || !cues.length) return 0;
       const ms = read();
       const start = Number.isFinite(ms) ? lastStartBefore(cues, ms) : undefined;
       return start === undefined
         ? 0
         : Math.max(0, 1 - (ms - start) / 300) ** 2 * 0.65;
     };
-    const draw = (elapsed: number) => {
-      drift += elapsed;
+    const draw = (elapsed: number, now: number) => {
+      driftTime += elapsed;
       // Near display resolution, but bounded on large windows.
       const scale = Math.min(
         window.devicePixelRatio || 1,
@@ -112,15 +156,23 @@ export function LyricsSnowfall({
       }
       context.resetTransform();
       context.clearRect(0, 0, canvas.width, canvas.height);
-      const target = pulseAt();
+      const { settings } = playback.current;
+      const reacting =
+        settings.music && !settings.reduceMotion && !reduced.matches;
+      const target = reacting ? pulseAt(now) : 0;
       const response = target > pulse ? 0.18 : 0.42;
-      pulse += (target - pulse) * (1 - Math.exp(-elapsed / response));
-      const travel = height + 28;
-      const count = Math.max(
-        22,
-        Math.min(flakes.length, Math.round((width * height) / 19_000)),
+      pulse =
+        elapsed && reacting
+          ? pulse + (target - pulse) * (1 - Math.exp(-elapsed / response))
+          : 0;
+      fallTime += ((elapsed * settings.speed) / 100) * (1 + pulse * 0.9);
+      wind += elapsed * settings.wind * (1 + pulse * 0.5);
+      const travel = height + 40;
+      const base = Math.max(22, Math.min(72, (width * height) / 19_000));
+      const count = Math.min(
+        flakes.length,
+        Math.round((base * settings.density) / 100),
       );
-      const now = performance.now();
       if (!colour || now - colourChecked > 500) {
         colour = getComputedStyle(canvas).color || "#e9f5ff";
         colourChecked = now;
@@ -130,11 +182,17 @@ export function LyricsSnowfall({
       context.lineJoin = "round";
       for (let index = 0; index < count; index++) {
         const flake = flakes[index];
-        const y = ((flake.y * travel + drift * flake.speed) % travel) - 14;
-        const x =
-          flake.x * width + Math.sin(drift * 0.6 + flake.phase) * flake.sway;
-        const size = flake.size * (1 + pulse * 0.06) * scale;
-        const angle = flake.phase + drift * flake.spin;
+        const y = ((flake.y * travel + fallTime * flake.speed) % travel) - 20;
+        const sway =
+          Math.sin(driftTime * 0.6 + flake.phase) *
+          flake.sway *
+          (1 + pulse * 0.5);
+        const span = width + 40;
+        const drift = flake.x * span + (wind * flake.speed) / 36 + sway;
+        const x = (((drift % span) + span) % span) - 20;
+        const size =
+          ((flake.size * settings.size) / 100) * (1 + pulse * 0.12) * scale;
+        const angle = flake.phase + driftTime * flake.spin;
         const cos = Math.cos(angle) * size;
         const sin = Math.sin(angle) * size;
         context.setTransform(cos, sin, -sin, cos, x * scale, y * scale);
@@ -146,27 +204,31 @@ export function LyricsSnowfall({
     };
     const tick = (now: number) => {
       frame = 0;
-      if (document.hidden || reduced.matches || !width || !height) return;
+      if (document.hidden || !width || !height) return;
+      // Reduce motion keeps the snow still.
+      if (reduced.matches || playback.current.settings.reduceMotion) {
+        draw(0, now);
+        return;
+      }
       if (now - last >= 1000 / cappedFps(30) - 1) {
         const elapsed = Number.isFinite(last)
           ? Math.min((now - last) / 1000, 0.1)
           : 0;
         last = now;
-        draw(elapsed);
+        draw(elapsed, now);
       }
       frame = requestAnimationFrame(tick);
     };
     const update = () => {
-      if (document.hidden || reduced.matches) {
+      if (document.hidden) {
         cancelAnimationFrame(frame);
         frame = 0;
-        if (reduced.matches)
-          context.clearRect(0, 0, canvas.width, canvas.height);
         return;
       }
       last = -Infinity;
       if (!frame) frame = requestAnimationFrame(tick);
     };
+    redraw.current = update;
     const size = new ResizeObserver(([entry]) => {
       ({ width, height } = entry.contentRect);
       update();
@@ -175,6 +237,8 @@ export function LyricsSnowfall({
     document.addEventListener("visibilitychange", update);
     reduced.addEventListener("change", update);
     return () => {
+      active = false;
+      redraw.current = undefined;
       cancelAnimationFrame(frame);
       size.disconnect();
       document.removeEventListener("visibilitychange", update);

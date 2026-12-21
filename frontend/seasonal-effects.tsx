@@ -1,249 +1,329 @@
-import { useEffect, useRef, useState } from "react";
-import { rpc } from "./bridge";
-import { cappedFps } from "./frame-cap";
+import { MicVocal } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCountdownPlacement } from "./countdown-placement";
+import { NewYearFireworks } from "./new-year-fireworks";
 import { LyricsSnowfall } from "./lyrics-snowfall";
-import type { Line, Season } from "./types";
+import { useNewYear, type SeasonalSettings } from "./new-year";
+import type { Line } from "./types";
+import { worldMidnights } from "./world-midnights";
 
-/** Lyssna's season edges are local wall-clock times with no zone. */
-export const localTime = (value?: string) =>
-  value && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value)
-    ? new Date(value).getTime()
-    : NaN;
+function clockText(seconds: number) {
+  return [
+    Math.floor(seconds / 3600),
+    Math.floor(seconds / 60) % 60,
+    seconds % 60,
+  ]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+}
 
-type Window_ = { starts: number; ends: number; midnight: number };
+const hour = 3_600_000;
+const ringRadii = { hour: 46, minute: 38, city: 30, finale: 46 };
 
-const span = (season?: Season): Window_ | undefined => {
-  if (!season) return;
-  const starts = localTime(season.starts);
-  const ends = localTime(season.ends);
-  if (!(ends > starts)) return;
-  return { starts, ends, midnight: localTime(season.countdown_to) };
-};
-
-const within = (window?: Window_, now = Date.now()) =>
-  !!window && window.starts <= now && now < window.ends;
-
-let calendar: { result: Promise<Season | null>; expires: number } | undefined;
-
-// Lyrics from other sources bring no gimmicks, and New Year goes with
-// every song, so the shared calendar fills in.
-function newYearCalendar() {
-  if (calendar && calendar.expires > Date.now()) return calendar.result;
-  const entry = {
-    expires: Infinity,
-    result: rpc<Season | null>("lyssna_new_year")
-      .catch(() => null)
-      .then((season) => {
-        entry.expires = Math.max(
-          Date.now() + 300_000,
-          span(season ?? undefined)?.ends ?? 0,
+function CountdownRing({
+  kind,
+  end,
+  now,
+  duration,
+  motion,
+}: {
+  kind: keyof typeof ringRadii;
+  end: number;
+  now: number;
+  duration: number;
+  motion: boolean;
+}) {
+  const ring = useRef<SVGGElement>(null);
+  const arc = useRef<SVGCircleElement>(null);
+  const radius = ringRadii[kind];
+  useLayoutEffect(() => {
+    const element = ring.current;
+    const page = element?.ownerDocument;
+    const progress = arc.current;
+    if (!element || !progress || !page?.defaultView || !motion) return;
+    const reduced = page.defaultView.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    );
+    const sweeps: Animation[] = [];
+    const cancel = () => sweeps.splice(0).forEach((sweep) => sweep.cancel());
+    const sync = () => {
+      cancel();
+      if (page.hidden || reduced.matches) return;
+      const left = end - Date.now();
+      const elapsed = duration - left;
+      if (kind !== "finale" && left > 0) {
+        // Fade only at the edges. The ring occupies the same space throughout.
+        const edge = Math.min(380 / left, 0.5);
+        sweeps.push(
+          element.animate(
+            [
+              { opacity: 0, transform: "scale(.86)" },
+              { opacity: 1, transform: "scale(1)", offset: edge },
+              { opacity: 1, transform: "scale(1)", offset: 1 - edge },
+              { opacity: 0, transform: "scale(.86)" },
+            ],
+            { duration: left, fill: "both" },
+          ),
         );
-        return season ?? null;
-      }),
-  };
-  calendar = entry;
-  return entry.result;
-}
-
-function useNewYearCalendar(enabled: boolean) {
-  const [season, setSeason] = useState<Season | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    const load = () =>
-      void newYearCalendar().then((found) => live && setSeason(found));
-    load();
-    const timer = window.setInterval(load, 300_000);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
+      }
+      sweeps.push(
+        progress.animate(
+          [{ strokeDashoffset: "0px" }, { strokeDashoffset: "100px" }],
+          { duration, delay: -elapsed, easing: "linear", fill: "both" },
+        ),
+      );
     };
-  }, [enabled]);
-  return season;
+    sync();
+    page.addEventListener("visibilitychange", sync);
+    reduced.addEventListener("change", sync);
+    return () => {
+      cancel();
+      page.removeEventListener("visibilitychange", sync);
+      reduced.removeEventListener("change", sync);
+    };
+  }, [end, duration, motion, kind]);
+  const elapsed = 100 * Math.max(0, 1 - (end - now) / duration);
+  return (
+    <g
+      data-ring={kind}
+      ref={ring}
+      stroke="currentColor"
+      strokeWidth={kind === "finale" ? 1.5 : 4.5}
+    >
+      <circle cx="50" cy="50" r={radius} opacity=".19" />
+      <circle
+        ref={arc}
+        cx="50"
+        cy="50"
+        r={radius}
+        transform="rotate(-90 50 50)"
+        pathLength="100"
+        strokeDasharray="100 101"
+        strokeDashoffset={elapsed}
+        strokeLinecap="round"
+      />
+    </g>
+  );
 }
 
-/** Snow behind winter songs, and around New Year a countdown to midnight
- *  followed by fireworks. */
+/** Snow on winter songs, and around New Year a countdown that follows
+ *  midnight around the world with fireworks at each one. */
 export function SeasonalEffects({
-  enabled,
-  reduceMotion,
-  winter,
-  newYear,
+  snowfall,
+  settings,
+  trackKey,
   playing,
   lines,
   read,
+  playerVolume,
 }: {
-  enabled: boolean;
-  reduceMotion: boolean;
-  winter?: Season;
-  newYear?: Season;
+  snowfall: boolean;
+  settings: SeasonalSettings;
+  /** Changes with the song, so placement and snow start over. */
+  trackKey: string;
   playing: boolean;
   lines?: Line[];
   read?: () => number;
+  /** The player's volume, 0 to 1. */
+  playerVolume: () => number;
 }) {
-  const shared = useNewYearCalendar(enabled && !newYear);
-  const snowWindow = span(winter);
-  const yearWindow = enabled
-    ? span(newYear ?? shared ?? undefined)
-    : undefined;
+  const { countdown, fireworks, fireworkVolume, everyMidnight, reduceMotion } =
+    settings;
+  const view = window;
+  const { midnight, year, utc } = useNewYear(countdown || fireworks);
+  const schedule = useMemo(() => worldMidnights(year, utc), [year, utc]);
+  const last = schedule.at(-1)?.time ?? 0;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     let timer = 0;
-    const update = () => {
-      window.clearTimeout(timer);
+    function update() {
+      view.clearTimeout(timer);
       const time = Date.now();
       setNow(time);
-      if (document.hidden) return;
-      let delay =
-        within(yearWindow, time) && time < (yearWindow?.midnight ?? 0)
-          ? 1000 - (time % 1000)
-          : 60_000;
-      for (const window_ of [snowWindow, yearWindow]) {
-        for (const edge of [
-          window_?.starts,
-          window_?.ends,
-          window_?.midnight,
-        ]) {
-          const remaining = (edge ?? NaN) - time;
-          if (remaining > 0) delay = Math.min(delay, remaining);
+      if (view.document.hidden) return;
+      let delay = Infinity;
+      if (midnight && time < last + 30_000) {
+        if (countdown) delay = (((last - time) % 1000) + 1000) % 1000 || 1000;
+        else {
+          const duration = everyMidnight ? 30_000 : 10_000;
+          const next = schedule.find((city) => city.time + duration > time);
+          if (next)
+            delay =
+              (next.time > time ? next.time : next.time + duration) - time;
+          for (const edge of [midnight, midnight + 30_000]) {
+            if (edge > time) delay = Math.min(delay, edge - time);
+          }
         }
       }
-      timer = window.setTimeout(update, Math.min(delay, 86_400_000));
-    };
+      if (Number.isFinite(delay))
+        timer = view.setTimeout(update, Math.min(delay, 60_000));
+    }
     update();
-    document.addEventListener("visibilitychange", update);
+    view.document.addEventListener("visibilitychange", update);
     return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
+      view.clearTimeout(timer);
+      view.document.removeEventListener("visibilitychange", update);
     };
-  }, [
-    snowWindow?.starts,
-    snowWindow?.ends,
-    yearWindow?.starts,
-    yearWindow?.ends,
-    yearWindow?.midnight,
-  ]);
+  }, [view, midnight, schedule, last, countdown, everyMidnight]);
 
-  if (
-    yearWindow &&
-    within(yearWindow, now) &&
-    Number.isFinite(yearWindow.midnight)
-  ) {
-    if (now >= yearWindow.midnight)
-      return reduceMotion ? null : <NewYearFireworks />;
-    const seconds = Math.ceil((yearWindow.midnight - now) / 1000);
-    const clock = [
-      Math.floor(seconds / 3600),
-      Math.floor(seconds / 60) % 60,
-      seconds % 60,
-    ]
-      .map((part) => String(part).padStart(2, "0"))
-      .join(":");
-    return (
-      <div
-        className="lyrics-new-year-countdown"
-        role="timer"
-        aria-label="Countdown to New Year"
-      >
-        <span>New Year</span> <span>{clock}</span>
-      </div>
-    );
-  }
-  const snowing = enabled && within(snowWindow, now);
-  return snowing && !reduceMotion ? (
-    <LyricsSnowfall playing={playing} lines={lines} read={read} />
-  ) : null;
-}
-
-function NewYearFireworks() {
-  const surface = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = surface.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const colours = ["#ffcf72", "#a7ceff", "#f9aee6", "#9ce6c7"];
-    const particles = Array.from({ length: 38 }, (_, index) => {
-      const angle = (2 * Math.PI * index) / 38;
-      const speed = 42 + Math.random() * 84;
-      return { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
-    });
-    let frame = 0;
-    let next = 0;
-    let last = -Infinity;
-    let started = 0;
-    let burst = 0;
-    let width = 0;
-    let height = 0;
-    const draw = (time: number) => {
-      if (document.hidden || reduced.matches) return;
-      const age = (time - started) / 1000;
-      if (age >= 1.75) {
-        context.clearRect(0, 0, width, height);
-        next = window.setTimeout(launch, 700);
-        return;
-      }
-      frame = requestAnimationFrame(draw);
-      if (time - last < 1000 / cappedFps(30) - 1) return;
-      last = time;
-      context.clearRect(0, 0, width, height);
-      const horizontal = burst % 2 ? 0.26 : 0.73;
-      const vertical = 0.25 + 0.12 * (burst % 3);
-      context.strokeStyle = colours[burst % colours.length];
-      context.lineWidth = 1.5;
-      context.lineCap = "round";
-      context.globalAlpha = Math.sin((Math.PI * age) / 1.75) * 0.65;
-      const distance = 1 - Math.exp(-age * 1.7);
-      context.beginPath();
-      for (const particle of particles) {
-        const x = width * horizontal + particle.x * distance;
-        const y = height * vertical + particle.y * distance + age * age * 12;
-        context.moveTo(
-          x - particle.x * 0.034,
-          y - particle.y * 0.034 - age * 2,
-        );
-        context.lineTo(x, y);
-      }
-      context.stroke();
-    };
-    const launch = () => {
-      if (document.hidden || reduced.matches || !width || !height) return;
-      burst++;
-      last = -Infinity;
-      frame = requestAnimationFrame((time) => {
-        started = time;
-        draw(time);
-      });
-    };
-    const restart = () => {
-      cancelAnimationFrame(frame);
-      window.clearTimeout(next);
-      context.clearRect(0, 0, width, height);
-      launch();
-    };
-    const size = new ResizeObserver(([entry]) => {
-      const box = entry.contentRect;
-      const scale = Math.min(1, 1280 / Math.max(1, box.width, box.height));
-      canvas.width = width = Math.round(box.width * scale);
-      canvas.height = height = Math.round(box.height * scale);
-      restart();
-    });
-    size.observe(canvas);
-    document.addEventListener("visibilitychange", restart);
-    reduced.addEventListener("change", restart);
-    return () => {
-      size.disconnect();
-      document.removeEventListener("visibilitychange", restart);
-      reduced.removeEventListener("change", restart);
-      cancelAnimationFrame(frame);
-      window.clearTimeout(next);
-    };
-  }, []);
-  return (
-    <canvas
-      ref={surface}
-      className="lyrics-new-year-fireworks"
-      aria-hidden="true"
+  // Keep the same midnight through the greeting and finale even as the next city changes.
+  const finaleAt = everyMidnight
+    ? (schedule.find(
+        (city) => now >= city.time - 11_000 && now < city.time + 30_000,
+      )?.time ?? midnight)
+    : midnight;
+  const spotlight = now >= finaleAt - 10_000 && now < finaleAt + 7000;
+  const exiting = now >= finaleAt - 11_000 && now < finaleAt - 10_000;
+  const nextIndex = schedule.findIndex((city) => city.time > now);
+  const next = schedule[nextIndex];
+  const current = schedule.find(
+    (city) => city.time <= now && now < city.time + 10_000,
+  );
+  const showClock =
+    countdown && !!midnight && (!!next || !!current || spotlight);
+  const clockRef = useCountdownPlacement(
+    showClock && !spotlight,
+    trackKey,
+    exiting,
+    spotlight,
+    !reduceMotion,
+  );
+  const flakes = snowfall ? (
+    <LyricsSnowfall
+      key={trackKey}
+      settings={settings}
+      playing={playing}
+      lines={lines}
+      read={read}
     />
+  ) : null;
+  if (!midnight) return flakes;
+
+  const finale = now >= finaleAt && now < finaleAt + 30_000;
+  const celebrating = spotlight ? now >= finaleAt : !next && now >= midnight;
+  const local = now < midnight;
+  const target = spotlight ? finaleAt : local ? midnight : (next?.time ?? now);
+  const seconds = Math.max(0, Math.ceil((target - now) / 1000));
+  const showEnd = finale
+    ? finaleAt + 30_000
+    : current
+      ? current.time + 10_000
+      : 0;
+  const digits = (text: string) =>
+    Array.from(text, (digit, index) => (
+      <span
+        key={index}
+        className={digit === ":" ? "new-year-separator" : undefined}
+      >
+        {digit}
+      </span>
+    ));
+  const city = next ?? current;
+  const cityTime =
+    local && next ? clockText(Math.ceil((next.time - now) / 1000)) : "";
+  // Keep the two clock rings on the listener's hour even after local midnight.
+  const hourEnd = midnight + (Math.floor((now - midnight) / hour) + 1) * hour;
+  const minuteEnd = now + ((hourEnd - now) % 60_000 || 60_000);
+  const cityEnd = next && next.time < hourEnd ? next.time : undefined;
+  const cityStart = Math.max(
+    hourEnd - hour,
+    schedule[nextIndex - 1]?.time ?? 0,
+  );
+  return (
+    <>
+      {flakes}
+      {showClock && (
+        <div
+          ref={clockRef}
+          className="lyrics-new-year-countdown"
+          role="timer"
+          data-spotlight={spotlight || undefined}
+          data-countdown-exit={exiting || undefined}
+          data-motion={!reduceMotion || undefined}
+          data-midnight={celebrating || undefined}
+        >
+          <div className="new-year-dial" aria-hidden="true">
+            <svg className="new-year-ring" viewBox="0 0 100 100" fill="none">
+              {spotlight ? (
+                <CountdownRing
+                  kind="finale"
+                  end={finaleAt}
+                  now={celebrating ? finaleAt - 10_000 : now}
+                  duration={10_000}
+                  motion={!reduceMotion && !celebrating}
+                />
+              ) : (
+                <>
+                  <CountdownRing
+                    kind="hour"
+                    end={hourEnd}
+                    now={now}
+                    duration={hour}
+                    motion={!reduceMotion}
+                  />
+                  <CountdownRing
+                    kind="minute"
+                    end={minuteEnd}
+                    now={now}
+                    duration={60_000}
+                    motion={!reduceMotion}
+                  />
+                  {cityEnd && (
+                    <CountdownRing
+                      kind="city"
+                      end={cityEnd}
+                      now={now}
+                      duration={cityEnd - cityStart}
+                      motion={!reduceMotion}
+                    />
+                  )}
+                </>
+              )}
+            </svg>
+            {!spotlight && <MicVocal strokeWidth={1.8} />}
+          </div>
+          <div className="new-year-face">
+            <span>
+              {celebrating
+                ? "Happy New Year!"
+                : local || spotlight
+                  ? `New Year ${year}`
+                  : "World countdown"}
+            </span>
+            <strong key={spotlight ? seconds : "clock"}>
+              {celebrating
+                ? year
+                : spotlight
+                  ? seconds
+                  : digits(clockText(seconds))}
+            </strong>
+          </div>
+          {!spotlight && city && (
+            <div className="new-year-cities">
+              <span>{next ? "Up next" : "Now celebrating"}</span>
+              {city.places.map(({ name, Flag }) => (
+                <span key={name}>
+                  {Flag && <Flag aria-hidden="true" />}
+                  {name}
+                </span>
+              ))}
+              {cityTime && (
+                <time data-off-hour={cityEnd ? true : undefined}>
+                  {digits(cityTime)}
+                </time>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {fireworks && !reduceMotion && showEnd > now && (
+        <NewYearFireworks
+          finale={finale}
+          ends={showEnd}
+          volume={fireworkVolume}
+          playerVolume={playerVolume}
+        />
+      )}
+    </>
   );
 }

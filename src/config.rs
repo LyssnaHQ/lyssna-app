@@ -313,9 +313,26 @@ pub struct Settings {
     pub lyrics_visualiser: bool,
     /// The visualiser's opacity, in percent.
     pub lyrics_visualiser_opacity: u8,
-    /// Seasonal effects: snow behind winter songs while the season runs, and
-    /// a countdown and fireworks at New Year.
+    /// Snow behind the lyrics during Lyssna's winter event.
     pub lyrics_snowfall: bool,
+    /// Snow on every song in season, not only winter songs.
+    pub lyrics_snow_all: bool,
+    /// Snow density, flake size and fall speed in percent; wind from -100
+    /// (left) to 100 (right).
+    pub lyrics_snow_density: u16,
+    pub lyrics_snow_size: u16,
+    pub lyrics_snow_speed: u16,
+    pub lyrics_snow_wind: i16,
+    pub lyrics_snow_music: bool,
+    pub lyrics_snow_frost: bool,
+    pub lyrics_snow_glow: bool,
+    /// Unset follows `lyrics_snowfall`, which used to cover New Year too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lyrics_new_year_countdown: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lyrics_new_year_fireworks: Option<bool>,
+    pub lyrics_new_year_firework_volume: u8,
+    pub lyrics_new_year_every_midnight: bool,
     /// In Minimal lyrics mode, lines sung over an earlier line stay dimmed.
     pub lyrics_keep_overlaps: bool,
     /// Unique Word Filters: "off", "gibberish", or "lower" or "upper" case.
@@ -515,6 +532,18 @@ impl Default for Settings {
             lyrics_visualiser: false,
             lyrics_visualiser_opacity: 40,
             lyrics_snowfall: true,
+            lyrics_snow_all: false,
+            lyrics_snow_density: 100,
+            lyrics_snow_size: 100,
+            lyrics_snow_speed: 100,
+            lyrics_snow_wind: 0,
+            lyrics_snow_music: true,
+            lyrics_snow_frost: false,
+            lyrics_snow_glow: false,
+            lyrics_new_year_countdown: None,
+            lyrics_new_year_fireworks: None,
+            lyrics_new_year_firework_volume: 30,
+            lyrics_new_year_every_midnight: false,
             lyrics_keep_overlaps: true,
             lyrics_word_filter: "off".into(),
             lyrics_line_hover: false,
@@ -671,6 +700,11 @@ impl Settings {
     pub fn clean_lyrics_options(&mut self) {
         self.lyrics_early_scroll_ms = self.lyrics_early_scroll_ms.min(800);
         self.lyrics_visualiser_opacity = self.lyrics_visualiser_opacity.clamp(5, 100);
+        self.lyrics_snow_density = self.lyrics_snow_density.clamp(25, 200);
+        self.lyrics_snow_size = self.lyrics_snow_size.clamp(50, 200);
+        self.lyrics_snow_speed = self.lyrics_snow_speed.clamp(25, 200);
+        self.lyrics_snow_wind = self.lyrics_snow_wind.clamp(-100, 100);
+        self.lyrics_new_year_firework_volume = self.lyrics_new_year_firework_volume.min(100);
         self.lyrics_background_blur = self.lyrics_background_blur.min(48);
         self.lyrics_background_brightness = self.lyrics_background_brightness.min(150);
         if !matches!(self.ttml_reviewer.as_str(), "off" | "temporary" | "always") {

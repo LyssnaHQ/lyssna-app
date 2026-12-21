@@ -1066,7 +1066,7 @@ export function SpaceGravityLyrics({
       reduceMotion,
     );
     animator.current = instance;
-    return () => instance.dispose();
+    return instance.attachClock(stage.current);
   }, [lyrics, reduceMotion, tuningKey]);
   const lastTime = useRef(time);
   useLayoutEffect(() => {
