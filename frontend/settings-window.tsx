@@ -2701,7 +2701,7 @@ export function SettingsWindow({
               "lyrics_new_year_lower_music",
               seasonal.lowerMusic,
               "Turn music down for the countdown",
-              "Ease the volume down for the last ten seconds, then back up after the fireworks. Changing the volume yourself takes over.",
+              "Ease the volume down a little for the last ten seconds, then back up after the fireworks. Changing the volume yourself takes over.",
               "seasonal new year duck quieter volume",
             ),
             seasonalFlag(

@@ -7,7 +7,12 @@ import {
   type CSSProperties,
 } from "react";
 import { countdownAudio } from "./countdown-audio";
-import { onWindowShown, volumeDuck, windowShown } from "./volume-duck";
+import {
+  loudness,
+  onWindowShown,
+  volumeDuck,
+  windowShown,
+} from "./volume-duck";
 import { useCountdownPlacement } from "./countdown-placement";
 import { NewYearFireworks } from "./new-year-fireworks";
 import { NewYearEmbers } from "./new-year-embers";
@@ -197,9 +202,11 @@ export function SeasonalEffects({
   // Effects keep the loudness the listener chose while the music is lower.
   const [effectsVolume] = useState(
     () => () =>
-      volumeDuck.chosen === undefined
-        ? player.current.playerVolume()
-        : volumeDuck.chosen / 100,
+      loudness(
+        volumeDuck.chosen === undefined
+          ? player.current.playerVolume()
+          : volumeDuck.chosen / 100,
+      ),
   );
   const soundLevel = useRef(fireworkVolume);
   soundLevel.current = fireworkVolume;

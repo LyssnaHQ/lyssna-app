@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { volumeDuck } from "./volume-duck";
+import { loudness, volumeDuck } from "./volume-duck";
 
 let volume = 80;
 const sent: number[] = [];
@@ -32,7 +32,7 @@ afterEach(() => {
 it("eases the volume down in small steps and back to where it was", () => {
   volumeDuck.lower(player);
   vi.advanceTimersByTime(3000);
-  expect(volume).toBe(28);
+  expect(volume).toBe(67);
   expect(volumeDuck.chosen).toBe(80);
   const steps = sent.map(
     (value, index) => (index ? sent[index - 1] : 80) - value,
@@ -44,6 +44,19 @@ it("eases the volume down in small steps and back to where it was", () => {
   expect(volume).toBe(80);
   expect(volumeDuck.chosen).toBeUndefined();
   expect(localStorage.getItem("lyssna.volume-duck")).toBeNull();
+});
+
+it("keeps the music audible at low volumes", () => {
+  volume = 10;
+  volumeDuck.lower(player);
+  vi.advanceTimersByTime(3000);
+  expect(volume).toBe(5);
+});
+
+it("follows the player's volume curve", () => {
+  expect(loudness(1)).toBe(1);
+  expect(loudness(0.8)).toBeCloseTo(0.251, 3);
+  expect(loudness(0)).toBe(0);
 });
 
 it("leaves a volume the listener sets alone", () => {

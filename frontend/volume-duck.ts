@@ -1,9 +1,14 @@
 import { windowActivity, onWindowActivity } from "./window-activity";
 
 const STORE_KEY = "lyssna.volume-duck";
-const SHARE = 0.35;
+// The player spreads 60 dB over its 100 steps, so this is about 8 dB.
+const DROP = 13;
 const DOWN_MS = 2500;
 const UP_MS = 3500;
+
+/** How loud the player is at a volume from 0 to 1, on its own 60 dB curve. */
+export const loudness = (volume: number) =>
+  volume > 0 ? 10 ** (3 * (Math.min(1, volume) - 1)) : 0;
 
 type Player = {
   /** The player's volume, 0 to 100. */
@@ -32,7 +37,7 @@ class VolumeDuck {
       const volume = Math.round(player.read());
       if (volume < 5) return;
       this.base = this.level = volume;
-      this.low = Math.round(volume * SHARE);
+      this.low = Math.max(volume - DROP, Math.round(volume / 2));
       this.remember();
     }
     this.ramp(this.low, DOWN_MS, stepMs);
