@@ -415,6 +415,7 @@
 }
 .lyrics-settings-search,
 .lyrics-settings-account,
+.lyrics-settings-seasonal,
 .lyrics-settings-head .icon-button {
   display: flex;
   align-items: center;
@@ -434,6 +435,13 @@
 }
 .lyrics-settings-search {
   width: 200px;
+}
+.lyrics-settings-seasonal {
+  flex: 0 0 32px;
+  justify-content: center;
+  padding: 0;
+  color: light-dark(#000, #fff);
+  cursor: pointer;
 }
 .lyrics-settings-account {
   flex: none;
@@ -469,6 +477,7 @@
 }
 .lyrics-settings-search:focus-within,
 .lyrics-settings-account:is(:focus-visible, :hover),
+.lyrics-settings-seasonal:is(:focus-visible, :hover, [aria-pressed="true"]),
 .lyrics-settings-head .icon-button:is(:focus-visible, :hover) {
   background: var(--lyssna-button-hover);
   box-shadow: inset 0 0 0 1px light-dark(#00000040, #ffffff40);

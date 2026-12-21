@@ -8192,6 +8192,9 @@ button.contributor-avatar {
    so over them but under the lyrics and artwork; tinted by the cover. */
 .lyrics-snowfall {
   color: light-dark(#6f9cc2, #e9f5ff);
+}
+.lyrics-snowfall,
+.lyrics-new-year-fireworks {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -8199,6 +8202,301 @@ button.contributor-avatar {
   height: 100%;
   pointer-events: none;
 }
+/* Seasonal effects, as in Lyssna Lyrics. */
+[data-icy-glow] {
+  --lyric-glow-rgb: 112 210 255;
+  --lyric-glow-color: rgb(var(--lyric-glow-rgb));
+}
+
+[data-icy-glow] .lyric-line.active .lyric-plain {
+  filter: drop-shadow(0 0 .22em rgb(var(--lyric-glow-rgb) / .48));
+}
+
+[data-frost]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    url("./winter-frost.svg") repeat 0 0 / 520px 360px,
+    url("./winter-frost.svg") repeat 93px -71px / 347px 240px,
+    radial-gradient(ellipse at center, transparent 60%, #ade3ff45);
+  box-shadow: inset 0 0 6px #effcff59, inset 0 0 38px #82cfff55;
+  mask-image:
+    linear-gradient(to right, #000, transparent min(12%, 80px), transparent max(88%, 100% - 80px), #000),
+    linear-gradient(to bottom, #000, transparent min(12%, 80px), transparent max(88%, 100% - 80px), #000);
+}
+
+[data-lyric-launched] {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.lyrics-new-year-fireworks {
+  z-index: 3;
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse, #0009, #000 72%);
+}
+
+.lyrics-new-year-countdown {
+  position: absolute;
+  top: 18px;
+  left: 22px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  --countdown-green: #65f599;
+  color: var(--countdown-green);
+  font-family: var(--lyric-font, inherit);
+  direction: ltr;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+
+.lyrics-new-year-countdown:not([data-spotlight]) {
+  display: grid;
+  grid-template-columns: 52px 146px;
+  justify-content: center;
+  gap: 9px 10px;
+  width: 258px;
+  text-shadow: 0 1px 2px #0009;
+}
+
+.lyrics-new-year-countdown[data-dock]:not([data-spotlight]) {
+  left: var(--clock-x);
+  top: var(--clock-y);
+  transform-origin: top left;
+  transform: scale(var(--clock-scale));
+}
+
+.lyrics-new-year-countdown[data-dock="canvas"]:not([data-spotlight]) {
+  top: auto;
+  bottom: calc(34px + var(--canvas-toolbar-offset, 0px));
+  transform-origin: bottom left;
+  justify-content: start;
+}
+
+[data-dock="canvas"] .new-year-cities {
+  justify-self: start;
+  transform-origin: left;
+}
+
+[data-dock="canvas"] > :is(.new-year-dial, .new-year-face, .new-year-cities) {
+  translate: 0 var(--canvas-row-shift, 0px);
+}
+
+.artwork-right .lyrics-new-year-countdown[data-dock="canvas"]:not([data-spotlight]) {
+  justify-content: end;
+}
+
+.artwork-right [data-dock="canvas"] .new-year-cities {
+  justify-self: end;
+  transform-origin: right;
+}
+
+.immersive .lyrics-new-year-countdown[data-dock="canvas"] {
+  translate: 0 calc(-1 * var(--lyrics-dock-lift, 0px));
+  transition: translate 350ms cubic-bezier(0.2, 0.7, 0.25, 1) 200ms;
+}
+
+.immersive .lyrics-page:is([data-tools="awake"], [data-seeking="true"], :has(:focus-visible)) .lyrics-new-year-countdown[data-dock="canvas"] {
+  transition: translate 220ms cubic-bezier(0.2, 0.7, 0.25, 1);
+}
+
+.new-year-dial {
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #081b1280;
+}
+
+.new-year-ring {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  contain: paint;
+}
+
+.new-year-ring > g {
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.new-year-ring [data-ring="hour"] {
+  color: #abffcb;
+}
+
+.new-year-ring [data-ring="minute"] {
+  color: #47ec86;
+}
+
+.new-year-ring [data-ring="city"] {
+  color: #46e8c5;
+}
+
+.new-year-dial > svg:not(.new-year-ring) {
+  grid-area: 1 / 1;
+  width: 42%;
+  height: 42%;
+  color: white;
+}
+
+.new-year-face {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.new-year-cities {
+  grid-column: 1 / -1;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #f5fff9;
+  transform: scale(var(--city-scale, 1));
+}
+
+.new-year-cities > span {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.new-year-cities > :first-child {
+  font-weight: 700;
+  color: var(--countdown-green);
+}
+
+.new-year-cities svg {
+  width: 15px;
+  height: 10px;
+  border-radius: 1.5px;
+}
+
+.new-year-cities time {
+  font-size: 10px;
+  color: #dcffe9;
+}
+
+.new-year-cities time[data-off-hour],
+.new-year-cities time[data-off-hour] .new-year-separator {
+  color: #46e8c5;
+}
+
+.new-year-face > span {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .035em;
+}
+
+.new-year-face strong {
+  font-size: 27px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.new-year-separator {
+  color: var(--countdown-green);
+}
+
+/* Reserve each digit's space even when a custom font has proportional numerals. */
+.lyrics-new-year-countdown:not([data-spotlight], [data-midnight]) .new-year-face strong,
+.new-year-cities time {
+  display: grid;
+  grid-template-columns: repeat(2, .72em .72em .36em) .72em .72em;
+  justify-items: center;
+}
+
+.lyrics-new-year-countdown[data-spotlight] {
+  --dial: min(34cqw, 46vh, 420px);
+  top: 45%;
+  left: 24%;
+  transform: translate(-50%, -50%);
+  width: var(--dial);
+  height: var(--dial);
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  border: none;
+  background: radial-gradient(circle closest-side, #104f35, #082a20 72%, #041c13);
+  box-shadow: 0 0 48px #1ed76045, 0 0 100px #001f16bc;
+}
+
+.artwork-right .lyrics-new-year-countdown[data-spotlight] { left: 76%; }
+
+.lyrics-new-year-countdown[data-spotlight] .new-year-dial {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  background: none;
+}
+
+.lyrics-new-year-countdown[data-spotlight] .new-year-face {
+  gap: calc(var(--dial) * .03);
+  padding-top: 4%;
+}
+
+.lyrics-new-year-countdown[data-spotlight] span { font-size: calc(var(--dial) * .042); }
+.lyrics-new-year-countdown[data-spotlight] strong { font-size: calc(var(--dial) * .38); }
+.lyrics-new-year-countdown[data-spotlight][data-midnight] strong {
+  font-size: calc(var(--dial) * .217);
+  letter-spacing: -.04em;
+}
+
+:is(.narrow, .no-artwork, .no-lyrics) .lyrics-new-year-countdown[data-spotlight] {
+  --dial: min(58cqw, 30vh, 250px);
+  left: 50%;
+  top: 24%;
+}
+
+@container (max-width: 620px) {
+  .lyrics-new-year-countdown:not([data-spotlight]) {
+    top: 64px;
+    left: 50%;
+    transform: translateX(-50%) scale(.82);
+    transform-origin: top;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion][data-countdown-exit] :is(.new-year-face, .new-year-cities, .new-year-dial > svg:not(.new-year-ring)) {
+    animation: lyssna-countdown-exit 420ms ease-in 500ms forwards;
+  }
+  .lyrics-new-year-countdown[data-motion][data-spotlight] strong {
+    animation: lyssna-count-in .55s cubic-bezier(.18,.86,.3,1.2);
+  }
+  .lyrics-new-year-countdown[data-motion][data-midnight][data-spotlight] {
+    animation: lyssna-midnight-glow 2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes lyssna-count-in {
+  from { transform: translateY(8%) scale(.72); }
+  to { transform: none; }
+}
+
+@keyframes lyssna-countdown-exit {
+  to { opacity: 0; }
+}
+
+@keyframes lyssna-midnight-glow {
+  to { box-shadow: 0 0 80px #32fa7999, 0 0 150px #39ffbf60; }
+}
+
 .lyrics-visualiser {
   position: absolute;
   inset: auto 0 0;

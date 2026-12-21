@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="360" viewBox="0 0 520 360">
+  <defs>
+    <path id="fern" d="M0 0V-38M0-6l-8-8m8 8 8-8M0-13l-13-13m13 13 13-13M0-20l-9-9m9 9 9-9M0-27l-6-6m6 6 6-6M-8-21v-6m0 6h-6m22 0v-6m0 6h6" />
+    <g id="crystal">
+      <use href="#fern"/><use href="#fern" transform="rotate(60)"/>
+      <use href="#fern" transform="rotate(120)"/><use href="#fern" transform="rotate(180)"/>
+      <use href="#fern" transform="rotate(240)"/><use href="#fern" transform="rotate(300)"/>
+    </g>
+    <g id="spray">
+      <use href="#fern" transform="scale(1 1.45)"/>
+      <use href="#fern" transform="translate(0 -9) rotate(56) scale(.84)"/>
+      <use href="#fern" transform="translate(0 -19) rotate(-48) scale(.65)"/>
+      <use href="#fern" transform="rotate(-71) scale(.9)"/>
+      <path d="M4-3l14-6m-6 3 3-6M-6-32l-4-14m26 17 7-13M-20-9l-6-14M3-49l6-9"/>
+    </g>
+  </defs>
+  <g stroke="#d7f5ff" stroke-linecap="round" fill="none" opacity=".33">
+    <use href="#spray" transform="translate(23 8) rotate(136)"/>
+    <use href="#crystal" transform="translate(83 34) rotate(17) scale(.72)"/>
+    <use href="#spray" transform="translate(162 12) rotate(201) scale(.6)"/>
+    <use href="#crystal" transform="translate(307 46) rotate(-8) scale(1.06)" opacity=".66"/>
+    <use href="#spray" transform="translate(386 4) rotate(148) scale(.94)"/>
+    <use href="#crystal" transform="translate(422 28) rotate(25) scale(.45)" stroke-width="1.6"/>
+    <use href="#spray" transform="translate(506 81) rotate(-81)"/>
+    <use href="#crystal" transform="translate(28 136) rotate(32) scale(.55)"/>
+    <use href="#spray" transform="translate(10 163) rotate(97) scale(.78)"/>
+    <use href="#spray" transform="translate(130 109) rotate(114)"/>
+    <use href="#crystal" transform="translate(218 176) rotate(12) scale(.86)"/>
+    <use href="#spray" transform="translate(245 154) rotate(29) scale(.85)"/>
+    <use href="#spray" transform="translate(377 176) rotate(-54) scale(1.2)" opacity=".72"/>
+    <use href="#crystal" transform="translate(481 205) rotate(7) scale(.8)"/>
+    <use href="#spray" transform="translate(512 272) rotate(-63) scale(.7)"/>
+    <use href="#spray" transform="translate(5 281) rotate(55)"/>
+    <use href="#crystal" transform="translate(48 304) rotate(-18) scale(.91)"/>
+    <use href="#spray" transform="translate(139 341) rotate(-27)"/>
+    <use href="#crystal" transform="translate(186 332) rotate(26) scale(.49)"/>
+    <use href="#spray" transform="translate(189 292) rotate(54) scale(1.2)"/>
+    <use href="#crystal" transform="translate(329 257) rotate(42) scale(.64)"/>
+    <use href="#spray" transform="translate(407 355) rotate(9) scale(1.14)"/>
+    <use href="#spray" transform="translate(446 342) rotate(68) scale(.75)"/>
+  </g>
+</svg>

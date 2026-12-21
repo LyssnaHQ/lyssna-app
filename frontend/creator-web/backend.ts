@@ -455,6 +455,20 @@ const SUBMIT_FAILURES: Record<string, string> = {
     "Fix the problems the formatting reviewer found before submitting",
 };
 
+// The API's open_limit message ("you have 3 open submissions; your tier
+// allows 3") carries the numbers only in its wording.
+export function openLimitText(message?: string) {
+  const numbers = (message ?? "").match(/\d+/g)?.map(Number) ?? [];
+  const [open, limit] = numbers;
+  const reached =
+    numbers.length !== 2
+      ? "You have as many submissions waiting for review as your account can have open at a time"
+      : limit === 1
+        ? "You already have a submission waiting for review, and your account can have 1 open at a time"
+        : `You have ${open} submissions waiting for review, and your account can have ${limit} open at a time`;
+  return `${reached}. Submit this once a reviewer approves or rejects one of them. The limit goes up as more of your lyrics are approved`;
+}
+
 type FormatChoice = { contentVersion?: string; disputes?: unknown[] };
 
 const formatFields = (format?: FormatChoice) => ({
@@ -508,6 +522,8 @@ async function submit(
   const { failed, failure } = sent;
   if (failed === 401 && failure?.error !== "invalid_key")
     throw new Error("Sign in to Lyssna to submit lyrics");
+  if (failure?.error === "open_limit")
+    throw new Error(openLimitText(failure.message));
   throw new Error(
     SUBMIT_FAILURES[failure?.error] ??
       failure?.message ??

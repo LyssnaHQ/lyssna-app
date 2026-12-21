@@ -120,7 +120,7 @@ export function useStoredVoiceColors(uri?: string) {
 /** Asks for the colours of a song's artists once a run of edits settles. */
 export function useVoiceColorFetch(voices: readonly string[]) {
   const names = useMemo(() => {
-    if (new Set(voices.map(voiceKey).filter(Boolean)).size < 2) return "";
+    if (!voices.some((voice) => voiceKey(voice))) return "";
     return JSON.stringify(
       [
         ...new Map(
