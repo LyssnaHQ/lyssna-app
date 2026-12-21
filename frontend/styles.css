@@ -6999,6 +6999,10 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   border-radius: 0;
   box-shadow: none;
 }
+/* Like the lyrics page, the loop's top edge fades into the ambience. */
+.canvas-hero > .canvas-artwork {
+  mask-image: linear-gradient(transparent, #0005 8%, #000 16%);
+}
 .canvas-hero > .now-artwork img {
   width: 100%;
   height: 100%;
@@ -7009,7 +7013,7 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   inset: 0;
   pointer-events: none;
   background: linear-gradient(
-    light-dark(#fffb, #000b) 0%,
+    light-dark(#fff6, #0006) 0%,
     light-dark(#fff0, #0000) 20%,
     light-dark(#fff0, #0000) 55%,
     light-dark(#fffa, #000a) 82%,
