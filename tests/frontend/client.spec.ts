@@ -21614,6 +21614,114 @@ test("a new TTML Creator draft gets sections, duet sides and a tempo by itself",
   ).not.toContainText("BPM");
 });
 
+test("line-synced lyrics start a TTML Creator draft with splits and sections", async ({
+  page,
+}) => {
+  test.slow();
+  await page.addInitScript(() => {
+    const host = window as any;
+    sessionStorage.setItem("auto-split-test", "1");
+    host.__lyssnaAccount = { id: "me", role: "user" };
+    host.__geniusText =
+      "[Verse: Juice]\nBeautiful morning yesterday\n[Chorus: Marshmello]\nRemember everything together";
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const emitLyrics = () =>
+    page.evaluate(() =>
+      (window as any).__clientTest.emit({
+        type: "lyrics",
+        uri: "spotify:track:0123456789abcdefghijkl",
+        lyrics: {
+          source: "spotify",
+          synced: true,
+          instrumental: false,
+          estimated_words: true,
+          lines: [
+            "Beautiful morning yesterday",
+            "Remember everything together",
+          ].map((text, at) => ({
+            text,
+            start_ms: 1000 + at * 3000,
+            end_ms: 3900 + at * 3000,
+            background: false,
+            opposite: false,
+            translation: "",
+            romanization: "",
+            words: text.split(" ").map((word, index) => ({
+              text: index ? ` ${word}` : word,
+              start_ms: 1000 + at * 3000 + index * 900,
+              end_ms: 1900 + at * 3000 + index * 900,
+              estimated: true,
+            })),
+          })),
+        },
+      }),
+    );
+  await emitLyrics();
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  const open = () =>
+    page
+      .locator(".player-extras")
+      .getByTitle("TTML Creator", { exact: true })
+      .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const automated = async () => {
+    await expect(creator.locator(".ttml-part")).toHaveText([
+      "Verse - Juice WRLD",
+      "Chorus - Marshmello",
+    ]);
+    await expect(
+      creator.locator(".ttml-line").first().locator(".ttml-word"),
+    ).toHaveText(["Beau", "ti", "ful", "mor", "ning", "ye", "ster", "day"]);
+  };
+  // Saved by opening it with automation off, then never edited.
+  await page.evaluate(() =>
+    localStorage.setItem("lyssna.ttml-automate-new-drafts", "0"),
+  );
+  await open();
+  const parts = creator.locator(".ttml-part");
+  await expect(creator.locator(".ttml-line").first()).toBeVisible();
+  await expect(parts).toHaveCount(0);
+  const saved = () =>
+    page.evaluate(() =>
+      localStorage.getItem(
+        "lyssna.ttml-draft.spotify:track:0123456789abcdefghijkl",
+      ),
+    );
+  await expect.poll(saved).not.toBeNull();
+  await open();
+  await expect(creator).toHaveCount(0);
+  await page.evaluate(() =>
+    localStorage.removeItem("lyssna.ttml-automate-new-drafts"),
+  );
+  await open();
+  await automated();
+  await expect.poll(saved).toContain("Marshmello");
+  // An edited draft without sections stays as it was left.
+  await open();
+  await expect(creator).toHaveCount(0);
+  await page.evaluate(() => {
+    const key = "lyssna.ttml-draft.spotify:track:0123456789abcdefghijkl";
+    const draft = JSON.parse(localStorage.getItem(key)!);
+    for (const line of draft.lines) {
+      delete line.part;
+      delete line.singer;
+    }
+    draft.lines[0].units[0].text = "Bow";
+    localStorage.setItem(key, JSON.stringify(draft));
+  });
+  await open();
+  await expect(creator.locator(".ttml-word").first()).toHaveText("Bow");
+  await page.waitForTimeout(1000);
+  await expect(parts).toHaveCount(0);
+});
+
 test("TTML Creator suggests artists' stored colours and blends groups", async ({
   page,
 }) => {

@@ -1167,6 +1167,7 @@ export function TtmlCreator({
     }
   };
   const sectionAsk = useRef(0);
+  const checkedDraft = useRef<string>(undefined);
   const automateNow = useRef(automate);
   automateNow.current = automate;
   const reviewingNow = useRef(false);
@@ -1189,7 +1190,33 @@ export function TtmlCreator({
       !canSeed(lyrics)
     )
       return;
-    if (lines.length || text.trim() || loadDraft(track.uri)) return;
+    if (lines.length || text.trim() || loadDraft(track.uri)) {
+      // Opening a song saves its draft, so one nobody has edited since still
+      // counts as new. Checked once a song, on the lines just loaded.
+      if (
+        !automate ||
+        reviewingNow.current ||
+        !lines.length ||
+        checkedDraft.current === track.uri ||
+        current.current.uri !== track.uri
+      )
+        return;
+      checkedDraft.current = track.uri;
+      const draft = loadDraft(track.uri);
+      const source = joinHyphenated(fromLyrics(lyrics));
+      const now = JSON.stringify(lines);
+      if (
+        !draft ||
+        draft.metadata ||
+        source.some((line) => line.part) ||
+        JSON.stringify(joinHyphenated(draft.lines)) !== now ||
+        ![source, prepareDraft.current(source)].some(
+          (untouched) => JSON.stringify(untouched) === now,
+        )
+      )
+        return;
+    }
+    checkedDraft.current = track.uri;
     const seeded = prepareDraft.current(joinHyphenated(fromLyrics(lyrics)));
     if (!seeded.length) return;
     setLinesRaw(seeded);
@@ -1204,9 +1231,10 @@ export function TtmlCreator({
     guideReady,
     state.lyrics,
     state.lyrics_uri,
-    lines.length,
+    lines,
     text,
     metadata,
+    automate,
   ]);
 
   const lastDraftInputs = useRef<{
