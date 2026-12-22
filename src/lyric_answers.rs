@@ -59,8 +59,6 @@ impl Reply {
 struct Kept {
     /// `None` when the answer was that there is nothing.
     body: Option<String>,
-    /// Whether the answer said Apple Music has nothing either.
-    apple_none: bool,
     etag: Option<String>,
     max_age: Duration,
     fresh_until: Instant,
@@ -89,15 +87,6 @@ pub(crate) fn forget_all() {
     answers.kept.clear();
     answers.cooling.clear();
     answers.cleared += 1;
-}
-
-/// Whether a kept answer for lookups under this path says Apple Music has
-/// no lyrics for the song.
-pub(crate) fn apple_has_none(path: &str) -> bool {
-    answers()
-        .kept
-        .iter()
-        .any(|(url, kept)| kept.apple_none && url.contains(path))
 }
 
 /// The body at `url`, `None` for a 404. A kept answer is used while fresh,
@@ -153,7 +142,6 @@ pub(crate) fn ask(
     };
     let mut answers = answers();
     let max_age = reply.max_age();
-    let apple_none = reply.body.contains("\"apple_music\":\"none\"");
     let body = match reply.status {
         304 => {
             let Some(kept) = answers.kept.get_mut(url) else {
@@ -190,7 +178,6 @@ pub(crate) fn ask(
             url.to_owned(),
             Kept {
                 body: body.clone(),
-                apple_none,
                 etag: reply.etag,
                 max_age,
                 fresh_until: now + max_age.saturating_sub(Duration::from_secs(reply.age)),

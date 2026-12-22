@@ -87,12 +87,6 @@ pub fn apple_was_unavailable(uri: &str) -> bool {
     })
 }
 
-/// Whether Lyssna, just asked about this song, said Apple Music has nothing.
-pub(crate) fn apple_has_none(track: &Track) -> bool {
-    spotify_id(track)
-        .is_some_and(|id| crate::lyric_answers::apple_has_none(&format!("/lyrics/spotify/{id}?")))
-}
-
 pub(crate) fn spotify_id(track: &Track) -> Option<&str> {
     track.id.as_deref().filter(|id| {
         !track.is_local && id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())

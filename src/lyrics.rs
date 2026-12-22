@@ -490,32 +490,8 @@ enum SourcePick {
     Shown { network: bool },
     /// The TTML Creator's: the best timing any source has.
     BestTiming,
-    /// The next song's: Lyssna or Apple Music, whichever is asked first.
-    /// The other sources wait until it plays.
-    Ahead,
     /// Apple Music's alone.
     Apple,
-}
-
-/// Fetches and keeps the next song's lyrics from the first source, when
-/// that is Lyssna or Apple Music, so they show at once.
-pub fn fetch_ahead(
-    client: &Client,
-    track: &Track,
-    native: &crate::native::NativeControls,
-) -> Result<()> {
-    let root = data_dir()?.join("lyrics");
-    if load_local_in(&root.join("local"), track).is_none() {
-        fetch_sources(
-            client,
-            track,
-            native,
-            root,
-            track_key(track),
-            SourcePick::Ahead,
-        )?;
-    }
-    Ok(())
 }
 
 /// The writers Apple Music's lyrics name, for a song nothing else credits.
@@ -560,7 +536,6 @@ fn fetch_sources(
     // background and keep their own saved answers.
     let cache = std::sync::Arc::new(SourceCache { root, key, network });
     let song_source = crate::lyric_sources::song_source(&track.uri);
-    let playing = track;
     let (client, track, native) = (client.clone(), track.clone(), native.clone());
     let sources = crate::lyric_sources::enabled();
     let fetch = move |source: &str| -> Result<Lyrics> {
@@ -639,25 +614,6 @@ fn fetch_sources(
     let fetch: crate::lyric_sources::SourceFetch = std::sync::Arc::new(fetch);
     if matches!(pick, SourcePick::Apple) {
         return fetch("apple");
-    }
-    if matches!(pick, SourcePick::Ahead) {
-        let first = song_source.or_else(|| sources.first().cloned());
-        return match first.as_deref() {
-            Some("lyssna") => match fetch("lyssna") {
-                Err(error)
-                    if error.is::<crate::lyric_sources::Missing>()
-                        && sources.get(1).is_some_and(|next| next == "apple")
-                        && !crate::lyssna_lyrics::apple_has_none(playing) =>
-                {
-                    fetch("apple")
-                }
-                result => result,
-            },
-            Some("apple") => fetch("apple"),
-            _ => Err(anyhow::anyhow!(
-                "The first source waits until the song plays"
-            )),
-        };
     }
     if matches!(pick, SourcePick::BestTiming) {
         let order: Vec<String> =

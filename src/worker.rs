@@ -553,7 +553,7 @@ impl Worker {
                     LyricCommand::Prefetch(track, _) => {
                         let (client, native) = (client.clone(), lyric_native.clone());
                         thread::spawn(move || {
-                            let _ = lyrics::fetch_ahead(&client, &track, &native);
+                            let _ = lyrics::fetch(&client, &track, &native);
                         });
                         continue;
                     }
@@ -2135,8 +2135,7 @@ impl Backend {
                         .iter()
                         .filter_map(|track| track.artists.first()?.id.clone())
                         .collect();
-                    // One song only: the one after may never play.
-                    for track in next.into_iter().take(1) {
+                    for track in next {
                         let _ = self
                             .lyrics
                             .send(LyricCommand::Prefetch(track, token.clone()));
