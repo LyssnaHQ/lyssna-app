@@ -3128,6 +3128,44 @@ test("Home shelves keep header, player and DJ inside the window", async ({
   await expect(shelf).not.toHaveClass(/clipped/);
   await shelf.evaluate((element) => (element.scrollLeft = 0));
   await expect(shelf).toHaveClass(/clipped/);
+  // Hovering the row shows an arrow at the side that still has cards.
+  const next = page.getByRole("button", { name: "Scroll right" });
+  const previous = page.getByRole("button", { name: "Scroll left" });
+  await expect(previous).toHaveCount(0);
+  await page.mouse.move(5, 5);
+  await expect(next).toHaveCSS("opacity", "0");
+  await shelf.hover();
+  await expect(next).toHaveCSS("opacity", "1");
+  for (const glass of [false, true]) {
+    await page
+      .locator(".application")
+      .evaluate(
+        (element, on) => element.classList.toggle("liquid-glass", on),
+        glass,
+      );
+    const offset = await next.evaluate((button) => {
+      const middle = (element: Element) => {
+        const box = element.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      };
+      const box = middle(button);
+      const icon = middle(button.querySelector("svg path")!);
+      const art = middle(document.querySelector(".home-card-art")!);
+      return [icon.x - box.x, icon.y - box.y, art.y - box.y];
+    });
+    for (const distance of offset)
+      expect(Math.abs(distance)).toBeLessThanOrEqual(0.5);
+  }
+  await page
+    .locator(".application")
+    .evaluate((element) => element.classList.remove("liquid-glass"));
+  await next.click();
+  await expect(previous).toBeVisible();
+  await expect
+    .poll(() => shelf.evaluate((element) => element.scrollLeft))
+    .toBeGreaterThan(100);
+  await previous.click();
+  await expect(previous).toHaveCount(0);
   await page.getByRole("button", { name: "Show all", exact: true }).click();
   await expect(shelf).toHaveClass(/expanded/);
   await expect(shelf).not.toHaveClass(/clipped/);

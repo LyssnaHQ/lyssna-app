@@ -182,11 +182,15 @@
   color: light-dark(#000, #fff);
   text-decoration: underline;
 }
+.home-shelf-row {
+  --shelf-card: clamp(150px, 16cqi, 210px);
+  position: relative;
+}
 /* One row, clipped at the edge like Spotify; Show all wraps the rest. */
 .home-shelf-items {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: clamp(150px, 16cqi, 210px);
+  grid-auto-columns: var(--shelf-card);
   gap: 24px;
   /* Trackpads and Shift+wheel scroll the row sideways. */
   overflow-x: auto;
@@ -196,7 +200,7 @@
   padding: 0 0 8px;
 }
 /* Clipped rows run on to the panel edge, like Spotify, and ease out. */
-.personal-home .home-shelf-items:not(.expanded) {
+.personal-home .home-shelf-row:not(.expanded) {
   margin-right: -36px;
 }
 .home-shelf-items.clipped {
@@ -209,6 +213,36 @@
   );
   -webkit-mask-image: var(--fade);
   mask-image: var(--fade);
+}
+.home-shelf-step {
+  position: absolute;
+  z-index: 1;
+  /* Level with the middle of the artwork, not of the whole card. */
+  top: calc(var(--shelf-card) / 2 - 20px);
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: light-dark(#fff, #2a2a2a);
+  color: light-dark(#0b0b0b, #fff);
+  box-shadow: 0 4px 16px #0006;
+  opacity: 0;
+  transition:
+    opacity 0.15s,
+    background 0.15s;
+}
+.home-shelf-step.previous {
+  left: 8px;
+}
+.home-shelf-step.next {
+  right: 12px;
+}
+.home-shelf-row:hover .home-shelf-step {
+  opacity: 1;
+}
+.home-shelf-step:hover {
+  background: light-dark(#ececec, #3a3a3a);
 }
 .home-shelf-items.expanded {
   grid-auto-flow: row;
@@ -423,11 +457,13 @@
   .personal-home {
     padding: 0 18px 32px;
   }
-  .personal-home .home-shelf-items:not(.expanded) {
+  .personal-home .home-shelf-row:not(.expanded) {
     margin-right: -18px;
   }
+  .home-shelf-row {
+    --shelf-card: 150px;
+  }
   .home-shelf-items {
-    grid-auto-columns: 150px;
     gap: 16px;
   }
   .home-shelf-heading h2 {

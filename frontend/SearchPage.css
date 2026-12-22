@@ -202,8 +202,10 @@
 .search-page .home-shelf-heading {
   margin-bottom: 2px;
 }
+.search-page .home-shelf-row {
+  --shelf-card: clamp(136px, 16vw, 188px);
+}
 .search-page .home-shelf-items {
-  grid-auto-columns: clamp(136px, 16vw, 188px);
   gap: 20px;
 }
 .search-page .home-card-title {

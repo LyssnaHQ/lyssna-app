@@ -771,7 +771,7 @@
   min-width: 0;
   container-type: inline-size;
 }
-.profile-sections .home-shelf-items:not(.expanded) {
+.profile-sections .home-shelf-row:not(.expanded) {
   margin-right: -36px;
 }
 .home-shelf-heading .home-shelf-note {
