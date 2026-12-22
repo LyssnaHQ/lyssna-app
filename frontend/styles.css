@@ -6984,6 +6984,8 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
 .canvas-hero {
   position: relative;
   margin: -17px -18px -104px;
+  /* With an auto width, max-height narrows the video too and leaves a gap. */
+  width: calc(100% + 36px);
   aspect-ratio: 9 / 16;
   max-height: 82vh;
   overflow: hidden;

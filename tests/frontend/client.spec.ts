@@ -18996,6 +18996,33 @@ test("Your Library and Now playing keep their dragged widths", async ({
   await expect(page.locator("aside.now-playing")).toHaveCSS("width", "450px");
 });
 
+test("Canvas fills a wide Now playing panel in a short window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await startClient(page);
+  await page.evaluate(({ uri, settings }) => {
+    const host = (window as any).__clientTest;
+    host.emit({ type: "settings", settings });
+    host.emit({
+      type: "canvas",
+      uri,
+      url: "https://canvas.example.test/loop.mp4",
+    });
+  }, { uri: track.uri, settings: { ...emptyState.settings, now_playing_width: 520 } });
+  const panel = page.locator("aside.now-playing");
+  await expect(panel).toHaveCSS("width", "520px");
+  await expect(page.locator(".canvas-hero")).toBeVisible();
+  const [outer, hero] = await Promise.all([
+    panel.boundingBox(),
+    page.locator(".canvas-hero").boundingBox(),
+  ]);
+  expect(Math.abs(hero!.x - outer!.x)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(hero!.x + hero!.width - outer!.x - outer!.width),
+  ).toBeLessThanOrEqual(1);
+});
+
 test("Listen on a creator profile plays the song in Lyssna", async ({
   page,
 }) => {
