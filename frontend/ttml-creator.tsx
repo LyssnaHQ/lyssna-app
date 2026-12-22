@@ -5176,7 +5176,17 @@ export function TtmlCreator({
               )}
               <button
                 className="primary"
-                onClick={applyText}
+                onClick={() => {
+                  try {
+                    applyText();
+                  } catch (error) {
+                    console.error("Could not apply the lyrics text:", error);
+                    notify(
+                      `Couldn't apply the lyrics: ${error instanceof Error ? error.message : String(error)}`,
+                      true,
+                    );
+                  }
+                }}
                 disabled={!text.trim()}
               >
                 Done

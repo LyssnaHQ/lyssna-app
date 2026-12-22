@@ -515,17 +515,21 @@ export function keepTimings(
           romanization: match.romanization,
           ...(match.lineTiming && { lineTiming: match.lineTiming }),
           ...(match.sungBy && { sungBy: match.sungBy }),
-          units: line.units.map((unit, index) => ({
-            ...unit,
-            start: match.units[index].start,
-            end: match.units[index].end,
-            ...(match.units[index].roman && {
-              roman: match.units[index].roman,
-            }),
-            ...(match.units[index].sungBy && {
-              sungBy: match.units[index].sungBy,
-            }),
-          })),
+          // A unit holding a space or "|" reads back as several, so keep it whole.
+          units:
+            line.units.length !== match.units.length
+              ? match.units
+              : line.units.map((unit, index) => ({
+                  ...unit,
+                  start: match.units[index].start,
+                  end: match.units[index].end,
+                  ...(match.units[index].roman && {
+                    roman: match.units[index].roman,
+                  }),
+                  ...(match.units[index].sungBy && {
+                    sungBy: match.units[index].sungBy,
+                  }),
+                })),
         }
       : line;
   });

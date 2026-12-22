@@ -399,6 +399,17 @@ describe("TTML Creator model", () => {
     expect(edited[1].units[0].start).toBeUndefined();
   });
 
+  it.each(["hello world", "a|b"])(
+    "keeps a single timed unit holding %j through a text round trip",
+    (text) => {
+      const lines = timeAll("word again");
+      lines[0].units[0].text = text;
+      expect(keepTimings(lines, parseText(toText(lines)))[0].units).toEqual(
+        lines[0].units,
+      );
+    },
+  );
+
   it("starts an exported line at its first exported word", () => {
     const lines = timeAll("No clubs" + String.fromCharCode(10) + "No cars");
     lines[1].units.push({ text: "", start: 0, joined: true });
