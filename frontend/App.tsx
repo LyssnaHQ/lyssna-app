@@ -1086,6 +1086,7 @@ function App() {
     fileInput = useRef<HTMLInputElement>(null),
     searchInput = useRef<HTMLInputElement>(null),
     mainScroll = useRef<HTMLDivElement>(null),
+    pageScroll = useRef(0),
     trackTable = useRef<HTMLDivElement>(null),
     // Liked Songs started from the sidebar plays once its songs arrive.
     likedPlay = useRef(false),
@@ -1244,6 +1245,7 @@ function App() {
         });
       openedAt.current = { key, at: performance.now() };
       dispatch({ type: "navigate", key, generation: next });
+      pageScroll.current = 0;
       mainScroll.current?.scrollTo({ top: 0 });
       void call("browse", {
         key,
@@ -3977,6 +3979,18 @@ function App() {
     },
     state.settings.animated_covers !== false && !state.settings.reduce_motion,
   );
+  // Lyrics and other views unmount the page, so its scroll position is put
+  // back on return, before useRowWindow picks which rows to render.
+  useLayoutEffect(() => {
+    const scroll = mainScroll.current;
+    if (center !== "browse" || !scroll) return;
+    scroll.scrollTop = pageScroll.current;
+    const remember = () => {
+      if (scroll.isConnected) pageScroll.current = scroll.scrollTop;
+    };
+    scroll.addEventListener("scroll", remember, { passive: true });
+    return () => scroll.removeEventListener("scroll", remember);
+  }, [center, state.route]);
   const rows = useRowWindow(
     mainScroll,
     trackTable,

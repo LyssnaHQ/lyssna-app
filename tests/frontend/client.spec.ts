@@ -11076,14 +11076,26 @@ for (const route of ["liked", "playlist:0123456789abcdefghijkl"]) {
     await page.getByTitle("Lyrics", { exact: true }).click();
     await expect(page.locator(".lyrics-page")).toBeVisible();
     await page.getByTitle("Lyrics", { exact: true }).click();
-    await expect(page.getByText("Long song 1", { exact: true })).toBeVisible();
-    expect(await page.locator(".track-row").count()).toBeLessThan(120);
-    await page.locator(".browse-scroll").evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
-    });
     await expect(
       page.getByText("Long song 804", { exact: true }),
-    ).toBeVisible();
+    ).toBeInViewport();
+    expect(await page.locator(".track-row").count()).toBeLessThan(120);
+    await scroller.evaluate((element) => {
+      element.scrollTop = 20_000;
+    });
+    await expect(page.getByText("Long song 330", { exact: true })).toBeAttached();
+    await page.getByTitle("Lyrics", { exact: true }).click();
+    await expect(page.locator(".lyrics-page")).toBeVisible();
+    await page.getByTitle("Lyrics", { exact: true }).click();
+    await expect
+      .poll(() => scroller.evaluate((element) => element.scrollTop))
+      .toBe(20_000);
+    // Opening another page from lyrics still starts at its top.
+    await page.getByTitle("Lyrics", { exact: true }).click();
+    await page.locator(".home-button").click();
+    await expect
+      .poll(() => scroller.evaluate((element) => element.scrollTop))
+      .toBe(0);
   });
 }
 
