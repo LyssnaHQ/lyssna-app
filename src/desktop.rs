@@ -7916,6 +7916,7 @@ async fn lyssna_submit(
     authored_at: Option<String>,
     apple_original: Option<crate::lyrics::AppleOriginal>,
     format: Option<crate::lyssna_account::FormatChoice>,
+    resend: Option<crate::lyssna_account::Resend>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<crate::lyssna_account::Submission, String> {
     let controls = state.0.controls.clone();
@@ -7941,6 +7942,7 @@ async fn lyssna_submit(
             authored_at.as_deref(),
             apple_original.as_ref(),
             &format.unwrap_or_default(),
+            resend.as_ref(),
         )?;
         // A file not on Spotify has no cover the website can find, so the
         // one in its tags goes along.

@@ -392,8 +392,25 @@ fn access_token(client: &Client) -> Result<Option<String>> {
     if tokens.access_expires_at - now() > 60 {
         return Ok(Some(tokens.access_token));
     }
+    refresh(client, &mut cache, tokens)
+}
+
+/// A token to use in place of `refused`, which the API no longer takes.
+fn renewed_token(client: &Client, refused: &str) -> Result<Option<String>> {
+    let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
+    let Some(tokens) = load_cached(&mut cache)? else {
+        return Ok(None);
+    };
+    // Another request got here first.
+    if tokens.access_token != refused {
+        return Ok(Some(tokens.access_token));
+    }
+    refresh(client, &mut cache, tokens)
+}
+
+fn refresh(client: &Client, cache: &mut TokenCache, tokens: Tokens) -> Result<Option<String>> {
     if tokens.refresh_expires_at <= now() {
-        forget_cached(&mut cache)?;
+        forget_cached(cache)?;
         return Ok(None);
     }
     let response = keyed(client.post(format!("{API}/v1/auth/token")))
@@ -406,20 +423,65 @@ fn access_token(client: &Client) -> Result<Option<String>> {
         .context("Cannot reach Lyssna")?;
     if !response.status().is_success() {
         let rejected = rejection(response);
-        // A bad API key says nothing about the sign-in, so it stays.
-        let sign_in_refused = matches!(
-            rejected.status,
-            StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
-        ) && rejected.code.as_deref() != Some("invalid_key");
-        if sign_in_refused {
-            forget_cached(&mut cache)?;
+        if ends_sign_in(&rejected) {
+            forget_cached(cache)?;
             return Ok(None);
         }
         return Err(rejected.into_error());
     }
     let fresh: Tokens = response.json::<TokenPair>()?.try_into()?;
-    save_cached(&mut cache, &fresh)?;
+    save_cached(cache, &fresh)?;
     Ok(Some(fresh.access_token))
+}
+
+/// Whether a refused refresh means the sign-in itself is over. Anything else,
+/// such as a bad API key or an outage, says nothing about it.
+fn ends_sign_in(rejected: &Rejection) -> bool {
+    matches!(
+        rejected.status,
+        StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
+    ) && rejected.code.as_deref() == Some("invalid_grant")
+}
+
+/// Whether a refused request may go through with a fresh access token.
+fn wants_fresh_token(rejected: &Rejection) -> bool {
+    rejected.status == StatusCode::UNAUTHORIZED
+        && !matches!(
+            rejected.code.as_deref(),
+            Some("invalid_key" | "install_required")
+        )
+}
+
+/// Sends a request as the signed-in account, once more with a fresh token when
+/// the API no longer takes the saved one. The inner error is its refusal.
+fn send_signed_in(
+    client: &Client,
+    token: &str,
+    build: impl Fn() -> RequestBuilder,
+) -> Result<std::result::Result<reqwest::blocking::Response, Rejection>> {
+    let send = |token: &str| {
+        keyed(build())
+            .bearer_auth(token)
+            .send()
+            .context("Cannot reach Lyssna")
+    };
+    let response = send(token)?;
+    if response.status().is_success() {
+        return Ok(Ok(response));
+    }
+    let rejected = rejection(response);
+    if !wants_fresh_token(&rejected) {
+        return Ok(Err(rejected));
+    }
+    let Some(fresh) = renewed_token(client, token)? else {
+        return Ok(Err(rejected));
+    };
+    let response = send(&fresh)?;
+    Ok(if response.status().is_success() {
+        Ok(response)
+    } else {
+        Err(rejection(response))
+    })
 }
 
 /// The signed-in account, or `None` when signed out.
@@ -427,21 +489,12 @@ pub fn account(client: &Client) -> Result<Option<Account>> {
     let Some(token) = access_token(client)? else {
         return Ok(None);
     };
-    let response = keyed(client.get(format!("{API}/v1/me")))
-        .bearer_auth(token)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        if rejected.status == StatusCode::UNAUTHORIZED
-            && rejected.code.as_deref() != Some("invalid_key")
-        {
-            let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
-            forget_cached(&mut cache)?;
-            return Ok(None);
-        }
-        return Err(rejected.into_error());
-    }
+    let response = match send_signed_in(client, &token, || client.get(format!("{API}/v1/me")))? {
+        Ok(response) => response,
+        // The refresh ended the sign-in.
+        Err(_) if !signed_in() => return Ok(None),
+        Err(rejected) => return Err(rejected.into_error()),
+    };
     let me: MeResponse = response.json()?;
     Ok(Some(Account {
         id: me.user.id,
@@ -471,6 +524,16 @@ pub struct Submission {
     pub kind: String,
     /// `approved` when the submitter's role skips review, otherwise `pending`.
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_revision_id: Option<String>,
+}
+
+/// The account's own submission that new lyrics replace, and the version they
+/// were made from.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Resend {
+    pub id: String,
+    pub revision: String,
 }
 
 // The API takes authored dates from 2015 on, and not in the future.
@@ -581,6 +644,9 @@ fn submit_failure(rejected: Rejection) -> anyhow::Error {
         Some("unverified") => Some("Confirm your email on lyssna.org before submitting lyrics"),
         Some("pending_exists") => Some("This song already has lyrics waiting for review"),
         Some("own_open_edit") => Some("You already have an open submission for this song"),
+        Some("head_changed") => Some(
+            "This submission changed since you opened it. Open it again from Sync feedback. Your draft is still saved",
+        ),
         Some("no_changes") => Some("These lyrics match what Lyssna already has"),
         Some("has_lyrics") => Some("This song already has lyrics on Lyssna"),
         Some("missing_isrc") => Some("Lyssna could not verify the recording's ISRC"),
@@ -716,6 +782,7 @@ pub fn format_check(
     Ok(Some(report))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn submit(
     client: &Client,
     ttml: Option<&str>,
@@ -724,6 +791,7 @@ pub fn submit(
     authored: Option<&str>,
     apple: Option<&crate::lyrics::AppleOriginal>,
     choice: &FormatChoice,
+    resend: Option<&Resend>,
 ) -> Result<Submission> {
     let mut body = submission_body(ttml, track, recording, authored)?;
     if ttml.is_some() {
@@ -737,26 +805,30 @@ pub fn submit(
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna in Settings to submit lyrics");
     };
-    let path = submissions_path(act_as().as_ref());
-    let send = |body: &serde_json::Value| {
-        keyed(client.post(format!("{API}{path}")))
-            .bearer_auth(&token)
-            .json(body)
-            .send()
-            .context("Cannot reach Lyssna")
-    };
-    let rejected = loop {
-        let response = send(&body)?;
-        if response.status().is_success() {
-            return Ok(response.json()?);
+    if let (Some(resend), Some(_)) = (resend, ttml) {
+        match update_submission(client, &token, &resend.id, Some(&resend.revision), &body)? {
+            Ok(updated) => return Ok(updated),
+            // Decided meanwhile, so the changes go in as a new submission.
+            Err(rejected) if rejected.code.as_deref() == Some("closed") => {}
+            Err(rejected) => return Err(submit_failure(rejected)),
         }
-        let rejected = rejection(response);
+    }
+    let path = submissions_path(act_as().as_ref());
+    let rejected = loop {
+        let rejected = match send_signed_in(client, &token, || {
+            client.post(format!("{API}{path}")).json(&body)
+        })? {
+            Ok(response) => return Ok(response.json()?),
+            Err(rejected) => rejected,
+        };
         // Lyssna credits Apple Music only for its word-synced lyrics; a draft
         // saved from its line-synced ones goes up without the credit.
         if !drops_apple_credit(&rejected, &mut body) && !drops_spotify_link(&rejected, &mut body) {
             break rejected;
         }
     };
+    // The token may have been renewed above.
+    let token = access_token(client)?.unwrap_or(token);
     if ttml.is_some()
         && matches!(
             rejected.code.as_deref(),
@@ -852,24 +924,44 @@ fn update_own_open(
         }
         return Ok(None);
     };
+    update_submission(client, token, id, None, body)?
+        .map(Some)
+        .map_err(submit_failure)
+}
+
+/// Replaces an open submission's lyrics with those in `body`. With a
+/// `revision`, Lyssna refuses when the submission has a newer version.
+fn update_submission(
+    client: &Client,
+    token: &str,
+    id: &str,
+    revision: Option<&str>,
+    body: &serde_json::Value,
+) -> Result<std::result::Result<Submission, Rejection>> {
+    ensure!(is_id(id), "Invalid submission");
+    let update = submission_update(body, revision);
+    let path = with_act_as(&format!("/v1/submissions/{id}/ttml"));
+    Ok(
+        match send_signed_in(client, token, || {
+            client.put(format!("{API}{path}")).json(&update)
+        })? {
+            Ok(response) => Ok(response.json()?),
+            Err(rejected) => Err(rejected),
+        },
+    )
+}
+
+fn submission_update(body: &serde_json::Value, revision: Option<&str>) -> serde_json::Value {
     let mut update = serde_json::json!({ "ttml": body["ttml"] });
     for field in ["authored_at", "content_version", "disputes"] {
         if let Some(value) = body.get(field) {
             update[field] = value.clone();
         }
     }
-    let response = keyed(client.put(format!(
-        "{API}{}",
-        with_act_as(&format!("/v1/submissions/{id}/ttml"))
-    )))
-    .bearer_auth(token)
-    .json(&update)
-    .send()
-    .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        return Err(submit_failure(rejection(response)));
+    if let Some(revision) = revision {
+        update["expected_head_revision_id"] = revision.into();
     }
-    Ok(Some(response.json()?))
+    update
 }
 
 /// Takes the Apple Music credit off `body` when Lyssna refused it because
@@ -1324,7 +1416,8 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Get, ["v1", "submissions", id, "comments" | "timeline"]) => {
             plain && is_id(id)
         }
-        (ReviewMethod::Get, ["v1", "revisions", id, "ttml"]) => plain && is_id(id),
+        (ReviewMethod::Get, ["v1", "revisions", id, "ttml"])
+        | (ReviewMethod::Put, ["v1", "submissions", id, "ttml"]) => plain && is_id(id),
         (ReviewMethod::Post, ["v1", "submissions", id, "comments"]) => plain && is_id(id),
         (ReviewMethod::Post | ReviewMethod::Delete, ["v1", "submissions", id, "review-lock"]) => {
             plain && is_id(id)
@@ -1371,28 +1464,23 @@ pub fn review(
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna in Settings first");
     };
-    let ttml = url.path().ends_with("/ttml");
-    let request = match method {
-        ReviewMethod::Get => client.get(url),
-        ReviewMethod::Post => client
-            .post(url)
-            .json(&body.unwrap_or_else(|| serde_json::json!({}))),
-        ReviewMethod::Put => client
-            .put(url)
-            .json(&body.unwrap_or_else(|| serde_json::json!({}))),
-        ReviewMethod::Delete => client.delete(url),
+    let ttml = method == ReviewMethod::Get && url.path().ends_with("/ttml");
+    let body = body.unwrap_or_else(|| serde_json::json!({}));
+    let response = match send_signed_in(client, &token, || match method {
+        ReviewMethod::Get => client.get(url.clone()),
+        ReviewMethod::Post => client.post(url.clone()).json(&body),
+        ReviewMethod::Put => client.put(url.clone()).json(&body),
+        ReviewMethod::Delete => client.delete(url.clone()),
+    })? {
+        Ok(response) => response,
+        Err(rejected) => match rejected.code.as_deref() {
+            Some("forbidden") => bail!("Your Lyssna account can't review lyrics"),
+            Some("head_changed") => {
+                bail!("This submission changed. Open it again from the queue")
+            }
+            _ => return Err(rejected.into_error()),
+        },
     };
-    let response = keyed(request)
-        .bearer_auth(token)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        if rejected.code.as_deref() == Some("forbidden") {
-            bail!("Your Lyssna account can't review lyrics");
-        }
-        return Err(rejected.into_error());
-    }
     if ttml {
         return Ok(serde_json::Value::String(response.text()?));
     }
@@ -1881,6 +1969,9 @@ mod tests {
         }
         assert!(ok(ReviewMethod::Get, &format!("/v1/submissions/{id}")));
         assert!(ok(ReviewMethod::Get, &format!("/v1/revisions/{id}/ttml")));
+        assert!(ok(ReviewMethod::Put, &format!("/v1/submissions/{id}/ttml")));
+        assert!(!ok(ReviewMethod::Put, &format!("/v1/revisions/{id}/ttml")));
+        assert!(!ok(ReviewMethod::Put, "/v1/submissions/mine/ttml"));
         assert!(ok(
             ReviewMethod::Post,
             &format!("/v1/submissions/{id}/approve")
@@ -1985,6 +2076,61 @@ mod tests {
         assert!(review_stream("/v1/imports/x/events").is_err());
         assert!(review_stream("/v1/submissions/nope/review-lock/events").is_err());
         assert!(review_stream("//evil.example/v1/queue/events").is_err());
+    }
+
+    fn refused(status: u16, code: &str) -> super::Rejection {
+        super::Rejection {
+            status: reqwest::StatusCode::from_u16(status).unwrap(),
+            retry_after: None,
+            code: Some(code.to_owned()),
+            message: None,
+        }
+    }
+
+    #[test]
+    fn only_a_refused_refresh_token_ends_the_sign_in() {
+        assert!(super::ends_sign_in(&refused(400, "invalid_grant")));
+        assert!(super::ends_sign_in(&refused(401, "invalid_grant")));
+        for (status, code) in [
+            (401, "invalid_key"),
+            (401, "install_required"),
+            (400, "bad_request"),
+            (403, "app_suspended"),
+            (429, "rate_limited"),
+            (500, "invalid_grant"),
+        ] {
+            assert!(!super::ends_sign_in(&refused(status, code)), "{code}");
+        }
+    }
+
+    #[test]
+    fn an_expired_access_token_is_worth_a_retry() {
+        assert!(super::wants_fresh_token(&refused(401, "unauthorized")));
+        assert!(!super::wants_fresh_token(&refused(401, "invalid_key")));
+        assert!(!super::wants_fresh_token(&refused(401, "install_required")));
+        assert!(!super::wants_fresh_token(&refused(403, "forbidden")));
+    }
+
+    #[test]
+    fn a_resend_names_the_version_it_was_made_from() {
+        let body = serde_json::json!({
+            "ttml": "<tt/>",
+            "title": "Song",
+            "links": [],
+            "content_version": "clean",
+        });
+        assert_eq!(
+            super::submission_update(&body, Some("rev")),
+            serde_json::json!({
+                "ttml": "<tt/>",
+                "content_version": "clean",
+                "expected_head_revision_id": "rev",
+            })
+        );
+        assert_eq!(
+            super::submission_update(&body, None),
+            serde_json::json!({ "ttml": "<tt/>", "content_version": "clean" })
+        );
     }
 
     #[test]
