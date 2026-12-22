@@ -384,6 +384,9 @@ export interface Lyrics {
   song_id?: string;
   /** The credit line a source asks to be shown with its lyrics. */
   source_credit?: { text: string; url: string };
+  /** Already added to every time, for a linked video that starts later or
+   *  earlier than the song. */
+  offset_ms?: number;
   /** Apple Music's own sync these lyrics are, so an edit of it uploads as one. */
   apple_original?: AppleOriginal;
   /** Lyssna counts the song as a winter song; snow falls in this window. */

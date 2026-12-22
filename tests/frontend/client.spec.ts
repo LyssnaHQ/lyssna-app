@@ -20154,6 +20154,10 @@ test("opening a submission shows Lyssna's stored singer colours over its own", a
       if (args.path.endsWith("/approve")) host.__decided = true;
       if (args.path.endsWith("/review-lock")) return { lock: null };
       if (args.path.endsWith("/comments")) return [];
+      if (args.method === "put" && args.path.endsWith("/ttml")) {
+        host.__savedTtml = args.body.ttml;
+        return { ...submission, head_revision_id: "saved" };
+      }
       if (args.path.endsWith("/ttml")) return "<tt></tt>";
       if (args.method === "get" && args.path.startsWith("/v1/submissions/"))
         return submission;
@@ -20208,9 +20212,7 @@ test("opening a submission shows Lyssna's stored singer colours over its own", a
     .poll(() =>
       page.evaluate(
         () =>
-          (window as any).__clientTest.commands.find(
-            (entry: any) => entry.command === "lyssna_submit",
-          )?.args.ttml ?? "",
+          (window as any).__savedTtml ?? "",
       ),
     )
     .toMatch(
@@ -21358,6 +21360,15 @@ test("TTML Creator fixes house-style text by itself", async ({ page }) => {
   await expect(creator.locator(".format-check .format-ok")).toBeVisible({
     timeout: 15000,
   });
+  // Taken back, the fix stays back when the next check asks for it again.
+  await page.keyboard.press("Control+z");
+  await expect(creator.locator(".format-check .format-ok")).toHaveCount(0, {
+    timeout: 15000,
+  });
+  await page.waitForTimeout(1000);
+  await expect(
+    creator.locator(".ttml-card").first().locator(".ttml-word"),
+  ).toHaveText("I am just a lyric line number 1".split(" "));
 });
 
 test("TTML Creator waits to fix a line until its words are typed", async ({
@@ -28163,4 +28174,280 @@ test("Advanced settings turn the connection pill on, off by default", async ({
       ),
     )
     .toBe(true);
+});
+
+async function openTtmlCreator(page: Page) {
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  return page.getByRole("region", { name: "TTML Creator" });
+}
+
+/** A pending submission whose saves and decisions the test can look at. */
+async function hostSubmission(page: Page, own = false) {
+  await page.addInitScript((own) => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: own ? "user" : "reviewer" };
+    const submission = {
+      id: "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      song_id: "1b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      song_title: "Come & Go",
+      kind: "new",
+      head_revision_id: "opened",
+      submitter_id: own ? "me" : "u2",
+      submitter_name: "newcomer",
+      submitter_tier: 1,
+      status: own ? "changes_requested" : "pending",
+      decided_by: own ? "rev" : undefined,
+      proposed_links: [
+        { platform: "spotify", external_id: "0123456789abcdefghijkl" },
+      ],
+      major_rewrite: false,
+      light_review: false,
+      priority: true,
+      submitted_at: new Date().toISOString(),
+      head_score: 0,
+      head_votes: 0,
+    };
+    host.__reviewCalls = [];
+    host.__lyssnaReview = (args: any) => {
+      const { method, path } = args;
+      if (method !== "get" && !path.endsWith("/review-lock"))
+        host.__reviewCalls.push(args);
+      if (path.startsWith("/v1/queue"))
+        return path.includes("priority") ? [submission] : [];
+      if (path.startsWith("/v1/me/submissions")) return own ? [submission] : [];
+      if (path.startsWith("/v1/me/notifications")) return [];
+      if (path.endsWith("/review-lock")) return { lock: null };
+      if (path.endsWith("/comments")) return [];
+      if (method === "put" && path.endsWith("/ttml")) {
+        submission.head_revision_id = "corrected";
+        return { ...submission };
+      }
+      if (path.endsWith("/ttml")) return "<tt></tt>";
+      if (path.endsWith("/approve")) {
+        if (host.__refuseApproval) throw new Error("Lyssna is busy");
+        return { ...submission, status: "approved" };
+      }
+      if (path === `/v1/submissions/${submission.id}`) return { ...submission };
+      return null;
+    };
+  }, own);
+}
+
+async function answerSubmittedLines(page: Page) {
+  await page.evaluate(() => {
+    (window as any).__clientTest.answers = {
+      parse_lyric_file: {
+        lines: [
+          {
+            text: "submitted line",
+            start_ms: 1000,
+            end_ms: 2400,
+            words: [
+              { text: "submitted ", start_ms: 1000, end_ms: 1600 },
+              { text: "line", start_ms: 1600, end_ms: 2400 },
+            ],
+            romanization: "",
+            translation: "",
+            background: false,
+            opposite: false,
+          },
+        ],
+        source: "file",
+        instrumental: false,
+        synced: true,
+      },
+    };
+  });
+}
+
+test("Fix and approve saves the corrections before publishing them", async ({
+  page,
+}) => {
+  await hostSubmission(page);
+  await startClient(page);
+  await playLyricTrack(page);
+  await page.getByRole("button", { name: /^Review submissions/ }).click();
+  const panel = page.getByRole("region", { name: "Review" });
+  await panel.getByRole("button", { name: /Come & Go/ }).click();
+  await answerSubmittedLines(page);
+  await panel.getByRole("button", { name: "Open in editor" }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const words = creator.locator(".ttml-card .ttml-word");
+  await expect(words).toHaveText(["submitted", "line"]);
+  await panel.getByRole("radio", { name: "Approve" }).click();
+  await panel.getByRole("radio", { name: "Minor fixes" }).click();
+  const approve = panel.getByRole("button", { name: "Approve", exact: true });
+  const fix = panel.getByRole("button", { name: "Fix and approve" });
+  await expect(approve).toBeEnabled();
+  await expect(fix).toBeDisabled();
+
+  await words.nth(1).click();
+  await page.keyboard.press("Delete");
+  await expect(words).toHaveText(["submitted"]);
+  await expect(approve).toBeDisabled();
+  await page.evaluate(() => ((window as any).__refuseApproval = true));
+  await fix.click();
+  await expect(panel.getByRole("alert")).toContainText(
+    "Your corrections are saved. Approve to publish them.",
+  );
+  const calls = () => page.evaluate(() => (window as any).__reviewCalls);
+  const id = "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
+  const [saved, refused] = await calls();
+  expect(saved).toMatchObject({
+    method: "put",
+    path: `/v1/submissions/${id}/ttml`,
+    body: { expected_head_revision_id: "opened" },
+  });
+  expect(saved.body.ttml).toContain("submitted");
+  expect(saved.body.ttml).not.toContain(">line<");
+  expect(refused.path).toBe(`/v1/submissions/${id}/approve`);
+
+  await page.evaluate(() => ((window as any).__refuseApproval = false));
+  await expect(fix).toBeDisabled();
+  await approve.click();
+  await expect(
+    page.getByText("Approved Come & Go.", { exact: true }),
+  ).toBeVisible();
+  const all = await calls();
+  expect(all).toHaveLength(3);
+  expect(all[2].body).toMatchObject({
+    grade: 2,
+    expected_head_revision_id: "corrected",
+  });
+  expect(await commandArgs(page, "lyssna_submit")).toEqual([]);
+});
+
+test("a review's corrections stay tied to it after a restart", async ({
+  page,
+}) => {
+  await hostSubmission(page);
+  await startClient(page);
+  await playLyricTrack(page);
+  await page.getByRole("button", { name: /^Review submissions/ }).click();
+  const panel = page.getByRole("region", { name: "Review" });
+  await panel.getByRole("button", { name: /Come & Go/ }).click();
+  await answerSubmittedLines(page);
+  await panel.getByRole("button", { name: "Open in editor" }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const words = creator.locator(".ttml-card .ttml-word");
+  await expect(words).toHaveText(["submitted", "line"]);
+  await words.nth(1).click();
+  await page.keyboard.press("Delete");
+  await expect(words).toHaveText(["submitted"]);
+  await page.waitForTimeout(600);
+
+  await page.reload();
+  await playLyricTrack(page);
+  await openTtmlCreator(page);
+  await expect(words).toHaveText(["submitted"]);
+  await expect(
+    creator.locator("button", { hasText: "Submit to Lyssna" }),
+  ).toHaveCount(0);
+  await creator
+    .getByRole("button", { name: "Reset to submitted lyrics" })
+    .click();
+  await expect(words).toHaveText(["submitted", "line"]);
+  expect(await commandArgs(page, "source_lyrics")).toEqual([]);
+  await page.keyboard.press("Control+z");
+  await expect(words).toHaveText(["submitted"]);
+});
+
+test("requested changes go back to the submission they were asked for", async ({
+  page,
+}) => {
+  await hostSubmission(page, true);
+  await startClient(page);
+  await playLyricTrack(page);
+  await answerSubmittedLines(page);
+  await page.getByRole("button", { name: "What's New" }).click();
+  const panel = page.locator(".whats-new-panel");
+  await panel.getByRole("button", { name: /Sync feedback/ }).click();
+  await panel.getByRole("button", { name: /Come & Go/ }).click();
+  await panel.getByRole("button", { name: "Open in editor" }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await expect(creator.locator(".ttml-card .ttml-word")).toHaveText([
+    "submitted",
+    "line",
+  ]);
+  await creator.locator("button", { hasText: "Submit to Lyssna" }).click();
+  await expect
+    .poll(async () => (await commandArgs(page, "lyssna_submit"))[0]?.resend)
+    .toEqual({
+      id: "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      revision: "opened",
+    });
+});
+
+test("undoing Clear brings back the credit, and uploads leave out a linked video's delay", async ({
+  page,
+}) => {
+  await page.addInitScript(
+    () => ((window as any).__lyssnaAccount = { id: "me", role: "user" }),
+  );
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await page.evaluate(() => {
+    const word = (text: string, start_ms: number) => ({
+      text,
+      start_ms,
+      end_ms: start_ms + 400,
+    });
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri: "spotify:track:0123456789abcdefghijkl",
+      lyrics: {
+        source: "lyssna",
+        synced: true,
+        instrumental: false,
+        offset_ms: 1500,
+        apple_original: { apple_id: "1440857781", sha256: "a".repeat(64) },
+        lines: [
+          {
+            text: "Test line",
+            start_ms: 4500,
+            end_ms: 5300,
+            background: false,
+            opposite: false,
+            words: [word("Test ", 4500), word("line", 4900)],
+            translation: "",
+            romanization: "",
+          },
+        ],
+      },
+    });
+  });
+  const creator = await openTtmlCreator(page);
+  await creator
+    .getByRole("button", { name: "Start from current lyrics" })
+    .click();
+  const words = creator.locator(".ttml-card .ttml-word");
+  await expect(words).toHaveText(["Test", "line"]);
+  await creator.getByRole("button", { name: "Clear draft" }).first().click();
+  await creator
+    .getByRole("button", { name: "Click again to clear" })
+    .first()
+    .click();
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(words).toHaveText(["Test", "line"]);
+  await creator.locator("button", { hasText: "Submit to Lyssna" }).click();
+  await expect
+    .poll(async () => (await commandArgs(page, "lyssna_submit")).length)
+    .toBe(1);
+  const [sent] = await commandArgs(page, "lyssna_submit");
+  expect(sent.appleOriginal).toEqual({
+    apple_id: "1440857781",
+    sha256: "a".repeat(64),
+  });
+  expect(sent.ttml).toMatch(/begin="(00:0?)?0?3\.000s?"/);
+  expect(sent.ttml).not.toMatch(/begin="(00:0?)?0?4\.500s?"/);
 });

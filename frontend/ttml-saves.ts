@@ -8,6 +8,22 @@ export const DRAFT_PREFIX = "lyssna.ttml-draft.";
 export const VERSION_LIMIT = 10;
 export const VERSION_INTERVAL_MS = 10 * 60_000;
 
+/** The submission a draft edits. */
+export interface DraftReview {
+  id: string;
+  /** The version it was opened from. */
+  revision?: string;
+  /** Your own, opened to make a reviewer's requested changes. */
+  own?: boolean;
+  uri: string;
+  isrc?: string;
+  spotifyUri?: string;
+  offsetMs?: number;
+  /** Its lines and details as opened. */
+  sent: CreatorLine[];
+  colors?: [string, string][];
+  metadata?: MetaEntry[];
+}
 export interface Draft {
   lines: CreatorLine[];
   text: string;
@@ -16,6 +32,10 @@ export interface Draft {
   song?: Track;
   /** The Apple Music sync the draft started from. */
   appleOriginal?: AppleOriginal;
+  /** How far the draft's times are ahead of the song's on Lyssna, for a
+   *  linked video that starts later or earlier. */
+  linkOffset?: number;
+  review?: DraftReview;
 }
 export interface SavedSong {
   uri: string;
@@ -30,6 +50,8 @@ export interface DraftVersion {
   lines: CreatorLine[];
   text: string;
   metadata?: MetaEntry[];
+  /** Missing from versions saved before it was kept. */
+  appleOriginal?: AppleOriginal;
 }
 
 function readStorage(key: string): string | null {
@@ -65,6 +87,16 @@ export const loadDraft = (uri: string) =>
 
 export function writeDraft(uri: string, draft: Draft | null) {
   writeStorage(DRAFT_PREFIX + uri, draft ? JSON.stringify(draft) : null);
+}
+
+/** Turns drafts of a decided submission back into ordinary ones. */
+export function forgetReview(id: string) {
+  for (const { uri } of listDrafts()) {
+    const draft = loadDraft(uri);
+    if (draft?.review?.id !== id) continue;
+    delete draft.review;
+    writeDraft(uri, draft);
+  }
 }
 
 export function listDrafts(): SavedSong[] {

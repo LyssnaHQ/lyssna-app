@@ -129,6 +129,7 @@ import {
   clearTiming,
   duplicateLine,
   insertLineCopies,
+  wholeSections,
   editUnit,
   appendWords,
   fileName,
@@ -275,10 +276,12 @@ import {
   saveKeys,
 } from "./ttml-keys";
 import {
+  type DraftReview,
   type DraftVersion,
   type SavedSong,
   addVersion,
   deleteSaves,
+  forgetReview,
   listDrafts,
   listVersions,
   loadDraft,
@@ -286,6 +289,7 @@ import {
   savedLabel,
   writeDraft,
 } from "./ttml-saves";
+import { reviewSubmission, saveReviewTtml } from "./review-api";
 import {
   type LearnedSplits,
   cutAt,
@@ -352,6 +356,37 @@ const voiceClass = (classes: string[], index: number) =>
 type Tab = "write" | "sync" | "preview";
 const HISTORY_LIMIT = 200;
 
+/** What Clear, Reset, an import and such replace along with the lines. */
+interface DraftState {
+  text: string;
+  metadata?: MetaEntry[];
+  appleOriginal?: AppleOriginal;
+  review?: ReviewEdit;
+}
+interface HistoryStep {
+  lines: CreatorLine[];
+  /** The word a timing key timed, which undo goes back to. */
+  timedAt?: Cursor;
+  draft?: DraftState;
+}
+
+const serialized = new WeakMap<CreatorLine, string>();
+const serializedLine = (line: CreatorLine) => {
+  let text = serialized.get(line);
+  if (text === undefined) {
+    text = JSON.stringify(line);
+    serialized.set(line, text);
+  }
+  return text;
+};
+const sameLines = (a: CreatorLine[], b: CreatorLine[]) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every(
+      (line, index) =>
+        line === b[index] || serializedLine(line) === serializedLine(b[index]),
+    ));
+
 type LineDrag = {
   kind: "line";
   line: number;
@@ -403,6 +438,7 @@ interface LyssnaSubmission {
   song_title: string;
   kind: "new" | "edit";
   status: string;
+  head_revision_id?: string;
 }
 
 const lineWords = (line: CreatorLine) =>
@@ -494,24 +530,14 @@ const TimePill = memo(function TimePill({
   );
 });
 
-// The submission in the editor and how it opened, kept while the creator is
-// closed so fixes are still told apart from the original afterwards.
-const rememberedEdit: {
-  current?: {
-    id: string;
-    uri: string;
-    isrc?: string;
-    spotifyUri?: string;
-    offsetMs?: number;
-    /** Its lines and colours as sent. */
-    sent: CreatorLine[];
-    baseline?: string;
-  };
-} = {};
+interface ReviewEdit extends DraftReview {
+  /** What the editor makes of the submission untouched. */
+  baseline?: string;
+}
+const openedLines = ({ sent, colors }: DraftReview) =>
+  colors ? applyVoicePalette(joinHyphenated(sent), new Map(colors)) : sent;
 // A decided submission is no longer open, so the song's own Check and Submit return.
-reviewEditor.onDecided((id) => {
-  if (rememberedEdit.current?.id === id) rememberedEdit.current = undefined;
-});
+reviewEditor.onDecided(forgetReview);
 
 /** Section names offered when naming a section; any other can be typed. */
 const SECTION_NAMES = [
@@ -681,10 +707,12 @@ export function TtmlCreator({
   }, []);
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState<Cursor>({ line: 0, unit: 0 });
+  const cursorNow = useRef(cursor);
+  cursorNow.current = cursor;
   // Where timing last left the cursor. A word picked anywhere else is the
   // one a timing key times, even if an earlier line is still being sung.
   const timedTo = useRef<Cursor | null>(null);
-  const history = useRef<{ past: CreatorLine[][]; future: CreatorLine[][] }>({
+  const history = useRef<{ past: HistoryStep[]; future: HistoryStep[] }>({
     past: [],
     future: [],
   });
@@ -981,13 +1009,23 @@ export function TtmlCreator({
   // The content last written for `uri`, so loading or seeding a song is not
   // mistaken for an edit and only real changes get a new save time.
   const [metadata, setMetadata] = useState<MetaEntry[] | undefined>();
+  // Seeded lyrics follow a linked video's timing, which only fits that video.
+  const [linkOffset, setLinkOffset] = useState<number>();
+  const keepLinkOffset = (lyrics: Lyrics) => {
+    if (lyrics.source === "lyssna") setLinkOffset(lyrics.offset_ms || undefined);
+  };
+  const [reviewEdit, setReviewEdit] = useState<ReviewEdit | undefined>(() =>
+    playing ? loadDraft(playing.uri)?.review : undefined,
+  );
+  const draftNow = useRef<DraftState>({ text });
+  draftNow.current = { text, metadata, appleOriginal, review: reviewEdit };
   const saved = useRef({ uri: "", content: "", loading: false });
-  const current = useRef({ uri: "", lines, text, metadata });
+  const current = useRef({ uri: "", lines, text, metadata, appleOriginal });
   const versions = useRef<{ at?: number; changed: boolean }>({
     changed: false,
   });
   const snapshot = useCallback((leaving: boolean) => {
-    const { uri, lines, text, metadata } = current.current;
+    const { uri, lines, text, metadata, appleOriginal } = current.current;
     const now = Date.now();
     if (
       !uri ||
@@ -996,10 +1034,22 @@ export function TtmlCreator({
     )
       return;
     versions.current = { at: now, changed: false };
-    void addVersion({ uri, savedAt: now, lines, text, metadata }).catch(
-      () => {},
-    );
+    void addVersion({
+      uri,
+      savedAt: now,
+      lines,
+      text,
+      metadata,
+      appleOriginal,
+    }).catch(() => {});
   }, []);
+
+  const dropReview = (id: string) => {
+    setReviewEdit((edit) => (edit?.id === id ? undefined : edit));
+    for (const step of [...history.current.past, ...history.current.future])
+      if (step.draft?.review?.id === id)
+        step.draft = { ...step.draft, review: undefined };
+  };
 
   const onScreen = useRef({ lines, text });
   onScreen.current = { lines, text };
@@ -1018,6 +1068,30 @@ export function TtmlCreator({
     setMetadata(draft?.metadata);
     setSavedAt(draft?.savedAt);
     setAppleOriginal(draft?.appleOriginal);
+    setLinkOffset(draft?.linkOffset);
+    const review = draft?.review;
+    setReviewEdit(review);
+    draftNow.current = { ...draftNow.current, review };
+    reviewingNow.current = !!review;
+    if (review)
+      void reviewSubmission(review.id).then(
+        (latest) => {
+          const now = draftNow.current.review;
+          if (now?.id !== review.id || now.revision !== review.revision) return;
+          if (
+            !latest ||
+            (["pending", "changes_requested"].includes(latest.status) &&
+              (!review.revision || latest.head_revision_id === review.revision))
+          )
+            return;
+          dropReview(review.id);
+          notify(
+            "That submission changed since you opened it. Your edits are still here as a draft.",
+            true,
+          );
+        },
+        () => {},
+      );
     saved.current = {
       uri: track.uri,
       content: contentOf(
@@ -1271,6 +1345,7 @@ export function TtmlCreator({
     previewSeed.current = allowed === undefined ? seeded : undefined;
     setLinesRaw(seeded);
     setAppleOriginal(lyrics.apple_original);
+    keepLinkOffset(lyrics);
     setCursor(cursorAt(seeded, read()));
     setText(toText(seeded));
     saved.current.content = contentOf(seeded, toText(seeded), metadata);
@@ -1294,6 +1369,8 @@ export function TtmlCreator({
     text: string;
     metadata: MetaEntry[] | undefined;
     appleOriginal: AppleOriginal | undefined;
+    linkOffset: number | undefined;
+    reviewEdit: ReviewEdit | undefined;
   } | null>(null);
   const pendingDraft = useRef<{
     uri: string;
@@ -1317,7 +1394,7 @@ export function TtmlCreator({
   }, [flushDraft]);
   useEffect(() => {
     if (!track) return;
-    current.current = { uri: track.uri, lines, text, metadata };
+    current.current = { uri: track.uri, lines, text, metadata, appleOriginal };
     // The load above ran in this same commit; these are the previous song's.
     if (saved.current.loading) {
       flushDraft();
@@ -1328,6 +1405,8 @@ export function TtmlCreator({
         text,
         metadata,
         appleOriginal,
+        linkOffset,
+        reviewEdit,
       };
       return;
     }
@@ -1339,7 +1418,9 @@ export function TtmlCreator({
       prev.lines === lines &&
       prev.text === text &&
       prev.metadata === metadata &&
-      prev.appleOriginal === appleOriginal
+      prev.appleOriginal === appleOriginal &&
+      prev.linkOffset === linkOffset &&
+      prev.reviewEdit === reviewEdit
     )
       return;
     lastDraftInputs.current = {
@@ -1348,6 +1429,8 @@ export function TtmlCreator({
       text,
       metadata,
       appleOriginal,
+      linkOffset,
+      reviewEdit,
     };
     versions.current.changed = true;
     if (!lines.length && !text.trim()) {
@@ -1370,6 +1453,11 @@ export function TtmlCreator({
       savedAt: now,
       song: track,
       appleOriginal,
+      linkOffset,
+      review:
+        reviewEdit?.uri === track.uri
+          ? { ...reviewEdit, baseline: undefined }
+          : undefined,
     };
     markWorking(track.uri);
     if (
@@ -1390,7 +1478,17 @@ export function TtmlCreator({
       snapshot(false);
     }, 400);
     pendingDraft.current = { uri, payload, timer };
-  }, [track, lines, text, metadata, snapshot, appleOriginal, flushDraft]);
+  }, [
+    track,
+    lines,
+    text,
+    metadata,
+    snapshot,
+    appleOriginal,
+    linkOffset,
+    reviewEdit,
+    flushDraft,
+  ]);
 
   useEffect(() => () => void onSpeed(1), [onSpeed]);
 
@@ -1649,6 +1747,7 @@ export function TtmlCreator({
     (
       next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[]),
       colors?: ReadonlyMap<string, string>,
+      timedAt?: Cursor,
     ) => {
       const previous = linesNow.current;
       let value = joinHyphenated(
@@ -1666,28 +1765,75 @@ export function TtmlCreator({
         )
       )
         value = applyVoicePalette(value, colors ?? voicePalette(previous));
-      if (value === previous) return;
+      if (sameLines(value, previous)) return;
       history.current.past = [
         ...history.current.past.slice(-HISTORY_LIMIT),
-        previous,
+        { lines: previous, timedAt },
       ];
       history.current.future = [];
       setLinesRaw(value);
     },
     [setLinesRaw],
   );
-  const undo = useCallback(() => {
-    const previous = history.current.past.pop();
-    if (!previous) return;
-    history.current.future.push(linesNow.current);
-    setLinesRaw(previous);
-  }, [setLinesRaw]);
-  const redo = useCallback(() => {
-    const next = history.current.future.pop();
-    if (!next) return;
-    history.current.past.push(linesNow.current);
-    setLinesRaw(next);
-  }, [setLinesRaw]);
+  const showDraft = useCallback((draft: DraftState) => {
+    draftNow.current = draft;
+    setText(draft.text);
+    setMetadata(draft.metadata);
+    setAppleOriginal(draft.appleOriginal);
+    setReviewEdit(draft.review);
+  }, []);
+  /** Puts other lyrics in the draft's place, keeping their own singer
+   *  colours. One undo brings back everything it replaced. */
+  const replaceDraft = useCallback(
+    (next: CreatorLine[], changes: Partial<DraftState> = {}) => {
+      const lines = joinHyphenated(next);
+      const draft = {
+        ...draftNow.current,
+        text: toText(lines),
+        ...changes,
+      };
+      history.current.past = [
+        ...history.current.past.slice(-HISTORY_LIMIT),
+        { lines: linesNow.current, draft: draftNow.current },
+      ];
+      history.current.future = [];
+      setLinesRaw(lines);
+      showDraft(draft);
+    },
+    [setLinesRaw, showDraft],
+  );
+  /** Whether the draft is still what it was when a slow lookup began. */
+  const watchDraft = () => {
+    const lines = linesNow.current;
+    const { text, metadata, appleOriginal } = draftNow.current;
+    const uri = track?.uri;
+    return () =>
+      current.current.uri === uri &&
+      linesNow.current === lines &&
+      draftNow.current.text === text &&
+      draftNow.current.metadata === metadata &&
+      draftNow.current.appleOriginal === appleOriginal;
+  };
+  const stepHistory = useCallback(
+    (from: "past" | "future", to: "past" | "future") => {
+      const step = history.current[from].pop();
+      if (!step) return;
+      history.current[to].push({
+        lines: linesNow.current,
+        timedAt: step.timedAt && cursorNow.current,
+        draft: step.draft && draftNow.current,
+      });
+      setLinesRaw(step.lines);
+      if (step.draft) showDraft(step.draft);
+      if (step.timedAt) {
+        timedTo.current = null;
+        setCursor(clampCursor(step.lines, step.timedAt));
+      }
+    },
+    [setLinesRaw, showDraft],
+  );
+  const undo = useCallback(() => stepHistory("past", "future"), [stepHistory]);
+  const redo = useCallback(() => stepHistory("future", "past"), [stepHistory]);
   const focusAdder = useCallback(
     (line: number) =>
       setCursor((at) => (at.line === line ? at : { line, unit: 0 })),
@@ -1945,7 +2091,6 @@ export function TtmlCreator({
     </span>
   );
   const [previewOn, setPreviewOn] = useState(showsPreview);
-  const [reviewEdit, setReviewEdit] = useState(() => rememberedEdit.current);
   const reviewing = !!reviewEdit && reviewEdit.uri === track?.uri;
   reviewingNow.current = reviewing;
   const askingAutomation = allowed === undefined && !!track && !reviewing;
@@ -2223,7 +2368,14 @@ export function TtmlCreator({
       parsed = prepareDraft.current(parsed);
       if (automate && track) parsed = creditSingers(parsed, track);
     }
-    setLines(parsed);
+    const { done, lineTimed } = progress(parsed);
+    // Apple Music gets no credit for lyrics that kept none of its timing.
+    if (appleOriginal && !done && !lineTimed)
+      replaceDraft(applyVoicePalette(parsed, voicePalette(lines)), {
+        text,
+        appleOriginal: undefined,
+      });
+    else setLines(parsed);
     if (fresh && track && !reviewing) {
       textModeNow.current = false;
       void sectionQuietly(track);
@@ -2672,11 +2824,11 @@ export function TtmlCreator({
       kind: "line",
       line,
       selected,
-      hasHeading: [...selected].some((index) => !!lines[index]?.part),
+      hasHeading: wholeSections(lines, selected).size > 0,
     });
   };
   const canJoinSection = (moving: LineDrag, index: number) =>
-    !!lines[index]?.part && !moving.hasHeading && !moving.selected.has(index);
+    !!lines[index]?.part && !moving.hasHeading;
   const landLines = (
     event: ReactDragEvent,
     moving: LineDrag,
@@ -3179,10 +3331,11 @@ export function TtmlCreator({
     setClearArmed(false);
     // An empty draft is otherwise filled from the song's lyrics again.
     if (track) editedFor.current = track.uri;
-    setLines([]);
-    setText("");
-    setMetadata(undefined);
-    setAppleOriginal(undefined);
+    replaceDraft([], {
+      text: "",
+      metadata: undefined,
+      appleOriginal: undefined,
+    });
     setCursor({ line: 0, unit: 0 });
     notify("Draft cleared. Earlier saves are still under Saves.");
   };
@@ -3293,8 +3446,19 @@ export function TtmlCreator({
   );
   const [resettingSource, setResettingSource] = useState(false);
   const resetToSource = async () => {
-    if (!track || !here || resettingSource) return;
+    if (!track || resettingSource) return;
+    if (reviewing) {
+      const submitted = openedLines(reviewEdit);
+      replaceDraft(submitted, { metadata: reviewEdit.metadata });
+      setCursor(cursorAt(submitted, read()));
+      notify(
+        `Reset to the submitted lyrics. ${MODIFIER}+Z brings your edits back.`,
+      );
+      return;
+    }
+    if (!here) return;
     const uri = track.uri;
+    const unchanged = watchDraft();
     setResettingSource(true);
     try {
       const lyrics = await rpc<Lyrics>("source_lyrics", { track });
@@ -3304,15 +3468,20 @@ export function TtmlCreator({
         notify("No source lyrics found for this song.");
         return;
       }
+      if (!unchanged()) {
+        notify("The draft changed while looking up source lyrics.", true);
+        return;
+      }
       editedFor.current = uri;
-      setLines(seeded);
-      setText(toText(seeded));
-      setMetadata(undefined);
-      setAppleOriginal(lyrics.apple_original);
+      replaceDraft(seeded, {
+        metadata: undefined,
+        appleOriginal: lyrics.apple_original,
+      });
+      keepLinkOffset(lyrics);
       setCursor(cursorAt(seeded, read()));
       void sectionQuietly(track);
       notify(
-        `Reset to ${lyricSourceName(lyrics.source)}. ${MODIFIER}+Z brings the lines back.`,
+        `Reset to ${lyricSourceName(lyrics.source)}. ${MODIFIER}+Z brings your draft back.`,
       );
     } catch {
       if (current.current.uri === uri)
@@ -3339,9 +3508,13 @@ export function TtmlCreator({
     automateNow.current = true;
     const next = splitDraft(input);
     if (lyrics || JSON.stringify(next) !== JSON.stringify(lines)) {
-      if (lyrics) setAppleOriginal(lyrics.apple_original);
-      setLines(next);
-      setText(toText(next));
+      if (lyrics) {
+        replaceDraft(next, { appleOriginal: lyrics.apple_original });
+        keepLinkOffset(lyrics);
+      } else {
+        setLines(next);
+        setText(toText(next));
+      }
       setCursor((at) =>
         lyrics ? cursorAt(next, read()) : clampCursor(next, at),
       );
@@ -3352,9 +3525,8 @@ export function TtmlCreator({
   const startFromLyrics = () => {
     if (!state.lyrics || !seedable) return;
     const seeded = prepareDraft.current(fromLyrics(state.lyrics));
-    setAppleOriginal(state.lyrics.apple_original);
-    setLines(seeded);
-    setText(toText(seeded));
+    replaceDraft(seeded, { appleOriginal: state.lyrics.apple_original });
+    keepLinkOffset(state.lyrics);
     setCursor({ line: 0, unit: 0 });
     if (track) void sectionQuietly(track);
   };
@@ -3596,8 +3768,14 @@ export function TtmlCreator({
     after: number,
     copies: CreatorLine[],
     unit = 0,
+    keepSections = true,
   ) => {
-    const next = insertLineCopies(stateRef.current.lines, after, copies);
+    const next = insertLineCopies(
+      stateRef.current.lines,
+      after,
+      copies,
+      keepSections,
+    );
     setLines(next);
     setCursor(clampCursor(next, { line: after + 1, unit }));
     setGroup([]);
@@ -3679,6 +3857,29 @@ export function TtmlCreator({
       event.currentTarget.value = event.currentTarget.defaultValue;
     event.currentTarget.blur();
   };
+  // A draft just cleared has no other shortcuts, but can be brought back.
+  const cleared = !textMode && !lines.length && !previewing;
+  useEffect(() => {
+    if (!cleared) return;
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (
+        (key !== "z" && key !== "y") ||
+        !(IS_MAC ? event.metaKey : event.ctrlKey) ||
+        event.altKey ||
+        isTextInput(event.target) ||
+        document.querySelector(
+          ".ttml-menu, .ttml-dialog, .auto-fetch-prompt, .lyrics-settings-backdrop",
+        )
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      (key === "y" || event.shiftKey ? redo : undo)();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [cleared, undo, redo]);
   useEffect(() => {
     if (!editable) return;
     const onKey = (event: KeyboardEvent) => {
@@ -3765,6 +3966,7 @@ export function TtmlCreator({
             after,
             indexes.map((index) => lines[index]),
             indexes[0] === cursor.line ? cursor.unit : 0,
+            false,
           );
       } else if (ctrl && key === "c" && !event.shiftKey) {
         const selected = selectedLineIndexes(
@@ -3889,6 +4091,8 @@ export function TtmlCreator({
                 time,
                 predictAfterPause && snapped === undefined,
               ),
+              undefined,
+              at,
             );
             if (at !== cursor) setCursor(at);
             timedTo.current = at;
@@ -3898,7 +4102,7 @@ export function TtmlCreator({
               at,
               time,
             );
-            setLines(result.lines);
+            setLines(result.lines, undefined, at);
             setCursor(result.cursor);
             timedTo.current = result.cursor;
           }
@@ -3910,7 +4114,8 @@ export function TtmlCreator({
             (before && lineSpan(before)?.end) ??
             read();
           seek(from - 2000);
-        } else if (action === "clear") setLines(clearTiming(lines, cursor));
+        } else if (action === "clear")
+          setLines(clearTiming(lines, cursor), undefined, cursor);
         else handled = false;
       }
       if (handled) {
@@ -4306,16 +4511,7 @@ export function TtmlCreator({
     reviewEditor.subscribe,
     reviewEditor.request,
   );
-  useEffect(() => {
-    rememberedEdit.current = reviewEdit;
-  }, [reviewEdit]);
-  useEffect(
-    () =>
-      reviewEditor.onDecided((id) =>
-        setReviewEdit((edit) => (edit?.id === id ? undefined : edit)),
-      ),
-    [],
-  );
+  useEffect(() => reviewEditor.onDecided(dropReview), []);
   useEffect(() => {
     if (!pendingReview) return;
     if (playing?.uri !== pendingReview.uri)
@@ -4340,6 +4536,22 @@ export function TtmlCreator({
       return;
     }
     reviewEditor.cancel(open);
+    const ready = (message: string) => {
+      if (open.positionMs !== undefined)
+        seek(open.positionMs + (open.offsetMs ?? 0));
+      notify(message);
+    };
+    const edit = draftNow.current.review;
+    if (
+      edit?.id === open.submission.id &&
+      edit.uri === open.uri &&
+      edit.revision !== undefined &&
+      edit.revision === open.submission.head_revision_id &&
+      (edit.offsetMs ?? 0) === (open.offsetMs ?? 0)
+    ) {
+      ready(`Back to your edits of ${open.submission.song_title}.`);
+      return;
+    }
     void onParse("review.ttml", open.ttml, track.duration_ms)
       .then(async (lyrics) => {
         const canonical = fromLyrics(lyrics);
@@ -4357,36 +4569,46 @@ export function TtmlCreator({
           voicePalette(loaded),
         );
         if (openedTrack.current !== open.uri) return;
-        setLines(loaded, colors);
-        setText(toText(loaded));
-        setAppleOriginal(undefined);
-        setCursor({ line: 0, unit: 0 });
-        setReviewEdit({
+        const metadata = defaultMetadata(meta(track));
+        if (
+          lyrics.songwriters?.length &&
+          !metadata.some((entry) => entry.key === "songwriters")
+        )
+          metadata.push({ key: "songwriters", values: lyrics.songwriters });
+        const review: ReviewEdit = {
           id: open.submission.id,
+          revision: open.submission.head_revision_id,
+          own: open.own,
           uri: open.uri,
           isrc: open.isrc,
           spotifyUri: open.spotifyUri,
           offsetMs: open.offsetMs,
           sent: joinHyphenated(loaded),
+          colors: [...colors],
+          metadata,
+        };
+        replaceDraft(openedLines(review), {
+          metadata,
+          appleOriginal: undefined,
+          review,
         });
-        if (open.positionMs !== undefined)
-          seek(open.positionMs + (open.offsetMs ?? 0));
-        notify(
+        setCursor({ line: 0, unit: 0 });
+        ready(
           open.own
-            ? `Opened your ${open.submission.song_title} submission. Ctrl+Z goes back to your draft.`
-            : `Opened ${open.submission.song_title} for review. Ctrl+Z goes back to your draft.`,
+            ? `Opened your ${open.submission.song_title} submission. ${MODIFIER}+Z goes back to your draft.`
+            : `Opened ${open.submission.song_title} for review. ${MODIFIER}+Z goes back to your draft.`,
         );
       })
       .catch((error) =>
         notify(`Couldn't open the submission: ${String(error)}`, true),
       );
   }, [pendingReview, playing, track]);
-  const renderReviewTtml = (draft: CreatorLine[]) => {
+  const renderReviewTtml = (draft: CreatorLine[], details = entries) => {
     if (!reviewEdit || !track || track.uri !== reviewEdit.uri) return undefined;
     const canonical = reviewEdit.offsetMs
       ? shiftLines(draft, new Set(draft.keys()), -reviewEdit.offsetMs)
       : draft;
-    return toTtml(canonical, { ...meta(track), spotifyId: undefined }, entries);
+    return toTtml(canonical, { ...meta(track), spotifyId: undefined }, details);
   };
   const reviewTtml = useMemo(
     () => renderReviewTtml(coloured),
@@ -4401,22 +4623,55 @@ export function TtmlCreator({
     )
       setReviewEdit({
         ...reviewEdit,
-        baseline: renderReviewTtml(reviewEdit.sent),
+        baseline: renderReviewTtml(
+          reviewEdit.sent,
+          reviewEdit.metadata && track
+            ? withSongwriters(reviewEdit.metadata, meta(track))
+            : entries,
+        ),
       });
   }, [reviewEdit, reviewTtml]);
-  const submitFix = useRef(async () => {});
-  submitFix.current = async () => {
+  const reviewEdited = useMemo(
+    () =>
+      !!reviewEdit &&
+      (!sameLines(lines, openedLines(reviewEdit)) ||
+        JSON.stringify(metadata) !== JSON.stringify(reviewEdit.metadata)),
+    [reviewEdit, lines, metadata],
+  );
+  /** The lyrics on screen are now what the submission holds. */
+  const keepReview = (id: string, revision?: string) => {
+    const update = (edit?: ReviewEdit) =>
+      edit && edit.id === reviewEdit?.id
+        ? {
+            ...edit,
+            id,
+            revision,
+            sent: lines,
+            colors: undefined,
+            metadata,
+            baseline: reviewTtml,
+          }
+        : edit;
+    setReviewEdit(update);
+    for (const step of [...history.current.past, ...history.current.future])
+      if (step.draft)
+        step.draft = { ...step.draft, review: update(step.draft.review) };
+  };
+  const saveReview = useRef(async () => "");
+  saveReview.current = async () => {
     if (!track || !reviewEdit || reviewTtml === undefined)
-      throw new Error("Play the submission's song to submit your fixes.");
+      throw new Error("Play the submission's song to save your corrections.");
     if (uploadBlock) throw new Error(uploadBlock);
     const draft = await sectionsForUpload(lines, track);
-    await rpc<LyssnaSubmission>("lyssna_submit", {
-      ttml: renderReviewTtml(withSuggestions(draft)) ?? reviewTtml,
-      track,
-      reviewIsrc: reviewEdit.isrc,
-      spotifyUri: reviewEdit.spotifyUri,
-    });
-    setReviewEdit(undefined);
+    const result = await saveReviewTtml(
+      reviewEdit.id,
+      renderReviewTtml(withSuggestions(draft)) ?? reviewTtml,
+      reviewEdit.revision,
+    );
+    if (result.status !== "pending" || !result.head_revision_id)
+      throw new Error("Lyssna didn't confirm your corrections.");
+    keepReview(reviewEdit.id, result.head_revision_id);
+    return result.head_revision_id;
   };
   useEffect(() => {
     reviewEditor.publish(
@@ -4424,6 +4679,7 @@ export function TtmlCreator({
         ? {
             id: reviewEdit.id,
             changed: reviewTtml !== reviewEdit.baseline,
+            edited: reviewEdited && reviewTtml !== reviewEdit.baseline,
             uploadBlock,
             checkUpload: async () => {
               if (uploadBlock) throw new Error(uploadBlock);
@@ -4432,11 +4688,11 @@ export function TtmlCreator({
                   uri: reviewEdit.uri,
                 });
             },
-            submit: () => submitFix.current(),
+            save: () => saveReview.current(),
           }
         : undefined,
     );
-  }, [reviewEdit, reviewTtml, uploadBlock]);
+  }, [reviewEdit, reviewTtml, reviewEdited, uploadBlock]);
   useEffect(() => () => reviewEditor.publish(), []);
   const reviewButton = reviewer && onReview && (
     <button onClick={onReview} title="Review submissions">
@@ -4473,19 +4729,24 @@ export function TtmlCreator({
   const importFile = async (file: File) => {
     if (file.size > 2_000_000) return notify("Lyric file exceeds 2 MB", true);
     const format = formatOf(file.name);
-    const source = await file.text();
+    const unchanged = watchDraft();
     try {
+      const source = await file.text();
       let parsed = (WORD_FORMATS as readonly string[]).includes(format)
         ? parseWordFormat(format as WordFormat, source)
         : fromLyrics(await onParse(file.name, source, track?.duration_ms ?? 0));
       if (!parsed.length)
         return notify(`No lyrics found in ${file.name}.`, true);
+      if (!unchanged())
+        return notify(
+          "The draft changed while the file was loading. Import it again.",
+          true,
+        );
       if (!lines.length) parsed = prepareDraft.current(parsed);
-      setLines(parsed);
-      setText(toText(parsed));
+      replaceDraft(parsed, { appleOriginal: undefined });
       setCursor({ line: 0, unit: 0 });
       notify(
-        `Imported ${parsed.length} line${parsed.length === 1 ? "" : "s"} from ${file.name}. Ctrl+Z undoes it.`,
+        `Imported ${parsed.length} line${parsed.length === 1 ? "" : "s"} from ${file.name}. ${MODIFIER}+Z undoes it.`,
       );
     } catch (error) {
       notify(`Couldn't read ${file.name}: ${String(error)}`, true);
@@ -4579,6 +4840,7 @@ export function TtmlCreator({
       setMatching(false);
     }
   };
+  const reviewingOther = reviewTtml !== undefined && !reviewEdit?.own;
   const submittable =
     !!track &&
     !uploadBlock &&
@@ -4594,7 +4856,7 @@ export function TtmlCreator({
     track,
     ttml: draftTtml,
     active:
-      !!track && done > 0 && reviewTtml === undefined && !askingAutomation,
+      !!track && done > 0 && !reviewingOther && !askingAutomation,
   });
   const checked = formatCheck.check;
   const canFix = (issue: FormatIssue) =>
@@ -4611,6 +4873,11 @@ export function TtmlCreator({
   // A line still being typed waits: "Ooh-" ends the line only until the
   // next word goes in.
   const autoFixed = useRef<FormatCheck | undefined>(undefined);
+  // Lines as they were before a fix: undo puts these back, and they stay.
+  const fixUndone = useRef(new WeakSet<CreatorLine>());
+  const fixPasses = useRef<{ lines?: CreatorLine[]; count: number }>({
+    count: 0,
+  });
   const [typingLeft, setTypingLeft] = useState(0);
   useEffect(() => {
     if (!checked || formatCheck.checking || autoFixed.current === checked)
@@ -4620,21 +4887,32 @@ export function TtmlCreator({
     const typing = new Set<number>();
     if (adding) typing.add(Number(adding[1]) - 1);
     if (inline) typing.add(inline.line);
-    const { lines: next, fixed, held } = autoFix(lines, checked, (issue) => {
+    let waiting = false;
+    const { lines: next, fixed } = autoFix(lines, checked, (issue) => {
       const at = issueCursor(lines, checked, issue);
-      return !!at && typing.has(at.line);
+      if (!at) return false;
+      if (typing.has(at.line)) return (waiting = true);
+      return fixUndone.current.has(lines[at.line]);
     });
-    if (!held) autoFixed.current = checked;
+    if (!waiting) autoFixed.current = checked;
     if (!fixed) return;
+    // Two rules that disagree would otherwise take turns forever.
+    const passes =
+      fixPasses.current.lines === lines ? fixPasses.current.count + 1 : 1;
+    if (passes > 3) return;
+    lines.forEach((line, index) => {
+      if (line !== next[index]) fixUndone.current.add(line);
+    });
     const seeded =
       !!sectionSeed.current && onlyTimingDiffers(sectionSeed.current, lines);
     setLines(next);
+    fixPasses.current = { lines: linesNow.current, count: passes };
     // Genius's sections still fit a draft only the check has corrected.
     if (seeded) sectionSeed.current = linesNow.current;
     notify(
       fixed === 1
-        ? "Fixed 1 formatting problem for you."
-        : `Fixed ${fixed} formatting problems for you.`,
+        ? `Fixed 1 formatting problem for you. ${MODIFIER}+Z undoes it.`
+        : `Fixed ${fixed} formatting problems for you. ${MODIFIER}+Z undoes it.`,
     );
     // Runs once per check; the lines it reads are the ones checked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4668,7 +4946,13 @@ export function TtmlCreator({
     try {
       const draft = await sectionsForUpload(lines, track);
       const result = await rpc<LyssnaSubmission>("lyssna_submit", {
-        ttml: renderReviewTtml(withSuggestions(draft)) ?? ttml(draft),
+        ttml:
+          renderReviewTtml(withSuggestions(draft)) ??
+          ttml(
+            linkOffset
+              ? shiftLines(draft, new Set(draft.keys()), -linkOffset)
+              : draft,
+          ),
         track,
         reviewIsrc: reviewTtml === undefined ? undefined : reviewEdit?.isrc,
         spotifyUri:
@@ -4676,7 +4960,16 @@ export function TtmlCreator({
         authoredAt: savedAt ? new Date(savedAt).toISOString() : undefined,
         appleOriginal,
         format: formatCheck.choice,
+        resend:
+          reviewing && reviewEdit.own && reviewEdit.revision
+            ? { id: reviewEdit.id, revision: reviewEdit.revision }
+            : undefined,
       });
+      if (reviewing) {
+        if (result.status === "approved" || !result.head_revision_id)
+          dropReview(reviewEdit.id);
+        else keepReview(result.id, result.head_revision_id);
+      }
       notify(
         result.status === "approved"
           ? `${result.song_title} is live on Lyssna.`
@@ -4718,9 +5011,13 @@ export function TtmlCreator({
       );
   };
   const restore = (version: DraftVersion) => {
-    setLines(version.lines);
-    setText(version.text);
-    if (version.metadata) setMetadata(version.metadata);
+    replaceDraft(version.lines, {
+      text: version.text,
+      metadata: version.metadata,
+      ...("appleOriginal" in version && {
+        appleOriginal: version.appleOriginal,
+      }),
+    });
     setCursor({ line: 0, unit: 0 });
     setSaves(null);
     notify(`Restored the save from ${savedLabel(version.savedAt)}.`);
@@ -4981,7 +5278,7 @@ export function TtmlCreator({
                 notify={notify}
               />
             )}
-          {reviewTtml === undefined && (
+          {!reviewingOther && (
             <>
               <FormatCheckButton
                 state={formatCheck}
@@ -5318,13 +5615,21 @@ export function TtmlCreator({
               )}
               <button
                 onClick={() => void resetToSource()}
-                disabled={!here || resettingSource}
+                disabled={(!here && !reviewing) || resettingSource}
                 aria-busy={resettingSource}
-                title="Replace this draft with the best lyrics from your sources"
+                title={
+                  reviewing
+                    ? "Drop your edits and go back to the lyrics as submitted"
+                    : "Replace this draft with the best lyrics from your sources"
+                }
               >
                 <FileInput size={15} />
                 <span className="ttml-label">
-                  {resettingSource ? "Finding source…" : "Reset to source"}
+                  {resettingSource
+                    ? "Finding source…"
+                    : reviewing
+                      ? "Reset to submitted lyrics"
+                      : "Reset to source"}
                 </span>
               </button>
             </div>

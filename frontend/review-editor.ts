@@ -18,11 +18,15 @@ export interface ReviewOpen {
 /** The submission loaded in the TTML Creator, as the review sidebar sees it. */
 export interface ReviewDraft {
   id: string;
+  /** Differs from the submission, stored singer colours included. */
   changed: boolean;
+  /** Has corrections someone made by hand. */
+  edited: boolean;
   uploadBlock?: string;
   checkUpload(): Promise<void>;
-  /** Submits the editor's lyrics as an edit credited to the reviewer. */
-  submit(): Promise<void>;
+  /** Saves the editor's lyrics to the submission, which stays open. Answers
+   *  the new version. */
+  save(): Promise<string>;
 }
 
 import type { ReviewQuote } from "./review-quotes";

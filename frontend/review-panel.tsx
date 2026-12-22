@@ -893,7 +893,15 @@ function ReviewDetail({
   const [quoteTooLong, setQuoteTooLong] = useState(false);
   const [busy, setBusy] = useState(false);
   const [decisionError, setDecisionError] = useState("");
-  const [fixPending, setFixPending] = useState(false);
+  // The version our own corrections made of it, once saved.
+  const [corrected, setCorrected] = useState<{
+    submission: ReviewSubmission;
+    head: string;
+  }>();
+  const head =
+    corrected?.submission === submission
+      ? corrected.head
+      : submission.head_revision_id;
   const id = submission.id;
   const instrumental = !!submission.instrumental;
   // Our own decision closes the submission too; only someone else's is news.
@@ -1004,31 +1012,19 @@ function ReviewDetail({
         onPlay(uri, Math.max(0, positionMs + (playback?.offsetMs ?? 0)))
     : undefined;
   const canDecide = (instrumental || !!ttml) && lock.free;
-  const submitFix = async () => {
-    try {
-      await editing!.submit();
-      onDecided(
-        `Approved ${submission.song_title}. Your edit was submitted too.`,
-        true,
-      );
-    } catch (error) {
-      setFixPending(true);
-      setDecisionError(String(error));
-      notify(`Original approved. Couldn't submit your edit. ${error}`, true);
-    }
-  };
   const decide = async (action: ReviewAction, withEdits = false) => {
     if (busy || submission.status !== "pending" || !canDecide) return;
     if (withEdits && (!editing?.changed || editing.uploadBlock)) return;
     setBusy(true);
     deciding.current = true;
     setDecisionError("");
+    let saved = false;
     try {
       if (withEdits) await editing?.checkUpload();
       const latest = await reviewSubmission(id);
       if (
         latest.status !== "pending" ||
-        latest.head_revision_id !== submission.head_revision_id ||
+        latest.head_revision_id !== head ||
         !!latest.instrumental !== instrumental
       ) {
         notify("This submission changed. Open it again from the queue.", true);
@@ -1036,23 +1032,24 @@ function ReviewDetail({
         onBack();
         return;
       }
+      let expected = head;
+      if (withEdits) {
+        expected = await editing!.save();
+        saved = true;
+        setCorrected({ submission, head: expected });
+      }
       await decideReview(id, action, {
         grade: action === "approve" && !instrumental ? grade : undefined,
         reason: action === "reject" ? reason : undefined,
         note: note.trim() || undefined,
+        expected_head_revision_id: expected,
       });
       saveReviewDraftText(decisionKey, "", JSON.stringify(decisionDraft));
-      if (withEdits) {
-        onChanged();
-        await submitFix();
-        void reviewPublished(submission);
-        return;
-      }
       reviewEditor.decided(id);
       if (action === "approve") void reviewPublished(submission);
       onDecided(
         action === "approve"
-          ? `Approved ${submission.song_title}.`
+          ? `Approved ${submission.song_title}${withEdits ? " with your corrections" : ""}.`
           : action === "reject"
             ? `Rejected ${submission.song_title}.`
             : `Asked for changes to ${submission.song_title}.`,
@@ -1060,18 +1057,11 @@ function ReviewDetail({
       );
     } catch (error) {
       deciding.current = false;
-      setDecisionError(String(error));
-      notify(String(error), true);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const retryFix = async () => {
-    if (busy || !editing) return;
-    setBusy(true);
-    setDecisionError("");
-    try {
-      await submitFix();
+      const message = saved
+        ? `Your corrections are saved. Approve to publish them. ${error}`
+        : String(error);
+      setDecisionError(message);
+      notify(message, true);
     } finally {
       setBusy(false);
     }
@@ -1099,7 +1089,7 @@ function ReviewDetail({
   const changed = diff?.filter((row) => row.kind !== "same" || row.retimed);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const canQuote =
-    submission.status === "pending" && !fixPending && !busy && !instrumental;
+    submission.status === "pending" && !busy && !instrumental;
   // Right-clicking a line or word in the lyrics quotes it into the note.
   useLayoutEffect(() => {
     if (!canQuote || !uri || !ttml) return;
@@ -1133,7 +1123,7 @@ function ReviewDetail({
   }, [canQuote, uri, ttml, playback?.offsetMs]);
   // Lines drag into the decision note as quotes.
   const quoteDrag = (text: string, startMs?: number) => {
-    if (submission.status !== "pending" || fixPending || busy || !text.trim())
+    if (submission.status !== "pending" || busy || !text.trim())
       return {};
     return {
       draggable: true,
@@ -1197,9 +1187,7 @@ function ReviewDetail({
         )}{" "}
         · {tierName(submission.submitter_tier)} · {ago(submission.submitted_at)}
       </p>
-      {submission.status === "pending" && !fixPending && (
-        <ReviewLockBar view={lock} />
-      )}
+      {submission.status === "pending" && <ReviewLockBar view={lock} />}
       <div className="review-buttons">
         <button
           disabled={
@@ -1220,7 +1208,7 @@ function ReviewDetail({
           onClick={() => {
             if (!playback) return;
             // Playing a submission opens it, unless it already is open.
-            if (ttml && !editing && !instrumental && !fixPending) {
+            if (ttml && !editing && !instrumental) {
               onOpen({ submission, ...playback, ttml });
               // Opening only starts a song that isn't loaded already.
               if (playingIt) onPlay(playback.uri);
@@ -1234,7 +1222,7 @@ function ReviewDetail({
               ? "Finding song…"
               : "Play song"}
         </button>
-        {!instrumental && !fixPending && (
+        {!instrumental && (
           <button
             disabled={!uri || !ttml || !!editing || opening || busy}
             onClick={() =>
@@ -1374,21 +1362,7 @@ function ReviewDetail({
           </button>
         </div>
       </section>
-      {fixPending ? (
-        <section className="review-section">
-          <h4>Original approved</h4>
-          {decisionError && <p role="alert">{decisionError}</p>}
-          <div className="review-buttons">
-            <button
-              disabled={busy || !editing}
-              title={editing ? undefined : "Open it in the editor again first"}
-              onClick={() => void retryFix()}
-            >
-              Retry submitting your edit
-            </button>
-          </div>
-        </section>
-      ) : changesRequested ? null : submission.status !== "pending" ? (
+      {changesRequested ? null : submission.status !== "pending" ? (
         <section className="review-section">
           <h4>{decisionLabel(submission.status) ?? "Review closed"}</h4>
           {submission.decided_at && (
@@ -1508,9 +1482,13 @@ function ReviewDetail({
               <>
                 <button
                   className="review-confirm"
-                  disabled={busy || !canDecide}
+                  disabled={busy || !canDecide || !!editing?.edited}
                   title={
-                    lock.free ? undefined : "Take over the review to decide"
+                    !lock.free
+                      ? "Take over the review to decide"
+                      : editing?.edited
+                        ? "You corrected this in the editor. Use Fix and approve, or reset to the submitted lyrics to approve them as they are"
+                        : undefined
                   }
                   onClick={() => void decide("approve")}
                 >
@@ -1525,7 +1503,7 @@ function ReviewDetail({
                     title={
                       editing?.uploadBlock ??
                       (editing?.changed
-                        ? "Approve, then submit your corrections as an edit credited to you"
+                        ? "Save your corrections to this submission, then approve it"
                         : "Open it in the editor and make corrections first")
                     }
                     onClick={() => void decide("approve", true)}

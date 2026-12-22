@@ -214,8 +214,21 @@ export const revisionTtml = (id: string) =>
 export const decideReview = (
   id: string,
   action: ReviewAction,
-  decision: { grade?: number; reason?: RejectReason; note?: string },
+  decision: {
+    grade?: number;
+    reason?: RejectReason;
+    note?: string;
+    /** Refused when the submission has a newer version than this. */
+    expected_head_revision_id?: string;
+  },
 ) => post<ReviewSubmission>(`/v1/submissions/${id}/${action}`, decision);
+/** Saves corrected lyrics as the submission's new version. */
+export const saveReviewTtml = (id: string, ttml: string, revision?: string) =>
+  rpc<ReviewSubmission>("lyssna_review", {
+    method: "put",
+    path: `/v1/submissions/${id}/ttml`,
+    body: { ttml, expected_head_revision_id: revision },
+  });
 
 function spotifyReviewUri(links?: ReviewLink[]) {
   const id = links?.find(
