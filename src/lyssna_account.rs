@@ -488,15 +488,23 @@ fn authored_at(text: &str, now: OffsetDateTime) -> Option<String> {
     at.to_offset(time::UtcOffset::UTC).format(&Rfc3339).ok()
 }
 
+/// The IDs an upload is filed under.
+#[derive(Debug, Default)]
+pub struct Recording {
+    pub isrcs: Vec<String>,
+    pub spotify_id: Option<String>,
+}
+
 /// Lyrics, or `None` for a song with no lyrics: an instrumental.
 fn submission_body(
     ttml: Option<&str>,
     track: &Track,
-    isrcs: &[String],
+    recording: &Recording,
     authored: Option<&str>,
 ) -> Result<serde_json::Value> {
     let mut seen = std::collections::HashSet::new();
-    let isrcs: Vec<_> = isrcs
+    let isrcs: Vec<_> = recording
+        .isrcs
         .iter()
         .filter_map(|isrc| crate::local_isrc::normalize(isrc))
         .filter(|isrc| seen.insert(isrc.clone()))
@@ -506,8 +514,12 @@ fn submission_body(
     } else {
         "Couldn't confirm an ISRC for this recording"
     })?;
+    let mut links = vec![serde_json::json!({ "platform": "isrc", "external_id": primary })];
+    if let Some(id) = &recording.spotify_id {
+        links.push(serde_json::json!({ "platform": "spotify", "external_id": id }));
+    }
     let mut body = serde_json::json!({
-        "links": [{ "platform": "isrc", "external_id": primary }],
+        "links": links,
         "extra_isrcs": isrcs,
         "title": track.name,
         "artists": track.artists.iter().map(|artist| &artist.name).collect::<Vec<_>>(),
@@ -602,7 +614,7 @@ pub fn upload_cover(client: &Client, song_id: &str, picture: Vec<u8>, mime: &str
     Ok(())
 }
 
-/// Uploads a TTML for the song, linked by its ISRC.
+/// Uploads a TTML for the song, linked by its ISRC and Spotify ID.
 /// Every ISRC of the recording goes along, so the song is found under any of them.
 /// The submitter's answers to the formatting reviewer: which version of the
 /// song the lyrics are of, and flagged problems they say are right.
@@ -708,12 +720,12 @@ pub fn submit(
     client: &Client,
     ttml: Option<&str>,
     track: &Track,
-    isrcs: &[String],
+    recording: &Recording,
     authored: Option<&str>,
     apple: Option<&crate::lyrics::AppleOriginal>,
     choice: &FormatChoice,
 ) -> Result<Submission> {
-    let mut body = submission_body(ttml, track, isrcs, authored)?;
+    let mut body = submission_body(ttml, track, recording, authored)?;
     if ttml.is_some() {
         choice.apply(&mut body);
     }
@@ -733,30 +745,28 @@ pub fn submit(
             .send()
             .context("Cannot reach Lyssna")
     };
-    let mut response = send(&body)?;
-    if !response.status().is_success() {
-        let mut rejected = rejection(response);
-        if drops_apple_credit(&rejected, &mut body) {
-            // Lyssna credits Apple Music only for its word-synced lyrics; a
-            // draft saved from its line-synced ones goes up without the credit.
-            response = send(&body)?;
-            if response.status().is_success() {
-                return Ok(response.json()?);
-            }
-            rejected = rejection(response);
+    let rejected = loop {
+        let response = send(&body)?;
+        if response.status().is_success() {
+            return Ok(response.json()?);
         }
-        if ttml.is_some()
-            && matches!(
-                rejected.code.as_deref(),
-                Some("pending_exists" | "own_open_edit")
-            )
-            && let Some(updated) = update_own_open(client, &token, &body, track)?
-        {
-            return Ok(updated);
+        let rejected = rejection(response);
+        // Lyssna credits Apple Music only for its word-synced lyrics; a draft
+        // saved from its line-synced ones goes up without the credit.
+        if !drops_apple_credit(&rejected, &mut body) && !drops_spotify_link(&rejected, &mut body) {
+            break rejected;
         }
-        return Err(submit_failure(rejected));
+    };
+    if ttml.is_some()
+        && matches!(
+            rejected.code.as_deref(),
+            Some("pending_exists" | "own_open_edit")
+        )
+        && let Some(updated) = update_own_open(client, &token, &body, recording)?
+    {
+        return Ok(updated);
     }
-    Ok(response.json()?)
+    Err(submit_failure(rejected))
 }
 
 #[derive(Deserialize)]
@@ -789,7 +799,7 @@ fn update_own_open(
     client: &Client,
     token: &str,
     body: &serde_json::Value,
-    track: &Track,
+    recording: &Recording,
 ) -> Result<Option<Submission>> {
     let mut wanted: Vec<(String, String)> = body["extra_isrcs"]
         .as_array()
@@ -798,8 +808,8 @@ fn update_own_open(
         .filter_map(|isrc| isrc.as_str())
         .map(|isrc| ("isrc".to_owned(), isrc.to_owned()))
         .collect();
-    if let Some(id) = crate::lyssna_lyrics::spotify_id(track) {
-        wanted.push(("spotify".to_owned(), id.to_owned()));
+    if let Some(id) = &recording.spotify_id {
+        wanted.push(("spotify".to_owned(), id.clone()));
     }
     let same_recording = |links: &[SongLink]| {
         links.iter().any(|link| {
@@ -870,6 +880,20 @@ fn drops_apple_credit(rejected: &Rejection, body: &mut serde_json::Value) -> boo
             .as_object_mut()
             .and_then(|fields| fields.remove("apple_original"))
             .is_some()
+}
+
+/// Lyssna can hold the ISRC and the Spotify ID as two songs and refuses an
+/// upload naming both; the ISRC alone says which one is meant.
+fn drops_spotify_link(rejected: &Rejection, body: &mut serde_json::Value) -> bool {
+    if rejected.code.as_deref() != Some("links_conflict") {
+        return false;
+    }
+    let Some(links) = body["links"].as_array_mut() else {
+        return false;
+    };
+    let before = links.len();
+    links.retain(|link| link["platform"] != "spotify");
+    links.len() < before
 }
 
 /// Asks Lyssna for lyrics for a Spotify song, counted once per account, or
@@ -2020,8 +2044,33 @@ mod tests {
         assert_eq!(me.tier.name, "New");
     }
 
+    fn by_isrc(isrc: &str) -> Recording {
+        Recording {
+            isrcs: vec![isrc.into()],
+            spotify_id: None,
+        }
+    }
+
     #[test]
-    fn submission_uses_only_valid_isrcs_even_when_the_track_has_a_spotify_id() {
+    fn a_spotify_link_filed_under_another_song_comes_off_the_submission() {
+        let conflict = Rejection {
+            status: StatusCode::CONFLICT,
+            code: Some("links_conflict".into()),
+            message: None,
+            retry_after: None,
+        };
+        let isrc = serde_json::json!({ "platform": "isrc", "external_id": "GBAHT0600097" });
+        let mut body = serde_json::json!({ "links": [
+            isrc,
+            { "platform": "spotify", "external_id": "4cOdK2wGLETKBW3PvgPWqT" },
+        ] });
+        assert!(drops_spotify_link(&conflict, &mut body));
+        assert_eq!(body["links"], serde_json::json!([isrc]));
+        assert!(!drops_spotify_link(&conflict, &mut body));
+    }
+
+    #[test]
+    fn submission_names_the_isrc_and_the_spotify_id() {
         let track = Track {
             id: Some("4cOdK2wGLETKBW3PvgPWqT".into()),
             name: "Uprising".into(),
@@ -2034,19 +2083,26 @@ mod tests {
         let body = submission_body(
             Some(r#"<tt><head><metadata><meta key="spotifyId" value="4cOdK2wGLETKBW3PvgPWqT"/><meta key="musicName" value="Uprising"/></metadata></head></tt>"#),
             &track,
-            &[
-                "gb-aht-06-00097".into(),
-                "GBAHT0600097".into(),
-                "GBAHT0600098".into(),
-                "not-an-isrc".into(),
-            ],
+            &Recording {
+                isrcs: vec![
+                    "gb-aht-06-00097".into(),
+                    "GBAHT0600097".into(),
+                    "GBAHT0600098".into(),
+                    "not-an-isrc".into(),
+                ],
+                spotify_id: Some("4cOdK2wGLETKBW3PvgPWqT".into()),
+            },
             None,
         )
         .unwrap();
-        assert_eq!(body["links"][0]["platform"], "isrc");
-        assert_eq!(body["links"][0]["external_id"], "GBAHT0600097");
-        assert_eq!(body["links"].as_array().unwrap().len(), 1);
-        assert!(submission_body(Some("<tt/>"), &track, &[], None).is_err());
+        assert_eq!(
+            body["links"],
+            serde_json::json!([
+                { "platform": "isrc", "external_id": "GBAHT0600097" },
+                { "platform": "spotify", "external_id": "4cOdK2wGLETKBW3PvgPWqT" },
+            ])
+        );
+        assert!(submission_body(Some("<tt/>"), &track, &Recording::default(), None).is_err());
         let ttml = body["ttml"].as_str().unwrap();
         assert!(!ttml.contains("4cOdK2wGLETKBW3PvgPWqT"));
         assert!(ttml.contains(r#"key="musicName" value="Uprising""#));
@@ -2062,7 +2118,7 @@ mod tests {
             is_local: true,
             ..track
         };
-        assert!(submission_body(Some("<tt/>"), &local, &[], None).is_err());
+        assert!(submission_body(Some("<tt/>"), &local, &Recording::default(), None).is_err());
     }
 
     #[test]
@@ -2132,11 +2188,11 @@ mod tests {
             name: "Theme".into(),
             ..Track::default()
         };
-        let body = submission_body(None, &track, &["GBAHT0600097".into()], None).unwrap();
+        let body = submission_body(None, &track, &by_isrc("GBAHT0600097"), None).unwrap();
         assert_eq!(body["instrumental"], true);
         assert!(body.get("ttml").is_none());
         assert_eq!(body["extra_isrcs"][0], "GBAHT0600097");
-        assert!(submission_body(None, &track, &[], None).is_err());
+        assert!(submission_body(None, &track, &Recording::default(), None).is_err());
     }
 
     #[test]
@@ -2145,7 +2201,7 @@ mod tests {
             id: Some("4cOdK2wGLETKBW3PvgPWqT".into()),
             ..Track::default()
         };
-        let isrcs = ["GBAHT0600097".into()];
+        let isrcs = by_isrc("GBAHT0600097");
         let body = submission_body(
             Some("<tt/>"),
             &track,

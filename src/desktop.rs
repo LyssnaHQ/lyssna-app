@@ -7928,12 +7928,16 @@ async fn lyssna_submit(
                 .context("Invalid YouTube Music track")?;
             crate::providers::ytm::innertube::require_audio_for_submission(&bridge, video_id)?;
         }
-        let isrcs = submission_isrcs(&client, &controls, &track, review_isrc, spotify_uri)?;
+        let isrcs = submission_isrcs(&client, &controls, &track, review_isrc, spotify_uri.clone())?;
+        let recording = crate::lyssna_account::Recording {
+            spotify_id: submission_spotify_id(&controls, &track, &isrcs, spotify_uri.as_deref()),
+            isrcs,
+        };
         let submission = crate::lyssna_account::submit(
             &client,
             ttml.as_deref(),
             &track,
-            &isrcs,
+            &recording,
             authored_at.as_deref(),
             apple_original.as_ref(),
             &format.unwrap_or_default(),
@@ -7941,14 +7945,15 @@ async fn lyssna_submit(
         // A file not on Spotify has no cover the website can find, so the
         // one in its tags goes along.
         if track.is_local
-            && track.id.is_none()
+            && recording.spotify_id.is_none()
             && let Some(song) = submission.song_id.as_deref()
             && let Some((picture, mime)) = crate::local_files::track_cover(&track)
             && let Err(failure) = crate::lyssna_account::upload_cover(&client, song, picture, mime)
         {
             crate::native::diagnostic(&format!("cover upload for {song} failed: {failure:#}"));
         }
-        let isrc = isrcs
+        let isrc = recording
+            .isrcs
             .iter()
             .find_map(|code| crate::local_isrc::normalize(code));
         Ok::<_, anyhow::Error>((submission, isrc))
@@ -7986,6 +7991,69 @@ fn submission_isrcs(
     } else {
         spotify_upload_isrcs(client, controls, &track.uri, track.isrc.as_deref())
     })
+}
+
+/// The song's own Spotify ID, or for a YouTube Music song or local file the
+/// one its ISRC leads to.
+fn submission_spotify_id(
+    controls: &native::NativeControls,
+    track: &Track,
+    isrcs: &[String],
+    spotify_uri: Option<&str>,
+) -> Option<String> {
+    [spotify_uri, Some(track.uri.as_str())]
+        .into_iter()
+        .flatten()
+        .find_map(spotify_track_id)
+        .map(str::to_owned)
+        .or_else(|| {
+            let found = spotify_by_isrc(controls, isrcs, track.duration_ms)?;
+            spotify_track_id(&found.uri).map(str::to_owned)
+        })
+}
+
+fn spotify_track_id(uri: &str) -> Option<&str> {
+    uri.strip_prefix("spotify:track:")
+        .filter(|id| crate::providers::is_valid_spotify_id(id))
+}
+
+/// Spotify's search is ranked rather than exact, so a result counts only when
+/// its own metadata carries the ISRC.
+fn spotify_by_isrc(
+    controls: &native::NativeControls,
+    isrcs: &[String],
+    duration_ms: u64,
+) -> Option<Track> {
+    isrcs
+        .iter()
+        .filter_map(|isrc| crate::local_isrc::normalize(isrc))
+        .take(2)
+        .find_map(|code| {
+            let query = format!("isrc:{code}");
+            let results = controls
+                .run(async move |session| crate::search::catalogue(session, &query).await)
+                .inspect_err(|failure| {
+                    crate::native::diagnostic(&format!("spotify search {code} failed: {failure:#}"))
+                })
+                .ok()?;
+            let apart = |found: &Track| match (found.duration_ms, duration_ms) {
+                (0, _) | (_, 0) => 0,
+                (found, wanted) => found.abs_diff(wanted),
+            };
+            results
+                .tracks
+                .into_iter()
+                .filter(|found| spotify_track_id(&found.uri).is_some() && apart(found) <= 5_000)
+                .take(5)
+                .filter(|found| {
+                    controls
+                        .isrcs(&found.uri)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|isrc| crate::local_isrc::normalize(isrc).as_ref() == Some(&code))
+                })
+                .min_by_key(apart)
+        })
 }
 
 // The creator re-checks the draft after each edit; the recording's ISRCs
