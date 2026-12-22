@@ -17,6 +17,7 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
         ),
       ).filter((row) => row.offsetWidth);
       delete clock.dataset.dock;
+      delete clock.dataset.centred;
       if (!album?.offsetWidth || page.matches(".narrow, .no-artwork")) return;
       const canvas = album.querySelector<HTMLElement>(
         ":scope > .lyrics-canvas-cover",
@@ -34,7 +35,14 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
           : row.offsetLeft;
         const top = Math.min(...rows.map((node) => node.offsetTop));
         size = Math.min(page.clientWidth * 0.06, page.clientHeight * 0.09, 92);
-        clock.style.setProperty("--clock-edge", edge + inset + "px");
+        // An instrumental centres its picture and title.
+        const centred = page.classList.contains("instrumental");
+        if (centred) clock.dataset.centred = "";
+        clock.style.setProperty(
+          "--clock-edge",
+          (centred ? row.offsetLeft + row.offsetWidth / 2 : edge + inset) +
+            "px",
+        );
         clock.style.setProperty(
           "--clock-bottom",
           page.clientHeight - top + size * 0.42 + "px",

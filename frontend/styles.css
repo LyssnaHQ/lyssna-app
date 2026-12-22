@@ -8286,8 +8286,20 @@ button.contributor-avatar {
   right: var(--clock-edge);
   justify-items: end;
 }
-.immersive .new-year-countdown[data-dock="canvas"] {
-  translate: 0 calc(-1 * var(--lyrics-dock-lift, 0px));
+.lyrics-page .new-year-countdown[data-centred] {
+  --clock-shift: -50%;
+  left: var(--clock-edge);
+  right: auto;
+  width: max-content;
+  max-width: 90%;
+  justify-items: center;
+  translate: -50% 0;
+}
+:is([data-centred], [data-dock="cover"]) > .new-year-clock {
+  margin-left: 0;
+}
+.immersive .lyrics-page .new-year-countdown[data-dock="canvas"] {
+  translate: var(--clock-shift, 0) calc(-1 * var(--lyrics-dock-lift, 0px));
   transition: translate 350ms cubic-bezier(0.2, 0.7, 0.25, 1) 200ms;
 }
 .immersive .lyrics-page:is([data-tools="awake"], [data-seeking="true"], :has(:focus-visible)) .new-year-countdown[data-dock="canvas"] {
@@ -8531,6 +8543,8 @@ button.contributor-avatar {
   font-size: calc(var(--finale-size) * 1.7);
   font-weight: inherit;
   letter-spacing: -0.04em;
+  /* The spacing after the last digit pulls the number right of centre. */
+  translate: -0.02em 0;
   text-box: trim-both cap alphabetic;
 }
 .new-year-finale[data-midnight] > .new-year-greeting {
