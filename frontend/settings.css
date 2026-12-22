@@ -1310,6 +1310,80 @@
 .settings-reset-actions button:last-child {
   color: light-dark(#9b2029, #ff9c9f);
 }
+
+/* TTML Creator's Auto fetch prompt. */
+.dialog.load-ttml.auto-fetch-prompt {
+  position: fixed;
+  inset: 0;
+  width: min(500px, calc(100% - 32px));
+  max-height: min(85vh, calc(100% - 32px));
+  margin: auto;
+  color: inherit;
+}
+.application:not(.liquid-glass) .dialog.load-ttml.auto-fetch-prompt {
+  background: light-dark(#e6e6e6, #1a1a1d);
+}
+.auto-fetch-prompt::backdrop {
+  background: light-dark(#ffffff66, #05050866);
+}
+.auto-fetch-prompt .load-ttml-head > svg {
+  flex: none;
+  color: #1ed760;
+}
+.auto-fetch-prompt :is(h2, footer span, footer small) {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.dialog.auto-fetch-prompt p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: inherit;
+}
+.dialog.auto-fetch-prompt p + p {
+  font-size: 13px;
+  color: light-dark(#474747, #c5c5ca);
+}
+.auto-fetch-prompt .load-ttml-actions {
+  align-items: center;
+  justify-content: flex-end;
+  row-gap: 14px;
+  margin-top: 20px;
+}
+.auto-fetch-prompt .load-ttml-actions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: auto;
+  font-size: 13px;
+  cursor: pointer;
+}
+.auto-fetch-prompt .load-ttml-actions button {
+  height: 34px;
+  border-radius: var(--lyssna-button-radius, 7px);
+  font-weight: 600;
+}
+.auto-fetch-prompt .load-ttml-actions .auto-fetch-run {
+  display: grid;
+  gap: 8px;
+  align-content: center;
+  justify-items: center;
+  height: 46px;
+  color: #101010;
+  background: #1ed760;
+}
+.auto-fetch-prompt .load-ttml-actions .auto-fetch-run:hover {
+  background: #3be477;
+}
+.auto-fetch-run small {
+  font-size: 11px;
+  font-weight: 500;
+}
+@media (max-width: 520px) {
+  .auto-fetch-prompt .load-ttml-actions label {
+    flex-basis: 100%;
+  }
+}
 .nightly-dialog {
   width: min(100%, 560px);
 }

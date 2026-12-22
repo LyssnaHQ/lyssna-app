@@ -18,8 +18,10 @@ import {
   Settings2,
   Timer,
   UserRound,
+  WandSparkles,
   X,
 } from "lucide-react";
+import type { AutomationStart } from "./auto-fetch";
 import { CreatorAccount, CreatorAccountButton } from "./creator-account";
 import { IS_MAC, MODIFIER } from "./platform";
 import {
@@ -236,6 +238,7 @@ const TABS: readonly (readonly [Tab, typeof Settings2])[] = __LYSSNA_WEB__
     ];
 const ICONS = {
   Account: UserRound,
+  Automation: WandSparkles,
   Timing: Timer,
   Experimental: FlaskConical,
   Layout: LayoutTemplate,
@@ -254,8 +257,8 @@ export function CreatorSettingsDialog({
   onPredictAfterPause,
   replayOnDoubleClick,
   onReplayOnDoubleClick,
-  automate,
-  onAutomate,
+  automationStart,
+  onAutomationStart,
   autoBpm,
   onAutoBpm,
   suggestDuet,
@@ -281,8 +284,8 @@ export function CreatorSettingsDialog({
   onPredictAfterPause: (on: boolean) => void;
   replayOnDoubleClick: boolean;
   onReplayOnDoubleClick: (on: boolean) => void;
-  automate: boolean;
-  onAutomate: (on: boolean) => void;
+  automationStart: AutomationStart;
+  onAutomationStart: (start: AutomationStart) => void;
   autoBpm: boolean;
   onAutoBpm: (on: boolean) => void;
   suggestDuet: boolean;
@@ -357,18 +360,51 @@ export function CreatorSettingsDialog({
   const sections: SettingsSection<Tab>[] = [
     [
       "Settings",
-      "New drafts",
+      "Automation",
       [
         <SettingRow
           key="automate"
-          label="Automate new drafts"
-          keywords="automation automatic genius sections singers splits syllables bpm tempo disable"
-          help="Starts new drafts with sections and singers from Genius, split syllables and the song's BPM. Turn this off to do each step yourself. Saved drafts are never changed."
+          label="When Creator opens"
+          keywords="auto fetch prompt automate new drafts automation automatic genius sections singers splits syllables bpm tempo disable"
+          help="Auto fetch starts new drafts with sections and singers from Genius, split syllables and the song's BPM. Edited drafts are never changed."
+        >
+          <select
+            className="settings-select"
+            aria-label="When Creator opens"
+            value={automationStart}
+            onChange={(event) =>
+              onAutomationStart(event.target.value as AutomationStart)
+            }
+          >
+            <option value="ask">Ask to run Auto fetch</option>
+            <option value="always">Always run Auto fetch</option>
+            <option value="off">Never run Auto fetch</option>
+          </select>
+        </SettingRow>,
+        <SettingRow
+          key="auto-bpm"
+          label="Detect BPM automatically"
+          keywords="tempo beat grid"
+          help="Finds the song's tempo from its audio when the creator opens. A tempo you set yourself is kept."
         >
           <Toggle
-            label="Automate new drafts"
-            checked={automate}
-            onChange={onAutomate}
+            label="Detect BPM automatically"
+            checked={automationStart !== "off" && autoBpm}
+            disabled={automationStart === "off"}
+            onChange={onAutoBpm}
+          />
+        </SettingRow>,
+        <SettingRow
+          key="auto-split"
+          label="Auto-split new drafts"
+          keywords="syllables automatic segment words"
+          help="Split words into syllables when starting a new draft. Very fast words stay whole. Saved drafts and existing splits are kept."
+        >
+          <Toggle
+            label="Auto-split new drafts"
+            checked={automationStart !== "off" && autoSplit}
+            disabled={automationStart === "off"}
+            onChange={onAutoSplit}
           />
         </SettingRow>,
       ],
@@ -397,32 +433,6 @@ export function CreatorSettingsDialog({
             label="Double-click to play section"
             checked={replayOnDoubleClick}
             onChange={onReplayOnDoubleClick}
-          />
-        </SettingRow>,
-        <SettingRow
-          key="auto-bpm"
-          label="Detect BPM automatically"
-          keywords="tempo beat grid"
-          help="Finds the song's tempo from its audio when the creator opens. A tempo you set yourself is kept."
-        >
-          <Toggle
-            label="Detect BPM automatically"
-            checked={automate && autoBpm}
-            disabled={!automate}
-            onChange={onAutoBpm}
-          />
-        </SettingRow>,
-        <SettingRow
-          key="auto-split"
-          label="Auto-split new drafts"
-          keywords="syllables automatic segment words"
-          help="Split words into syllables when starting a new draft. Very fast words stay whole. Saved drafts and existing splits are kept."
-        >
-          <Toggle
-            label="Auto-split new drafts"
-            checked={automate && autoSplit}
-            disabled={!automate}
-            onChange={onAutoSplit}
           />
         </SettingRow>,
         <SettingRow

@@ -998,6 +998,8 @@ async function startClient(
       localStorage.setItem("lyssna.ttml-tour-done", "1");
     if (!sessionStorage.getItem("auto-split-test"))
       localStorage.setItem("lyssna.ttml-auto-split-new-drafts", "0");
+    if (!sessionStorage.getItem("auto-fetch-test"))
+      localStorage.setItem("lyssna.ttml-automate-new-drafts", "1");
   });
   await page.addInitScript(
     ({ snapshot, track }) => {
@@ -22020,11 +22022,11 @@ test("a new TTML Creator draft gets sections, duet sides and a tempo by itself",
     page.getByRole("button", { name: "Tempo and beat grid" }),
   ).toContainText("120 BPM");
   await creator.getByRole("button", { name: "Settings", exact: true }).click();
-  const automate = page.getByRole("switch", { name: "Automate new drafts" });
-  await expect(automate).toBeChecked();
+  const automate = page.getByRole("combobox", { name: "When Creator opens" });
+  await expect(automate).toHaveValue("always");
   if (process.env.AUTOMATE_SHOT)
     await page.screenshot({ path: process.env.AUTOMATE_SHOT });
-  await automate.uncheck();
+  await automate.selectOption("off");
   await expect(
     page.getByRole("switch", { name: "Auto-split new drafts" }),
   ).toBeDisabled();
@@ -22121,7 +22123,7 @@ test(`line-synced lyrics ${named ? "whose sections name no singers " : ""}start 
   await open();
   await expect(creator).toHaveCount(0);
   await page.evaluate(() =>
-    localStorage.removeItem("lyssna.ttml-automate-new-drafts"),
+    localStorage.setItem("lyssna.ttml-automate-new-drafts", "1"),
   );
   await open();
   await automated();
@@ -22144,6 +22146,128 @@ test(`line-synced lyrics ${named ? "whose sections name no singers " : ""}start 
   await page.waitForTimeout(1000);
   await expect(parts).toHaveCount(0);
 });
+
+for (const glass of [false, true])
+  test(`TTML Creator asks before running Auto fetch${glass ? " in Liquid Glass" : ""}`, async ({
+    page,
+  }) => {
+    test.slow();
+    await page.addInitScript(() => {
+      const host = window as any;
+      sessionStorage.setItem("auto-split-test", "1");
+      sessionStorage.setItem("auto-fetch-test", "1");
+      host.__lyssnaAccount = { id: "me", role: "user" };
+    });
+    await startClient(page);
+    await playLyricTrack(page, false);
+    await openSettings(page, "Tools");
+    await page
+      .getByRole("switch", { name: "TTML Creator", exact: true })
+      .check();
+    await page
+      .getByRole("dialog", { name: "Lyssna settings" })
+      .getByRole("button", { name: "Close settings" })
+      .click();
+    if (glass)
+      await page.evaluate(() =>
+        document.querySelector(".application")!.classList.add("liquid-glass"),
+      );
+    await page.evaluate(() =>
+      (window as any).__clientTest.emit({
+        type: "lyrics",
+        uri: "spotify:track:0123456789abcdefghijkl",
+        lyrics: {
+          source: "spotify",
+          synced: true,
+          instrumental: false,
+          estimated_words: true,
+          lines: [
+            {
+              text: "Beautiful morning",
+              start_ms: 1000,
+              end_ms: 3000,
+              background: false,
+              opposite: false,
+              translation: "",
+              romanization: "",
+              words: ["Beautiful", " morning"].map((text, index) => ({
+                text,
+                start_ms: 1000 + index * 1000,
+                end_ms: 2000 + index * 1000,
+                estimated: true,
+              })),
+            },
+          ],
+        },
+      }),
+    );
+    const toggle = page
+      .locator(".player-extras")
+      .getByTitle("TTML Creator", { exact: true });
+    const creator = page.getByRole("region", { name: "TTML Creator" });
+    const words = page.locator(".ttml-creator .ttml-line .ttml-word");
+    const prompt = page.getByRole("dialog", { name: "Run Auto fetch?" });
+    const whole = ["Beautiful", "morning"];
+
+    await toggle.click();
+    await expect(prompt).toBeVisible();
+    await expect(words).toHaveText(whole);
+    if (process.env.AUTO_FETCH_SHOT)
+      await page.screenshot({
+        path: `${process.env.AUTO_FETCH_SHOT}-${glass ? "glass" : "plain"}.png`,
+      });
+    const middles = await prompt.evaluate((element) => {
+      const middle = (each: Element) => {
+        const box = each.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      const pair = (inner: string, outer: string) =>
+        middle(element.querySelector(inner)!) -
+        middle(element.querySelector(outer)!);
+      const run = element.querySelector(".auto-fetch-run")!;
+      const top = run.querySelector("span")!.getBoundingClientRect().top;
+      const bottom = run.querySelector("small")!.getBoundingClientRect().bottom;
+      return [
+        pair("h2", "header svg"),
+        pair("h2", "header button"),
+        pair("label span", ".toggle"),
+        pair("footer > button:not(.auto-fetch-run) span", "footer > button"),
+        (top + bottom) / 2 - middle(run),
+      ];
+    });
+    for (const off of middles) expect(Math.abs(off)).toBeLessThanOrEqual(0.5);
+
+    if (glass) {
+      await prompt.getByRole("switch", { name: "Remember my choice" }).check();
+      await prompt.getByRole("button", { name: "Always run" }).click();
+      await expect(words).toHaveText(["Beau", "ti", "ful", "mor", "ning"]);
+      expect(
+        await page.evaluate(() =>
+          localStorage.getItem("lyssna.ttml-automate-new-drafts"),
+        ),
+      ).toBe("1");
+      return;
+    }
+    await page.keyboard.press("Escape");
+    await expect(prompt).toHaveCount(0);
+    await expect(creator).toBeVisible();
+    await expect(words).toHaveText(whole);
+    // Skipping covers the song, even after leaving the creator.
+    await toggle.click();
+    await expect(creator).toHaveCount(0);
+    await toggle.click();
+    await expect(words).toHaveText(whole);
+    await expect(prompt).toHaveCount(0);
+    const button = creator.getByRole("button", { name: "Auto fetch" });
+    await expect(button.locator(".format-ok")).toHaveCount(0);
+    await button.click();
+    await expect(words).toHaveText(["Beau", "ti", "ful", "mor", "ning"]);
+    await expect(button.locator(".format-ok")).toBeVisible();
+    if (process.env.AUTO_FETCH_SHOT)
+      await page.screenshot({
+        path: `${process.env.AUTO_FETCH_SHOT}-button.png`,
+      });
+  });
 
 test("TTML Creator suggests artists' stored colours and blends groups", async ({
   page,

@@ -21,6 +21,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   experimental_word_sync: { revision: 1, label: "Updated" },
   split_existing_words: { revision: 1 },
   show_connection_status: { revision: 1 },
+  automate: { revision: 1, label: "Updated" },
 };
 
 type Store = { read: Record<string, number>; expires: Record<string, number> };

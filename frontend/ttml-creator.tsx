@@ -63,6 +63,9 @@ import {
   Space,
   Link2,
   Merge,
+  Check,
+  LoaderCircle,
+  WandSparkles,
 } from "lucide-react";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
 import { sectionsForUpload, youtubeMusicUploadBlock } from "./ttml-submission";
@@ -102,6 +105,14 @@ import {
   spotifyAlbum,
   useFormatCheck,
 } from "./format-check-panel";
+import {
+  AutoFetchPrompt,
+  automationAllowed,
+  type AutomationStart,
+  readAutomationStart,
+  rememberAutomation,
+  saveAutomationStart,
+} from "./auto-fetch";
 import { TOUR_KEY, TtmlTour } from "./ttml-tour";
 import {
   type CreatorLine,
@@ -327,7 +338,6 @@ const LINE_GUESS_PX = 72;
 const OFFSET_KEY = "lyssna.ttml-offset";
 const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
 const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
-const AUTOMATE_KEY = "lyssna.ttml-automate-new-drafts";
 const SUGGEST_DUET_KEY = "lyssna.ttml-suggest-duet";
 const PRIMARY_SHARE_KEY = "lyssna.ttml-duet-primary-share";
 const AUTO_SPLIT_KEY = "lyssna.ttml-auto-split-new-drafts";
@@ -1075,9 +1085,36 @@ export function TtmlCreator({
   );
 
   const editedFor = useRef<string | undefined>(undefined);
-  const [automate, setAutomate] = useState(
-    () => readStorage(AUTOMATE_KEY) !== "0",
-  );
+  const [automationStart, setAutomationStart] = useState(readAutomationStart);
+  const [allowed, setAllowed] = useState(() => automationAllowed(track?.uri));
+  // The song the Auto fetch button turned the tasks on for.
+  const [manualSong, setManualSong] = useState<string>();
+  const automate =
+    allowed === true || (!!manualSong && manualSong === track?.uri);
+  const [fetchedSong, setFetchedSong] = useState<string>();
+  const [placingSections, setPlacingSections] = useState(false);
+  const [findingBeat, setFindingBeat] = useState(false);
+  // The lyrics shown behind the Auto fetch prompt, still free to automate.
+  const previewSeed = useRef<CreatorLine[]>(undefined);
+  const chooseAutomation = (run: boolean, remember: boolean) => {
+    if (remember) changeAutomationStart(run ? "always" : "off");
+    else {
+      rememberAutomation(run, track?.uri);
+      setAllowed(run);
+    }
+    if (!run) {
+      if (previewSeed.current) checkedDraft.current = track?.uri;
+      previewSeed.current = undefined;
+    }
+  };
+  const changeAutomationStart = (start: AutomationStart) => {
+    setAutomationStart(start);
+    saveAutomationStart(start);
+    if (start === "ask") return;
+    rememberAutomation(false);
+    setManualSong(undefined);
+    setAllowed(start === "always");
+  };
   const [suggestDuet, setSuggestDuet] = useState(
     () => readStorage(SUGGEST_DUET_KEY) !== "0",
   );
@@ -1120,6 +1157,7 @@ export function TtmlCreator({
     };
     // A later draft's request owns the seed once it replaces this one.
     const asked = ++sectionAsk.current;
+    setPlacingSections(true);
     let genius: string | undefined;
     let retried = false;
     try {
@@ -1167,7 +1205,10 @@ export function TtmlCreator({
         return;
       }
     } finally {
-      if (asked === sectionAsk.current) sectionSeed.current = undefined;
+      if (asked === sectionAsk.current) {
+        sectionSeed.current = undefined;
+        setPlacingSections(false);
+      }
     }
   };
   const sectionAsk = useRef(0);
@@ -1194,7 +1235,12 @@ export function TtmlCreator({
       !canSeed(lyrics)
     )
       return;
-    if (lines.length || text.trim() || loadDraft(track.uri)) {
+    const previewed = !!lines.length && previewSeed.current === lines;
+    if (previewed && !automate) return;
+    if (
+      !previewed &&
+      (lines.length || text.trim() || loadDraft(track.uri))
+    ) {
       // Opening a song saves its draft, so one nobody has edited since still
       // counts as new. Checked once a song, on the lines just loaded.
       if (
@@ -1219,14 +1265,16 @@ export function TtmlCreator({
       )
         return;
     }
-    checkedDraft.current = track.uri;
+    if (allowed !== undefined) checkedDraft.current = track.uri;
     const seeded = prepareDraft.current(joinHyphenated(fromLyrics(lyrics)));
     if (!seeded.length) return;
+    previewSeed.current = allowed === undefined ? seeded : undefined;
     setLinesRaw(seeded);
     setAppleOriginal(lyrics.apple_original);
     setCursor(cursorAt(seeded, read()));
     setText(toText(seeded));
     saved.current.content = contentOf(seeded, toText(seeded), metadata);
+    if (automate) setFetchedSong(track.uri);
     void sectionQuietly(track, true);
   }, [
     track,
@@ -1900,6 +1948,7 @@ export function TtmlCreator({
   const [reviewEdit, setReviewEdit] = useState(() => rememberedEdit.current);
   const reviewing = !!reviewEdit && reviewEdit.uri === track?.uri;
   reviewingNow.current = reviewing;
+  const askingAutomation = allowed === undefined && !!track && !reviewing;
   const songVoices = useMemo(() => headingVoices(lines), [lines]);
   useVoiceColorFetch(songVoices);
   const { stored: storedColors, dismissed: dismissedColors } =
@@ -2232,12 +2281,13 @@ export function TtmlCreator({
   const [showFixSplits, setShowFixSplits] = useState(
     () => readStorage(FIX_SPLITS_KEY) === "1",
   );
-  prepareDraft.current = (draft) =>
-    automate && autoSplit
+  const splitDraft = (draft: CreatorLine[]) =>
+    autoSplit
       ? splitAllWords(draft, (unit) =>
           cutAt(unit.text, suggestSplit(unit.text, learned, unit)),
         )
       : draft;
+  prepareDraft.current = (draft) => (automate ? splitDraft(draft) : draft);
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -3271,6 +3321,34 @@ export function TtmlCreator({
       setResettingSource(false);
     }
   };
+  const autoFetching = automate && (placingSections || findingBeat);
+  const autoFetched =
+    automate && !autoFetching && !!track && fetchedSong === track.uri;
+  const autoFetch = () => {
+    if (!track || !here || reviewing) return;
+    const lyrics =
+      !lines.length && !text.trim() && seedable ? state.lyrics : undefined;
+    const input = lyrics ? joinHyphenated(fromLyrics(lyrics)) : lines;
+    if (!input.length) {
+      notify("Add some lyrics first, then run Auto fetch.");
+      return;
+    }
+    setManualSong(track.uri);
+    setFetchedSong(track.uri);
+    // The state above only lands after the section lookup below starts.
+    automateNow.current = true;
+    const next = splitDraft(input);
+    if (lyrics || JSON.stringify(next) !== JSON.stringify(lines)) {
+      if (lyrics) setAppleOriginal(lyrics.apple_original);
+      setLines(next);
+      setText(toText(next));
+      setCursor((at) =>
+        lyrics ? cursorAt(next, read()) : clampCursor(next, at),
+      );
+    }
+    if (signedOut && wantsSections(next, track.artists.length)) needsSignIn();
+    else void sectionQuietly(track);
+  };
   const startFromLyrics = () => {
     if (!state.lyrics || !seedable) return;
     const seeded = prepareDraft.current(fromLyrics(state.lyrics));
@@ -3552,7 +3630,9 @@ export function TtmlCreator({
       !target.closest(
         "input, textarea, select, [contenteditable=true], .lyrics-settings-backdrop, .review-panel",
       ) &&
-      !document.querySelector(".ttml-menu, .ttml-dialog");
+      !document.querySelector(
+        ".ttml-menu, .ttml-dialog, .auto-fetch-prompt",
+      );
     const destination = () => {
       const last = pickedFrom.current;
       const index = pickedRef.current.has(last)
@@ -3578,11 +3658,11 @@ export function TtmlCreator({
     return () => window.removeEventListener("paste", onPaste, true);
   }, [editable]);
   useEffect(() => {
-    if (!editable || readStorage(TOUR_KEY)) return;
+    if (!editable || askingAutomation || readStorage(TOUR_KEY)) return;
     // Seen once is enough, even if the walkthrough is never finished.
     writeStorage(TOUR_KEY, "1");
     setTouring(true);
-  }, [editable]);
+  }, [editable, askingAutomation]);
   const endTour = useCallback(() => {
     setTouring(false);
     writeStorage(TOUR_KEY, "1");
@@ -3603,7 +3683,9 @@ export function TtmlCreator({
     if (!editable) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (document.querySelector(".ttml-menu, .ttml-dialog")) return;
+      if (document.querySelector(
+        ".ttml-menu, .ttml-dialog, .auto-fetch-prompt",
+      )) return;
       if (
         (IS_MAC ? event.metaKey : event.ctrlKey) &&
         !event.altKey &&
@@ -4073,14 +4155,19 @@ export function TtmlCreator({
   useEffect(() => {
     if (!wantsBeat || !beatUri) return;
     let stale = false;
+    setFindingBeat(true);
     void findTempos(beatUri, shownAudioId)
       .then(({ candidates }) => {
         const found = tidyBeat(candidates[0]);
         if (!stale && found) setFoundBeat({ uri: beatUri, beat: found });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!stale) setFindingBeat(false);
+      });
     return () => {
       stale = true;
+      setFindingBeat(false);
     };
   }, [wantsBeat, beatUri, shownAudioId]);
   const barSpans = useMemo(
@@ -4506,7 +4593,8 @@ export function TtmlCreator({
   const formatCheck = useFormatCheck({
     track,
     ttml: draftTtml,
-    active: !!track && done > 0 && reviewTtml === undefined,
+    active:
+      !!track && done > 0 && reviewTtml === undefined && !askingAutomation,
   });
   const checked = formatCheck.check;
   const canFix = (issue: FormatIssue) =>
@@ -5194,6 +5282,30 @@ export function TtmlCreator({
                 <RotateCcw size={15} />
                 <span className="ttml-label">Clear timings</span>
               </button>
+              {!reviewing && (
+                <button
+                  onClick={autoFetch}
+                  disabled={!here || resettingSource || fetching || autoFetching}
+                  aria-busy={autoFetching}
+                  aria-label="Auto fetch"
+                  title={
+                    autoFetching
+                      ? "Running automated tasks…"
+                      : autoFetched
+                        ? "Automated tasks finished. Click to run them again."
+                        : "Split syllables, detect tempo and add sections and singers from Genius"
+                  }
+                >
+                  {autoFetching ? (
+                    <LoaderCircle size={15} className="format-spin" />
+                  ) : autoFetched ? (
+                    <Check size={15} className="format-ok" />
+                  ) : (
+                    <WandSparkles size={15} />
+                  )}
+                  <span className="ttml-label">Auto fetch</span>
+                </button>
+              )}
               <button
                 onClick={() => void resetToSource()}
                 disabled={!here || resettingSource}
@@ -6340,6 +6452,7 @@ export function TtmlCreator({
         />
       )}
       {savesDialog}
+      {askingAutomation && <AutoFetchPrompt onChoose={chooseAutomation} />}
       {touring && editable && <TtmlTour keys={keys} onClose={endTour} />}
       {editingKeys && (
         <CreatorSettingsDialog
@@ -6360,11 +6473,8 @@ export function TtmlCreator({
             setPredictAfterPause(on);
             writeStorage(PREDICT_AFTER_PAUSE_KEY, on ? null : "0");
           }}
-          automate={automate}
-          onAutomate={(on) => {
-            setAutomate(on);
-            writeStorage(AUTOMATE_KEY, on ? null : "0");
-          }}
+          automationStart={automationStart}
+          onAutomationStart={changeAutomationStart}
           autoBpm={autoBpm}
           onAutoBpm={(on) => {
             setAutoBpm(on);
