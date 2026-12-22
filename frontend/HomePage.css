@@ -228,9 +228,16 @@
   color: light-dark(#0b0b0b, #fff);
   box-shadow: 0 4px 16px #0006;
   opacity: 0;
+  visibility: hidden;
   transition:
-    opacity 0.15s,
-    background 0.15s;
+    opacity 0.3s ease,
+    visibility 0.3s,
+    background 0.2s;
+}
+/* The icon's box is the button's own, so both land on the same screen pixels
+   at any display scale. */
+.home-shelf-step svg {
+  display: block;
 }
 .home-shelf-step.previous {
   left: 8px;
@@ -238,8 +245,9 @@
 .home-shelf-step.next {
   right: 12px;
 }
-.home-shelf-row:hover .home-shelf-step {
+.home-shelf-row:hover .home-shelf-step.available {
   opacity: 1;
+  visibility: visible;
 }
 .home-shelf-step:hover {
   background: light-dark(#ececec, #3a3a3a);

@@ -180,26 +180,22 @@ export function Shelf({
             </article>
           ))}
         </div>
-        {scrolled && !expanded && (
-          <button
-            className="home-shelf-step previous"
-            tabIndex={-1}
-            aria-label="Scroll left"
-            onClick={() => step(-1)}
-          >
-            <ChevronLeft size={24} />
-          </button>
-        )}
-        {clipped && !expanded && (
-          <button
-            className="home-shelf-step next"
-            tabIndex={-1}
-            aria-label="Scroll right"
-            onClick={() => step(1)}
-          >
-            <ChevronRight size={24} />
-          </button>
-        )}
+        <button
+          className={`home-shelf-step previous ${scrolled && !expanded ? "available" : ""}`}
+          tabIndex={-1}
+          aria-label="Scroll left"
+          onClick={() => step(-1)}
+        >
+          <ChevronLeft size={40} viewBox="-8 -8 40 40" />
+        </button>
+        <button
+          className={`home-shelf-step next ${clipped && !expanded ? "available" : ""}`}
+          tabIndex={-1}
+          aria-label="Scroll right"
+          onClick={() => step(1)}
+        >
+          <ChevronRight size={40} viewBox="-8 -8 40 40" />
+        </button>
       </div>
     </section>
   );

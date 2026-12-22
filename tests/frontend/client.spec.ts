@@ -3132,8 +3132,9 @@ test("Home shelves keep header, player and DJ inside the window", async ({
   const next = page.getByRole("button", { name: "Scroll right" });
   const previous = page.getByRole("button", { name: "Scroll left" });
   await expect(previous).toHaveCount(0);
+  const arrow = page.locator(".home-shelf-step.next");
   await page.mouse.move(5, 5);
-  await expect(next).toHaveCSS("opacity", "0");
+  await expect(arrow).toHaveCSS("opacity", "0");
   await shelf.hover();
   await expect(next).toHaveCSS("opacity", "1");
   for (const glass of [false, true]) {
