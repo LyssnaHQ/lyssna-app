@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { WandSparkles, X } from "lucide-react";
+import {
+  AudioLines,
+  Scissors,
+  UsersRound,
+  WandSparkles,
+  X,
+} from "lucide-react";
 import { Toggle } from "./setting-row";
 
 export type AutomationStart = "ask" | "always" | "off";
@@ -47,8 +53,14 @@ export function rememberAutomation(run: boolean, uri?: string) {
 }
 
 export function AutoFetchPrompt({
+  splits,
+  tempo,
+  signedOut,
   onChoose,
 }: {
+  splits: boolean;
+  tempo: boolean;
+  signedOut?: boolean;
   onChoose: (run: boolean, remember: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -60,6 +72,25 @@ export function AutoFetchPrompt({
     run.current?.focus();
     return () => element.close();
   }, []);
+  const tasks = [
+    splits && {
+      icon: Scissors,
+      title: "Split syllables",
+      detail: "Breaks longer words up, ready for timing",
+    },
+    tempo && {
+      icon: AudioLines,
+      title: "Detect tempo",
+      detail: "Finds the BPM from the song's audio",
+    },
+    {
+      icon: UsersRound,
+      title: "Add sections and singers",
+      detail: signedOut
+        ? "Needs you to sign in to Lyssna first"
+        : "Looks up verses, choruses and who sings them on Genius",
+    },
+  ].filter((task) => !!task);
   return createPortal(
     <dialog
       ref={dialog}
@@ -72,50 +103,58 @@ export function AutoFetchPrompt({
         onChoose(false, false);
       }}
     >
-      <header className="load-ttml-head">
-        <WandSparkles size={19} aria-hidden="true" />
-        <h2 id="auto-fetch-title">Run Auto fetch?</h2>
+      <header>
+        <span className="auto-fetch-mark" aria-hidden="true">
+          <WandSparkles size={20} />
+        </span>
+        <div>
+          <h2 id="auto-fetch-title">Run Auto fetch?</h2>
+          <p id="auto-fetch-copy">Recommended for new drafts</p>
+        </div>
         <button
           type="button"
           className="icon-button"
           aria-label="Close and skip this time"
           onClick={() => onChoose(false, false)}
         >
-          <X size={19} />
+          <X size={18} />
         </button>
       </header>
-      <div className="load-ttml-body">
-        <p id="auto-fetch-copy">
-          <strong>We recommend running Auto fetch.</strong> It can split
-          syllables, detect tempo and look up sections and singers on Genius.
-        </p>
-        <p>
-          Choose tasks in <strong>Creator settings &gt; Automation</strong>.
-          Lyrics still load if you skip.
-        </p>
-        <footer className="load-ttml-actions">
-          <label>
-            <Toggle
-              label="Remember my choice"
-              checked={remember}
-              onChange={setRemember}
-            />
-            <span>Remember my choice</span>
-          </label>
-          <button type="button" onClick={() => onChoose(false, remember)}>
-            <span>{remember ? "Always skip" : "Skip this time"}</span>
-          </button>
-          <button
-            ref={run}
-            type="button"
-            className="auto-fetch-run"
-            onClick={() => onChoose(true, remember)}
-          >
-            <span>{remember ? "Always run" : "Run this session"}</span>
-            <small>Recommended</small>
-          </button>
-        </footer>
-      </div>
+      <ul>
+        {tasks.map(({ icon: Icon, title, detail }) => (
+          <li key={title}>
+            <Icon size={18} aria-hidden="true" />
+            <div>
+              <strong>{title}</strong>
+              <small>{detail}</small>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="auto-fetch-note">
+        Lyrics load either way. Choose tasks in Creator settings.
+      </p>
+      <footer>
+        <label>
+          <Toggle
+            label="Remember my choice"
+            checked={remember}
+            onChange={setRemember}
+          />
+          <span>Remember my choice</span>
+        </label>
+        <button type="button" onClick={() => onChoose(false, remember)}>
+          <span>{remember ? "Always skip" : "Skip this time"}</span>
+        </button>
+        <button
+          ref={run}
+          type="button"
+          className="auto-fetch-run"
+          onClick={() => onChoose(true, remember)}
+        >
+          <span>{remember ? "Always run" : "Run this session"}</span>
+        </button>
+      </footer>
     </dialog>,
     document.querySelector(".application") ?? document.body,
   );

@@ -22221,20 +22221,40 @@ for (const glass of [false, true])
         const box = each.getBoundingClientRect();
         return box.top + box.height / 2;
       };
-      const pair = (inner: string, outer: string) =>
-        middle(element.querySelector(inner)!) -
-        middle(element.querySelector(outer)!);
-      const run = element.querySelector(".auto-fetch-run")!;
-      const top = run.querySelector("span")!.getBoundingClientRect().top;
-      const bottom = run.querySelector("small")!.getBoundingClientRect().bottom;
+      const centre = (inner: Element, outer: Element) =>
+        middle(inner) - middle(outer);
+      const span = (from: Element, to: Element) =>
+        (from.getBoundingClientRect().top + to.getBoundingClientRect().bottom) /
+        2;
+      const find = (selector: string) => element.querySelector(selector)!;
       return [
-        pair("h2", "header svg"),
-        pair("h2", "header button"),
-        pair("label span", ".toggle"),
-        pair("footer > button:not(.auto-fetch-run) span", "footer > button"),
-        (top + bottom) / 2 - middle(run),
+        span(find("h2"), find("header p")) - middle(find(".auto-fetch-mark")),
+        centre(find("label span"), find(".toggle")),
+        ...[...element.querySelectorAll("li")].map(
+          (row) =>
+            span(row.querySelector("strong")!, row.querySelector("small")!) -
+            middle(row.querySelector("svg")!),
+        ),
+        ...[...element.querySelectorAll("footer button")].map((button) =>
+          centre(button.firstElementChild!, button),
+        ),
       ];
     });
+    const tops = await prompt
+      .locator("footer button")
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+    expect(new Set(tops).size).toBe(1);
+    if (process.env.AUTO_FETCH_SHOT) {
+      await page.evaluate(
+        () => (document.documentElement.style.colorScheme = "light"),
+      );
+      await page.screenshot({
+        path: `${process.env.AUTO_FETCH_SHOT}-${glass ? "glass" : "plain"}-light.png`,
+      });
+      await page.evaluate(() =>
+        document.documentElement.style.removeProperty("color-scheme"),
+      );
+    }
     for (const off of middles) expect(Math.abs(off)).toBeLessThanOrEqual(0.5);
 
     if (glass) {

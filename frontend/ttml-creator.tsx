@@ -6462,7 +6462,14 @@ export function TtmlCreator({
         />
       )}
       {savesDialog}
-      {askingAutomation && <AutoFetchPrompt onChoose={chooseAutomation} />}
+      {askingAutomation && (
+        <AutoFetchPrompt
+          splits={autoSplit}
+          tempo={autoBpm}
+          signedOut={signedOut}
+          onChoose={chooseAutomation}
+        />
+      )}
       {touring && editable && <TtmlTour keys={keys} onClose={endTour} />}
       {editingKeys && (
         <CreatorSettingsDialog

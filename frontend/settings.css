@@ -1315,73 +1315,145 @@
 .dialog.load-ttml.auto-fetch-prompt {
   position: fixed;
   inset: 0;
-  width: min(500px, calc(100% - 32px));
+  width: min(510px, calc(100% - 32px));
   max-height: min(85vh, calc(100% - 32px));
   margin: auto;
+  padding: 24px;
+  overflow: auto;
+  border-radius: 18px;
   color: inherit;
 }
 .application:not(.liquid-glass) .dialog.load-ttml.auto-fetch-prompt {
   background: light-dark(#e6e6e6, #1a1a1d);
 }
 .auto-fetch-prompt::backdrop {
-  background: light-dark(#ffffff66, #05050866);
+  background: light-dark(#ffffff80, #05050899);
 }
-.auto-fetch-prompt .load-ttml-head > svg {
-  flex: none;
-  color: #1ed760;
-}
-.auto-fetch-prompt :is(h2, footer span, footer small) {
+.auto-fetch-prompt :is(h2, header p, strong, small, footer span) {
   line-height: 1;
   text-box: trim-both cap alphabetic;
 }
-.dialog.auto-fetch-prompt p {
-  margin: 0 0 12px;
-  font-size: 14px;
-  line-height: 1.55;
-  color: inherit;
-}
-.dialog.auto-fetch-prompt p + p {
-  font-size: 13px;
-  color: light-dark(#474747, #c5c5ca);
-}
-.auto-fetch-prompt .load-ttml-actions {
-  align-items: center;
-  justify-content: flex-end;
-  row-gap: 14px;
-  margin-top: 20px;
-}
-.auto-fetch-prompt .load-ttml-actions label {
+.auto-fetch-prompt header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
+}
+.auto-fetch-prompt header > div {
+  display: grid;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.auto-fetch-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: light-dark(#0c7a33, #1ed760);
+  background: #1ed76024;
+}
+.dialog.auto-fetch-prompt h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+}
+.dialog.auto-fetch-prompt p {
+  margin: 0;
+  font-size: 13px;
+  color: light-dark(#474747, #b9b9bf);
+}
+.auto-fetch-prompt header .icon-button {
+  align-self: flex-start;
+  margin: -6px -6px 0 0;
+}
+.auto-fetch-prompt ul {
+  flex: none;
+  margin: 22px 0 14px;
+  padding: 0 16px;
+  border-radius: 12px;
+  background: light-dark(#0000000a, #ffffff0a);
+  list-style: none;
+}
+.auto-fetch-prompt li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 0;
+}
+.auto-fetch-prompt li + li {
+  border-top: 1px solid light-dark(#00000012, #ffffff12);
+}
+.auto-fetch-prompt li > svg {
+  flex: none;
+  color: light-dark(#474747, #b9b9bf);
+}
+.auto-fetch-prompt li > div {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.auto-fetch-prompt strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.auto-fetch-prompt small {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: light-dark(#474747, #b9b9bf);
+}
+.dialog.auto-fetch-prompt .auto-fetch-note {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.auto-fetch-prompt footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px 8px;
+  margin-top: 22px;
+}
+.auto-fetch-prompt footer label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-inline-end: auto;
   font-size: 13px;
   cursor: pointer;
 }
-.auto-fetch-prompt .load-ttml-actions button {
-  height: 34px;
-  border-radius: var(--lyssna-button-radius, 7px);
-  font-weight: 600;
+.auto-fetch-prompt .toggle {
+  margin: 0;
 }
-.auto-fetch-prompt .load-ttml-actions .auto-fetch-run {
-  display: grid;
-  gap: 8px;
-  align-content: center;
-  justify-items: center;
-  height: 46px;
+.auto-fetch-prompt footer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: var(--lyssna-button-radius, 8px);
+  font-size: 13px;
+  font-weight: 600;
+  color: light-dark(#000, #fff);
+  background: light-dark(#00000012, #ffffff14);
+}
+.auto-fetch-prompt footer button:hover {
+  background: light-dark(#0000001f, #ffffff24);
+}
+.auto-fetch-prompt footer .auto-fetch-run {
   color: #101010;
   background: #1ed760;
 }
-.auto-fetch-prompt .load-ttml-actions .auto-fetch-run:hover {
+.auto-fetch-prompt footer .auto-fetch-run:hover {
   background: #3be477;
 }
-.auto-fetch-run small {
-  font-size: 11px;
-  font-weight: 500;
-}
 @media (max-width: 520px) {
-  .auto-fetch-prompt .load-ttml-actions label {
+  .auto-fetch-prompt footer label {
     flex-basis: 100%;
+  }
+  .auto-fetch-prompt footer button {
+    flex: 1;
   }
 }
 .nightly-dialog {
