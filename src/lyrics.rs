@@ -802,6 +802,21 @@ mod tests {
     }
 
     #[test]
+    fn a_space_timed_on_its_own_still_separates_words() {
+        let lyrics = super::parse_ttml(
+            r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="1.000" end="3.000"><span begin="1.000" end="1.500">Hello</span><span begin="1.500" end="1.600"> </span><span begin="1.600" end="3.000">world</span></p></div></body></tt>"#,
+            5_000,
+        )
+        .unwrap();
+        let words: Vec<_> = lyrics.lines[0]
+            .words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(words, ["Hello ", "world"]);
+    }
+
+    #[test]
     fn bracketed_words_mid_sentence_leave_the_lead_spaced() {
         let mut lyrics = synced(vec![timed_line(&[
             ("Hold", 0),

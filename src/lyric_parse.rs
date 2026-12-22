@@ -1128,6 +1128,14 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                 {
                     text.insert(0, ' ');
                 }
+                // A space timed as a span of its own still separates words.
+                if !text.is_empty()
+                    && text.trim().is_empty()
+                    && let Some(last) = target.words.last_mut()
+                    && !last.text.ends_with(char::is_whitespace)
+                {
+                    last.text.push(' ');
+                }
                 if !text.trim().is_empty() && word_end >= word_start {
                     let named = attribute(span, "voice").is_some()
                         || attribute(span, "agent")
