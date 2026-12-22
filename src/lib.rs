@@ -26,6 +26,7 @@ pub mod credential;
 pub mod desktop;
 pub mod discord;
 pub mod dj;
+mod effects;
 pub mod genius;
 pub mod home;
 pub mod jam;

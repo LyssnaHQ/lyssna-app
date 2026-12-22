@@ -125,6 +125,7 @@ struct Inner {
     lyrics: mpsc::Sender<LyricCommand>,
     controls: NativeControls,
     creator_files: CreatorFiles,
+    effects: crate::effects::Effects,
     native_id: Mutex<Option<String>>,
     generation: Mutex<u64>,
     last_native: Mutex<Option<Instant>>,
@@ -2030,6 +2031,7 @@ impl Desktop {
             dj_requests: crate::dj::requests::Requests::default(),
             dj_voice: crate::dj::voice::VoiceCapture::default(),
             creator_files: CreatorFiles::default(),
+            effects: Default::default(),
             providers,
             coordinator: Mutex::new(crate::playback_coordinator::PlaybackCoordinator::new(
                 settings.volume_percent,
@@ -8365,6 +8367,43 @@ async fn translate_english(
     .map_err(|_| "Translation unavailable".to_owned())?
     .map_err(error)
 }
+/// Plays the 32-bit float samples in the body, headed by their group and the
+/// clock time they start at.
+#[tauri::command]
+fn play_effect(
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let invalid = || "Invalid sound".to_owned();
+    let header = |name: &str| request.headers().get(name)?.to_str().ok();
+    let id = header("effect-id")
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(invalid)?;
+    let at = header("effect-at")
+        .and_then(|at| at.parse::<f64>().ok())
+        .filter(|at| at.is_finite())
+        .ok_or_else(invalid)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(invalid());
+    };
+    let samples = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|sample| f32::from_le_bytes(*sample))
+        .collect();
+    let output = creator_output(&state)?.output_choice();
+    state.0.effects.play(output, id, samples, at);
+    Ok(())
+}
+#[tauri::command]
+fn effect_level(id: u32, level: f32, state: State<'_, Desktop>) {
+    state.0.effects.set_level(id, level);
+}
+#[tauri::command]
+fn stop_effect(id: u32, state: State<'_, Desktop>) {
+    state.0.effects.stop(id);
+}
 #[tauri::command]
 fn creator_volume(volume: u8) {
     crate::creator_stream::set_volume(volume);
@@ -13221,6 +13260,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_published,
             lyssna_backfill_isrc,
             creator_volume,
+            play_effect,
+            effect_level,
+            stop_effect,
             test_audio_output,
             refresh,
             save_item,

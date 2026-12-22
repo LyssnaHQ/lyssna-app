@@ -375,7 +375,41 @@ function snapshot(): Snapshot {
   } as Snapshot;
 }
 
-async function invoke(command: string, args: any = {}) {
+// The app plays these itself; here they go through the page.
+let effectAudio: AudioContext | undefined;
+const effectGroups = new Map<number, GainNode>();
+function effectGroup(id: number) {
+  effectAudio ??= new AudioContext();
+  let group = effectGroups.get(id);
+  if (!group) {
+    group = effectAudio.createGain();
+    group.connect(effectAudio.destination);
+    effectGroups.set(id, group);
+  }
+  return group;
+}
+function playEffect(bytes: Uint8Array, headers: Record<string, string>) {
+  const group = effectGroup(Number(headers["effect-id"]));
+  const audio = effectAudio!;
+  void audio.resume();
+  const samples = new Float32Array(bytes.buffer);
+  const buffer = audio.createBuffer(2, samples.length / 2, 44_100);
+  for (const channel of [0, 1])
+    buffer
+      .getChannelData(channel)
+      .forEach((_, i, data) => (data[i] = samples[i * 2 + channel]));
+  const source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.connect(group);
+  const wait = (Number(headers["effect-at"]) - Date.now()) / 1000;
+  source.start(audio.currentTime + Math.max(0, wait), Math.max(0, -wait));
+}
+
+async function invoke(
+  command: string,
+  args: any = {},
+  options?: { headers: Record<string, string> },
+) {
   switch (command) {
     case "plugin:window|is_fullscreen":
       return fullscreen;
@@ -417,6 +451,19 @@ async function invoke(command: string, args: any = {}) {
         });
       }, 0);
       return snapshot();
+    case "play_effect":
+      return playEffect(args, options!.headers);
+    case "effect_level":
+      effectGroup(args.id).gain.setTargetAtTime(
+        args.level,
+        effectAudio!.currentTime,
+        0.015,
+      );
+      return;
+    case "stop_effect":
+      effectGroups.get(args.id)?.disconnect();
+      effectGroups.delete(args.id);
+      return;
     case "player":
       return player(args.request ?? {});
     case "save_track":

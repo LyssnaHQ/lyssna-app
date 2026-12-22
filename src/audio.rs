@@ -991,7 +991,7 @@ impl Source for QueuedPacket {
 }
 
 #[cfg(windows)]
-fn configure_session_identity() -> windows::core::Result<()> {
+pub(crate) fn configure_session_identity() -> windows::core::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         Win32::{
