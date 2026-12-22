@@ -35,6 +35,7 @@ pub mod library_items;
 pub mod links;
 pub mod local_files;
 pub mod local_isrc;
+mod lyric_answers;
 pub mod lyric_bulk;
 mod lyric_parse;
 pub mod lyric_sources;

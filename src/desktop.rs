@@ -7964,6 +7964,7 @@ async fn lyssna_submit(
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
     .map_err(error)?;
     submitted.isrc = isrc.or(submitted.isrc);
+    follow_source_order(&submitted);
     lyssna_changed(&state, &submitted);
     Ok(result)
 }
@@ -8156,6 +8157,12 @@ fn spotify_upload_isrcs(
         .ok()
         .flatten()
         .map_or_else(Vec::new, |entry| entry.isrcs)
+}
+/// A source chosen for the song would hide what was just published.
+fn follow_source_order(track: &Track) {
+    if crate::lyric_sources::song_source(&track.uri).is_some_and(|source| source != "lyssna") {
+        let _ = crate::lyric_sources::set_song_source(&track.uri, None);
+    }
 }
 /// Drops a song's saved lyrics answers so newly published Lyssna lyrics show
 /// without a manual refresh, refetching at once if the song is playing.
@@ -8364,6 +8371,7 @@ async fn lyssna_request_lyrics(track: Track) -> std::result::Result<i64, String>
 fn lyssna_published(track: Track, state: State<'_, Desktop>) {
     // A loaded TTML outranks every source, so it would hide what was approved.
     let _ = state.0.lyrics.send(LyricCommand::Forget(track.clone()));
+    follow_source_order(&track);
     lyssna_changed(&state, &track);
 }
 #[tauri::command]

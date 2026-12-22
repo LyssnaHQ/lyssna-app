@@ -11,12 +11,15 @@ use anyhow::{Context, Result, bail};
 use reqwest::{StatusCode, blocking::Client};
 use serde::{Deserialize, de::DeserializeOwned};
 
+use crate::lyric_sources::{Missing, unreachable};
 use crate::lyrics::{Credit, Lyrics, Season, SourceCredit, parse_ttml};
 use crate::model::Track;
 
 #[derive(Deserialize)]
 struct LyricsView {
     song: Song,
+    #[serde(default)]
+    revision_id: String,
     #[serde(default)]
     offset_ms: i64,
     #[serde(default)]
@@ -68,26 +71,9 @@ struct AppleView {
     gimmicks: Option<serde_json::Value>,
 }
 
-/// A lookup Lyssna answered with an error status.
-#[derive(Debug)]
-struct Refused(u16);
-impl std::fmt::Display for Refused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Lyssna lyrics failed: HTTP {}", self.0)
-    }
-}
-impl std::error::Error for Refused {}
-
 /// The song whose Apple Music lookup last failed for a while only (Apple
 /// unavailable, Lyssna unreachable), so its lyrics can be asked again.
 static APPLE_UNAVAILABLE: Mutex<Option<String>> = Mutex::new(None);
-
-fn passing(error: &anyhow::Error) -> bool {
-    crate::lyric_sources::unreachable(error)
-        || error
-            .downcast_ref::<Refused>()
-            .is_some_and(|refused| matches!(refused.0, 502..=504))
-}
 
 /// Whether the song's Apple Music lookup just failed for a while only.
 /// Asking clears it.
@@ -99,6 +85,12 @@ pub fn apple_was_unavailable(uri: &str) -> bool {
         }
         was
     })
+}
+
+/// Whether Lyssna, just asked about this song, said Apple Music has nothing.
+pub(crate) fn apple_has_none(track: &Track) -> bool {
+    spotify_id(track)
+        .is_some_and(|id| crate::lyric_answers::apple_has_none(&format!("/lyrics/spotify/{id}?")))
 }
 
 pub(crate) fn spotify_id(track: &Track) -> Option<&str> {
@@ -170,23 +162,27 @@ fn lyrics_url(
 
 /// `None` when the source has no lyrics for this song.
 fn view<T: DeserializeOwned>(client: &Client, url: &str) -> Result<Option<T>> {
-    let mut response = crate::lyssna_account::keyed(client.get(url))
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if response.status() == StatusCode::UNAUTHORIZED {
-        // the API may have forgotten this install: register a new one and ask again
-        crate::lyssna_install::forget();
-        response = crate::lyssna_account::keyed(client.get(url))
-            .send()
-            .context("Cannot reach Lyssna")?;
-    }
-    if response.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    if !response.status().is_success() {
-        return Err(Refused(response.status().as_u16()).into());
-    }
-    Ok(Some(response.json().context("Unreadable Lyssna lyrics")?))
+    let (kept, nonce) = url
+        .split_once("&fresh=")
+        .map_or((url, false), |(url, _)| (url, true));
+    let body = crate::lyric_answers::ask(kept, nonce, |etag| {
+        let send = || {
+            let mut request = crate::lyssna_account::keyed(client.get(url));
+            if let Some(etag) = etag {
+                request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+            }
+            request.send().context("Cannot reach Lyssna")
+        };
+        let mut response = send()?;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            // the API may have forgotten this install: register a new one and ask again
+            crate::lyssna_install::forget();
+            response = send()?;
+        }
+        crate::lyric_answers::Reply::read(response).context("Cannot reach Lyssna")
+    })?;
+    body.map(|body| serde_json::from_str(&body).context("Unreadable Lyssna lyrics"))
+        .transpose()
 }
 
 /// Looks the song up by its Spotify ID, falling back to its ISRC in the same request: the same
@@ -296,8 +292,15 @@ pub fn fetch_with_isrcs(
                         crate::lyssna_account::link_youtube_music(&client, &song, &video, offset)
                     });
                 }
+                let revision = view.revision_id.clone();
                 let mut lyrics = read_view(view, track.duration_ms)?;
-                credit_apple_music(client, &mut lyrics);
+                let (apple, writers) = std::thread::scope(|scope| {
+                    let writers = scope.spawn(|| missing_songwriters(client, &lyrics));
+                    let apple = apple_credit(client, &lyrics, &revision);
+                    (apple, writers.join().unwrap_or_default())
+                });
+                lyrics.credits.extend(apple);
+                lyrics.songwriters.extend(writers);
                 return Ok(lyrics);
             }
             Some(LyssnaAnswer::Instrumental(view)) if view.instrumental => {
@@ -314,55 +317,104 @@ pub fn fetch_with_isrcs(
             Some(LyssnaAnswer::Instrumental(_)) => continue,
         }
     }
-    bail!("No Lyssna lyrics for this song")
+    if isrcs.is_empty() {
+        // The recording's other releases weren't asked.
+        bail!("No Lyssna lyrics for this song");
+    }
+    Err(Missing("No Lyssna lyrics for this song".into()).into())
 }
 
 #[derive(Deserialize)]
 struct Revision {
+    id: String,
+    #[serde(default)]
+    parent_id: Option<String>,
     source: String,
-    status: String,
     #[serde(default)]
     timing_kind: String,
 }
 
 /// The lyrics' contributors are accounts only. When they don't add up to the whole song, the rest
-/// is a sync that came from outside Lyssna: Apple Music's, when the song's history has one it
-/// synced word by word. Line-by-line Apple lyrics are only the starting point, never credited.
-fn credit_apple_music(client: &Client, lyrics: &mut Lyrics) {
-    let Some(song) = lyrics.song_id.clone() else {
-        return;
-    };
-    let Some(credit) = apple_music_credit(&lyrics.credits) else {
-        return;
-    };
-    let url = format!("{}/v1/songs/{song}/revisions", crate::lyssna_account::API);
-    let Ok(Some(revisions)) = view::<Vec<Revision>>(client, &url) else {
-        return;
-    };
-    if apple_synced_words(&revisions) {
-        lyrics.credits.push(credit);
+/// is a sync that came from outside Lyssna: Apple Music's, when the revision shown was made from
+/// one it synced word by word and some of that timing is left. Line-by-line Apple lyrics are only
+/// the starting point, never credited.
+fn apple_credit(client: &Client, lyrics: &Lyrics, revision: &str) -> Option<Credit> {
+    let song = lyrics.song_id.as_deref()?;
+    if lyrics.lines.iter().all(|line| line.words.is_empty()) {
+        return None;
     }
+    let credit = apple_music_credit(&lyrics.credits)?;
+    let url = format!("{}/v1/songs/{song}/revisions", crate::lyssna_account::API);
+    let revisions = view::<Vec<Revision>>(client, &url).ok()??;
+    made_from_apple_words(&revisions, revision).then_some(credit)
 }
 
-fn apple_synced_words(revisions: &[Revision]) -> bool {
-    revisions.iter().any(|revision| {
-        revision.source == "apple_music"
-            && revision.timing_kind == "word"
-            && matches!(revision.status.as_str(), "approved" | "current")
-    })
+/// Whether the closest Apple Music revision this one descends from was word-synced.
+fn made_from_apple_words(revisions: &[Revision], served: &str) -> bool {
+    let mut at = Some(served);
+    // A chain is never longer than the list, so a loop in it ends too.
+    for _ in 0..revisions.len() {
+        let Some(revision) = at.and_then(|id| revisions.iter().find(|known| known.id == id)) else {
+            return false;
+        };
+        if revision.source == "apple_music" {
+            return revision.timing_kind == "word";
+        }
+        at = revision.parent_id.as_deref();
+    }
+    false
 }
 
-/// Apple Music's share: what the accounts leave over, when that is anything at all.
+/// The writers Lyssna's own song page credits, for lyrics that name none.
+fn missing_songwriters(client: &Client, lyrics: &Lyrics) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Details {
+        #[serde(default)]
+        credits: Vec<SongCredit>,
+    }
+    #[derive(Deserialize)]
+    struct SongCredit {
+        role: String,
+        name: String,
+    }
+    let Some(song) = lyrics
+        .song_id
+        .as_deref()
+        .filter(|_| lyrics.songwriters.is_empty())
+    else {
+        return Vec::new();
+    };
+    let url = format!("{}/v1/songs/{song}", crate::lyssna_account::API);
+    let Ok(Some(details)) = view::<Details>(client, &url) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for credit in details.credits {
+        let name = credit.name.trim();
+        if matches!(
+            credit.role.to_ascii_lowercase().as_str(),
+            "writer" | "composer" | "lyricist"
+        ) && !name.is_empty()
+            && !names.iter().any(|known| known == name)
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+/// Apple Music's share: what the accounts leave over, when any of the timing is.
 fn apple_music_credit(credits: &[Credit]) -> Option<Credit> {
     let rest = |part: fn(&Credit) -> f64| {
         (100.0 - credits.iter().map(part).sum::<f64>()).clamp(0.0, 100.0)
     };
-    let share = rest(|credit| credit.share);
-    (share >= 1.0).then(|| Credit {
+    let timing_share = rest(|credit| credit.timing_share);
+    // Each account's share is rounded to two decimals.
+    (timing_share > credits.len() as f64 * 0.005 + 1e-8).then(|| Credit {
         username: Some("Apple Music".into()),
-        share,
+        share: rest(|credit| credit.share),
         text_share: rest(|credit| credit.text_share),
-        timing_share: rest(|credit| credit.timing_share),
+        timing_share,
         original: true,
         source: Some("apple_music".into()),
         ..Credit::default()
@@ -437,7 +489,7 @@ pub fn fetch_apple(
             Ok(None) => {}
             Err(error) => {
                 missed(&format!("{error:#}"));
-                if passing(&error)
+                if unreachable(&error)
                     && let Ok(mut last) = APPLE_UNAVAILABLE.lock()
                 {
                     *last = Some(track.uri.clone());
@@ -447,7 +499,7 @@ pub fn fetch_apple(
         }
     }
     if found.is_none()
-        && let Some(apple_id) = apple_song_by_search(client, track)
+        && let Some(apple_id) = apple_song_by_search(client, track)?
     {
         let url = lyrics_url(
             "apple_music",
@@ -459,7 +511,7 @@ pub fn fetch_apple(
         );
         found = view::<AppleView>(client, &url).inspect_err(|error| {
             missed(&format!("{error:#}"));
-            if passing(error)
+            if unreachable(error)
                 && let Ok(mut last) = APPLE_UNAVAILABLE.lock()
             {
                 *last = Some(track.uri.clone());
@@ -468,11 +520,13 @@ pub fn fetch_apple(
     }
     let Some(view) = found else {
         missed("none found, by ISRC or by title");
-        bail!("No Apple Music lyrics for this song");
+        return Err(Missing("No Apple Music lyrics for this song".into()).into());
     };
     if !same_recording(&view.ttml, track.duration_ms) {
         missed("timed to another recording");
-        bail!("Apple Music's lyrics are for another version of this song");
+        return Err(
+            Missing("Apple Music's lyrics are for another version of this song".into()).into(),
+        );
     }
     let mut lyrics = parse_ttml(&view.ttml, track.duration_ms)?;
     shift(&mut lyrics, view.offset_ms);
@@ -487,12 +541,23 @@ pub fn fetch_apple(
 /// Apple can file a recording under an ISRC Spotify doesn't give it. Its
 /// public catalogue search finds the song by title and artist instead; only
 /// an exact match within two seconds of the track's length is taken, and
-/// its lyrics still pass the same-recording check.
-fn apple_song_by_search(client: &Client, track: &Track) -> Option<u64> {
-    let raw_artist = track.artists.first()?.name.as_str();
+/// its lyrics still pass the same-recording check. An error when the search
+/// could not be made, which says nothing about the song.
+fn apple_song_by_search(client: &Client, track: &Track) -> Result<Option<u64>> {
+    let raw_artist = track
+        .artists
+        .first()
+        .map(|artist| artist.name.as_str())
+        .unwrap_or_default();
     if track.name.trim().is_empty() || raw_artist.trim().is_empty() || track.duration_ms == 0 {
-        return None;
+        return Ok(None);
     }
+    let pace = || {
+        crate::lyric_answers::SEARCHES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    };
+    let mut unasked = None;
     let is_ytm = track.uri.starts_with("ytm:track:");
     let artist = if is_ytm {
         crate::local_isrc::clean_ytm_artist(raw_artist)
@@ -505,8 +570,12 @@ fn apple_song_by_search(client: &Client, track: &Track) -> Option<u64> {
         vec![track.name.clone()]
     };
     for title in titles {
+        if !pace().take(Instant::now()) {
+            unasked = Some(anyhow::anyhow!("Apple's search is resting"));
+            break;
+        }
         let term = format!("{title} {artist}");
-        let Ok(resp) = client
+        let resp = match client
             .get("https://itunes.apple.com/search")
             .query(&[
                 ("term", term.as_str()),
@@ -515,9 +584,23 @@ fn apple_song_by_search(client: &Client, track: &Track) -> Option<u64> {
                 ("limit", "10"),
             ])
             .send()
-            .and_then(|r| r.error_for_status())
-        else {
-            continue;
+        {
+            Ok(response) if response.status().is_success() => response,
+            Ok(response) => {
+                if matches!(response.status().as_u16(), 403 | 429 | 503) {
+                    let wait = crate::lyric_sources::retry_after(response.headers());
+                    pace().back_off(Instant::now(), wait);
+                }
+                unasked = Some(anyhow::anyhow!(
+                    "Apple's search answered HTTP {}",
+                    response.status().as_u16()
+                ));
+                continue;
+            }
+            Err(error) => {
+                unasked = Some(error.into());
+                continue;
+            }
         };
         let Ok(found) = resp.json::<SearchAnswer>() else {
             continue;
@@ -533,10 +616,10 @@ fn apple_song_by_search(client: &Client, track: &Track) -> Option<u64> {
             ..Default::default()
         };
         if let Some(id) = matching_apple_song(&found.results, &candidate_track) {
-            return Some(id);
+            return Ok(Some(id));
         }
     }
-    None
+    unasked.map_or(Ok(None), Err)
 }
 
 #[derive(Deserialize)]
@@ -724,20 +807,27 @@ pub fn record_apple_play(client: &Client, apple_id: &str) {
 mod tests {
     #[test]
     fn only_word_synced_apple_music_keeps_a_credit() {
-        let revision = |source: &str, timing_kind: &str| super::Revision {
+        let revision = |id: &str, parent: &str, source: &str, timing_kind: &str| super::Revision {
+            id: id.into(),
+            parent_id: (!parent.is_empty()).then(|| parent.into()),
             source: source.into(),
-            status: "approved".into(),
             timing_kind: timing_kind.into(),
         };
-        assert!(super::apple_synced_words(&[revision(
-            "apple_music",
-            "word"
-        )]));
-        assert!(!super::apple_synced_words(&[revision(
-            "apple_music",
-            "line"
-        )]));
-        assert!(!super::apple_synced_words(&[revision("community", "word")]));
+        let history = [
+            revision("a", "", "apple_music", "word"),
+            revision("b", "a", "community", "word"),
+            // Started over, so none of Apple's timing is in it.
+            revision("c", "", "community", "word"),
+            revision("d", "", "apple_music", "line"),
+            revision("e", "d", "community", "word"),
+            revision("f", "g", "community", "word"),
+            revision("g", "f", "community", "word"),
+        ];
+        let credited = |served: &str| super::made_from_apple_words(&history, served);
+        assert!(credited("a") && credited("b"));
+        for served in ["c", "d", "e", "f", "missing"] {
+            assert!(!credited(served), "{served}");
+        }
     }
 
     #[test]
@@ -764,12 +854,12 @@ mod tests {
 
     #[test]
     fn only_a_passing_failure_asks_apple_again() {
-        assert!(passing(&Refused(503).into()));
-        assert!(!passing(&Refused(404).into()));
-        assert!(!passing(&Refused(429).into()));
-        assert!(!passing(&anyhow::anyhow!(
-            "No Apple Music lyrics for this song"
-        )));
+        let refused = |status| crate::lyric_sources::refused("Lyssna", status, None);
+        assert!(unreachable(&refused(503)));
+        assert!(!unreachable(&refused(400)));
+        assert!(!unreachable(
+            &Missing("No Apple Music lyrics for this song".into()).into()
+        ));
         *APPLE_UNAVAILABLE.lock().unwrap() = Some("spotify:track:a".into());
         assert!(!apple_was_unavailable("spotify:track:b"));
         assert!(apple_was_unavailable("spotify:track:a"));
@@ -864,6 +954,7 @@ mod tests {
         );
         let whole = Credit {
             share: 100.0,
+            timing_share: 100.0,
             ..person
         };
         assert!(apple_music_credit(&[whole]).is_none());

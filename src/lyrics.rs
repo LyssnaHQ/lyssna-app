@@ -65,6 +65,11 @@ pub fn import_with_mode(
     }
 }
 
+/// Whether a lyric file can be opened, before a song is looked up for it.
+pub fn check_import(filename: &str, text: &str) -> Result<()> {
+    parse_import(filename, text, &Track::default()).map(|_| ())
+}
+
 fn parse_import(filename: &str, text: &str, track: &Track) -> Result<(Lyrics, &'static str)> {
     ensure!(text.len() <= 2_000_000, "Lyric file exceeds 2 MB");
     let extension = Path::new(filename)
@@ -100,6 +105,11 @@ pub struct SavedLyrics {
 
 pub fn saved_imports() -> Result<Vec<SavedLyrics>> {
     let directory = data_dir()?.join("lyrics").join("local");
+    if let Err(error) = fs::read_dir(&directory)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error).context("Cannot read the saved lyrics");
+    }
     let mut saved = saved_in(&directory);
     // Imports from before song details were kept are named only by a hash
     // of the song's URI; match them against songs from cached pages, and
@@ -376,6 +386,8 @@ pub fn forget_cached(track: &Track) -> Result<()> {
 }
 
 fn forget_cached_in(directory: &Path, track: &Track) {
+    crate::lyric_answers::forget_all();
+    crate::lyric_answers::forget_misses(Some(&track_key(track)));
     let file = format!("{}.json", track_key(track));
     for namespace in fs::read_dir(directory).into_iter().flatten().flatten() {
         if namespace.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -384,8 +396,12 @@ fn forget_cached_in(directory: &Path, track: &Track) {
     }
 }
 
-/// Delete every saved source answer; imported lyrics stay.
+/// Delete every saved source answer and each song's chosen source;
+/// imported lyrics stay.
 pub fn clear_cache() -> Result<()> {
+    crate::lyric_answers::forget_all();
+    crate::lyric_answers::forget_misses(None);
+    crate::lyric_sources::clear_song_sources()?;
     let directory = data_dir()?.join("lyrics").join("cache");
     match fs::remove_dir_all(&directory) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
@@ -474,6 +490,57 @@ enum SourcePick {
     Shown { network: bool },
     /// The TTML Creator's: the best timing any source has.
     BestTiming,
+    /// The next song's: Lyssna or Apple Music, whichever is asked first.
+    /// The other sources wait until it plays.
+    Ahead,
+    /// Apple Music's alone.
+    Apple,
+}
+
+/// Fetches and keeps the next song's lyrics from the first source, when
+/// that is Lyssna or Apple Music, so they show at once.
+pub fn fetch_ahead(
+    client: &Client,
+    track: &Track,
+    native: &crate::native::NativeControls,
+) -> Result<()> {
+    let root = data_dir()?.join("lyrics");
+    if load_local_in(&root.join("local"), track).is_none() {
+        fetch_sources(
+            client,
+            track,
+            native,
+            root,
+            track_key(track),
+            SourcePick::Ahead,
+        )?;
+    }
+    Ok(())
+}
+
+/// The writers Apple Music's lyrics name, for a song nothing else credits.
+pub fn apple_songwriters(
+    client: &Client,
+    track: &Track,
+    native: &crate::native::NativeControls,
+) -> Vec<String> {
+    let enabled = crate::lyric_sources::enabled();
+    if !enabled.iter().any(|source| source == "apple") {
+        return Vec::new();
+    }
+    data_dir()
+        .and_then(|root| {
+            fetch_sources(
+                client,
+                track,
+                native,
+                root.join("lyrics"),
+                track_key(track),
+                SourcePick::Apple,
+            )
+        })
+        .map(|lyrics| lyrics.songwriters)
+        .unwrap_or_default()
 }
 
 fn fetch_sources(
@@ -486,13 +553,14 @@ fn fetch_sources(
 ) -> Result<Lyrics> {
     let network = match pick {
         SourcePick::Shown { network } => network,
-        SourcePick::BestTiming => true,
+        _ => true,
     };
     // Every enabled source is asked at once; the best answer in the chosen
     // order wins as soon as it is known, while slower sources finish in the
-    // background and keep their own three-day cache.
+    // background and keep their own saved answers.
     let cache = std::sync::Arc::new(SourceCache { root, key, network });
     let song_source = crate::lyric_sources::song_source(&track.uri);
+    let playing = track;
     let (client, track, native) = (client.clone(), track.clone(), native.clone());
     let sources = crate::lyric_sources::enabled();
     let fetch = move |source: &str| -> Result<Lyrics> {
@@ -569,6 +637,28 @@ fn fetch_sources(
         }
     };
     let fetch: crate::lyric_sources::SourceFetch = std::sync::Arc::new(fetch);
+    if matches!(pick, SourcePick::Apple) {
+        return fetch("apple");
+    }
+    if matches!(pick, SourcePick::Ahead) {
+        let first = song_source.or_else(|| sources.first().cloned());
+        return match first.as_deref() {
+            Some("lyssna") => match fetch("lyssna") {
+                Err(error)
+                    if error.is::<crate::lyric_sources::Missing>()
+                        && sources.get(1).is_some_and(|next| next == "apple")
+                        && !crate::lyssna_lyrics::apple_has_none(playing) =>
+                {
+                    fetch("apple")
+                }
+                result => result,
+            },
+            Some("apple") => fetch("apple"),
+            _ => Err(anyhow::anyhow!(
+                "The first source waits until the song plays"
+            )),
+        };
+    }
     if matches!(pick, SourcePick::BestTiming) {
         let order: Vec<String> =
             song_source
@@ -606,17 +696,29 @@ struct SourceCache {
     network: bool,
 }
 
-const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
+/// How long a source's saved lyrics are used without asking it again.
+/// Lyssna says so itself with each answer (see `lyric_answers`). The others
+/// rarely change, and each Apple Music lookup counts against a daily limit.
+fn holds_for(namespace: &str) -> std::time::Duration {
+    std::time::Duration::from_secs(if namespace.starts_with("lyssna") {
+        0
+    } else {
+        86_400
+    })
+}
 
 impl SourceCache {
     fn get(&self, namespace: &str, fetch: &dyn Fn() -> Result<Lyrics>) -> Result<Lyrics> {
+        let song = format!("{namespace}/{}", self.key);
+        let turn = self.network.then(|| crate::lyric_answers::turn(&song));
+        let _turn = turn.as_ref().map(|turn| turn.lock());
         let cache = self.root.join("cache").join(namespace);
         let file = cache.join(format!("{}.json", self.key));
         let age = fs::metadata(&file)
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| modified.elapsed().ok());
-        let fresh = age.is_some_and(|age| age < 3 * DAY);
+        let fresh = age.is_some_and(|age| age < holds_for(namespace));
         let saved = || {
             fs::read(&file)
                 .ok()
@@ -632,9 +734,22 @@ impl SourceCache {
             return Err(crate::lyric_sources::Unreachable("Offline and not saved".into()).into());
         }
         // A source that fails keeps its last answer, so the pick does not
-        // fall to a lower source until it answers again.
-        let lyrics = match fetch() {
+        // fall to a lower source until it answers again. One that answers it
+        // has no lyrics takes them away.
+        let result = match crate::lyric_answers::remembered(&song) {
+            Some(error) => Err(error),
+            None => fetch().inspect_err(|error| {
+                if !holds_for(namespace).is_zero() {
+                    crate::lyric_answers::remember(&song, error);
+                }
+            }),
+        };
+        let lyrics = match result {
             Ok(lyrics) => lyrics,
+            Err(error) if error.is::<crate::lyric_sources::Missing>() => {
+                let _ = fs::remove_file(&file);
+                return Err(error);
+            }
             Err(error) => return saved().ok_or(error),
         };
         if fs::create_dir_all(&cache).is_ok() {
@@ -1330,6 +1445,34 @@ mod tests {
         assert_eq!(saved[0].kind, "ttml");
         assert!(delete_saved("not-a-key").is_err());
         let _ = fs::remove_dir_all(directory);
+    }
+    #[test]
+    fn saved_lyrics_outlast_a_failure_but_not_a_miss() {
+        use crate::lyric_sources::{Missing, Unreachable};
+        let root = std::env::temp_dir().join(format!("lyssna-source-cache-{}", std::process::id()));
+        let cache = super::SourceCache {
+            root: root.clone(),
+            key: "saved-song".into(),
+            network: true,
+        };
+        let found = || {
+            Ok(super::Lyrics {
+                source: "test".into(),
+                ..Default::default()
+            })
+        };
+        let failed = || Err(Unreachable("offline".into()).into());
+        let missing = || Err(Missing("none".into()).into());
+        let unasked = || panic!("asked again");
+        assert!(cache.get("lyssna-test", &found).is_ok());
+        assert!(cache.get("lyssna-test", &failed).is_ok());
+        assert!(cache.get("lyssna-test", &missing).is_err());
+        assert!(cache.get("lyssna-test", &failed).is_err());
+        assert!(cache.get("other-test", &found).is_ok());
+        assert!(cache.get("other-test", &unasked).is_ok());
+        assert!(cache.get("missing-test", &missing).is_err());
+        assert!(cache.get("missing-test", &unasked).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn local_lyrics_are_remembered_per_track_and_reparsed() {

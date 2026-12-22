@@ -553,7 +553,7 @@ impl Worker {
                     LyricCommand::Prefetch(track, _) => {
                         let (client, native) = (client.clone(), lyric_native.clone());
                         thread::spawn(move || {
-                            let _ = lyrics::fetch(&client, &track, &native);
+                            let _ = lyrics::fetch_ahead(&client, &track, &native);
                         });
                         continue;
                     }
@@ -583,7 +583,12 @@ impl Worker {
                             apple_retries += 1;
                             retry_apple_later(&lyrics_again, &current, &track, &token);
                         }
-                        if result.is_err() && showing_cached.as_deref() == Some(&track.uri) {
+                        // Unless they turned out to be gone.
+                        if let Err(error) = &result
+                            && showing_cached.as_deref() == Some(&track.uri)
+                            && (crate::lyric_sources::unreachable(error)
+                                || lyrics::cached(&client, &track, &lyric_native).is_some())
+                        {
                             continue;
                         }
                         if let Ok(found) = &result
@@ -2017,19 +2022,27 @@ impl Backend {
                         context.request_repaint();
                     });
                 }
-                // Most metadata names no composer; Spotify's credits list does.
-                if track.songwriters.is_empty()
-                    && let Some(id) = track.uri.strip_prefix("spotify:track:")
-                {
-                    let id = id.to_owned();
-                    let uri = track.uri.clone();
+                // Most metadata names no composer; Spotify's credits list
+                // does, or else Apple Music's lyrics.
+                if track.songwriters.is_empty() {
+                    let track = track.clone();
                     let native = self.scoped_native();
                     let events = self.events.clone();
+                    let client = self.client.clone();
                     thread::spawn(move || {
-                        if let Ok(names) = native.songwriters(&id)
-                            && !names.is_empty()
-                        {
-                            let _ = events.send(Event::Songwriters { uri, names });
+                        let mut names = track
+                            .uri
+                            .strip_prefix("spotify:track:")
+                            .and_then(|id| native.songwriters(id).ok())
+                            .unwrap_or_default();
+                        if names.is_empty() {
+                            names = lyrics::apple_songwriters(&client, &track, &native);
+                        }
+                        if !names.is_empty() {
+                            let _ = events.send(Event::Songwriters {
+                                uri: track.uri,
+                                names,
+                            });
                         }
                     });
                 }
@@ -2122,7 +2135,8 @@ impl Backend {
                         .iter()
                         .filter_map(|track| track.artists.first()?.id.clone())
                         .collect();
-                    for track in next {
+                    // One song only: the one after may never play.
+                    for track in next.into_iter().take(1) {
                         let _ = self
                             .lyrics
                             .send(LyricCommand::Prefetch(track, token.clone()));

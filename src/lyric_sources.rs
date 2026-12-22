@@ -17,9 +17,10 @@
 //! No source receives Spotify access or refresh tokens.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
 use serde_json::Value;
 
 use crate::credential::application as keyring;
@@ -165,11 +166,75 @@ impl std::fmt::Display for Unreachable {
 }
 impl std::error::Error for Unreachable {}
 
+/// A source that answered and has no lyrics for the song.
+#[derive(Debug)]
+pub struct Missing(pub String);
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Missing {}
+
+/// A source that asked to be left alone, or is failing, for a while.
+#[derive(Debug)]
+pub struct Busy {
+    pub message: String,
+    pub wait: Duration,
+}
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Busy {}
+
+/// The seconds a `Retry-After` header asks for.
+pub fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let seconds = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    Some(Duration::from_secs(seconds.min(86_400)))
+}
+
+/// The error for an answer that isn't a success: 429 and 5xx pass, and are
+/// not asked again for a while; the rest say nothing about the song.
+pub fn refused(source: &str, status: u16, wait: Option<Duration>) -> anyhow::Error {
+    let message = format!("{source} answered HTTP {status}");
+    if status == 429 || status >= 500 {
+        Busy {
+            message,
+            wait: wait.unwrap_or_default().max(Duration::from_secs(15)),
+        }
+        .into()
+    } else {
+        anyhow!(message)
+    }
+}
+
+/// `None` for a 404, the answer when it is a success.
+fn answered(source: &str, response: Response) -> Result<Option<Response>> {
+    match response.status() {
+        reqwest::StatusCode::NOT_FOUND => Ok(None),
+        status if status.is_success() => Ok(Some(response)),
+        status => Err(refused(
+            source,
+            status.as_u16(),
+            retry_after(response.headers()),
+        )),
+    }
+}
+
 /// Whether an error means a source could not be reached (offline, timed
-/// out, connection refused) rather than that it had no lyrics.
+/// out, connection refused, failing) rather than that it had no lyrics.
 pub fn unreachable(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause.is::<Unreachable>()
+            || cause.is::<Busy>()
             || cause
                 .downcast_ref::<reqwest::Error>()
                 .is_some_and(|error| error.is_connect() || error.is_timeout() || error.is_request())
@@ -225,6 +290,15 @@ pub fn set_song_source(uri: &str, source: Option<&str>) -> Result<()> {
     }
     std::fs::write(path, saved)?;
     Ok(())
+}
+
+/// Every song goes back to the usual order.
+pub fn clear_song_sources() -> Result<()> {
+    with_song_sources(|chosen| chosen.clear());
+    match std::fs::remove_file(song_sources_path()?) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Asks one lyrics source by name; shared by the threads asking each.
@@ -506,20 +580,43 @@ pub fn lrclib(client: &Client, track: &Track) -> Result<Lyrics> {
         if !track.album.name.is_empty() {
             query.push(("album_name", track.album.name.clone()));
         }
+        // LRCLIB takes a length within two seconds only, so a miss is asked
+        // again without one.
+        let mut queries = vec![query.clone()];
         if !is_ytm && track.duration_ms > 0 {
             query.push(("duration", (track.duration_ms / 1000).to_string()));
+            queries.insert(0, query);
         }
-        let response = client
-            .get("https://lrclib.net/api/get")
-            .query(&query)
-            .send()
-            .context("LRCLIB is unreachable")?;
-        if response.status().is_success() {
-            let value: Value = response.json().context("LRCLIB returned invalid data")?;
-            return from_lrclib(&value, track.duration_ms);
+        for query in queries {
+            let response = client
+                .get("https://lrclib.net/api/get")
+                .query(&query)
+                .send()
+                .context("LRCLIB is unreachable")?;
+            if let Some(response) = answered("LRCLIB", response)? {
+                let mut value: Value = response.json().context("LRCLIB returned invalid data")?;
+                drop_other_timing(&mut value, track.duration_ms);
+                return from_lrclib(&value, track.duration_ms);
+            }
         }
     }
-    anyhow::bail!("LRCLIB has no lyrics for this song")
+    Err(Missing("LRCLIB has no lyrics for this song".into()).into())
+}
+
+/// A record of another length has the words, but not the timing, of the
+/// song playing.
+fn drop_other_timing(record: &mut Value, duration_ms: u64) {
+    const TOLERANCE_MS: f64 = 10_000.0;
+    if duration_ms > 0
+        && record["duration"]
+            .as_f64()
+            .is_some_and(|length| (length * 1000.0 - duration_ms as f64).abs() > TOLERANCE_MS)
+        && record["plainLyrics"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
+    {
+        record["syncedLyrics"] = Value::Null;
+    }
 }
 
 /// Converts an LRCLIB record: synced LRC first, then plain text.
@@ -581,9 +678,11 @@ pub fn unison(client: &Client, track: &Track, isrc: Option<String>) -> Result<Ly
         first_artist(track).to_owned()
     };
     if !track.name.is_empty() && !artist.is_empty() {
-        let mut query = vec![("song", track.name.clone()), ("artist", artist)];
+        let query = vec![("song", track.name.clone()), ("artist", artist)];
         if track.duration_ms > 0 {
-            query.push(("duration", (track.duration_ms / 1000).to_string()));
+            let mut timed = query.clone();
+            timed.push(("duration", (track.duration_ms / 1000).to_string()));
+            queries.push(timed);
         }
         queries.push(query);
     }
@@ -593,20 +692,15 @@ pub fn unison(client: &Client, track: &Track, isrc: Option<String>) -> Result<Ly
             .query(&query)
             .send()
             .context("Unison is unreachable")?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
+        let Some(response) = answered("Unison", response)? else {
             continue;
-        }
-        ensure!(
-            response.status().is_success(),
-            "Unison answered {}",
-            response.status()
-        );
+        };
         let value: Value = response.json().context("Unison returned invalid data")?;
         if let Some(lyrics) = from_unison(&value, track.duration_ms)? {
             return Ok(lyrics);
         }
     }
-    anyhow::bail!("Unison has no lyrics for this song")
+    Err(Missing("Unison has no lyrics for this song".into()).into())
 }
 
 /// Unison's answer, credited to the person who synced it.
@@ -755,27 +849,45 @@ pub fn lrc_red(
             .header(reqwest::header::USER_AGENT, LRC_RED_AGENT)
             .send()
             .context("lrc.red is unreachable")?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
+        let Some(response) = answered("lrc.red", response)? else {
             continue;
-        }
-        ensure!(
-            response.status().is_success(),
-            "lrc.red answered {}",
-            response.status()
-        );
+        };
         let text = response.text().context("lrc.red returned invalid data")?;
         let mut lyrics = crate::lyrics::parse_ttml(&text, track.duration_ms)?;
         lyrics.source = "lrc.red".into();
         lyrics.timing_by_model = timed_by_model(&text);
         return Ok(lyrics);
     }
-    anyhow::bail!("lrc.red has no lyrics for this song")
+    Err(Missing("lrc.red has no lyrics for this song".into()).into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lyrics::Word;
+
+    #[test]
+    fn only_a_refusal_that_passes_counts_as_unreachable() {
+        assert!(unreachable(&refused("LRCLIB", 429, None)));
+        assert!(unreachable(&refused("LRCLIB", 503, None)));
+        assert!(!unreachable(&refused("LRCLIB", 400, None)));
+        assert!(!unreachable(&Missing("none".into()).into()));
+        let waits = refused("LRCLIB", 429, Some(Duration::from_secs(90)));
+        assert_eq!(
+            waits.downcast_ref::<Busy>().unwrap().wait,
+            Duration::from_secs(90)
+        );
+    }
+
+    #[test]
+    fn lrclib_timing_for_another_length_is_not_used() {
+        let mut record =
+            json!({"duration": 200.0, "syncedLyrics": "[00:01.00]Hi", "plainLyrics": "Hi"});
+        drop_other_timing(&mut record, 205_000);
+        assert!(from_lrclib(&record, 205_000).unwrap().synced);
+        drop_other_timing(&mut record, 260_000);
+        assert!(!from_lrclib(&record, 260_000).unwrap().synced);
+    }
 
     #[test]
     fn a_song_source_must_be_a_known_source() {
