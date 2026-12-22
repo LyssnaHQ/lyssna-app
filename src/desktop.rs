@@ -12159,7 +12159,7 @@ async fn resolve_track(
     tauri::async_runtime::spawn_blocking(move || {
         let client = crate::auth::http_client()?;
         if let Some(uri) = uri {
-            if let Some(controls) = controls
+            if let Some(controls) = &controls
                 && let Ok(track) = controls.track(&uri)
             {
                 return Ok(track);
@@ -12169,15 +12169,24 @@ async fn resolve_track(
             }
         }
         let isrc = isrc.context("No ISRC available for this song")?;
-        crate::local_isrc::spotify_catalogue(&client, &isrc)?
+        crate::local_isrc::spotify_catalogue(&client, &isrc)
+            .unwrap_or_default()
             .into_iter()
             .filter(|entry| entry.isrcs.contains(&isrc))
             .min_by_key(|entry| {
                 duration_ms.map_or(0, |duration| entry.track.duration_ms.abs_diff(duration))
             })
-            .map(|mut entry| {
-                entry.track.isrc = Some(isrc);
-                entry.track
+            .map(|entry| entry.track)
+            .or_else(|| {
+                spotify_by_isrc(
+                    controls.as_ref()?,
+                    std::slice::from_ref(&isrc),
+                    duration_ms.unwrap_or_default(),
+                )
+            })
+            .map(|mut track| {
+                track.isrc = Some(isrc);
+                track
             })
             .context("Song details unavailable")
     })
