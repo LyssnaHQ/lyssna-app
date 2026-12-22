@@ -103,6 +103,10 @@ import {
   sectionName,
   canSeed,
   romanPieces,
+  removeLine,
+  setUnitVoice,
+  lineSinger,
+  unitSinger,
 } from "./ttml-creator-model";
 import {
   addMissing,
@@ -1710,8 +1714,198 @@ describe("dragging lines into sections", () => {
     ]);
   });
 
-  it("won't join when the moving lines carry a heading", () => {
-    expect(moveLines(song(), new Set([0]), 2, true)).toBeUndefined();
+  it("won't join when a whole section moves", () => {
+    expect(moveLines(song(), new Set([0, 1]), 2, true)).toBeUndefined();
+  });
+
+  it("leaves a heading behind when its first line moves alone", () => {
+    const joined = moveLines(song(), new Set([0]), 2, true)!;
+    expect(summary(joined.lines)).toEqual([
+      ["four", "Verse"],
+      ["one", "Chorus"],
+      ["two", undefined],
+    ]);
+    const alone = moveLines(song(), new Set([2]), 0)!;
+    expect(summary(alone.lines)).toEqual([
+      ["two", undefined],
+      ["one", "Verse"],
+      ["four", undefined],
+      [undefined, "Chorus"],
+    ]);
+    expect(alone.order).toEqual([2, 0, 1, -1]);
+    expect(alone.start).toBe(0);
+  });
+
+  it("counts an empty heading left above where the lines land", () => {
+    const lines = parseText("[Verse]\none\n[Chorus]\ntwo\nfour");
+    const moved = moveLines(lines, new Set([0]), 3)!;
+    expect(summary(moved.lines)).toEqual([
+      [undefined, "Verse"],
+      ["two", "Chorus"],
+      ["four", undefined],
+      ["one", undefined],
+    ]);
+    expect(moved.start).toBe(3);
+  });
+
+  it("moves whole sections with their headings", () => {
+    const moved = moveLines(song(), new Set([0, 1]), 3)!;
+    expect(summary(moved.lines)).toEqual([
+      ["two", "Chorus"],
+      ["one", "Verse"],
+      ["four", undefined],
+    ]);
+  });
+
+  it("keeps who sings a line that changes section", () => {
+    const lines = parseText("[Verse: Ann]\none\nfour\n[Chorus: Bob]\ntwo");
+    const moved = moveLines(lines, new Set([1]), 3)!;
+    const at = moved.lines.findIndex((line) => line.units[0]?.text === "four");
+    expect(lineSinger(moved.lines, at)).toBe("Ann");
+    expect(
+      lineSinger(
+        moved.lines,
+        moved.lines.findIndex((line) => line.units[0]?.text === "two"),
+      ),
+    ).toBe("Bob");
+    expect(moved.lines.find((line) => line.part === "Chorus")?.singer).toBe(
+      "Bob & Ann",
+    );
+  });
+
+  it("keeps a word's own singer across sections", () => {
+    const lines = setUnitVoice(
+      parseText("[Verse: Ann & Bob]\none two\n[Chorus: Cat]\nfour"),
+      [{ line: 0, unit: 1 }],
+      "Bob",
+    );
+    const moved = moveLines(lines, new Set([0]), 2)!;
+    const at = moved.lines.findIndex((line) => line.units.length === 2);
+    expect(lineSinger(moved.lines, at)).toBe("Ann");
+    expect(unitSinger(moved.lines, { line: at, unit: 1 })).toBe("Bob");
+  });
+});
+
+describe("section headings survive edits", () => {
+  const song = () => parseText("[Verse: Ann]\none\nfour\n[Chorus]\ntwo");
+  const heads = (lines: CreatorLine[]) =>
+    lines.map((line) => [line.units[0]?.text, line.part, line.singer]);
+
+  it("moves to the next line when the first is deleted", () => {
+    expect(heads(removeLine(song(), 0))).toEqual([
+      ["four", "Verse", "Ann"],
+      ["two", "Chorus", undefined],
+    ]);
+    expect(
+      heads(deletePicked(song(), [{ line: 0, unit: 0 }], [])),
+    ).toEqual(heads(removeLine(song(), 0)));
+    expect(heads(editUnit(song(), { line: 0, unit: 0 }, ""))).toEqual(
+      heads(removeLine(song(), 0)),
+    );
+  });
+
+  it("stays on an empty line when its only line goes, and can go too", () => {
+    const emptied = removeLine(song(), 2);
+    expect(heads(emptied).at(-1)).toEqual([undefined, "Chorus", undefined]);
+    expect(heads(removeLine(emptied, 2))).toEqual([
+      ["one", "Verse", "Ann"],
+      ["four", undefined, undefined],
+    ]);
+  });
+
+  it("goes with a section deleted whole", () => {
+    expect(heads(removeLines(song(), new Set([0, 1])))).toEqual([
+      ["two", "Chorus", undefined],
+    ]);
+    expect(removeLines(song(), new Set([0, 1, 2]))).toEqual([]);
+  });
+
+  it("stays when words are dragged out of its only line", () => {
+    const moved = moveWord(song(), { line: 2, unit: 0 }, { line: 0, unit: 1 });
+    expect(heads(moved).at(-1)).toEqual([undefined, "Chorus", undefined]);
+  });
+
+  it("isn't copied with a duplicated line", () => {
+    expect(heads(duplicateLine(song(), 0)).slice(0, 2)).toEqual([
+      ["one", "Verse", "Ann"],
+      ["one", undefined, undefined],
+    ]);
+  });
+
+  it("survives editing as text", () => {
+    const text = toText(removeLine(song(), 2));
+    expect(heads(parseText(text)).at(-1)).toEqual([
+      undefined,
+      "Chorus",
+      undefined,
+    ]);
+  });
+});
+
+describe("word edits keep what belongs to the word", () => {
+  const unit = {
+    text: "hello",
+    joined: false,
+    explicitSpace: true,
+    start: 0,
+    end: 100,
+    roman: "he|llo",
+    romanStarts: [50],
+    sungBy: "Ann",
+  };
+  const lines = (): CreatorLine[] => [
+    { units: [{ ...unit }], background: false, opposite: false },
+  ];
+
+  it("keeps the reading and singer through a punctuation edit", () => {
+    expect(editUnit(lines(), { line: 0, unit: 0 }, "hello,")[0].units).toEqual([
+      { ...unit, text: "hello," },
+    ]);
+    expect(
+      editUnit(lines(), { line: 0, unit: 0 }, "hallo")[0].units[0].roman,
+    ).toBeUndefined();
+  });
+
+  it("keeps the singer and typed space through a split", () => {
+    const [first, second] = splitUnit(lines(), { line: 0, unit: 0 }, [
+      "hel",
+      "lo",
+    ])[0].units;
+    expect(first).toMatchObject({ sungBy: "Ann", explicitSpace: true });
+    expect(second).toMatchObject({ sungBy: "Ann", joined: true });
+    expect(second.explicitSpace).toBeUndefined();
+  });
+});
+
+describe("spaces between timed words", () => {
+  const joined = (...texts: string[]) =>
+    fromLyrics({
+      source: "x",
+      synced: true,
+      instrumental: false,
+      lines: [
+        {
+          text: texts.join("").trim(),
+          start_ms: 0,
+          end_ms: 1000,
+          words: texts.map((text, index) => ({
+            text,
+            start_ms: index * 100,
+            end_ms: index * 100 + 100,
+          })),
+          background: false,
+          opposite: false,
+          translation: "",
+          romanization: "",
+        },
+      ],
+    } as Lyrics)[0].units.map((each) => `${each.joined ? "|" : " "}${each.text}`);
+
+  it("reads one before, after or between the words", () => {
+    expect(joined("Hello", " world")).toEqual([" Hello", " world"]);
+    expect(joined("Hello ", "world")).toEqual([" Hello", " world"]);
+    expect(joined("Hello", " ", "world")).toEqual([" Hello", " world"]);
+    expect(joined("Hel", "lo ", "world")).toEqual([" Hel", "|lo", " world"]);
   });
 });
 

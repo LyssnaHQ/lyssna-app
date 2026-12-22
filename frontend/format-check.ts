@@ -5,6 +5,8 @@ import {
   type CreatorLine,
   type CreatorUnit,
   type Cursor,
+  lineTimingOnly,
+  timed,
 } from "./ttml-creator-model";
 
 export type ContentVersionName = "explicit" | "clean";
@@ -551,6 +553,26 @@ export function applyIssueFix(
   );
 }
 
+/** A check leaves out words without a time, so what looks like a line's
+ *  opening word may not be. */
+function misplacedCapital(
+  issue: FormatIssue,
+  before: CreatorLine[],
+  after: CreatorLine[],
+) {
+  if (issue.rule !== "line_capital" && issue.rule !== "all_caps") return false;
+  return after.some((line, index) => {
+    const was = before[index];
+    if (line === was) return false;
+    if (!lineTimingOnly(was) && !was.units.every(timed)) return true;
+    if (issue.rule !== "line_capital") return false;
+    const opening = was.units.findIndex((unit) => /\p{L}/u.test(unit.text));
+    return line.units.some(
+      (unit, at) => at !== opening && unit.text !== was.units[at].text,
+    );
+  });
+}
+
 /**
  * Every automatic fix in the check applied, last first so earlier offsets in
  * a line still hold. Fixes that no longer fit the draft are left for the
@@ -573,7 +595,8 @@ export function autoFix(
     // Overlapping fixes on one line: the first applied wins.
     if (issue.line === lastLine && issue.end > lastStart) continue;
     const edited = applyIssueFix(next, check, issue, issue.suggestion!);
-    if (!edited || edited === next) continue;
+    if (!edited || edited === next || misplacedCapital(issue, next, edited))
+      continue;
     next = edited;
     fixed++;
     lastLine = issue.line;

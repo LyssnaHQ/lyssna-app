@@ -315,6 +315,22 @@ describe("problem kinds", () => {
       ]);
     });
 
+    it("only capitalises a line's real first word", () => {
+      const issue = at({
+        rule: "line_capital",
+        start: 1,
+        end: 2,
+        suggestion: "T",
+      });
+      const fix = (line: typeof split) =>
+        autoFix([line], { ...splitCheck, issues: [issue] }).fixed;
+      expect(fix(split)).toBe(1);
+      // The check never saw a word that has no time yet.
+      const untimed = { text: "and", joined: false };
+      expect(fix({ ...split, units: [untimed, ...split.units] })).toBe(0);
+      expect(fix({ ...split, units: [...split.units, untimed] })).toBe(0);
+    });
+
     it("holds back fixes the caller is not ready for", () => {
       const issue = at({
         rule: "line_capital",

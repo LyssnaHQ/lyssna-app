@@ -223,6 +223,18 @@ const sectionFrom = (line: CreatorLine): SongSection | undefined =>
   line.part
     ? { part: line.part, ...(line.singer && { singer: line.singer }) }
     : undefined;
+const emptySection = (section: SongSection): CreatorLine => ({
+  units: [],
+  background: false,
+  opposite: false,
+  ...section,
+});
+const withoutSection = ({
+  part: _part,
+  singer: _singer,
+  voiceColors: _colors,
+  ...line
+}: CreatorLine): CreatorLine => line;
 const isSectionLine = (text: string) => /^\[[^\]]*\]$/.test(text.trim());
 
 /** Which half of Genius's help a draft took: sections and who sings
@@ -369,7 +381,7 @@ export function addMissing(
   return [
     ...at(-1),
     ...lines.flatMap((line, index) => [line, ...at(index)]),
-  ].filter((line) => line.units.length);
+  ].filter((line) => line.units.length || line.part);
 }
 
 /** Genius's text without the italic and bold marks the API keeps. */
@@ -408,6 +420,7 @@ export function parseText(text: string): CreatorLine[] {
   let section: SongSection | undefined;
   for (const raw of text.split(/\r?\n/)) {
     if (isSectionLine(raw)) {
+      if (section) lines.push(emptySection(section));
       section = sectionOf(raw);
       continue;
     }
@@ -443,6 +456,7 @@ export function parseText(text: string): CreatorLine[] {
       section = undefined;
     }
   }
+  if (section) lines.push(emptySection(section));
   return lines;
 }
 
@@ -579,20 +593,26 @@ export function fromLyrics(lyrics: Lyrics): CreatorLine[] {
         line.end_ms > line.start_ms
           ? { start: line.start_ms, end: line.end_ms }
           : undefined;
-      const units: CreatorUnit[] = authored
-        ? line.words
-            .filter((word) => word.text.trim())
-            .map((word, index) => {
-              const sungBy = voiceFor(word.sung_by);
-              return {
-                text: word.text.trim(),
-                joined: index > 0 && !/^\s/.test(word.text),
-                start: word.start_ms,
-                end: word.end_ms,
-                ...(sungBy && { sungBy }),
-              };
-            })
-        : untimedUnits(line.text);
+      const units: CreatorUnit[] = authored ? [] : untimedUnits(line.text);
+      if (authored) {
+        let gap = true;
+        for (const word of line.words) {
+          const text = word.text.trim();
+          if (!text) {
+            gap ||= /\s/u.test(word.text);
+            continue;
+          }
+          const sungBy = voiceFor(word.sung_by);
+          units.push({
+            text,
+            joined: !gap && !/^\s/u.test(word.text),
+            start: word.start_ms,
+            end: word.end_ms,
+            ...(sungBy && { sungBy }),
+          });
+          gap = /\s$/u.test(word.text);
+        }
+      }
       const pieces = authored ? piecesByUnit(units, line.romanization_words) : undefined;
       const readings = line.romanization.trim().split(/\s+/);
       const perWord =
@@ -1119,10 +1139,47 @@ export function clearLines(
   );
 }
 
-export const removeLines = (
+/** Removes lines. A section that loses its first line keeps its heading on
+ *  the next one, or on an empty line when none are left; one picked whole
+ *  goes with its heading. */
+export function removeLines(
   lines: CreatorLine[],
   picked: ReadonlySet<number>,
-) => lines.filter((_, index) => !picked.has(index));
+): CreatorLine[] {
+  const whole = wholeSections(lines, picked);
+  const remaining: CreatorLine[] = [];
+  let heading: CreatorLine | undefined;
+  for (const [index, line] of lines.entries()) {
+    if (line.part && heading) {
+      remaining.push(emptyHeading(heading));
+      heading = undefined;
+    }
+    if (picked.has(index)) {
+      // An empty line is only its heading, so deleting it deletes that.
+      if (line.part && line.units.length && !whole.has(index)) heading = line;
+      continue;
+    }
+    remaining.push(heading ? withHeading(line, heading) : line);
+    heading = undefined;
+  }
+  if (heading) remaining.push(emptyHeading(heading));
+  return remaining;
+}
+
+/** `line` under the heading `from` has, or under none. */
+function withHeading(line: CreatorLine, from?: CreatorLine): CreatorLine {
+  const rest = withoutSection(line);
+  return from?.part
+    ? {
+        ...rest,
+        part: from.part,
+        ...(from.singer && { singer: from.singer }),
+        ...(from.voiceColors && { voiceColors: from.voiceColors }),
+      }
+    : rest;
+}
+const emptyHeading = (from: CreatorLine) =>
+  withHeading({ units: [], background: false, opposite: false }, from);
 
 export function editUnit(
   lines: CreatorLine[],
@@ -1147,8 +1204,13 @@ export function editUnit(
       (!following.explicitSpace && runsOn(parts.at(-1)?.text ?? "")));
   const trailingSpace = spaceAfter && !following && !line.spaceAfter;
   if (sameText && !separateNext && !trailingSpace) return lines;
+  const letters = (word: string) => word.replace(/\p{P}/gu, "");
+  const punctuationOnly =
+    parts.length === 1 && letters(parts[0].text) === letters(unit.text);
   const replaced = sameText
     ? [unit]
+    : punctuationOnly
+    ? [{ ...unit, text: parts[0].text }]
     : parts.map(
         (part, index): CreatorUnit => ({
           text: part.text,
@@ -1171,7 +1233,7 @@ export function editUnit(
           ? { ...each, units, ...(trailingSpace && { spaceAfter: true }) }
           : each,
       )
-    : lines.filter((_, index) => index !== at.line);
+    : removeLine(lines, at.line);
 }
 
 const SHORTEST_MS = 10;
@@ -1329,7 +1391,12 @@ function divided(unit: CreatorUnit, parts: string[]): CreatorUnit[] {
   const total = parts.length;
   let before = 0;
   return parts.map((text, index) => {
-    const piece: CreatorUnit = { text, joined: index ? true : unit.joined };
+    const piece: CreatorUnit = {
+      text,
+      joined: index ? true : unit.joined,
+      ...(!index && unit.explicitSpace && { explicitSpace: true }),
+      ...(unit.sungBy && { sungBy: unit.sungBy }),
+    };
     if (start !== undefined && end !== undefined) {
       piece.start = Math.round(start + ((end - start) * before) / total);
       before += 1;
@@ -1631,17 +1698,18 @@ export const insertLineCopies = (
   lines: CreatorLine[],
   after: number,
   copies: readonly CreatorLine[],
+  keepSections = true,
 ) => [
   ...lines.slice(0, after + 1),
   ...copies.map((line) => ({
-    ...line,
+    ...(keepSections ? line : withoutSection(line)),
     units: line.units.map((unit) => ({ ...unit })),
   })),
   ...lines.slice(after + 1),
 ];
 
 export const duplicateLine = (lines: CreatorLine[], index: number) =>
-  lines[index] ? insertLineCopies(lines, index, [lines[index]]) : lines;
+  lines[index] ? insertLineCopies(lines, index, [lines[index]], false) : lines;
 
 /**
  * Combines the word or syllable at `at` with the one after it, timed from
@@ -1765,18 +1833,22 @@ export function deletePicked(
   const joins = new Set(
     gaps.flatMap((gap) => lines[gap.line]?.units[gap.unit] ?? []),
   );
-  return lines
-    .map((line, index): CreatorLine => {
-      const { spaceAfter, ...rest } = line;
-      const units = without(line.units, gone, joins);
-      const next: CreatorLine = { ...rest, units };
-      const trailing = gaps.some(
-        (gap) => gap.line === index && gap.unit === line.units.length,
-      );
-      if (spaceAfter && !trailing) next.spaceAfter = true;
-      return next;
-    })
-    .filter((line, index) => line.units.length || !lines[index].units.length);
+  const emptied = new Set<number>();
+  const edited = lines.map((line, index): CreatorLine => {
+    const { spaceAfter, ...rest } = line;
+    const units = without(line.units, gone, joins);
+    if (!units.length && line.units.length) {
+      emptied.add(index);
+      return line;
+    }
+    const next: CreatorLine = { ...rest, units };
+    const trailing = gaps.some(
+      (gap) => gap.line === index && gap.unit === line.units.length,
+    );
+    if (spaceAfter && !trailing) next.spaceAfter = true;
+    return next;
+  });
+  return emptied.size ? removeLines(edited, emptied) : edited;
 }
 
 export const insertBlankLine = (lines: CreatorLine[], after: number) => [
@@ -1786,13 +1858,32 @@ export const insertBlankLine = (lines: CreatorLine[], after: number) => [
 ];
 
 export const removeLine = (lines: CreatorLine[], index: number) =>
-  lines.filter((_, position) => position !== index);
+  removeLines(lines, new Set([index]));
 
-/** `before` counts positions in the list before the move. */
+/** Headings whose whole section is picked, so they go wherever its lines do.
+ *  A line picked on its own never takes its heading along. */
+export function wholeSections(
+  lines: CreatorLine[],
+  selected: ReadonlySet<number>,
+): Set<number> {
+  const whole = new Set<number>();
+  if (selected.size < 2) return whole;
+  for (const index of selected) {
+    if (!lines[index]?.part) continue;
+    let end = index + 1;
+    while (end < lines.length && !lines[end].part && selected.has(end)) end++;
+    if (end === lines.length || lines[end].part) whole.add(index);
+  }
+  return whole;
+}
+
 /**
  * Moves the selected lines, in order, to sit before position `before` of the
- * list as it was. With `joinSection`, they also join the section starting at
- * `before`, taking over its heading.
+ * list as it was. Only headings of whole sections go along; any other stays
+ * with the rest of its section, or on an empty line. Lines keep who sings
+ * them, and a section they join lists those singers. With `joinSection`, they
+ * join the section starting at `before`, taking over its heading. `order` has
+ * the old index of each line, -1 for a new empty one.
  */
 export function moveLines(
   lines: CreatorLine[],
@@ -1800,52 +1891,117 @@ export function moveLines(
   before: number,
   joinSection = false,
 ) {
-  const moving: number[] = [];
-  const remaining: number[] = [];
-  let start = 0;
-  lines.forEach((_, index) => {
-    if (selected.has(index)) moving.push(index);
-    else {
-      if (index < before) start++;
-      remaining.push(index);
-    }
-  });
+  const sections = wholeSections(lines, selected);
+  const moving = lines.flatMap((_, index) =>
+    selected.has(index) ? [index] : [],
+  );
   if (!moving.length) return;
-  const order = [
+  const target = joinSection ? lines[before] : undefined;
+  if (joinSection && (!target?.part || sections.size)) return;
+  const destination = joinSection ? before : sectionStart(lines, before - 1);
+
+  // Which original heading each line ends up under, -1 for none; lines not
+  // listed keep their own.
+  const headings = new Map<number, number>();
+  const left = new Set<number>();
+  for (const index of moving) {
+    if (!lines[index].part || sections.has(index)) continue;
+    headings.set(index, -1);
+    if (joinSection && index === before) continue;
+    const end = sectionEnd(lines, index);
+    let next = index + 1;
+    while (next < end && selected.has(next)) next++;
+    if (destination === index && before <= next && !sections.has(moving[0]))
+      headings.set(moving[0], index);
+    else if (next < end) headings.set(next, index);
+    else if (lines[index].units.length) left.add(index);
+  }
+  if (target) {
+    headings.set(before, -1);
+    headings.set(moving[0], before);
+  }
+
+  type Row = { index: number; heading: number };
+  const row = (index: number): Row => ({
+    index,
+    heading: headings.get(index) ?? index,
+  });
+  const remaining: Row[] = [];
+  const origins: number[] = [];
+  let origin = -1;
+  let start = 0;
+  lines.forEach((line, index) => {
+    if (line.part) origin = index;
+    origins.push(origin);
+    if (!selected.has(index)) remaining.push(row(index));
+    else if (left.has(index)) remaining.push({ index: -1, heading: index });
+    if (index < before) start = remaining.length;
+  });
+  const rows = [
     ...remaining.slice(0, start),
-    ...moving,
+    ...moving.map(row),
     ...remaining.slice(start),
   ];
-  if (!joinSection && order.every((original, index) => original === index))
+  const order = rows.map(({ index }) => index);
+  let section = -1;
+  const sectionOfRow: number[] = [];
+  let next = rows.map(({ index, heading }) => {
+    if (lines[heading]?.part) section = heading;
+    sectionOfRow.push(section);
+    if (index < 0) return emptyHeading(lines[heading]);
+    return heading === index
+      ? lines[index]
+      : withHeading(lines[index], lines[heading]);
+  });
+
+  // An unsectioned v2 line has a side but no name until it joins a duet.
+  const secondSinger = target ? voicesOf(target.singer ?? "")[1] : undefined;
+  order.forEach((index, row) => {
+    const from = origins[index];
+    if (!selected.has(index) || from === sectionOfRow[row]) return;
+    const line = lines[index];
+    if (!line.units.length) return;
+    const own =
+      from >= 0
+        ? lineSinger(lines, index)
+        : (line.sungBy ?? (line.opposite ? secondSinger : undefined));
+    const words = line.units.map((unit, unitIndex) =>
+      !unit.sungBy
+        ? undefined
+        : from >= 0
+          ? unitSinger(lines, { line: index, unit: unitIndex })
+          : unit.sungBy,
+    );
+    const place = (voice?: string) => {
+      if (!voice || sectionOfRow[row] < 0) return voice;
+      const ensured = ensureSectionVoice(next, row, voice);
+      next = ensured.lines;
+      return ensured.voice;
+    };
+    const lineVoice = place(own);
+    const wordVoices = words.map(place);
+    const lead = voicesOf(next[sectionStart(next, row)]?.singer ?? "")[0];
+    const { sungBy: _, ...rest } = next[row];
+    next = next.slice();
+    next[row] = {
+      ...rest,
+      ...(lineVoice && lineVoice !== lead && { sungBy: lineVoice }),
+      units: line.units.map((unit, unitIndex) => {
+        const { sungBy: _, ...word } = unit;
+        const voice = wordVoices[unitIndex];
+        return !unit.sungBy
+          ? unit
+          : voice && voice !== lineVoice
+            ? { ...word, sungBy: voice }
+            : word;
+      }),
+    };
+  });
+  if (
+    next.length === lines.length &&
+    next.every((line, index) => line === lines[index])
+  )
     return;
-  const next = order.map((index) => lines[index]);
-  if (joinSection) {
-    const first = lines[before];
-    if (
-      !first?.part ||
-      selected.has(before) ||
-      moving.some((index) => lines[index].part)
-    )
-      return;
-    const { part, singer, ...lyrics } = first;
-    const secondSinger = voicesOf(singer ?? "")[1];
-    const firstSection = secondSinger ? lines.findIndex((line) => line.part) : -1;
-    next[start + moving.length] = lyrics;
-    moving.forEach((index, offset) => {
-      const line = lines[index];
-      // A line from before any section has a duet side but no named singer.
-      const sungBy =
-        secondSinger && index < firstSection && line.opposite && !line.sungBy
-          ? secondSinger
-          : line.sungBy;
-      if (offset === 0 || sungBy !== line.sungBy)
-        next[start + offset] = {
-          ...line,
-          ...(offset === 0 && { part, singer }),
-          sungBy,
-        };
-    });
-  }
   return { lines: next, order, start, count: moving.length };
 }
 
@@ -1946,7 +2102,7 @@ export function moveWord(
           ? { ...line, units: kept }
           : line,
     )
-    .filter((line) => line.units.length);
+    .filter((line) => line.units.length || line.part);
 }
 
 function gather(lines: CreatorLine[], from: Cursor[]) {
@@ -2020,7 +2176,7 @@ export function moveWords(
         ? line
         : { ...line, units };
     })
-    .filter((line) => line.units.length);
+    .filter((line) => line.units.length || line.part);
 }
 
 /** Moves the gap before `from.unit` to before `to.unit`, a syllable joint. */
