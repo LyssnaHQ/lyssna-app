@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "react";
 import { rpc, subscribe } from "./bridge";
 import { setBackgroundFrameCap, setFrameCap } from "./frame-cap";
-import { emptyState, reducer, type AppState } from "./state";
+import { emptyState, reducer, type Action, type AppState } from "./state";
 import type { PlayerRequest, Snapshot } from "./types";
 import { setWindowActivity, setWindowPosition } from "./window-activity";
 
@@ -76,6 +76,17 @@ export function playerTarget(state: AppState) {
     : active.id;
 }
 
-/** Sends a player command to the device the main window would. */
-export const sendPlayer = (state: AppState, request: PlayerRequest) =>
-  void rpc("player", { request, target: playerTarget(state) }).catch(() => {});
+/** Sends a player command to the device the main window would, and says so
+ *  when it fails. */
+export const sendPlayer = (
+  state: AppState,
+  request: PlayerRequest,
+  dispatch: (action: Action) => void,
+) =>
+  void rpc("player", { request, target: playerTarget(state) }).catch((reason) =>
+    dispatch({
+      type: "notice",
+      message: `Couldn't control playback: ${reason instanceof Error ? reason.message : String(reason)}`,
+      error: true,
+    }),
+  );

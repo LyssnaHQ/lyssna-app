@@ -2408,6 +2408,36 @@ test("DJ speech replaces song metadata across player, Now playing and lyrics", a
   await expect(page.locator(".lyrics-page")).toContainText("Timing test");
 });
 
+test("full screen keeps playback controls while the DJ talks", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page
+    .getByRole("button", { name: "Full screen lyrics" })
+    .first()
+    .click();
+  await expect(page.locator(".application")).toHaveClass(/immersive/);
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({ type: "narration", active: true }),
+  );
+  const next = page.locator(".dj-view").getByTitle("Next song");
+  await expect(async () => {
+    await page.mouse.move(400, 300);
+    await page.mouse.move(420, 320);
+    await next.click({ timeout: 1000 });
+  }).toPass();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "player")
+            .at(-1)?.args.request.command,
+      ),
+    )
+    .toBe("next");
+});
+
 test("holding hint appears at DJ startup and stays quiet during later segments", async ({
   page,
 }) => {

@@ -14,6 +14,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { artworkFor, isLocalCover } from "./artwork";
 import { useCanvasSource } from "./canvas-source";
@@ -2274,18 +2275,48 @@ function useNarrowLyrics() {
   }, []);
   return [page, narrow] as const;
 }
+/** The toolbar shows while the pointer moves over the lyrics and fades a
+ *  second after it stops. Kept as a data attribute so frequent re-renders
+ *  of the page do not reset it. */
+function useLyricsTools(page: RefObject<HTMLElement | null>) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const wakeTools = () => {
+    const element = page.current;
+    if (!element) return;
+    element.dataset.tools = "awake";
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      delete element.dataset.tools;
+    }, 750);
+  };
+  const sleepTools = () => {
+    clearTimeout(timer.current);
+    if (page.current) delete page.current.dataset.tools;
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return { wakeTools, sleepTools };
+}
 function DJLyricsPage({
   state,
+  onPlayer,
+  immersive,
   children,
 }: {
   state: AppState;
+  onPlayer: (request: PlayerRequest) => void;
+  immersive?: boolean;
   children?: ReactNode;
 }) {
   const [page, narrow] = useNarrowLyrics();
+  const { wakeTools, sleepTools } = useLyricsTools(page);
+  const playing = state.playback.is_playing;
   return (
     <section
       ref={page}
       className={`lyrics-page dj-view ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""}`}
+      onMouseMove={wakeTools}
+      onKeyDownCapture={wakeTools}
+      onMouseLeave={sleepTools}
     >
       {children}
       <Ambience
@@ -2355,6 +2386,33 @@ function AdLyricsPage({
           <span className="player-ad-countdown">Skip in {ad.skip_in_sec}s</span>
         ) : null}
       </div>
+      {immersive && (
+        <div className="lyrics-fullscreen-controls">
+          <div className="lyrics-fullscreen-buttons">
+            <button
+              className="icon-button lyrics-fullscreen-skip"
+              title="Previous song"
+              onClick={() => onPlayer({ command: "previous" })}
+            >
+              <SkipPreviousIcon />
+            </button>
+            <button
+              className="icon-button lyrics-fullscreen-play"
+              aria-label={playing ? "Pause" : "Play"}
+              onClick={() => onPlayer({ command: playing ? "pause" : "play" })}
+            >
+              {playing ? <FullscreenPauseIcon /> : <FullscreenPlayIcon />}
+            </button>
+            <button
+              className="icon-button lyrics-fullscreen-skip"
+              title="Next song"
+              onClick={() => onPlayer({ command: "next" })}
+            >
+              <SkipNextIcon />
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -2364,7 +2422,13 @@ export function LyricsPage(props: Parameters<typeof SongLyricsPage>[0]) {
       {props.children}
     </AdLyricsPage>
   ) : props.state.narrating ? (
-    <DJLyricsPage state={props.state}>{props.children}</DJLyricsPage>
+    <DJLyricsPage
+      state={props.state}
+      onPlayer={props.onPlayer}
+      immersive={props.immersive}
+    >
+      {props.children}
+    </DJLyricsPage>
   ) : (
     <SongLyricsPage {...props} />
   );
@@ -2800,24 +2864,7 @@ function SongLyricsPage({
   const backdrop = useRef<HTMLCanvasElement>(null);
   const visualiserFrame = useRef<VisualiserFrame | null>(null);
   const [page, measuredNarrow] = useNarrowLyrics();
-  // The toolbar shows while the pointer moves over the lyrics and fades a
-  // second after it stops. Kept as a data attribute so frequent re-renders
-  // of this page do not reset it.
-  const toolsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const wakeTools = () => {
-    const element = page.current;
-    if (!element) return;
-    element.dataset.tools = "awake";
-    clearTimeout(toolsTimer.current);
-    toolsTimer.current = setTimeout(() => {
-      delete element.dataset.tools;
-    }, 750);
-  };
-  const sleepTools = () => {
-    clearTimeout(toolsTimer.current);
-    if (page.current) delete page.current.dataset.tools;
-  };
-  useEffect(() => () => clearTimeout(toolsTimer.current), []);
+  const { wakeTools, sleepTools } = useLyricsTools(page);
   // The toolbar's compact toggle forces the stacked layout.
   const narrow = measuredNarrow || !!state.settings.lyrics_compact;
   const [canvasShown, setCanvasShown] = useState(false);

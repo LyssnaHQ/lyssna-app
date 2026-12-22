@@ -547,6 +547,13 @@ small {
 .lyrics-page.dj-view .dj-lyrics-message {
   align-items: center;
 }
+.immersive .dj-view > .lyrics-fullscreen-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 32px;
+  z-index: 3;
+  translate: -50% 0;
+}
 .dj-voice-ring {
   width: clamp(180px, 34cqw, 420px);
   overflow: visible;

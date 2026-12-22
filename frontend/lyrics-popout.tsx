@@ -71,7 +71,12 @@ export function LyricsPopout() {
       ),
       state.settings.lyrics_word_filter,
     );
-  const play = (request: PlayerRequest) => sendPlayer(state, request);
+  const play = (request: PlayerRequest) => sendPlayer(state, request, dispatch);
+  useEffect(() => {
+    if (!state.toast) return;
+    const timer = setTimeout(() => dispatch({ type: "toast_clear" }), 6000);
+    return () => clearTimeout(timer);
+  }, [state.toast, dispatch]);
   const motion = useMotionCover(
     track,
     state.settings.animated_covers !== false && !state.settings.reduce_motion,
@@ -228,6 +233,18 @@ export function LyricsPopout() {
           </button>
         </div>
       </div>
+      {state.toast?.error && (
+        <div className="toast error" role="status">
+          <span>{state.toast.message}</span>
+          <button
+            className="icon-button"
+            aria-label="Dismiss notification"
+            onClick={() => dispatch({ type: "toast_clear" })}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

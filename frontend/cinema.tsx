@@ -131,7 +131,7 @@ export function CinemaLyrics() {
           <LyricsPage
             state={state}
             immersive
-            onPlayer={(request) => sendPlayer(state, request)}
+            onPlayer={(request) => sendPlayer(state, request, dispatch)}
             onAlbum={(album: Album) => {
               const id = album.id || album.uri?.split(":")[2];
               if (id) open(`album:${id}`);
