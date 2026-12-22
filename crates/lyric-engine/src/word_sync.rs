@@ -747,7 +747,14 @@ fn split_word(word: &Value) -> Vec<Value> {
                 " "
             };
             let after = if index == last { trailing } else { "" };
-            self::word(format!("{before}{}{after}", unit.text), ranges[index])
+            let mut out = word.clone();
+            if let (Some(out), Value::Object(timed)) = (
+                out.as_object_mut(),
+                self::word(format!("{before}{}{after}", unit.text), ranges[index]),
+            ) {
+                out.extend(timed);
+            }
+            out
         })
         .collect()
 }
@@ -911,11 +918,13 @@ fn brackets_backing(lyrics: &Value) -> bool {
 
 /// Bracketed words in word-timed lines become background vocals. A line
 /// sung only in brackets is usually a backing phrase before the next line,
-/// so it goes with that line and keeps its own timing.
+/// so it goes with that line and keeps its own timing; lrc.red brackets
+/// whole lead lines too, so there it stays a line.
 pub fn extract_bracket_backing(lyrics: &Value) -> Value {
     if !brackets_backing(lyrics) {
         return lyrics.clone();
     }
+    let keeps_standalone = str_of(&lyrics["source"]) == "lrcred";
     let marked = |line: &Value| {
         !truthy(&line["background"])
             && words_of(line)
@@ -933,6 +942,7 @@ pub fn extract_bracket_backing(lyrics: &Value) -> Value {
     for line in source {
         let split = if marked(line) {
             separate_brackets(words_of(line))
+                .filter(|split| !(keeps_standalone && split.lead.is_empty()))
         } else {
             None
         };
@@ -1026,6 +1036,41 @@ mod tests {
             ranges.iter().map(|r| (r.start, r.end)).collect::<Vec<_>>(),
             [(0.0, 33.0), (33.0, 67.0), (67.0, 100.0)]
         );
+    }
+
+    #[test]
+    fn lrc_red_keeps_lines_sung_only_in_brackets() {
+        let lyrics = |source: &str| {
+            json!({ "source": source, "synced": true, "lines": [
+                { "text": "(Hey)", "start_ms": 0, "end_ms": 1000, "background": false,
+                  "words": [{ "text": "(Hey)", "start_ms": 0, "end_ms": 1000 }] },
+                { "text": "You (you)", "start_ms": 1000, "end_ms": 2000, "background": false, "words": [
+                    { "text": "You", "start_ms": 1000, "end_ms": 1500 },
+                    { "text": " (you)", "start_ms": 1500, "end_ms": 2000 }] },
+            ] })
+        };
+        let leads = |lyrics: &Value| {
+            extract_bracket_backing(lyrics)["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|line| !truthy(&line["background"]))
+                .map(|line| str_of(&line["text"]).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(leads(&lyrics("lrcred")), ["(Hey)", "You"]);
+        assert_eq!(leads(&lyrics("apple_music")), ["You"]);
+    }
+
+    #[test]
+    fn split_words_keep_their_singer() {
+        let words = split_word(&json!({
+            "text": " I want you", "start_ms": 0, "end_ms": 900, "sung_by": "second"
+        }));
+        assert_eq!(words.len(), 3);
+        assert!(words.iter().all(|word| word["sung_by"] == "second"));
+        assert_eq!(words[0]["text"], " I");
+        assert!(num(&words[2]["start_ms"]) > 0.0);
     }
 
     #[test]

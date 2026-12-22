@@ -307,11 +307,14 @@ pub fn parse_lrc(source: &str, duration_ms: u64) -> Result<Lyrics> {
     let offset = source
         .lines()
         .find_map(|line| {
-            line.trim()
-                .strip_prefix("[offset:")?
+            let (tag, value) = line
+                .trim()
+                .strip_prefix('[')?
                 .strip_suffix(']')?
-                .parse::<i64>()
-                .ok()
+                .split_once(':')?;
+            tag.trim()
+                .eq_ignore_ascii_case("offset")
+                .then(|| value.trim().parse::<i64>().ok())?
         })
         .unwrap_or(0);
     for raw in source.lines() {
@@ -340,10 +343,9 @@ pub fn parse_lrc(source: &str, duration_ms: u64) -> Result<Lyrics> {
             });
         }
     }
-    ensure!(
-        !lines.is_empty(),
-        "No timestamped lyrics found in this LRC file"
-    );
+    if lines.is_empty() {
+        return plain_lrc(source);
+    }
     lines.sort_by_key(|line| line.start_ms);
     for index in 0..lines.len() {
         lines[index].end_ms = lines[index + 1..]
@@ -362,6 +364,34 @@ pub fn parse_lrc(source: &str, duration_ms: u64) -> Result<Lyrics> {
         lines,
         source: "Local LRC".into(),
         synced: true,
+        ..Lyrics::default()
+    })
+}
+
+/// An LRC file without any timestamps still holds plain lyrics.
+fn plain_lrc(source: &str) -> Result<Lyrics> {
+    let metadata = |line: &str| {
+        line.strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+            .and_then(|tag| tag.split_once(':'))
+            .is_some_and(|(name, _)| {
+                name == "#" || !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphabetic())
+            })
+    };
+    let lines: Vec<Line> = source
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.chars().any(char::is_alphanumeric) && !metadata(line))
+        .map(|line| Line {
+            text: line.to_owned(),
+            ..Line::default()
+        })
+        .collect();
+    ensure!(!lines.is_empty(), "No lyrics found in this LRC file");
+    Ok(Lyrics {
+        lines,
+        source: "Local LRC".into(),
         ..Lyrics::default()
     })
 }
@@ -424,8 +454,9 @@ pub(crate) fn artist_names(singer: &str) -> Vec<String> {
     names
 }
 
-/// Which artist each voice (`ttm:agent`) is, from the sections only one
-/// artist sings: whoever sings most of that voice's lines there.
+/// Which artist each voice (`ttm:agent`) is: the name it declares when a
+/// section lists it, else whoever sings most of that voice's lines in the
+/// sections only one artist sings.
 pub(crate) fn voice_artists(document: &roxmltree::Document) -> HashMap<String, String> {
     let mut counts: HashMap<String, HashMap<String, usize>> = HashMap::new();
     for paragraph in document.descendants().filter(|node| node.has_tag_name("p")) {
@@ -443,7 +474,7 @@ pub(crate) fn voice_artists(document: &roxmltree::Document) -> HashMap<String, S
                 .or_default() += 1;
         }
     }
-    counts
+    let mut artists: HashMap<String, String> = counts
         .into_iter()
         .filter_map(|(agent, tally)| {
             tally
@@ -451,7 +482,31 @@ pub(crate) fn voice_artists(document: &roxmltree::Document) -> HashMap<String, S
                 .max_by_key(|(_, count)| *count)
                 .map(|(name, _)| (agent, name))
         })
-        .collect()
+        .collect();
+    let listed: Vec<String> = document
+        .descendants()
+        .filter(|node| node.has_tag_name("div"))
+        .filter_map(|div| attribute(div, "singer"))
+        .flat_map(voices)
+        .filter_map(|voice| <[String; 1]>::try_from(voice).ok())
+        .map(|[name]| name)
+        .collect();
+    for agent in document
+        .descendants()
+        .filter(|node| node.is_element() && node.tag_name().name() == "agent")
+    {
+        let declared = agent
+            .children()
+            .find(|node| node.is_element() && node.tag_name().name() == "name")
+            .and_then(|name| name.text())
+            .map(|name| name.trim().to_lowercase());
+        if let (Some(id), Some(declared)) = (attribute(agent, "id"), declared)
+            && let Some(name) = listed.iter().find(|name| name.to_lowercase() == declared)
+        {
+            artists.insert(id.to_owned(), name.clone());
+        }
+    }
+    artists
 }
 
 /// A voice's identity for colours: its members, ignoring case and order.
@@ -630,32 +685,45 @@ pub(crate) fn annotation(node: roxmltree::Node<'_, '_>) -> bool {
     })
 }
 
+/// The text of the nodes in order, a line break inside a line as one space.
+fn joined_text<'a>(nodes: impl Iterator<Item = roxmltree::Node<'a, 'a>>) -> String {
+    let mut text = String::new();
+    let mut broken = false;
+    for node in nodes {
+        if line_break(node) {
+            text.truncate(text.trim_end().len());
+            text.push(' ');
+            broken = true;
+        } else if let Some(piece) = node.is_text().then(|| node.text()).flatten() {
+            let piece = if broken { piece.trim_start() } else { piece };
+            broken &= piece.is_empty();
+            text.push_str(piece);
+        }
+    }
+    text
+}
+
+fn line_break(node: roxmltree::Node<'_, '_>) -> bool {
+    node.is_element() && node.tag_name().name() == "br"
+}
+
 pub(crate) fn node_text(node: roxmltree::Node<'_, '_>, skip_annotations: bool) -> String {
-    node.descendants()
-        .filter(|child| child.is_text())
-        .filter(|child| {
-            !skip_annotations
-                || !child
-                    .ancestors()
-                    .take_while(|parent| *parent != node)
-                    .any(annotation)
-        })
-        .filter_map(|child| child.text())
-        .collect::<String>()
+    joined_text(node.descendants().filter(|child| {
+        !skip_annotations
+            || !child
+                .ancestors()
+                .take_while(|parent| *parent != node)
+                .any(annotation)
+    }))
 }
 
 pub(crate) fn paragraph_text(paragraph: roxmltree::Node<'_, '_>) -> String {
-    paragraph
-        .descendants()
-        .filter(|child| child.is_text())
-        .filter(|child| {
-            !child
-                .ancestors()
-                .take_while(|parent| *parent != paragraph)
-                .any(|parent| annotation(parent) || attribute(parent, "role") == Some("x-bg"))
-        })
-        .filter_map(|child| child.text())
-        .collect::<String>()
+    joined_text(paragraph.descendants().filter(|child| {
+        !child
+            .ancestors()
+            .take_while(|parent| *parent != paragraph)
+            .any(|parent| annotation(parent) || attribute(parent, "role") == Some("x-bg"))
+    }))
 }
 
 /// Common lyric TTML uses absolute clock times, some (lrc.red) plain seconds
@@ -685,30 +753,106 @@ pub fn fit_to_words(line: &mut Line) {
     }
 }
 
+const BRACKETS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('（', '）'), ('［', '］')];
+
+/// How many brackets wrap the whole text at its start and end. One without
+/// a partner counts, one closed inside the text ("(oh) yeah (hey)") doesn't.
+fn wrapping_brackets(text: &str) -> (usize, usize) {
+    let mut chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let partner = |chars: &[char], from_start: bool| {
+        let edge = if from_start {
+            chars[0]
+        } else {
+            chars[chars.len() - 1]
+        };
+        let (open, close) = BRACKETS.into_iter().find(|(open, close)| {
+            if from_start {
+                *open == edge
+            } else {
+                *close == edge
+            }
+        })?;
+        let mut depth = 0i32;
+        let mut find = |index: usize| {
+            if chars[index] == open {
+                depth += 1;
+            } else if chars[index] == close {
+                depth -= 1;
+            }
+            depth == 0
+        };
+        Some(if from_start {
+            (0..chars.len()).find(|index| find(*index))
+        } else {
+            (0..chars.len()).rev().find(|index| find(*index))
+        })
+    };
+    let (mut leading, mut trailing) = (0, 0);
+    while !chars.is_empty() {
+        let last = chars.len() - 1;
+        match (partner(&chars, true), partner(&chars, false)) {
+            (Some(Some(end)), _) if end == last => {
+                chars.pop();
+                chars.remove(0);
+                leading += 1;
+                trailing += 1;
+            }
+            (Some(None), _) => {
+                chars.remove(0);
+                leading += 1;
+            }
+            (_, Some(None)) => {
+                chars.pop();
+                trailing += 1;
+            }
+            _ => break,
+        }
+    }
+    (leading, trailing)
+}
+
 /// Background vocals already render smaller beneath the lead, so drop the
-/// parentheses sources wrap them in, e.g. `(oh yeah)` becomes `oh yeah`.
-/// Doubled brackets go too: hand-made TTML sometimes closes with a stray
+/// brackets sources wrap them in, e.g. `(oh yeah)` becomes `oh yeah`.
+/// Doubled and stray ones go too: hand-made TTML sometimes closes with a
 /// `))` unit of its own.
 pub fn strip_background_parentheses(line: &mut Line) {
     fn unwrap(text: &str) -> String {
-        text.trim()
-            .trim_start_matches('(')
-            .trim_end_matches(')')
-            .trim()
-            .to_owned()
+        let (leading, trailing) = wrapping_brackets(text);
+        let mut text = text.trim();
+        for _ in 0..leading {
+            text = text[text.chars().next().map_or(0, char::len_utf8)..].trim_start();
+        }
+        for _ in 0..trailing {
+            text =
+                text[..text.len() - text.chars().next_back().map_or(0, char::len_utf8)].trim_end();
+        }
+        text.to_owned()
+    }
+    fn unwrap_words(words: &mut Vec<Word>) {
+        let joined: String = words.iter().map(|word| word.text.as_str()).collect();
+        let (leading, trailing) = wrapping_brackets(&joined);
+        for _ in 0..leading {
+            if let Some(word) = words.iter_mut().find(|word| !word.text.trim().is_empty()) {
+                let at = word.text.len() - word.text.trim_start().len();
+                word.text.remove(at);
+            }
+        }
+        for _ in 0..trailing {
+            if let Some(word) = words
+                .iter_mut()
+                .rev()
+                .find(|word| !word.text.trim().is_empty())
+                && let Some((at, _)) = word.text.trim_end().char_indices().next_back()
+            {
+                word.text.remove(at);
+            }
+        }
+        words.retain(|word| !word.text.trim().is_empty());
     }
     line.text = unwrap(&line.text);
     line.romanization = unwrap(&line.romanization);
-    if let Some(first) = line.words.first_mut() {
-        let leading = first.text.len() - first.text.trim_start().len();
-        let kept = first.text[leading..].trim_start_matches('(').to_owned();
-        first.text.replace_range(leading.., &kept);
-    }
-    if let Some(last) = line.words.last_mut() {
-        let trailing = &last.text[last.text.trim_end().len()..];
-        last.text = format!("{}{trailing}", last.text.trim_end().trim_end_matches(')'));
-    }
-    line.words.retain(|word| !word.text.trim().is_empty());
+    unwrap_words(&mut line.words);
+    unwrap_words(&mut line.romanization_words);
 }
 
 /// Word-timed lines sing a bracketed aside inside a sentence, as in
@@ -985,10 +1129,29 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
     }
     let artists = voice_artists(&document);
     let palette = voice_palette(&document);
-    let mut lines = Vec::new();
-    for paragraph in document.descendants().filter(|node| node.has_tag_name("p")) {
-        let Some(start_ms) = attribute(paragraph, "begin").and_then(timestamp) else {
-            continue;
+    let timing = attribute(document.root_element(), "timing")
+        .map(|timing| timing.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let paragraphs: Vec<_> = document
+        .descendants()
+        .filter(|node| node.has_tag_name("p"))
+        .collect();
+    let begins = |node: roxmltree::Node| {
+        node.descendants()
+            .find_map(|node| attribute(node, "begin").and_then(timestamp))
+    };
+    let synced = timing != "none" && paragraphs.iter().any(|line| begins(*line).is_some());
+    let mut lines: Vec<(u64, Line)> = Vec::new();
+    // Whether each worded line is one span as long as the line.
+    let mut whole_lines: Vec<bool> = Vec::new();
+    let mut previous_end = 0;
+    for (index, paragraph) in paragraphs.iter().copied().enumerate() {
+        let start_ms = begins(paragraph).unwrap_or(previous_end);
+        // Offsets inside a paragraph count from its own begin, if it has one.
+        let base = if attribute(paragraph, "begin").is_some() {
+            start_ms
+        } else {
+            0
         };
         let end_ms = attribute(paragraph, "end")
             .and_then(timestamp)
@@ -996,6 +1159,12 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                 attribute(paragraph, "dur")
                     .and_then(timestamp)
                     .map(|time| start_ms + time)
+            })
+            .or_else(|| {
+                paragraphs[index + 1..]
+                    .iter()
+                    .find_map(|next| begins(*next))
+                    .filter(|next| *next > start_ms)
             })
             .unwrap_or(if duration_ms > start_ms {
                 duration_ms
@@ -1006,6 +1175,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
         // Recover from word timings below; drop the paragraph if it has none.
         let broken_end = end_ms < start_ms;
         let end_ms = end_ms.max(start_ms);
+        previous_end = end_ms;
         let opposite = attribute(paragraph, "agent")
             .is_some_and(|agent| agent != lead_agent && !agent.ends_with("000"));
         let sung_by = sung_by(paragraph, &artists);
@@ -1037,6 +1207,8 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
         };
         // Each `x-bg` span is its own background vocal, not one merged line.
         let mut backgrounds: Vec<(roxmltree::NodeId, Line)> = Vec::new();
+        // Readings written inside the line can time their own pieces.
+        let mut readings: Vec<(Option<roxmltree::NodeId>, Vec<Word>)> = Vec::new();
         for span in paragraph
             .descendants()
             .filter(|node| node.has_tag_name("span"))
@@ -1085,6 +1257,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             }
             if role.contains("roman") || role.contains("transliteration") {
                 target.romanization = node_text(span, false).trim().into();
+                readings.push((owner.map(|owner| owner.id()), timed_syllables(span)));
                 continue;
             }
             if role == "x-bg" {
@@ -1094,6 +1267,10 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                     .any(|child| child != span && attribute(child, "begin").is_some())
                 {
                     target.text = node_text(span, true).trim().into();
+                    if let Some(begin) = child_time(span, "begin", base) {
+                        target.start_ms = begin;
+                        target.end_ms = child_time(span, "end", base).unwrap_or(end_ms).max(begin);
+                    }
                 }
                 continue;
             }
@@ -1110,15 +1287,17 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             {
                 continue;
             }
-            if let Some(word_start) = child_time(span, "begin", start_ms) {
-                let word_end = child_time(span, "end", start_ms).unwrap_or(end_ms);
+            if let Some(word_start) = child_time(span, "begin", base) {
+                let word_end = child_time(span, "end", base).unwrap_or(end_ms);
                 let mut text = node_text(span, true);
                 // Syllables of one word sit in adjacent spans; whitespace text
                 // between spans is what separates words.
-                let spaced = span
-                    .prev_sibling()
-                    .and_then(|sibling| sibling.text())
-                    .is_some_and(|between| between.chars().any(char::is_whitespace));
+                let spaced = span.prev_sibling().is_some_and(|sibling| {
+                    line_break(sibling)
+                        || sibling
+                            .text()
+                            .is_some_and(|between| between.chars().any(char::is_whitespace))
+                });
                 if spaced
                     && target
                         .words
@@ -1154,9 +1333,29 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                 }
             }
         }
-        for target in std::iter::once(&mut line)
-            .chain(backgrounds.iter_mut().map(|(_, background)| background))
-        {
+        let mut whole = true;
+        for (owner, target) in std::iter::once((None, &mut line)).chain(
+            backgrounds
+                .iter_mut()
+                .map(|(owner, background)| (Some(*owner), background)),
+        ) {
+            let syllables = readings
+                .iter()
+                .rev()
+                .find(|(reading, _)| *reading == owner)
+                .map_or(&[][..], |(_, syllables)| syllables);
+            if !syllables.is_empty() {
+                target.romanization_words = timed_readings(&target.words, syllables);
+            }
+            whole &= match target.words.as_slice() {
+                [] => true,
+                [word] => {
+                    (word.start_ms, word.end_ms) == (target.start_ms, target.end_ms)
+                        && word.sung_by.is_none()
+                        && syllables.len() < 2
+                }
+                _ => false,
+            };
             if !target.words.is_empty() {
                 target.text = target
                     .words
@@ -1183,6 +1382,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             {
                 line.romanization = text.clone();
                 if let Some(syllables) = head_syllables.get(key) {
+                    whole &= syllables.len() < 2;
                     line.romanization_words = timed_readings(&line.words, syllables);
                 }
             }
@@ -1200,6 +1400,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             .map(|part| part.start_ms)
             .min()
             .unwrap_or(start_ms);
+        whole_lines.push(whole);
         if !line.text.is_empty() || !line.romanization.is_empty() {
             lines.push((group_start, line));
         } else if let Some((_, first_bg)) = backgrounds.first_mut() {
@@ -1213,10 +1414,23 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             }
         }
     }
-    ensure!(
-        !lines.is_empty(),
-        "No timed lyric paragraphs found in this TTML file"
-    );
+    ensure!(!lines.is_empty(), "No lyric lines found in this TTML file");
+    // Older exports declare word timing while wrapping every line in a span.
+    let whole_lines_only = whole_lines.iter().all(|whole| *whole)
+        && lines
+            .iter()
+            .any(|(_, line)| !line.words.is_empty() && line.text.contains(char::is_whitespace));
+    if !synced || timing == "line" || whole_lines_only {
+        for (_, line) in &mut lines {
+            line.words.clear();
+            line.romanization_words.clear();
+        }
+    }
+    if !synced {
+        for (group_start, line) in &mut lines {
+            (*group_start, line.start_ms, line.end_ms) = (0, 0, 0);
+        }
+    }
     for (index, (_, line)) in lines.iter_mut().enumerate() {
         line.ttml_index = Some(index);
     }
@@ -1235,7 +1449,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             .take(100)
             .map(str::to_owned)
             .collect(),
-        synced: true,
+        synced,
         ..Lyrics::default()
     })
 }

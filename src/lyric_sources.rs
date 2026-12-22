@@ -535,6 +535,7 @@ pub fn from_lrclib(value: &Value, duration_ms: u64) -> Result<Lyrics> {
         .as_str()
         .filter(|text| !text.trim().is_empty())
         && let Ok(mut lyrics) = crate::lyrics::parse_lrc(synced, duration_ms)
+        && lyrics.synced
     {
         lyrics.source = "LRCLIB".into();
         return Ok(lyrics);

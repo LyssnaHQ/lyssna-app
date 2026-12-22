@@ -499,7 +499,7 @@ fn fetch_sources(
         let is_ytm = track.uri.starts_with("ytm:track:");
         let is_spotify = track.uri.starts_with("spotify:track:");
         match source {
-            "apple" => cache.get("apple-lyssna-2", &|| {
+            "apple" => cache.get("apple-lyssna-3", &|| {
                 crate::lyssna_lyrics::fetch_apple(
                     &client,
                     || {
@@ -528,7 +528,7 @@ fn fetch_sources(
                     is_ytm || (is_spotify && crate::lyric_sources::unison_spotify_allowed()),
                     "Unison is on for YouTube Music songs only"
                 );
-                cache.get("unison", &|| {
+                cache.get("unison-2", &|| {
                     let isrc = if is_spotify {
                         native.isrc(&track.uri).ok().flatten()
                     } else {
@@ -540,7 +540,7 @@ fn fetch_sources(
             "lrclib" => cache.get("lrclib", &|| crate::lyric_sources::lrclib(&client, &track)),
             // Renamed when background brackets parsing changed, and again
             // when line-by-line Apple Music lyrics stopped being credited.
-            "lyssna" => cache.get("lyssna-3", &|| {
+            "lyssna" => cache.get("lyssna-4", &|| {
                 crate::lyssna_lyrics::fetch_with_isrcs(
                     &client,
                     || {
@@ -556,7 +556,7 @@ fn fetch_sources(
             // Renamed when parsing changed, and again when model-timed
             // syncs were marked.
             "lrcred" => {
-                let lyrics = cache.get("lrcred-3", &|| {
+                let lyrics = cache.get("lrcred-4", &|| {
                     crate::lyric_sources::lrc_red(&client, &native, &track)
                 })?;
                 anyhow::ensure!(
@@ -1360,8 +1360,142 @@ mod tests {
     }
 
     #[test]
+    fn untimed_files_open_as_plain_lyrics() {
+        let lrc = parse_lrc("[ar:Artist]\nFirst line\n\n[Chorus]\nSecond", 5000).unwrap();
+        assert!(!lrc.synced);
+        let text = |lyrics: &super::Lyrics| {
+            lyrics
+                .lines
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(text(&lrc), ["First line", "[Chorus]", "Second"]);
+        let ttml = parse_ttml(
+            "<tt><body><div><p>Plain one</p><p>two<br/>rows</p></div></body></tt>",
+            5000,
+        )
+        .unwrap();
+        assert!(!ttml.synced);
+        assert_eq!(text(&ttml), ["Plain one", "two rows"]);
+        assert!(ttml.lines.iter().all(|line| line.end_ms == 0));
+        let none = r#"<tt xmlns:itunes="i" itunes:timing="None"><p begin="1s" end="2s"><span begin="1.000" end="2.000">Hi</span></p></tt>"#;
+        let none = parse_ttml(none, 5000).unwrap();
+        assert!(!none.synced && none.lines[0].words.is_empty());
+    }
+
+    #[test]
+    fn lrc_offset_is_read_in_any_case() {
+        let lyrics = parse_lrc("[Offset: +500]\n[00:01.00]Hi", 5000).unwrap();
+        assert_eq!(lyrics.lines[0].start_ms, 1500);
+    }
+
+    #[test]
+    fn line_timed_ttml_has_no_word_timing() {
+        let words = |timing: &str, body: &str| {
+            parse_ttml(
+                &format!(r#"<tt xmlns:itunes="i" itunes:timing="{timing}">{body}</tt>"#),
+                9000,
+            )
+            .unwrap()
+            .lines
+            .iter()
+            .map(|line| line.words.len())
+            .sum::<usize>()
+        };
+        let two = r#"<p begin="1.000" end="3.000"><span begin="1.000" end="2.000">One</span> <span begin="2.000" end="3.000">two</span></p>"#;
+        assert_eq!(words("Line", two), 0);
+        assert_eq!(words("Word", two), 2);
+        // A span as long as its line is no word timing, one word per line is.
+        let whole =
+            r#"<p begin="1.000" end="3.000"><span begin="1.000" end="3.000">One two</span></p>"#;
+        assert_eq!(words("Word", whole), 0);
+        assert_eq!(words("Word", &format!("{whole}{two}")), 3);
+        let single =
+            r#"<p begin="1.000" end="3.000"><span begin="1.000" end="3.000">One</span></p>"#;
+        assert_eq!(words("Word", single), 1);
+    }
+
+    #[test]
+    fn missing_line_times_come_from_their_neighbours() {
+        let lyrics = parse_ttml(
+            r#"<tt><p begin="1.000">One</p><p begin="4.000" end="6.000">Two</p><p>Three</p><p><span begin="8s" end="9s">Four</span></p></tt>"#,
+            20_000,
+        )
+        .unwrap();
+        let times: Vec<_> = lyrics
+            .lines
+            .iter()
+            .map(|line| (line.text.as_str(), line.start_ms, line.end_ms))
+            .collect();
+        assert_eq!(times[0], ("One", 1000, 4000));
+        assert_eq!(times[1], ("Two", 4000, 6000));
+        assert_eq!(times[2], ("Three", 6000, 8000));
+        assert_eq!(times[3], ("Four", 8000, 9000));
+    }
+
+    #[test]
+    fn inline_readings_keep_their_timing() {
+        let lyrics = parse_ttml(
+            r#"<tt xmlns:ttm="m"><p begin="1.000" end="3.000"><span begin="1.000" end="2.000">君</span><span begin="2.000" end="3.000">と</span><span ttm:role="x-roman"><span begin="1.000" end="2.000">kimi</span> <span begin="2.000" end="3.000">to</span></span></p></tt>"#,
+            5000,
+        )
+        .unwrap();
+        let line = &lyrics.lines[0];
+        assert_eq!(line.romanization, "kimi to");
+        let pieces: Vec<_> = line
+            .romanization_words
+            .iter()
+            .map(|word| (word.text.as_str(), word.start_ms))
+            .collect();
+        assert_eq!(pieces, [("kimi", 1000), (" to", 2000)]);
+    }
+
+    #[test]
+    fn voices_follow_the_name_their_agent_declares() {
+        let lyrics = parse_ttml(
+            r#"<tt xmlns:ttm="m" xmlns:lyssna="https://lyssna.org/ns/ttml"><head><metadata>
+            <ttm:agent type="person" xml:id="v1"><ttm:name>Ann</ttm:name></ttm:agent>
+            <ttm:agent type="person" xml:id="v2"><ttm:name>bob</ttm:name></ttm:agent></metadata></head>
+            <body><div lyssna:singer="Ann &amp; Bob"><p ttm:agent="v1" begin="1.000" end="2.000">Hi</p><p ttm:agent="v2" begin="2.000" end="3.000">Hey</p></div></body></tt>"#,
+            5000,
+        )
+        .unwrap();
+        assert_eq!(lyrics.lines[0].sung_by, None);
+        assert_eq!(lyrics.lines[1].sung_by.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn only_brackets_around_the_whole_backing_vocal_go() {
+        let strip = |words: &[&str]| {
+            let mut line = super::Line {
+                text: words.concat(),
+                words: words
+                    .iter()
+                    .map(|text| super::Word {
+                        text: (*text).into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            super::strip_background_parentheses(&mut line);
+            let joined: String = line.words.iter().map(|word| word.text.as_str()).collect();
+            assert_eq!(joined.trim(), line.text);
+            line.text
+        };
+        assert_eq!(strip(&["(oh)", " yeah", " (hey)"]), "(oh) yeah (hey)");
+        assert_eq!(strip(&["(oh", " yeah)"]), "oh yeah");
+        assert_eq!(strip(&["((", "oh", "))"]), "oh");
+        assert_eq!(strip(&["[oh", " (hey)]"]), "oh (hey)");
+        assert_eq!(strip(&["（ねえ）"]), "ねえ");
+        assert_eq!(strip(&["(oh", " yeah", "))"]), "oh yeah");
+        assert_eq!(strip(&["oh)"]), "oh");
+    }
+
+    #[test]
     fn invalid_timing_and_empty_files_fail() {
-        assert!(parse_lrc("[ar:Artist]\nUntimed", 5000).is_err());
+        assert!(parse_lrc("[ar:Artist]\n[ti:Title]\n", 5000).is_err());
         assert!(parse_ttml("<tt><p begin='5s' end='1s'>Bad</p></tt>", 5000).is_err());
         assert_eq!(timestamp("NaNs"), None);
         assert_eq!(timestamp("-1s"), None);

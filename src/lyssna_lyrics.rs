@@ -591,7 +591,8 @@ fn matching_apple_song(songs: &[SearchSong], track: &Track) -> Option<u64> {
 /// Apple can file several recordings under one ISRC, and Lyssna may answer
 /// with lyrics timed to another one (a live take, an extended cut). Apple's
 /// TTML states the length of the recording it was timed to, so lyrics for a
-/// recording longer or shorter than the one playing are not used.
+/// recording longer or shorter than the one playing are not used. Some
+/// files state a length that ends before their lyrics do.
 fn same_recording(ttml: &str, duration_ms: u64) -> bool {
     const TOLERANCE_MS: u64 = 10_000;
     let Ok(document) = roxmltree::Document::parse(ttml) else {
@@ -605,7 +606,13 @@ fn same_recording(ttml: &str, duration_ms: u64) -> bool {
     else {
         return true;
     };
-    duration_ms == 0 || length.abs_diff(duration_ms) <= TOLERANCE_MS
+    let sung = document
+        .descendants()
+        .filter(|node| node.has_tag_name("p") || node.has_tag_name("span"))
+        .filter_map(|node| node.attribute("end").and_then(crate::lyrics::timestamp))
+        .max()
+        .unwrap_or(0);
+    duration_ms == 0 || length.max(sung).abs_diff(duration_ms) <= TOLERANCE_MS
 }
 
 /// Only Apple's word-by-word syncs are named as the original of an edit;
@@ -627,13 +634,21 @@ fn apple_original(apple_id: Option<String>, ttml: &str) -> Option<crate::lyrics:
 /// Whether a TTML times its words: a line holds a timed span.
 fn word_synced(ttml: &str) -> bool {
     roxmltree::Document::parse(ttml).is_ok_and(|document| {
-        document
-            .descendants()
-            .filter(|node| node.has_tag_name("p"))
-            .any(|line| {
-                line.descendants()
-                    .any(|span| span.has_tag_name("span") && span.attribute("begin").is_some())
-            })
+        let line_timed = document.root_element().attributes().any(|attribute| {
+            attribute.name() == "timing"
+                && matches!(
+                    attribute.value().trim().to_ascii_lowercase().as_str(),
+                    "line" | "none"
+                )
+        });
+        !line_timed
+            && document
+                .descendants()
+                .filter(|node| node.has_tag_name("p"))
+                .any(|line| {
+                    line.descendants()
+                        .any(|span| span.has_tag_name("span") && span.attribute("begin").is_some())
+                })
     })
 }
 
@@ -643,7 +658,7 @@ fn shift(lyrics: &mut Lyrics, offset_ms: i64) {
     for line in &mut lyrics.lines {
         moved(&mut line.start_ms);
         moved(&mut line.end_ms);
-        for word in &mut line.words {
+        for word in line.words.iter_mut().chain(&mut line.romanization_words) {
             moved(&mut word.start_ms);
             moved(&mut word.end_ms);
         }
@@ -736,6 +751,11 @@ mod tests {
         assert!(same_recording(&ttml("00:04:30.000"), 267_973));
         assert!(!same_recording(&ttml("00:10:38.930"), 267_973));
         assert!(!same_recording(&ttml("00:03:10.000"), 267_973));
+        // A stated length can be wrong; lyrics that end near the song's end fit.
+        assert!(same_recording(
+            r#"<tt><body dur="00:03:10.000"><p begin="1.0" end="00:04:25.000">x</p></body></tt>"#,
+            267_973
+        ));
         assert!(same_recording(
             r#"<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>"#,
             267_973
