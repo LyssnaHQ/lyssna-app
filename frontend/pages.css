@@ -528,6 +528,10 @@
   background: light-dark(#000, #fff);
   color: light-dark(#fff, #000);
 }
+/* The covers sit below the grid's top padding. */
+.scroll-row:has(> .album-grid) {
+  --shelf-top: 8px;
+}
 .album-grid {
   padding: 8px 24px 32px;
   margin-top: -8px;
@@ -771,7 +775,7 @@
   min-width: 0;
   container-type: inline-size;
 }
-.profile-sections .home-shelf-row:not(.expanded) {
+.profile-sections .scroll-row:not(.expanded) {
   margin-right: -36px;
 }
 .home-shelf-heading .home-shelf-note {

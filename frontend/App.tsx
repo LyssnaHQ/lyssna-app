@@ -95,6 +95,7 @@ import {
   WordSyncIcon,
 } from "./toolbar-icons";
 import { HomePage, Shelf } from "./HomePage";
+import { ScrollRow } from "./scroll-row";
 import { WrappedView } from "./WrappedView";
 import { loadWrapped } from "./wrapped";
 import { SearchPage } from "./SearchPage";
@@ -2664,6 +2665,17 @@ function App() {
   const likedRoute = state.route === "liked" || !!likedArtist;
   const localRoute = state.route === "local";
   const artistId = artistPage ? state.route.slice(7) : "";
+  const shownAlbums = (
+    entity?.artist
+      ? discographyReleases(
+          entity.albums,
+          entity.overview?.discography,
+          albumFilter,
+        )
+      : (entity?.album_details?.more || []).filter((album) =>
+          albumMatches(album.album_type, albumFilter),
+        )
+  ).slice(0, allAlbums ? undefined : 10);
   const [likedTotal, setLikedTotal] = useState<number>();
   useEffect(() => {
     if (state.route !== "liked" || !state.profile) return;
@@ -6234,38 +6246,32 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  <div className={`album-grid ${allAlbums ? "all" : ""}`}>
-                    {(entity?.artist
-                      ? discographyReleases(
-                          entity.albums,
-                          entity.overview?.discography,
-                          albumFilter,
-                        )
-                      : (entity?.album_details?.more || []).filter((album) =>
-                          albumMatches(album.album_type, albumFilter),
-                        )
-                    )
-                      .slice(0, allAlbums ? undefined : 10)
-                      .map((album) => (
-                        <button
-                          key={album.id}
-                          className="album-tile"
-                          onClick={() => openAlbum(album)}
-                          {...prefetchOn(`album:${album.id}`)}
-                        >
-                          <Cover images={album.images} />
-                          <strong>{album.name}</strong>
-                          <small>
-                            {albumFilter === "all" &&
-                            album.uri ===
-                              entity?.overview?.discography?.latest?.uri
-                              ? "Latest Release"
-                              : album.release_date?.slice(0, 4)}{" "}
-                            · {albumTypeLabel(album.album_type)}
-                          </small>
-                        </button>
-                      ))}
-                  </div>
+                  <ScrollRow
+                    key={albumFilter}
+                    className="album-grid"
+                    count={shownAlbums.length}
+                    expanded={allAlbums}
+                  >
+                    {shownAlbums.map((album) => (
+                      <button
+                        key={album.id}
+                        className="album-tile"
+                        onClick={() => openAlbum(album)}
+                        {...prefetchOn(`album:${album.id}`)}
+                      >
+                        <Cover images={album.images} />
+                        <strong>{album.name}</strong>
+                        <small>
+                          {albumFilter === "all" &&
+                          album.uri ===
+                            entity?.overview?.discography?.latest?.uri
+                            ? "Latest Release"
+                            : album.release_date?.slice(0, 4)}{" "}
+                          · {albumTypeLabel(album.album_type)}
+                        </small>
+                      </button>
+                    ))}
+                  </ScrollRow>
                 </>
               )}
               {entity?.overview &&

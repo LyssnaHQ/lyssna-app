@@ -1,7 +1,5 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import {
-  ChevronLeft,
-  ChevronRight,
   CircleCheck,
   CirclePlus,
   Heart,
@@ -15,6 +13,7 @@ import type {
   Playlist,
 } from "./types";
 import { Cover, cancelPrefetch, prefetchPage } from "./components";
+import { ScrollRow } from "./scroll-row";
 import { SpotifyText } from "./SpotifyText";
 import { DJ_COVER } from "./brand";
 import "./HomePage.css";
@@ -63,45 +62,6 @@ export function Shelf({
   page?: boolean;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const [clipped, setClipped] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
-  const row = useRef<HTMLDivElement>(null);
-  // Fade the right edge only while cards still run past it.
-  useEffect(() => {
-    const element = row.current;
-    if (!element) return;
-    const measure = () => {
-      setClipped(
-        element.scrollLeft + element.clientWidth + 1 < element.scrollWidth,
-      );
-      setScrolled(element.scrollLeft > 1);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    element.addEventListener("scroll", measure, { passive: true });
-    return () => {
-      observer.disconnect();
-      element.removeEventListener("scroll", measure);
-    };
-  }, [expanded, section.items.length]);
-  const step = (direction: 1 | -1) => {
-    const element = row.current;
-    const card = element?.firstElementChild;
-    if (!element || !card) return;
-    const pitch =
-      card.getBoundingClientRect().width +
-      parseFloat(getComputedStyle(element).columnGap);
-    // Cards lost in the fade count as unseen, so the next step starts on them.
-    const seen = Math.max(1, Math.floor((element.clientWidth - 120) / pitch));
-    const still =
-      !!element.closest(".reduce-motion") ||
-      matchMedia("(prefers-reduced-motion: reduce)").matches;
-    element.scrollTo({
-      left: (Math.round(element.scrollLeft / pitch) + direction * seen) * pitch,
-      behavior: still ? "auto" : "smooth",
-    });
-  };
   const heading = shelfHeading(section);
   return (
     <section className="home-shelf" aria-label={section.title}>
@@ -124,79 +84,62 @@ export function Shelf({
           {expanded ? "Show less" : "Show all"}
         </button>
       </div>
-      <div className={`home-shelf-row ${expanded ? "expanded" : ""}`}>
-        <div
-          ref={row}
-          className={`home-shelf-items ${expanded ? "expanded" : ""} ${clipped && !expanded ? "clipped" : ""}`}
-        >
-          {section.items.map((item) => (
-            <article
-              className={`home-card ${item.kind === "artist" || item.kind === "user" ? "artist-card" : ""}`}
-              key={item.uri}
-              data-context-route={item.route}
-              data-context-name={item.name}
-              onMouseEnter={() => prefetchCard(item)}
-              onMouseLeave={cancelPrefetch}
-            >
-              <div className="home-card-art">
-                <button
-                  className="home-card-open"
-                  onClick={() =>
-                    item.kind === "track"
-                      ? play(item)
-                      : navigate(item.route, item)
-                  }
-                  aria-label={`Open ${item.name}`}
-                >
-                  <Cover images={item.images} />
-                </button>
-                <button
-                  className="home-card-play"
-                  disabled={!ready || !item.playable}
-                  onClick={() => play(item)}
-                  aria-label={`Play ${item.name}`}
-                >
-                  <Play size={23} fill="currentColor" />
-                </button>
-              </div>
-              {!titleInArt(item) && (
-                <button
-                  className="home-card-title"
-                  onClick={() =>
-                    item.kind === "track"
-                      ? play(item)
-                      : navigate(item.route, item)
-                  }
-                >
-                  {item.name}
-                </button>
-              )}
-              <p>
-                <SpotifyText
-                  text={item.subtitle || kindLabel(item.kind)}
-                  navigate={navigate}
-                />
-              </p>
-            </article>
-          ))}
-        </div>
-        <button
-          className={`home-shelf-step previous ${scrolled && !expanded ? "available" : ""}`}
-          tabIndex={-1}
-          aria-label="Scroll left"
-          onClick={() => step(-1)}
-        >
-          <ChevronLeft size={40} viewBox="-8 -8 40 40" />
-        </button>
-        <button
-          className={`home-shelf-step next ${clipped && !expanded ? "available" : ""}`}
-          tabIndex={-1}
-          aria-label="Scroll right"
-          onClick={() => step(1)}
-        >
-          <ChevronRight size={40} viewBox="-8 -8 40 40" />
-        </button>
-      </div>
+      <ScrollRow
+        className="home-shelf-items"
+        count={section.items.length}
+        expanded={expanded}
+      >
+        {section.items.map((item) => (
+          <article
+            className={`home-card ${item.kind === "artist" || item.kind === "user" ? "artist-card" : ""}`}
+            key={item.uri}
+            data-context-route={item.route}
+            data-context-name={item.name}
+            onMouseEnter={() => prefetchCard(item)}
+            onMouseLeave={cancelPrefetch}
+          >
+            <div className="home-card-art">
+              <button
+                className="home-card-open"
+                onClick={() =>
+                  item.kind === "track"
+                    ? play(item)
+                    : navigate(item.route, item)
+                }
+                aria-label={`Open ${item.name}`}
+              >
+                <Cover images={item.images} />
+              </button>
+              <button
+                className="home-card-play"
+                disabled={!ready || !item.playable}
+                onClick={() => play(item)}
+                aria-label={`Play ${item.name}`}
+              >
+                <Play size={23} fill="currentColor" />
+              </button>
+            </div>
+            {!titleInArt(item) && (
+              <button
+                className="home-card-title"
+                onClick={() =>
+                  item.kind === "track"
+                    ? play(item)
+                    : navigate(item.route, item)
+                }
+              >
+                {item.name}
+              </button>
+            )}
+            <p>
+              <SpotifyText
+                text={item.subtitle || kindLabel(item.kind)}
+                navigate={navigate}
+              />
+            </p>
+          </article>
+        ))}
+      </ScrollRow>
     </section>
   );
 }
@@ -297,7 +240,7 @@ function SkeletonShelf() {
       <div className="home-shelf-heading">
         <span className="skeleton-bar heading" />
       </div>
-      <div className="home-shelf-row">
+      <div className="scroll-row">
         <div className="home-shelf-items">
           {Array.from({ length: 7 }, (_, index) => (
             <div className="home-card" key={index}>

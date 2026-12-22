@@ -1,0 +1,61 @@
+.scroll-row {
+  --shelf-card: clamp(150px, 16cqi, 210px);
+  --shelf-top: 0px;
+  position: relative;
+  min-width: 0;
+}
+@media (max-width: 850px) {
+  .scroll-row {
+    --shelf-card: 150px;
+  }
+}
+/* Cards run on past the edge, like Spotify, and ease out. */
+.scroll-row > .clipped {
+  --fade: linear-gradient(
+    to right,
+    light-dark(#fff, #000) calc(100% - 180px),
+    light-dark(#ffffffc0, #000000c0) calc(100% - 120px),
+    light-dark(#ffffff59, #00000059) calc(100% - 60px),
+    transparent
+  );
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+.scroll-row-step {
+  position: absolute;
+  z-index: 1;
+  /* Level with the middle of the artwork, not of the whole card. */
+  top: calc(var(--shelf-top) + var(--shelf-card) / 2 - 20px);
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: light-dark(#fff, #2a2a2a);
+  color: light-dark(#0b0b0b, #fff);
+  box-shadow: 0 4px 16px #0006;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.3s ease,
+    visibility 0.3s,
+    background 0.2s;
+}
+/* The icon's box is the button's own, so both land on the same screen pixels
+   at any display scale. */
+.scroll-row-step svg {
+  display: block;
+}
+.scroll-row-step.previous {
+  left: 8px;
+}
+.scroll-row-step.next {
+  right: 12px;
+}
+.scroll-row:hover .scroll-row-step.available {
+  opacity: 1;
+  visibility: visible;
+}
+.scroll-row-step:hover {
+  background: light-dark(#ececec, #3a3a3a);
+}

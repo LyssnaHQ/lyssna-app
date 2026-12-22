@@ -438,7 +438,7 @@
 }
 
 /* Row arrows are small frosted discs over the artwork. */
-.liquid-glass .home-shelf-step {
+.liquid-glass .scroll-row-step {
   background: light-dark(#e1e1dc99, #1e1e2380);
   -webkit-backdrop-filter: blur(14px) saturate(175%);
   backdrop-filter: blur(14px) saturate(175%);
@@ -447,7 +447,7 @@
     inset 0 1px 0 light-dark(#ffffff80, #ffffff33),
     0 4px 16px #00000040;
 }
-.liquid-glass .home-shelf-step:hover {
+.liquid-glass .scroll-row-step:hover {
   background: light-dark(#f4f4f2cc, #3a3a42a6);
 }
 

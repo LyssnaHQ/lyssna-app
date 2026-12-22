@@ -202,7 +202,7 @@
 .search-page .home-shelf-heading {
   margin-bottom: 2px;
 }
-.search-page .home-shelf-row {
+.search-page .scroll-row {
   --shelf-card: clamp(136px, 16vw, 188px);
 }
 .search-page .home-shelf-items {

@@ -3132,7 +3132,7 @@ test("Home shelves keep header, player and DJ inside the window", async ({
   const next = page.getByRole("button", { name: "Scroll right" });
   const previous = page.getByRole("button", { name: "Scroll left" });
   await expect(previous).toHaveCount(0);
-  const arrow = page.locator(".home-shelf-step.next");
+  const arrow = page.locator(".scroll-row-step.next");
   await page.mouse.move(5, 5);
   await expect(arrow).toHaveCSS("opacity", "0");
   await shelf.hover();
@@ -10177,6 +10177,87 @@ test("artist You Liked counts liked songs and opens Liked Songs by the artist", 
     "Liked Songs by Test artist",
   );
 });
+test("an artist's Discography row fades at the edge and has scroll arrows", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.locator(".player-bar .artist-link").first().click();
+  await page.evaluate(
+    ({ key, track }) => {
+      const host = (window as any).__clientTest;
+      const generation = host.commands
+        .filter(
+          (entry: any) => entry.command === "browse" && entry.args.key === key,
+        )
+        .at(-1).args.generation;
+      host.emit({
+        type: "browse_info",
+        generation,
+        info: {
+          key,
+          title: "Test artist",
+          subtitle: "Artist",
+          images: track.album.images,
+          artist: { ...track.artists[0], images: track.album.images },
+          albums: Array.from({ length: 10 }, (_, index) => ({
+            ...track.album,
+            id: `album-${index}`,
+            uri: `spotify:album:${index}`,
+            name: `Release ${index + 1}`,
+            album_type: "album",
+            release_date: "2026-01-01",
+          })),
+        },
+      });
+    },
+    { key: `artist:${track.artists[0].id}`, track },
+  );
+  const row = page.locator(".album-grid");
+  await expect(row.locator(".album-tile")).toHaveCount(10);
+  await expect(row).toHaveClass(/clipped/);
+  expect(
+    await row.evaluate((element) => getComputedStyle(element).maskImage),
+  ).toContain("gradient");
+  await row.hover();
+  const next = page.locator(".scroll-row:has(.album-grid) .next");
+  const previous = page.locator(".scroll-row:has(.album-grid) .previous");
+  await expect(next).toHaveCSS("opacity", "1");
+  await expect(previous).toBeHidden();
+  const offset = await next.evaluate((button) => {
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.y + box.height / 2;
+    };
+    return (
+      middle(document.querySelector(".album-tile .cover")!) - middle(button)
+    );
+  });
+  expect(Math.abs(offset)).toBeLessThanOrEqual(0.5);
+  await page.screenshot({ path: "target/diagnostics/discography-row.png" });
+  await next.click();
+  await expect(previous).toBeVisible();
+  // The row steps by whole cards, so one always starts at the page's gutter.
+  await expect(async () => {
+    const rest = await row.evaluate((element) => {
+      const [first, second] = element.children;
+      const pitch =
+        second.getBoundingClientRect().left -
+        first.getBoundingClientRect().left;
+      const steps = element.scrollLeft / pitch;
+      const end =
+        element.scrollLeft + element.clientWidth + 1 >= element.scrollWidth;
+      return end || Math.abs(steps - Math.round(steps)) < 0.02;
+    });
+    expect(rest).toBe(true);
+  }).toPass();
+  for (let click = 0; click < 5 && (await next.isVisible()); click++) {
+    await next.click({ timeout: 1000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+  await expect(next).toBeHidden();
+  await expect(row).not.toHaveClass(/clipped/);
+});
+
 test("artist pages show Spotify's shelves, About card and sticky bar", async ({
   page,
 }) => {
