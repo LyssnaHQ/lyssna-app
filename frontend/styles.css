@@ -8525,17 +8525,18 @@ button.contributor-avatar {
 .new-year-finale > strong {
   filter: drop-shadow(0 0 0.16em rgb(from var(--new-year-lit) r g b / 0.5));
 }
-/* Outlines of the number that ring outwards on every second. */
-.new-year-finale > strong::before,
-.new-year-finale > strong::after {
-  content: attr(data-text);
+.new-year-echo {
   position: absolute;
   inset: 0;
-  text-align: center;
-  color: transparent;
-  -webkit-text-stroke: 0.012em var(--new-year-lit);
-  paint-order: stroke;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
   opacity: 0;
+}
+.new-year-echo-edge {
+  fill: none;
+  stroke: var(--new-year-lit);
+  stroke-width: 0.024em;
 }
 .new-year-finale > strong {
   position: relative;
@@ -8571,11 +8572,11 @@ button.contributor-avatar {
   [data-motion] .new-year-world > b::after {
     animation: new-year-ping 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
   }
-  .new-year-finale[data-motion] > strong::before {
+  .new-year-finale[data-motion] .new-year-echo {
     animation: new-year-echo 0.95s cubic-bezier(0.16, 0.7, 0.4, 1);
   }
-  .new-year-finale[data-motion] > strong::after {
-    animation: new-year-echo 0.95s cubic-bezier(0.16, 0.7, 0.4, 1) 0.12s;
+  .new-year-finale[data-motion] .new-year-echo + .new-year-echo {
+    animation-delay: 0.12s;
   }
   .new-year-finale[data-motion]:not([data-midnight]) > strong > span {
     animation: new-year-count 1s linear both;

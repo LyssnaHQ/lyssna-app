@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -104,6 +105,41 @@ function Clock({ seconds }: { seconds: number }) {
       ))}
     </span>
   );
+}
+
+/** Outlines of the number that ring outwards. Fonts build digits from pieces
+ *  that overlap, and a plain text stroke traces every piece, so the filled
+ *  digit is cut out to leave only its edge. */
+function Echoes({ text }: { text: string }) {
+  const id = useId();
+  const digits = {
+    x: "50%",
+    y: "50%",
+    textAnchor: "middle",
+    dominantBaseline: "central",
+  } as const;
+  return [0, 1].map((ring) => (
+    <svg key={ring} className="new-year-echo" aria-hidden="true">
+      <mask
+        id={id + ring}
+        maskUnits="userSpaceOnUse"
+        x="-50%"
+        y="-50%"
+        width="200%"
+        height="200%"
+      >
+        <rect x="-50%" y="-50%" width="200%" height="200%" fill="#fff" />
+        <text {...digits} fill="#000">
+          {text}
+        </text>
+      </mask>
+      <g mask={`url(#${id + ring})`}>
+        <text {...digits} className="new-year-echo-edge">
+          {text}
+        </text>
+      </g>
+    </svg>
+  ));
 }
 
 // At the default 30%, puts the counting just under a loud song that has been
@@ -298,7 +334,8 @@ export function SeasonalEffects({
             {celebrating ? "Happy New Year" : `New Year ${year}`}
           </span>
           {celebrating ? (
-            <strong aria-label={String(year)} data-text={year}>
+            <strong aria-label={String(year)}>
+              <Echoes text={String(year)} />
               {Array.from(String(year), (digit, index) => (
                 <span
                   key={index}
@@ -310,7 +347,8 @@ export function SeasonalEffects({
               ))}
             </strong>
           ) : (
-            <strong key={seconds} data-text={seconds}>
+            <strong key={seconds}>
+              <Echoes text={String(seconds)} />
               <span>{seconds}</span>
             </strong>
           )}
