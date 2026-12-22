@@ -12,6 +12,8 @@ export interface Probe {
   status: number | null;
   latency_ms: number | null;
   detail: string;
+  // The API server that answered, e.g. "vancouver-ca-priv-101-api.lyssna.org".
+  pop?: string;
 }
 
 export interface ConnectionReport {
@@ -62,6 +64,18 @@ const OS_NAME: Record<string, string> = {
   linux: "Linux",
 };
 export const osName = (os: string) => OS_NAME[os] ?? os;
+
+// "vancouver-ca-priv-101-api.lyssna.org" -> "Vancouver, CA". A name in
+// another shape is shown as it is.
+export function popName(host: string): string {
+  const name = /^([a-z0-9-]+)-([a-z]{2})-[a-z0-9]+-\d+-api\./i.exec(host);
+  if (!name) return host;
+  const city = name[1]
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+  return `${city}, ${name[2].toUpperCase()}`;
+}
 const PROVIDER_LABEL: Record<string, string> = {
   spotify: "Spotify session",
   youtube_music: "YouTube Music session",
@@ -133,6 +147,7 @@ export function diagnosticsText(
   app: AppSide,
   online: boolean,
 ): string {
+  const pop = report?.probes.find((probe) => probe.id === "lyssna_api")?.pop;
   const line = (row: Row) =>
     `- ${row.label}: ${row.health.toUpperCase()}${row.latency != null ? ` (${row.latency} ms)` : ""}${row.detail ? ` — ${row.detail}` : ""}`;
   const lines = [
@@ -142,6 +157,7 @@ export function diagnosticsText(
       : "Version unknown",
     `Checked ${report ? new Date(report.checked_at).toISOString() : "never"}`,
     `Network: ${online ? "online" : "offline"}`,
+    ...(pop ? [`Server: ${pop}`] : []),
     "",
     "Services",
     ...(report?.probes ?? []).map((probe) =>
@@ -279,9 +295,9 @@ export function ConnectionPill({ app }: { app: AppSide }) {
 
   const state = overall(report, app, online);
   const rows = appRows(app);
-  const latency = report?.probes.find(
-    (probe) => probe.id === "lyssna_api",
-  )?.latency_ms;
+  const api = report?.probes.find((probe) => probe.id === "lyssna_api");
+  const latency = api?.latency_ms;
+  const server = api?.pop ? popName(api.pop) : "";
   const rateLimited = report?.probes.some((probe) =>
     probe.detail.startsWith("Rate limited"),
   );
@@ -318,7 +334,7 @@ export function ConnectionPill({ app }: { app: AppSide }) {
         aria-expanded={open}
         title={
           state === "ok" && latency != null
-            ? `Connected, Lyssna API ping ${latency} ms`
+            ? `Connected, Lyssna API ping ${latency} ms${server ? ` (${server})` : ""}`
             : "Connection status"
         }
         onClick={() => {
@@ -341,6 +357,7 @@ export function ConnectionPill({ app }: { app: AppSide }) {
               <strong>{headline}</strong>
               <span>
                 {latency != null && `Lyssna API ${latency} ms · `}
+                {server && <span title={api?.pop}>{server} · </span>}
                 {report
                   ? `Checked ${time(report.checked_at)}`
                   : "Not checked yet"}
@@ -363,13 +380,21 @@ export function ConnectionPill({ app }: { app: AppSide }) {
               <li
                 key={probe.id}
                 className={probe.health}
-                title={probe.status ? `HTTP ${probe.status}` : undefined}
+                title={
+                  [probe.status && `HTTP ${probe.status}`, probe.pop]
+                    .filter(Boolean)
+                    .join(" · ") || undefined
+                }
               >
                 <Dot />
                 <span className="connection-text">
                   <span className="connection-name">{probe.label}</span>
-                  {probe.detail && (
-                    <span className="connection-detail">{probe.detail}</span>
+                  {(probe.detail || probe.pop) && (
+                    <span className="connection-detail">
+                      {[probe.detail, probe.pop && popName(probe.pop)]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   )}
                 </span>
                 <Latency ms={probe.latency_ms} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appRows, osName, type AppSide } from "./connection-pill";
+import { appRows, osName, popName, type AppSide } from "./connection-pill";
 
 const app = (providers: AppSide["providers"]): AppSide => ({
   providers,
@@ -30,5 +30,13 @@ describe("connection rows", () => {
   it("names operating systems properly", () => {
     expect(osName("macos")).toBe("macOS");
     expect(osName("windows")).toBe("Windows");
+  });
+
+  it("names the API server's city and country", () => {
+    expect(popName("vancouver-ca-priv-101-api.lyssna.org")).toBe(
+      "Vancouver, CA",
+    );
+    expect(popName("new-york-us-ovhc-102-api.lyssna.org")).toBe("New York, US");
+    expect(popName("api.lyssna.org")).toBe("api.lyssna.org");
   });
 });

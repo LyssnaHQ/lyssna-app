@@ -30,6 +30,10 @@ pub struct Probe {
     pub status: Option<u16>,
     pub latency_ms: Option<u64>,
     pub detail: String,
+    /// The Lyssna API server that answered (its `Lyssna-Pop` header), such
+    /// as `prague-cz-priv-100-api.lyssna.org`. Only the API probe sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pop: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -97,6 +101,7 @@ fn probe(id: &'static str, label: &'static str) -> Probe {
         status: None,
         latency_ms: None,
         detail: String::new(),
+        pop: None,
     }
 }
 
@@ -199,7 +204,12 @@ fn rate_limited(retry_after: Option<u64>) -> String {
 }
 
 fn lyssna_api(client: &Client, probe: Probe) -> Probe {
-    let (probe, response) = send(probe, client.get(format!("{API}/health")));
+    let (mut probe, response) = send(probe, client.get(format!("{API}/health")));
+    probe.pop = response
+        .as_ref()
+        .and_then(|response| response.headers().get("lyssna-pop"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     match response {
         Some(response) if response.status().as_u16() == 503 => Probe {
             health: Health::Degraded,
