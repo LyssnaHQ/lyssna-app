@@ -58,12 +58,13 @@ export function NewYearEmbers({ at }: { at: number }) {
       const { width, height } = canvas;
       const scale = height / 900;
       const middle = width / 2;
+      const wide = Math.max(1, width / height);
       const left = (at - Date.now()) / 1000;
       if (left > 0) {
-        owed += step * (14 + 10 * Math.max(0, 10 - left));
+        owed += step * wide * (14 + 10 * Math.max(0, 10 - left));
         for (; owed >= 1; owed--)
           embers.push({
-            x: middle + (Math.random() + Math.random() - 1) * width * 0.42,
+            x: Math.random() * width,
             y: height + 8,
             vx: 0,
             vy: -(90 + Math.random() * 150) * scale,
@@ -75,13 +76,13 @@ export function NewYearEmbers({ at }: { at: number }) {
           });
       } else if (!burst) {
         burst = true;
-        for (let i = 0; i < 220; i++) {
+        for (let i = 0; i < 220 * wide; i++) {
           const angle = Math.random() * 6.28;
           const speed = (120 + Math.random() ** 0.5 * 760) * scale;
           embers.push({
             x: middle,
             y: height * 0.5,
-            vx: Math.cos(angle) * speed,
+            vx: Math.cos(angle) * speed * wide * 1.2,
             vy: Math.sin(angle) * speed,
             size: (1 + Math.random() * 2.6) * scale,
             born: time,
