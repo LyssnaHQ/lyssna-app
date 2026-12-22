@@ -26,7 +26,7 @@ export function seasonalSettings(settings: Settings) {
 }
 export type SeasonalSettings = ReturnType<typeof seasonalSettings>;
 
-type Gimmick = Season & { fits: boolean; active: boolean };
+type Gimmick = Season & { fits: boolean };
 type Calendar = { winter?: Gimmick; new_year?: Gimmick };
 
 /** Lyssna's season edges are local wall-clock times with no zone. */
@@ -38,8 +38,7 @@ export function localGimmickTime(value?: string) {
 
 function gimmick(value: unknown): Gimmick | undefined {
   if (!value || typeof value !== "object") return;
-  const { active, fits, starts, ends, countdown_to } =
-    value as Partial<Gimmick>;
+  const { fits, starts, ends, countdown_to } = value as Partial<Gimmick>;
   if (
     typeof fits !== "boolean" ||
     typeof starts !== "string" ||
@@ -49,7 +48,6 @@ function gimmick(value: unknown): Gimmick | undefined {
   )
     return;
   return {
-    active: active === true,
     fits,
     starts,
     ends,
@@ -57,6 +55,44 @@ function gimmick(value: unknown): Gimmick | undefined {
       ? countdown_to
       : undefined,
   };
+}
+
+const HOUR = 3_600_000;
+
+/** When a season is on anywhere on Earth, from UTC+14 to UTC-12. */
+export function seasonSpan({ starts, ends }: Season) {
+  return {
+    from: Date.parse(starts + "Z") - 14 * HOUR,
+    until: Date.parse(ends + "Z") + 12 * HOUR,
+  };
+}
+
+const CALENDAR_KEY = "lyssna-seasonal-calendar";
+let known: Calendar | undefined;
+
+/** The last dates Lyssna gave, so a season starts on time without it. */
+function knownCalendar() {
+  if (known) return known;
+  try {
+    const saved = JSON.parse(localStorage.getItem(CALENDAR_KEY) ?? "null");
+    if (saved)
+      known = {
+        winter: gimmick(saved.winter),
+        new_year: gimmick(saved.new_year),
+      };
+  } catch {
+    // Without saved dates the next answer brings them.
+  }
+  return known;
+}
+
+function rememberCalendar(found: Calendar) {
+  known = found;
+  try {
+    localStorage.setItem(CALENDAR_KEY, JSON.stringify(found));
+  } catch {
+    // Still kept until the app closes.
+  }
 }
 
 let calendar:
@@ -75,7 +111,8 @@ function readSeasonalCalendar() {
       const body = await rpc<{
         gimmicks?: { name?: string; per_song?: boolean }[];
       } | null>("lyssna_gimmicks");
-      const list = Array.isArray(body?.gimmicks) ? body.gimmicks : [];
+      if (!Array.isArray(body?.gimmicks)) return knownCalendar();
+      const list = body.gimmicks;
       const found: Calendar = {
         new_year: gimmick(
           list.find(
@@ -87,18 +124,18 @@ function readSeasonalCalendar() {
       const event = found.new_year;
       if (event) {
         const now = Date.now();
-        const start = localGimmickTime(event.starts);
-        if (!event.active && start > now + 86_400_000)
-          refresh = now + 3_600_000;
+        if (localGimmickTime(event.starts) > now + 24 * HOUR)
+          refresh = now + HOUR;
         for (const date of [event.starts, event.ends]) {
           for (const edge of [localGimmickTime(date), Date.parse(date + "Z")]) {
             if (edge > now) refresh = Math.min(refresh, edge);
           }
         }
       }
+      rememberCalendar(found);
       return found;
     } catch {
-      return undefined;
+      return knownCalendar();
     } finally {
       entry.expires = refresh;
     }
@@ -106,7 +143,7 @@ function readSeasonalCalendar() {
 }
 
 function useSeasonalCalendar(enabled: boolean) {
-  const [found, setFound] = useState<Calendar>();
+  const [found, setFound] = useState(knownCalendar);
   useEffect(() => {
     if (!enabled) return;
     let timer = 0;
@@ -213,11 +250,28 @@ export function useWinter(
 export function useNewYear(enabled = true) {
   const simulated = useSyncExternalStore(subscribe, () => preview);
   const event = useSeasonalCalendar(enabled && !simulated)?.new_year;
+  const [, update] = useState(0);
+  const { from, until } =
+    event?.fits && event.countdown_to
+      ? seasonSpan(event)
+      : { from: NaN, until: NaN };
+  const now = Date.now();
+  const on = from <= now && now < until;
+  const edge = now < from ? from : on ? until : undefined;
+  useEffect(() => {
+    if (!edge) return;
+    let timer = 0;
+    // Long waits go in steps: timers cap out, and stand still during sleep.
+    function wait() {
+      const left = edge! - Date.now();
+      if (left <= 0) update((n) => n + 1);
+      else timer = window.setTimeout(wait, Math.min(left, HOUR));
+    }
+    wait();
+    return () => window.clearTimeout(timer);
+  }, [edge]);
   const target =
-    simulated?.midnight ??
-    (event?.active && event.fits && event.countdown_to
-      ? localGimmickTime(event.countdown_to)
-      : 0);
+    simulated?.midnight ?? (on ? localGimmickTime(event?.countdown_to) : 0);
   const year = simulated
     ? new Date(target - 1).getFullYear() + 1
     : new Date(target).getFullYear();
