@@ -105,6 +105,8 @@ export function LoadTtml({
   const [busy, setBusy] = useState(false);
   const [reviewerInfo, setReviewerInfo] = useState(false);
   const [saved, setSaved] = useState<SavedLyrics[] | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [filter, setFilter] = useState("");
   const shown = useMemo(() => {
     const words = filter.trim().toLocaleLowerCase();
@@ -120,11 +122,15 @@ export function LoadTtml({
   useEffect(() => {
     if (view !== "database") return;
     let live = true;
-    void listSaved().then((items) => live && setSaved(items ?? []));
+    setUnread(null);
+    void listSaved().then(
+      (items) => live && setSaved(items ?? []),
+      (why) => live && setUnread(String(why)),
+    );
     return () => {
       live = false;
     };
-  }, [view, listSaved]);
+  }, [view, listSaved, attempt]);
   const pick = (mode: LoadMode) => {
     if (busy) return;
     pending.current = mode;
@@ -138,6 +144,7 @@ export function LoadTtml({
       <section
         className="dialog load-ttml"
         role="dialog"
+        aria-modal="true"
         aria-label={TITLES[view]}
         onClick={(event) => event.stopPropagation()}
       >
@@ -361,7 +368,14 @@ export function LoadTtml({
                 Reset TTML
               </button>
             </div>
-            {saved === null ? (
+            {unread !== null ? (
+              <div className="load-ttml-empty" role="alert">
+                <p>Couldn't read your saved lyrics. {unread}</p>
+                <button onClick={() => setAttempt((count) => count + 1)}>
+                  Try again
+                </button>
+              </div>
+            ) : saved === null ? (
               <p className="load-ttml-empty">Loading saved lyrics…</p>
             ) : saved.length === 0 ? (
               <p className="load-ttml-empty">

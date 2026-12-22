@@ -2250,7 +2250,7 @@ function App() {
     );
   };
   const listSavedLyrics = useCallback(
-    () => rpc<SavedLyrics[]>("saved_lyrics").catch(() => []),
+    () => rpc<SavedLyrics[]>("saved_lyrics"),
     [],
   );
   const back = () => {

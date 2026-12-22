@@ -9338,6 +9338,8 @@ struct BulkLyric {
     /// Words to search for its song by.
     query: String,
     error: Option<String>,
+    /// Not a lyric file that can be opened, so no song is asked for.
+    unreadable: bool,
 }
 /// Saves a lyric file persistently for `track`, recording the song's
 /// Spotify ID in a TTML file so it matches itself if loaded again.
@@ -9403,17 +9405,17 @@ async fn bulk_lyrics(
                     song: None,
                     query: hint.query.clone(),
                     error: None,
+                    unreadable: false,
                 };
-                if file.contents.len() > 2_000_000 {
-                    item.error = Some("Lyric file exceeds 2 MB".into());
+                if let Err(why) = crate::lyrics::check_import(&file.filename, &file.contents) {
+                    item.error = Some(format!("{why:#}"));
+                    item.unreadable = true;
                     return item;
                 }
                 let song = look_up_song(
                     &inner,
                     hint.spotify_id.map(|id| format!("spotify:track:{id}")),
-                    hint.isrc
-                        .filter(|isrc| isrc.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-                        .map(|isrc| format!("isrc:{isrc}")),
+                    hint.isrc.map(|isrc| format!("isrc:{isrc}")),
                 );
                 match song {
                     Some(song) => {

@@ -1520,6 +1520,8 @@ async function startClient(
               throw new Error("Length unavailable");
             return host.__clientTest.listDuration;
           }
+          if (command === "saved_lyrics" && host.__clientTest.savedLyricsError)
+            throw host.__clientTest.savedLyricsError;
           if (command === "saved_lyrics")
             return host.__clientTest.savedLyrics ?? [];
           if (command === "saved_lyrics_file")
@@ -10689,6 +10691,13 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
             query: "Sugar System Of A Down",
             error: null,
           },
+          {
+            filename: "broken.ttml",
+            song: null,
+            query: "broken",
+            error: "Invalid TTML XML",
+            unreadable: true,
+          },
         ],
         search_page: { results: { tracks: [found, live] }, more: false },
         attach_lyrics: null,
@@ -10716,6 +10725,11 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
       mimeType: "application/ttml+xml",
       buffer: Buffer.from(ttml),
     },
+    {
+      name: "broken.ttml",
+      mimeType: "application/ttml+xml",
+      buffer: Buffer.from("<tt"),
+    },
   ]);
   const bulk = page.getByRole("dialog", { name: "Bulk Load" });
   await expect(bulk).toContainText("Song 1 of 1 to match · 1 saved");
@@ -10728,6 +10742,7 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
   expect(sent.files.map((file: any) => file.filename)).toEqual([
     "named.ttml",
     "Sugar - System Of A Down.ttml",
+    "broken.ttml",
   ]);
   expect(sent.files[0].contents).toBe(ttml);
   // One file at a time, searched straight away with the words it gave.
@@ -10753,7 +10768,9 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
   ).toBeVisible();
   await sugarLive.click();
   await bulk.getByRole("button", { name: "Save for 2 songs" }).click();
-  await expect(bulk).toContainText("2 of 2 saved");
+  // A file that can't be read is listed, never matched to a song.
+  await expect(bulk).toContainText("2 of 3 saved");
+  await expect(bulk).toContainText("Invalid TTML XML");
   await expect(bulk).toContainText("Saved for Timing test");
   await expect(bulk).toContainText("Saved for Sugar · Test artist and 1 more");
   await bulk.getByRole("button", { name: "Done" }).click();
@@ -10772,6 +10789,30 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
   );
   expect(attached.filename).toBe("Sugar - System Of A Down.ttml");
   expect(attached.track.uri).toBe(found.uri);
+});
+
+test("saved lyrics that can't be read say so and can be retried", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(() => {
+    (window as any).__clientTest.savedLyricsError = "Disk unavailable";
+  });
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  // The lyrics toolbar fades out until the pointer moves over the lyrics.
+  await expect(async () => {
+    await page.locator(".lyrics-page").dispatchEvent("mousemove");
+    await page.getByTitle("Load TTML", { exact: true }).click({ timeout: 600 });
+  }).toPass();
+  await page.getByRole("button", { name: "TTML Database" }).click();
+  const dialog = page.getByRole("dialog", { name: "TTML Database" });
+  await expect(dialog).toHaveAttribute("aria-modal", "true");
+  await expect(dialog.getByRole("alert")).toContainText("Disk unavailable");
+  await page.evaluate(() => {
+    (window as any).__clientTest.savedLyricsError = undefined;
+  });
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog).toContainText("No saved lyrics yet");
 });
 
 test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async ({

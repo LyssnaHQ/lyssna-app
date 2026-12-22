@@ -15,6 +15,8 @@ export interface BulkLyric {
   song: Track | null;
   query: string;
   error: string | null;
+  /** Not a lyric file that can be opened, so no song is asked for. */
+  unreadable?: boolean;
 }
 
 export interface BulkFile {
@@ -215,7 +217,7 @@ export function BulkTtml({
     );
   // Files that named their song were saved before the steps began.
   const pending = results.flatMap((result, index) =>
-    result.song ? [] : [index],
+    result.song || result.unreadable ? [] : [index],
   );
   const saved = songs.filter((list) => list.length).length;
   const current = pending[step];

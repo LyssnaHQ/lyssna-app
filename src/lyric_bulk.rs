@@ -49,9 +49,7 @@ pub fn hint(filename: &str, text: &str) -> SongHint {
             let value = value.trim();
             match key {
                 "spotifyId" if hint.spotify_id.is_none() => hint.spotify_id = spotify_id(value),
-                "isrc" if hint.isrc.is_none() && !value.is_empty() => {
-                    hint.isrc = Some(value.to_ascii_uppercase())
-                }
+                "isrc" if hint.isrc.is_none() => hint.isrc = crate::local_isrc::normalize(value),
                 "musicName" if title.is_none() && !value.is_empty() => {
                     title = Some(value.to_owned())
                 }
@@ -179,7 +177,7 @@ mod tests {
             r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:amll="{AMLL}"><head><metadata>
             <amll:meta key="musicName" value="Never Gonna Give You Up"/>
             <amll:meta key="artists" value="Rick Astley"/>
-            <amll:meta key="isrc" value="gbarl9300135"/>
+            <amll:meta key="isrc" value="GB-ARL-93-00135"/>
             <amll:meta key="spotifyId" value="{ID}"/>
             </metadata></head>{BODY}</tt>"#
         );
