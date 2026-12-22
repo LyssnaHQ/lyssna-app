@@ -177,7 +177,8 @@ export async function prepare(file: File, as?: Track) {
   if (as) {
     track = { ...as, duration_ms: Math.round(durationMs) };
     const isrcs = known.get(as.uri) ?? [];
-    if (isrcs.length) matched = { uri: as.uri, isrcs };
+    if (isrcs.length)
+      matched = { uri: as.uri, isrcs, spotifyId: spotifyIdOf(as.uri) };
   }
   if (song) URL.revokeObjectURL(song.url);
   song = { uri: track.uri, url: URL.createObjectURL(file), bytes };
@@ -242,7 +243,7 @@ type CatalogueTrack = {
 
 // Lyssna files songs under their recording's ISRC; a file on the website
 // gets one when its visitor matches it to the song by ISRC or Spotify link.
-let matched: { uri: string; isrcs: string[] } | undefined;
+let matched: { uri: string; isrcs: string[]; spotifyId?: string } | undefined;
 let fileName = "";
 const known = new Map<string, string[]>();
 const LENGTH_SLACK_MS = 2000;
@@ -337,8 +338,27 @@ async function askForSong(uri: string) {
   );
 }
 
-function adopt(asked: Track, song: CatalogueTrack, isrcs: string[]) {
-  matched = { uri: asked.uri, isrcs };
+/** The Spotify copy an upload names: the one the visitor linked, else one
+ *  that carries the recording's ISRC. */
+function spotifyCopy(
+  items: Pick<CatalogueTrack, "spotify_id" | "isrcs">[],
+  isrc: string,
+  linked?: string,
+) {
+  const copies = items.filter((item) => item.spotify_id);
+  return (
+    copies.find((item) => item.spotify_id === linked) ??
+    copies.find((item) => item.isrcs.some((code) => isrcOf(code) === isrc))
+  )?.spotify_id;
+}
+
+function adopt(
+  asked: Track,
+  song: CatalogueTrack,
+  isrcs: string[],
+  spotifyId?: string | null,
+) {
+  matched = { uri: asked.uri, isrcs, spotifyId: spotifyId ?? undefined };
   if (track?.uri !== asked.uri) return;
   track = {
     ...track,
@@ -371,10 +391,12 @@ async function matchFile(asked: Track, value: string) {
         : "Lyssna couldn't find that song",
     );
   const primary = isrc ?? isrcs[0];
-  adopt(asked, fitting[0], [
-    primary,
-    ...isrcs.filter((code) => code !== primary),
-  ]);
+  adopt(
+    asked,
+    fitting[0],
+    [primary, ...isrcs.filter((code) => code !== primary)],
+    spotifyCopy(fitting, primary, spotifyIdOf(value)),
+  );
   return primary;
 }
 
@@ -401,7 +423,7 @@ async function autoMatch(asked: Track, fileName: string) {
     );
     const isrcs = isrcsOf(fitting);
     if (isrcs.length === 1) {
-      adopt(asked, fitting[0], isrcs);
+      adopt(asked, fitting[0], isrcs, spotifyCopy(fitting, isrcs[0]));
       return isrcs[0];
     }
     if (isrcs.length > 1) return null;
@@ -497,6 +519,9 @@ async function formatCheck(asked: Track, ttml: string, format?: FormatChoice) {
   );
 }
 
+const withoutSpotifyId = (ttml: string) =>
+  ttml.replace(/<(?:[\w-]+:)?meta\b[^>]*\bkey="spotifyId"[^>]*\/>/g, "");
+
 async function submit(
   asked: Track,
   ttml?: string,
@@ -506,8 +531,11 @@ async function submit(
   if (matched?.uri !== asked.uri)
     throw new Error("Match this file to an ISRC before submitting lyrics");
   const song = track?.uri === asked.uri ? track : asked;
+  const isrcLink = { platform: "isrc", external_id: matched.isrcs[0] };
   const body: Record<string, unknown> = {
-    links: [{ platform: "isrc", external_id: matched.isrcs[0] }],
+    links: matched.spotifyId
+      ? [isrcLink, { platform: "spotify", external_id: matched.spotifyId }]
+      : [isrcLink],
     extra_isrcs: matched.isrcs,
     title: song.name,
     artists: song.artists.map((artist) => artist.name),
@@ -517,7 +545,15 @@ async function submit(
       ? { instrumental: true }
       : { ttml, ...formatFields(format) }),
   };
-  const sent = await lyssna("/v1/submissions", body);
+  let sent = await lyssna("/v1/submissions", body);
+  // Lyssna can hold the ISRC and the Spotify ID as two songs and refuses an
+  // upload naming both; it reads the ID in the TTML too.
+  if (sent?.failure?.error === "links_conflict" && matched.spotifyId)
+    sent = await lyssna("/v1/submissions", {
+      ...body,
+      links: [isrcLink],
+      ...(ttml !== undefined && { ttml: withoutSpotifyId(ttml) }),
+    });
   if (!sent?.failed) return sent;
   const { failed, failure } = sent;
   if (failed === 401 && failure?.error !== "invalid_key")
