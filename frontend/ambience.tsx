@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import Kawarp from "@kawarp/core";
 import type { Track } from "./types";
 import { SLIDE_END } from "./layout-transition";
+import { releaseCanvas } from "./release-canvas";
 import {
   ambienceFps,
   ambienceSize,
@@ -186,6 +187,7 @@ export const Ambience = memo(function Ambience({
       resume.current = null;
       renderer.current = null;
       engine.dispose();
+      releaseCanvas(canvas);
     };
   }, [generation]);
   useEffect(() => {

@@ -109,6 +109,10 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
         }
         const seconds =
           drawnAt && !resized ? Math.max(0.004, (time - drawnAt) / 1000) : 0;
+        // Timed, so bars move alike at any refresh rate.
+        const elapsed = Math.min(0.1, seconds || 1 / 60);
+        const rise = 1 - Math.exp(-elapsed / 0.024),
+          fall = 1 - Math.exp(-elapsed / 0.13);
         drawnAt = time;
         // The cover colour changes with the song, not every frame.
         if (!colour || time - checked > 500) {
@@ -126,7 +130,7 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
           for (let index = 0; index < shown.length; index++) {
             const target = live.current ? (targets[index] ?? 0) : 0;
             const gap = target - shown[index];
-            shown[index] += gap * (gap > 0 ? 0.5 : 0.12);
+            shown[index] += gap * (gap > 0 ? rise : fall);
             if (shown[index] > 0.002) active = true;
             else shown[index] = 0;
             const tall = Math.round(shown[index] * height);

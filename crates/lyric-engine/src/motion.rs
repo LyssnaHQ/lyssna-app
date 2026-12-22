@@ -22,6 +22,8 @@ pub struct Line {
     pub end: f64,
     pub opposite: f64,
     pub background: bool,
+    /// A background vocal sung with the lead line before it.
+    pub attached: bool,
     pub word_ends: Vec<f64>,
 }
 
@@ -53,6 +55,7 @@ pub fn lines_from_flat(flat: &[f64]) -> Vec<Line> {
             end: flat[at + 1],
             opposite: flat[at + 2],
             background: flat[at + 3] != 0.0,
+            attached: flat[at + 3] == 1.0,
             word_ends: ends.to_vec(),
         });
         at += LINE_HEADER + count;
@@ -61,15 +64,23 @@ pub fn lines_from_flat(flat: &[f64]) -> Vec<Line> {
 }
 
 pub fn vocal_gaps(lines: &[Line]) -> Vec<VocalGap> {
-    let mut intervals: Vec<(f64, f64, usize)> = lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| (line.start, line.vocal_end(), index))
-        .collect();
+    // Grouped in display order first: an attached vocal can start before its
+    // lead, or answer it several seconds later.
+    let mut intervals: Vec<(f64, f64, usize, usize)> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        match intervals.last_mut() {
+            Some((start, end, _, last)) if line.attached => {
+                *start = start.min(line.start);
+                *end = end.max(line.vocal_end());
+                *last = index;
+            }
+            _ => intervals.push((line.start, line.vocal_end(), index, index)),
+        }
+    }
     intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut gaps = Vec::new();
     let (mut end, mut after) = (0.0f64, -1i32);
-    for (start, finish, index) in intervals {
+    for (start, finish, index, last) in intervals {
         if start - end >= GAP_MS {
             gaps.push(VocalGap {
                 start: end,
@@ -80,37 +91,19 @@ pub fn vocal_gaps(lines: &[Line]) -> Vec<VocalGap> {
         }
         if start > end {
             end = finish;
-            after = index as i32;
+            after = last as i32;
         } else {
             end = end.max(finish);
-            after = after.max(index as i32);
+            after = after.max(last as i32);
         }
     }
     gaps
 }
 
 pub fn vocal_gap(lines: &[Line], time: f64) -> Option<VocalGap> {
-    let (mut start, mut end, mut after, mut opposite) = (0.0f64, f64::INFINITY, -1i32, -1.0);
-    for (index, line) in lines.iter().enumerate() {
-        let vocal = line.vocal_end();
-        if time >= line.start && time < vocal {
-            return None;
-        }
-        if vocal <= time && vocal >= start {
-            start = vocal;
-            after = index as i32;
-        }
-        if line.start > time && line.start < end {
-            end = line.start;
-            opposite = line.opposite;
-        }
-    }
-    (end.is_finite() && end - start >= GAP_MS).then_some(VocalGap {
-        start,
-        end,
-        after,
-        opposite,
-    })
+    vocal_gaps(lines)
+        .into_iter()
+        .find(|gap| time >= gap.start && time < gap.end)
 }
 
 pub fn glide_scroll(from: f64, to: f64, elapsed: f64) -> f64 {

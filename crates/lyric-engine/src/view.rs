@@ -138,6 +138,36 @@ pub fn scroll_target(
         .max(0.0)
 }
 
+/// Where the view goes while backing vocals below the current line are sung.
+/// It stays put while they are on screen, and otherwise moves down just far
+/// enough to show them, without pushing the lead being sung under the top
+/// fade. `harmonies` are their tops and heights, `lead_top` the lead
+/// still being sung, `floor` how far down the view already went for them.
+/// Also returns the furthest the view may go.
+pub fn backing_target(
+    base: f64,
+    floor: Option<f64>,
+    lead_top: Option<f64>,
+    harmonies: &[(f64, f64)],
+    client_height: f64,
+    end: f64,
+) -> (f64, f64) {
+    let limit = lead_top.map_or(end, |top| base.max(top - client_height * 0.1));
+    let mut target = base.max(limit.min(floor.unwrap_or(base)));
+    for &(top, height) in harmonies {
+        if height <= 0.0 {
+            continue;
+        }
+        let shown = top + height - client_height * 0.88;
+        let candidate = shown.min(top - client_height * 0.1).min(end);
+        // One that will not fit beside the lead waits for it to finish.
+        if candidate <= limit {
+            target = target.max(candidate);
+        }
+    }
+    (target, limit)
+}
+
 /// Credits in view stay whole: near the end the lyrics move up rather than
 /// pushing the credits off the bottom, while the current line stays in view.
 pub fn held_target(target: f64, line_top: f64, card: bool, focus: f64, end: f64) -> f64 {
@@ -335,6 +365,24 @@ mod tests {
         assert!(!resume_following(500.0, 0.0, 100.0, 140.0, 0.0, 600.0));
         assert!(resume_following(800.0, 0.0, 100.0, 140.0, 0.0, 600.0));
         assert!(!resume_following(800.0, 0.0, 700.0, 740.0, 0.0, 600.0));
+    }
+
+    #[test]
+    fn backing_vocals_stay_in_view_without_losing_the_lead() {
+        let go = |floor, lead, harmonies: &[(f64, f64)]| {
+            backing_target(200.0, floor, lead, harmonies, 1000.0, 5000.0)
+        };
+        // One already on screen does not move the view.
+        assert_eq!(go(None, Some(600.0), &[(700.0, 80.0)]), (200.0, 500.0));
+        // One below it comes just into view.
+        assert_eq!(go(None, Some(600.0), &[(1200.0, 80.0)]).0, 400.0);
+        // Never by losing the lead still being sung.
+        assert_eq!(go(None, Some(600.0), &[(1500.0, 80.0)]).0, 200.0);
+        assert_eq!(go(None, None, &[(1500.0, 80.0)]), (700.0, 5000.0));
+        // One taller than the view shows its start.
+        assert_eq!(go(None, None, &[(1500.0, 2000.0)]).0, 1400.0);
+        // It holds there as they finish.
+        assert_eq!(go(Some(400.0), Some(600.0), &[]).0, 400.0);
     }
 
     #[test]

@@ -24,6 +24,7 @@ interface Syllable {
   pieces: Piece[];
 }
 const LAYERED_LINES = 3;
+const ENTRY_LEAD_MS = 90;
 /** Values per piece from the engine: fill, scale, lift, glow radius and
  * glow opacity. */
 const VALUES = 5;
@@ -87,7 +88,9 @@ export class LyricAnimator {
     if (this.missing.size) this.revealWords(time);
     this.time = time;
   }
-  private revealWords(time: number) {
+  /** Brings launched words back as they are due, or the whole of a line the
+   *  listener clicked, sung or not. */
+  revealWords(time: number, clicked?: HTMLElement) {
     const rewind = time < this.time - 80;
     const due: { word: HTMLElement; start: number }[] = [];
     for (const [word, { start, end }] of this.missing) {
@@ -96,8 +99,12 @@ export class LyricAnimator {
         this.missing.delete(word);
         continue;
       }
-      if (start - time > wordRevealMs) continue;
-      if (start <= this.time && !(rewind && time <= end)) continue;
+      if (clicked) {
+        if (!clicked.contains(word)) continue;
+      } else {
+        if (start - time > wordRevealMs) continue;
+        if (start <= this.time && !(rewind && time <= end)) continue;
+      }
       due.push({ word, start });
       this.missing.delete(word);
     }
@@ -361,7 +368,12 @@ export class LyricAnimator {
   }
   private step(seconds: number): boolean {
     const time = this.time,
-      simple = this.simple;
+      simple = this.simple,
+      // Words get their layers just before they are sung, or the first one's
+      // opening frames are spent building them.
+      entry =
+        time +
+        (this.clock && !simple && !this.reduceMotion ? ENTRY_LEAD_MS : 0);
     let moving = false;
     this.lyrics.lines.forEach((line, index) => {
       if (line.words.length) return;
@@ -377,12 +389,12 @@ export class LyricAnimator {
     if (!simple) this.dropOldLayers();
     this.lyrics.lines.forEach((line, index) => {
       if (!line.words.length) return;
-      const active = line.start_ms <= time && time < this.ends[index];
+      const active = line.start_ms <= entry && time < this.ends[index];
       let syllables = this.live.get(index);
       if (!active && !syllables) return;
       // After a seek back, lines not reached yet snap to their resting
       // styles instead of settling.
-      if (syllables && time < line.start_ms) {
+      if (syllables && entry < line.start_ms) {
         this.release(index, syllables);
         return;
       }

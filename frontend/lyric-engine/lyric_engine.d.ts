@@ -127,6 +127,12 @@ export function animatorValue(id: string, value: number): number;
 
 export function artistNames(singer: string): string[];
 
+/**
+ * `floor` and `lead_top` are NaN when there is none, `harmonies` pairs of
+ * top and height. Returns the target and the furthest the view may go.
+ */
+export function backingTarget(base: number, floor: number, lead_top: number, harmonies: Float64Array, client_height: number, end: number): Float64Array;
+
 export function bodyIntersects(body: Float64Array, rect: Float64Array): boolean;
 
 export function cleanAnimatorValues(input_json: string): string;
@@ -341,6 +347,7 @@ export interface InitOutput {
     readonly animatorParameters: (a: number) => void;
     readonly animatorValue: (a: number, b: number, c: number) => number;
     readonly artistNames: (a: number, b: number, c: number) => void;
+    readonly backingTarget: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly bodyIntersects: (a: number, b: number, c: number, d: number) => number;
     readonly cleanAnimatorValues: (a: number, b: number, c: number) => void;
     readonly collideVisualiser: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => void;

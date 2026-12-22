@@ -176,6 +176,10 @@ pub struct Line {
     pub romanization_words: Vec<Word>,
     pub words: Vec<Word>,
     pub background: bool,
+    /// A background vocal that opens its own paragraph rather than answering
+    /// the lead line above it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub standalone_background: bool,
     pub opposite: bool,
     /// In a section several voices sing, which one sings this line after the
     /// first: `second` (shown italic) or `third` (bold), like Genius.
@@ -1401,6 +1405,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             .min()
             .unwrap_or(start_ms);
         whole_lines.push(whole);
+        let opening = lines.len();
         if !line.text.is_empty() || !line.romanization.is_empty() {
             lines.push((group_start, line));
         } else if let Some((_, first_bg)) = backgrounds.first_mut() {
@@ -1412,6 +1417,9 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             if !background.text.is_empty() {
                 lines.push((group_start, background));
             }
+        }
+        if let Some((_, first)) = lines.get_mut(opening) {
+            first.standalone_background = first.background;
         }
     }
     ensure!(!lines.is_empty(), "No lyric lines found in this TTML file");

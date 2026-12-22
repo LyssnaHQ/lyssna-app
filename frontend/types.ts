@@ -350,6 +350,8 @@ export interface Line {
   reading?: Line;
   words: Word[];
   background: boolean;
+  /** A background vocal in a paragraph of its own, not answering a lead. */
+  standalone_background?: boolean;
   opposite: boolean;
   /** Genius style in a section several voices sing: the second is italic, the third bold. */
   sung_by?: "second" | "third" | "together" | `voice-${number}`;

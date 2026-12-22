@@ -4,7 +4,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  type CSSProperties,
 } from "react";
 import type { Line } from "./types";
 
@@ -569,10 +568,14 @@ function cancelBatched(key: object) {
 export const HighlighterWords = memo(function HighlighterWords({
   line,
   time,
+  readTime,
   followingStart,
 }: {
   line: Line;
   time: number;
+  /** Song time on every frame while the line is sung, for the pen to move
+   *  without rendering again. */
+  readTime?: () => number;
   followingStart?: number;
 }) {
   const pieces = useMemo(() => highlighterPieces(line, followingStart), [line, followingStart]);
@@ -592,9 +595,10 @@ export const HighlighterWords = memo(function HighlighterWords({
     // The pen glides after the song's position instead of snapping to it.
     pen = useRef({ path: 0, at: 0, drawn: false }),
     redraw = useRef<() => void>(() => {}),
+    fill = useRef<(time: number) => void>(() => {}),
+    clock = useRef<(() => number) | undefined>(undefined),
     resetInk = useRef<() => void>(() => {}),
     latest = useRef(time);
-  latest.current = time;
   const seed = line.start_ms % 997;
   useLayoutEffect(() => {
     const element = root.current,
@@ -604,6 +608,7 @@ export const HighlighterWords = memo(function HighlighterWords({
     const state = pen.current;
     const read = () => {
       const now = performance.now();
+      if (clock.current) latest.current = clock.current();
       const resized = !layout.current;
       const current = (layout.current ??= measure(element, pieces, !!floating));
       if (latest.current === -Infinity && floating) {
@@ -629,8 +634,9 @@ export const HighlighterWords = memo(function HighlighterWords({
       }
       return () => {
         if (floating) setFloatingAnchors(floating, current, seed);
+        if (clock.current) fill.current(latest.current);
         paint(sheet, current, pieces, state.path, latest.current, seed);
-        if (moving) step();
+        if (moving || clock.current) step();
       };
     };
     const step = () => batched(element, read);
@@ -653,47 +659,64 @@ export const HighlighterWords = memo(function HighlighterWords({
     const moving = new MutationObserver(() => {
       if (latest.current !== -Infinity) step();
     });
-    for (const piece of element.querySelectorAll(".highlighter-piece")) {
+    const spans = element.querySelectorAll<HTMLElement>(".highlighter-piece");
+    const fills = new Float64Array(spans.length).fill(-1);
+    fill.current = (position) => {
+      spans.forEach((span, index) => {
+        const piece = pieces[index];
+        const value = inkAt(piece, position, piece.sungEnd ?? piece.end_ms);
+        if (fills[index] === value) return;
+        fills[index] = value;
+        span.style.setProperty("--ink", `${value}`);
+        if (floating || span.hasAttribute("data-sync-layer"))
+          span.style.setProperty("--sync-ink", `${(value * 100).toFixed(2)}%`);
+      });
+    };
+    for (const piece of spans) {
       moving.observe(piece, { attributes: true, attributeFilter: ["style"] });
     }
     return () => {
       observer.disconnect();
       moving.disconnect();
+      fill.current = () => {};
       if (floating) highlighterAnchors.delete(floating);
       cancelBatched(element);
       layout.current = undefined;
     };
   }, [pieces, seed]);
+  const follows = Number.isFinite(time) ? readTime : undefined;
   useLayoutEffect(() => {
+    clock.current = follows;
+    latest.current = follows?.() ?? time;
+    fill.current(latest.current);
     // Upcoming floating words need an anchor before the pen arrives.
     if (time === -Infinity) resetInk.current();
     else redraw.current();
-  }, [pieces, time, seed]);
+  }, [pieces, time, seed, follows]);
+  const content = useMemo(() => words.map((word) => {
+    const last = word.at(-1)!;
+    const trailing = /\s$/u.test(pieces[last].text);
+    const early = word.some((index) => pieces[index].sungEnd !== undefined);
+    return (
+      <Fragment key={word[0]}>
+        <span className="highlighter-word">
+          {word.map((index) => {
+            const piece = pieces[index];
+            return <span key={index} className="highlighter-piece lyric-syllable"
+              data-start={piece.start_ms} data-end={piece.sungEnd ?? piece.end_ms}
+              data-sync-layer={early || undefined}>
+              {index === last ? piece.text.trimEnd() : piece.text}
+            </span>;
+          })}
+        </span>
+        {trailing ? " " : null}
+      </Fragment>
+    );
+  }), [words, pieces]);
   return (
     <span className="highlighter-words" ref={root}>
       <span className="highlighter-ink" aria-hidden="true" ref={ink} />
-      {words.map((word) => {
-        const last = word.at(-1)!;
-        const trailing = /\s$/u.test(pieces[last].text);
-        const early = word.some((index) => pieces[index].sungEnd !== undefined);
-        return (
-          <Fragment key={word[0]}>
-            <span className="highlighter-word">
-              {word.map((index) => {
-                const piece = pieces[index];
-                const sungEnd = piece.sungEnd ?? piece.end_ms;
-                const sung = inkAt(piece, time, sungEnd);
-                return <span key={index} className="highlighter-piece lyric-syllable"
-                  data-start={piece.start_ms} data-end={sungEnd} data-sync-layer={early || undefined}
-                  style={{ "--ink": sung, "--sync-ink": `${(sung * 100).toFixed(2)}%` } as CSSProperties}>
-                  {index === last ? piece.text.trimEnd() : piece.text}
-                </span>;
-              })}
-            </span>
-            {trailing ? " " : null}
-          </Fragment>
-        );
-      })}
+      {content}
     </span>
   );
 });

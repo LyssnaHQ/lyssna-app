@@ -89,7 +89,12 @@ export function linesOf(lines: Line[]) {
         line.start_ms,
         line.end_ms,
         line.opposite === undefined ? -1 : line.opposite ? 1 : 0,
-        line.background ? 1 : 0,
+        // 1 answers the lead above it; 2 stands on its own.
+        !line.background
+          ? 0
+          : line.standalone_background || line.section
+            ? 2
+            : 1,
         words.length,
         ...words.map((word) => word.end_ms),
       );

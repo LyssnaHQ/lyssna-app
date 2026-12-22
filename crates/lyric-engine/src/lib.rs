@@ -604,6 +604,35 @@ pub fn scroll_target(
     )
 }
 
+/// `floor` and `lead_top` are NaN when there is none, `harmonies` pairs of
+/// top and height. Returns the target and the furthest the view may go.
+#[wasm_bindgen(js_name = backingTarget)]
+pub fn backing_target(
+    base: f64,
+    floor: f64,
+    lead_top: f64,
+    harmonies: &[f64],
+    client_height: f64,
+    end: f64,
+) -> Vec<f64> {
+    let known = |value: f64| (!value.is_nan()).then_some(value);
+    let rows: Vec<(f64, f64)> = harmonies
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[top, height]| (top, height))
+        .collect();
+    let (target, limit) = view::backing_target(
+        base,
+        known(floor),
+        known(lead_top),
+        &rows,
+        client_height,
+        end,
+    );
+    vec![target, limit]
+}
+
 #[wasm_bindgen(js_name = heldTarget)]
 pub fn held_target(target: f64, line_top: f64, card: bool, focus: f64, end: f64) -> f64 {
     view::held_target(target, line_top, card, focus, end)
@@ -1539,6 +1568,19 @@ mod tests {
             })
         );
         assert_eq!(vocal_gaps(&lines).len(), 1);
+    }
+
+    #[test]
+    fn no_waiting_dots_between_a_lead_and_the_backing_vocal_answering_it() {
+        let mut answer = line(8000.0, 9000.0);
+        answer.background = true;
+        answer.attached = true;
+        let mut lines = [line(1000.0, 3000.0), answer, line(13000.0, 14000.0)];
+        assert_eq!(vocal_gap(&lines, 5000.0), None);
+        let gap = vocal_gap(&lines, 10000.0).unwrap();
+        assert_eq!((gap.start, gap.end, gap.after), (9000.0, 13000.0, 1));
+        lines[1].attached = false;
+        assert_eq!(vocal_gap(&lines, 5000.0).unwrap().after, 0);
     }
 
     #[test]

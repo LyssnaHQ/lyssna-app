@@ -18239,6 +18239,101 @@ test("the lyrics popout shows the song, its lyrics and a seek bar", async ({
     .toMatchObject({ request: { command: "seek" }, target: "native" });
 });
 
+test("the lyrics popout says when a control fails", async ({ page }) => {
+  await startClient(page);
+  await page.goto("/?view=lyrics-popout");
+  const popout = page.locator(".lyrics-popout");
+  await expect(popout.locator(".lyrics-popout-title strong")).toHaveText(
+    track.name,
+  );
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    internals.invoke = (command: string, ...rest: unknown[]) =>
+      command === "player"
+        ? Promise.reject("the device is offline")
+        : invoke(command, ...rest);
+  });
+  await page.mouse.move(400, 300);
+  await page.mouse.move(420, 320);
+  await popout.getByRole("button", { name: "Next song" }).click();
+  await expect(popout.locator(".toast.error")).toContainText(
+    "the device is offline",
+  );
+  await popout.getByRole("button", { name: "Dismiss notification" }).click();
+  await expect(popout.locator(".toast")).toHaveCount(0);
+});
+
+test("a short rewind leaves the lyrics where they are and browsing sharpens them", async ({
+  page,
+}) => {
+  await startClient(page);
+  await showLyrics(page);
+  const at = (position_ms: number) =>
+    page.evaluate(
+      ({ uri, position_ms }) =>
+        (window as any).__clientTest.emit({
+          type: "native_position",
+          uri,
+          position_ms,
+          playing: false,
+          observed_at: Date.now(),
+        }),
+      { uri: track.uri, position_ms },
+    );
+  await page.evaluate((uri) => {
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Imported TTML",
+        synced: true,
+        instrumental: false,
+        lines: Array.from({ length: 40 }, (_, index) => ({
+          text: `Rewind line ${index + 1}`,
+          start_ms: index * 2000,
+          end_ms: (index + 1) * 2000,
+          translation: "",
+          romanization: "",
+          words: [],
+          background: false,
+          opposite: false,
+        })),
+      },
+    });
+  }, track.uri);
+  const flow = page.locator(".lyrics-page .lyric-scroll");
+  const rest = async () => {
+    let last = -1;
+    await expect
+      .poll(async () => {
+        const before = last;
+        last = await flow.evaluate((node) => node.scrollTop);
+        return Math.abs(last - before);
+      })
+      .toBeLessThan(0.1);
+    return last;
+  };
+  const active = page.locator(".lyrics-page .lyric-line.active");
+  await at(40_500);
+  await expect(active).toHaveText("Rewind line 21");
+  await page.waitForTimeout(600);
+  const before = await rest();
+  await at(39_700);
+  await expect(active).toHaveText("Rewind line 20");
+  await page.waitForTimeout(400);
+  expect(Math.abs((await rest()) - before)).toBeLessThan(1);
+  await at(35_000);
+  await expect(active).toHaveText("Rewind line 18");
+  await page.waitForTimeout(800);
+  expect(await rest()).toBeLessThan(before - 20);
+  const far = page.locator(".lyrics-page .lyric-line").nth(21);
+  await expect(far).not.toHaveCSS("filter", "blur(0px)");
+  await flow.hover();
+  await page.mouse.wheel(0, 1200);
+  await expect(far).toHaveCSS("filter", "blur(0px)");
+});
+
 test("lyrics open on the current line instead of sliding up to it", async ({
   page,
 }) => {

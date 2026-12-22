@@ -588,6 +588,33 @@ export function artistNames(singer) {
 }
 
 /**
+ * `floor` and `lead_top` are NaN when there is none, `harmonies` pairs of
+ * top and height. Returns the target and the furthest the view may go.
+ * @param {number} base
+ * @param {number} floor
+ * @param {number} lead_top
+ * @param {Float64Array} harmonies
+ * @param {number} client_height
+ * @param {number} end
+ * @returns {Float64Array}
+ */
+export function backingTarget(base, floor, lead_top, harmonies, client_height, end) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(harmonies, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.backingTarget(retptr, base, floor, lead_top, ptr0, len0, client_height, end);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v2 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @param {Float64Array} body
  * @param {Float64Array} rect
  * @returns {boolean}

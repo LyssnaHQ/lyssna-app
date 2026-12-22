@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { releaseCanvas } from "./release-canvas";
 
 /* Three slow colour fields drawn on the GPU. Colour is computed in floating
    point and dithered per pixel before output; CSS gradients this faint
@@ -98,6 +99,7 @@ export function SetupAmbience({ still }: { still: boolean }) {
       cancelAnimationFrame(frame);
       resize?.disconnect();
       delete element.dataset.ready;
+      releaseCanvas(element);
     };
   }, [still]);
   return (

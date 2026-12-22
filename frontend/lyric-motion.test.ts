@@ -135,6 +135,28 @@ it("puts interlude dots on the side of the upcoming singer", () => {
   expect(vocalGaps(lines)[0].opposite).toBe(true);
   expect(vocalGap(lines, 9000)?.opposite).toBe(false);
 });
+it("shows no dots between a lead and the backing vocal answering it", () => {
+  const line = (start_ms: number, extra: Partial<Line> = {}): Line => ({
+    start_ms,
+    end_ms: start_ms + 1000,
+    words: [],
+    text: "Line",
+    translation: "",
+    romanization: "",
+    background: false,
+    opposite: false,
+    ...extra,
+  });
+  const gapsWith = (extra: Partial<Line>) =>
+    vocalGaps([
+      line(0),
+      line(6000, { background: true, ...extra }),
+      line(12000),
+    ]).map((gap) => gap.after);
+  expect(gapsWith({})).toEqual([1]);
+  expect(gapsWith({ standalone_background: true })).toEqual([0, 1]);
+  expect(gapsWith({ section: "Chorus" })).toEqual([0, 1]);
+});
 it("keeps countdown layout after every overlapping vocal in the preceding section", () => {
   const lines = [
     { start_ms: 5000, end_ms: 6000 },

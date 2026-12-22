@@ -3937,6 +3937,13 @@ small {
 .lyric-section.opposite {
   text-align: right;
 }
+/* Sharp while browsing, and at once, as blur is slow to redraw on a scroll. */
+.lyrics-display[data-following="false"]
+  > .lyric-scroll
+  > :is(.lyric-line, .lyric-section) {
+  --blur: 0px !important;
+  transition-property: opacity;
+}
 .lyric-section-dot {
   margin-inline: 0.45em;
 }

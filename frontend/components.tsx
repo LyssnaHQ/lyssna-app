@@ -685,15 +685,14 @@ const VOICE_FADE_MS = 500;
 
 /**
  * When lyrics must render again as the song plays: as a line, word, or vocal
- * gap starts or ends, and a few times a second. The animator and countdown
- * move between those on their own. Undefined where every frame is needed, as
- * for the highlighter's pen.
+ * gap starts or ends, and a few times a second. The animator, countdown and
+ * highlighter's pen move between those on their own.
  */
 export function lyricMoments(
   lyrics: Lyrics | null | undefined,
   settings: Settings,
 ): ((time: number) => string) | undefined {
-  if (!lyrics?.synced || settings.lyrics_highlighter) return;
+  if (!lyrics?.synced) return;
   const early = settings.lyrics_early_scroll
     ? (settings.lyrics_early_scroll_ms ?? 200)
     : 0;
@@ -741,7 +740,6 @@ export function useLyricClock(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       lyrics,
-      settings.lyrics_highlighter,
       settings.lyrics_early_scroll,
       settings.lyrics_early_scroll_ms,
     ],
@@ -757,6 +755,8 @@ export function useLyricClock(
   return { time, readTime: wait ? undefined : readTime };
 }
 
+/** Song time takes this long to reach a clicked line. */
+const LINE_SEEK_SETTLE_MS = 750;
 /** A clicked Space Gravity word starts this far early, so a device's
  *  fade-in after a seek ends as it begins. */
 const SEEK_FADE_LEAD_MS = 300;
@@ -820,6 +820,9 @@ export function LyricsDisplay({
     setFollowing(false);
   }, [scroller]);
   const lines = useRef<(HTMLButtonElement | null)[]>([]);
+  const animator = useRef<LyricAnimator>(undefined);
+  /** A clicked line scrolls there even when it is only just behind. */
+  const lineSeekUntil = useRef(0);
   const seek = useRef(onSeek);
   useLayoutEffect(() => {
     seek.current = onSeek;
@@ -859,6 +862,9 @@ export function LyricsDisplay({
         click: () => {
           if (lyrics.synced) {
             seek.current(line.start_ms);
+            lineSeekUntil.current = performance.now() + LINE_SEEK_SETTLE_MS;
+            const row = lines.current[index];
+            if (row) animator.current?.revealWords(line.start_ms, row);
             const { playing, positionMs } = transport.current;
             if (!playing) setPausedLine({ line, index, from: positionMs });
             setFollowing(true);
@@ -903,6 +909,30 @@ export function LyricsDisplay({
     };
   };
   const waiting = useRef<HTMLDivElement>(null);
+  // Early scroll follows the line about to be sung; highlighting still
+  // follows the real song time.
+  const scrollTime =
+    lyricTime +
+    (cueLine === undefined && settings.lyrics_early_scroll
+      ? (settings.lyrics_early_scroll_ms ?? 200)
+      : 0);
+  // A short rewind, such as a corrected position, leaves the view where it
+  // is until the song catches up. The words still follow the song.
+  const followed = useRef({ lyrics, position: positionMs, time: scrollTime });
+  const rewound = followed.current.position - positionMs;
+  const holdScroll =
+    lyrics.synced &&
+    following &&
+    selected === undefined &&
+    followed.current.lyrics === lyrics &&
+    rewound > 0 &&
+    !engine.positionJumped(followed.current.position, positionMs) &&
+    performance.now() >= lineSeekUntil.current;
+  const followPosition = holdScroll ? followed.current.position : positionMs;
+  const followTime = holdScroll ? followed.current.time : scrollTime;
+  useLayoutEffect(() => {
+    followed.current = { lyrics, position: followPosition, time: followTime };
+  }, [lyrics, followPosition, followTime]);
   const introFrom = Math.min(0, songStartMs);
   const gaps = useMemo(() => {
     const list = vocalGaps(lyrics.lines).map((item) =>
@@ -921,7 +951,7 @@ export function LyricsDisplay({
   }, [lyrics, introFrom]);
   const found =
     lyrics.synced && selected === undefined
-      ? vocalGap(lyrics.lines, positionMs)
+      ? vocalGap(lyrics.lines, followPosition)
       : undefined;
   const intro = gaps.get(-1);
   const gap =
@@ -930,8 +960,8 @@ export function LyricsDisplay({
       intro &&
       lyrics.synced &&
       selected === undefined &&
-      positionMs >= intro.start &&
-      positionMs < intro.end)
+      followPosition >= intro.start &&
+      followPosition < intro.end)
       ? intro
       : found;
   const waitingDots = (item: VocalGap) => {
@@ -952,16 +982,22 @@ export function LyricsDisplay({
       />
     );
   };
-  // Early scroll follows the line about to be sung; highlighting still
-  // follows the real song time.
-  const scrollTime =
-    lyricTime +
-    (cueLine === undefined && settings.lyrics_early_scroll
-      ? (settings.lyrics_early_scroll_ms ?? 200)
-      : 0);
   const song = linesOf(lyrics.lines);
   const active = Array.from(song.activeLines(scrollTime));
-  const primary = song.primaryLine(scrollTime, selected ?? -1);
+  const primary = song.primaryLine(followTime, selected ?? -1);
+  const followedLines = holdScroll
+    ? Array.from(song.activeLines(followTime))
+    : active;
+  /** Backing vocals being sung below the current line. */
+  const backing = followedLines
+    .filter((index) => index > primary && lyrics.lines[index].background)
+    .join(",");
+  const firstLead = followedLines.find(
+    (index) => !lyrics.lines[index].background,
+  );
+  /** How far down the view went for backing vocals. It stays there as they
+   *  finish, until the current line reaches it. */
+  const backingFloor = useRef<number>(undefined);
   useEffect(() => {
     setFollowing(true);
   }, [lyrics]);
@@ -972,7 +1008,6 @@ export function LyricsDisplay({
   const positionJumped = engine.positionJumped(lastPosition.current, lyricTime);
   if (positionJumped) jumped.current = true;
   lastPosition.current = lyricTime;
-  const animator = useRef<LyricAnimator>(undefined);
   // New springs pick up the animator preset's curves and tuning.
   const tuning = JSON.stringify(settings.lyrics_animator ?? {});
   useLayoutEffect(() => {
@@ -1048,6 +1083,12 @@ export function LyricsDisplay({
         !!lyrics.lines[gap.after + 1]?.background,
       line =
         gap && !waitInBackground ? waiting.current : lines.current[primary];
+    const followsBacking =
+      following && selected === undefined && !gap && lyrics.synced;
+    if (!followsBacking || jumped.current || before.lyrics !== lyrics)
+      backingFloor.current = undefined;
+    const harmonies = followsBacking && backing ? backing.split(",") : [];
+    const lead = firstLead === undefined ? null : lines.current[firstLead];
     if (!container || !line || !lyrics.synced) {
       scroller.velocity = 0;
       return;
@@ -1113,6 +1154,25 @@ export function LyricsDisplay({
         ":scope > .lyric-end-credits",
       );
       const end = container.scrollHeight - container.clientHeight;
+      let furthest = end;
+      if (harmonies.length || backingFloor.current !== undefined) {
+        const base = scroller.target;
+        [scroller.target, furthest] = engine.backingTarget(
+          base,
+          backingFloor.current ?? NaN,
+          lead?.offsetTop ?? NaN,
+          Float64Array.from(
+            harmonies.flatMap((index) => {
+              const row = lines.current[Number(index)];
+              return [row?.offsetTop ?? 0, row?.offsetHeight ?? 0];
+            }),
+          ),
+          container.clientHeight,
+          end,
+        );
+        backingFloor.current =
+          scroller.target > base ? scroller.target : undefined;
+      }
       // Read from the row above: held credits are sticky, which moves
       // their own offsetTop.
       const above = credits?.previousElementSibling as HTMLElement | null;
@@ -1128,7 +1188,7 @@ export function LyricsDisplay({
           line.offsetTop,
           card,
           focus,
-          end,
+          Math.min(end, furthest),
         );
       // The dots grow over half a second; a spring chasing them would let
       // the credits dip out of view first. Shifting in the same frame keeps
@@ -1250,6 +1310,7 @@ export function LyricsDisplay({
     const observer = new ResizeObserver(retarget);
     observer.observe(container);
     observer.observe(line);
+    if (lead && lead !== line) observer.observe(lead);
     container
       .querySelectorAll(".lyric-wait, :scope > .lyric-end-credits")
       .forEach((row) => observer.observe(row));
@@ -1263,6 +1324,8 @@ export function LyricsDisplay({
     };
   }, [
     primary,
+    backing,
+    firstLead,
     following,
     lyrics,
     settings.reduce_motion,
@@ -1452,6 +1515,7 @@ export function LyricsDisplay({
                   playing,
                   lyricTime,
                 )}
+                readTime={highlighter ? follows : undefined}
                 translation={settings.lyrics_translations}
               />
               {gaps.has(index) && waitingDots(gaps.get(index)!)}
@@ -2002,6 +2066,7 @@ const LyricRow = memo(function LyricRow({
   voiceRgb,
   voiceRgbs,
   time,
+  readTime,
   translation,
   index,
 }: {
@@ -2020,6 +2085,7 @@ const LyricRow = memo(function LyricRow({
   voiceRgb?: string;
   voiceRgbs?: readonly string[];
   time: number;
+  readTime?: () => number;
   translation?: boolean;
 }) {
   return (
@@ -2044,7 +2110,7 @@ const LyricRow = memo(function LyricRow({
     >
       <span className="lyric-main">
         {highlighter ? (
-          <HighlighterWords line={line} time={time} />
+          <HighlighterWords line={line} time={time} readTime={readTime} />
         ) : (
           <LyricWords line={line} voiceRgbs={voiceRgbs} />
         )}
@@ -2336,6 +2402,33 @@ function DJLyricsPage({
           song starts.
         </p>
       </div>
+      {immersive && (
+        <div className="lyrics-fullscreen-controls">
+          <div className="lyrics-fullscreen-buttons">
+            <button
+              className="icon-button lyrics-fullscreen-skip"
+              title="Previous song"
+              onClick={() => onPlayer({ command: "previous" })}
+            >
+              <SkipPreviousIcon />
+            </button>
+            <button
+              className="icon-button lyrics-fullscreen-play"
+              aria-label={playing ? "Pause" : "Play"}
+              onClick={() => onPlayer({ command: playing ? "pause" : "play" })}
+            >
+              {playing ? <FullscreenPauseIcon /> : <FullscreenPlayIcon />}
+            </button>
+            <button
+              className="icon-button lyrics-fullscreen-skip"
+              title="Next song"
+              onClick={() => onPlayer({ command: "next" })}
+            >
+              <SkipNextIcon />
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -2386,33 +2479,6 @@ function AdLyricsPage({
           <span className="player-ad-countdown">Skip in {ad.skip_in_sec}s</span>
         ) : null}
       </div>
-      {immersive && (
-        <div className="lyrics-fullscreen-controls">
-          <div className="lyrics-fullscreen-buttons">
-            <button
-              className="icon-button lyrics-fullscreen-skip"
-              title="Previous song"
-              onClick={() => onPlayer({ command: "previous" })}
-            >
-              <SkipPreviousIcon />
-            </button>
-            <button
-              className="icon-button lyrics-fullscreen-play"
-              aria-label={playing ? "Pause" : "Play"}
-              onClick={() => onPlayer({ command: playing ? "pause" : "play" })}
-            >
-              {playing ? <FullscreenPauseIcon /> : <FullscreenPlayIcon />}
-            </button>
-            <button
-              className="icon-button lyrics-fullscreen-skip"
-              title="Next song"
-              onClick={() => onPlayer({ command: "next" })}
-            >
-              <SkipNextIcon />
-            </button>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
@@ -2744,7 +2810,6 @@ function SongLyricsPage({
     [
       state.lyrics,
       state.settings.space_gravity,
-      state.settings.lyrics_highlighter,
       state.settings.lyrics_early_scroll,
       state.settings.lyrics_early_scroll_ms,
     ],
@@ -3311,6 +3376,7 @@ function SongLyricsPage({
                   onPlayer({
                     command: "seek",
                     positionMs:
+                      state.playback.is_playing &&
                       state.settings.lyrics_seek_compensation !== false
                         ? lyricSeekTarget(lyricSeek(state, positionMs))
                         : lyricSeek(state, positionMs),

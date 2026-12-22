@@ -824,6 +824,7 @@ mod tests {
                 ("Rewind, rewind", true)
             ]
         );
+        assert!(lyrics.lines.iter().all(|line| !line.standalone_background));
     }
 
     #[test]
@@ -832,7 +833,7 @@ mod tests {
         let lyrics = parse_ttml(text, 10_000).unwrap();
         assert_eq!(lyrics.lines.len(), 1);
         assert_eq!(lyrics.lines[0].text, "Fresh");
-        assert!(lyrics.lines[0].background);
+        assert!(lyrics.lines[0].background && lyrics.lines[0].standalone_background);
         assert_eq!(lyrics.lines[0].section.as_deref(), Some("Intro"));
     }
 
