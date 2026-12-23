@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { useLyricSizeStyle } from "./lyric-size";
 import { isThisComputer } from "./local-device";
 import { contextName } from "./playing-context";
 import { fillFromKnown, knownTracks } from "./queue-fill";
@@ -1362,10 +1363,13 @@ export function LyricsDisplay({
       setFollowing(true);
   }, [positionMs, following, primary, lyrics.synced]);
   const highlighter = !!settings.lyrics_highlighter && lyrics.synced;
-  const showSections = settings.lyrics_sections !== false;
+  const lyricSizeStyle = useLyricSizeStyle(settings.lyric_size);
+  const singerColours = settings.lyrics_sections !== false;
+  const showSections =
+    singerColours && settings.lyrics_section_headings !== false;
   const songVoices = useMemo(
-    () => (showSections ? resolveSongVoices(lyrics.lines) : undefined),
-    [lyrics, showSections],
+    () => (singerColours ? resolveSongVoices(lyrics.lines) : undefined),
+    [lyrics, singerColours],
   );
   // Like Lyssna Lyrics: a singer's tint holds while the line is sung, then
   // fades linearly on song time, so pausing mid-fade freezes it.
@@ -1417,11 +1421,7 @@ export function LyricsDisplay({
       data-following={following}
       style={
         {
-          ...(compact
-            ? {}
-            : {
-                "--lyric-size": `${Math.round(settings.lyric_size * 1.6)}px`,
-              }),
+          ...(compact ? {} : lyricSizeStyle),
           ...(highlighter
             ? {
                 "--highlighter-ink": markerColour(
@@ -2830,6 +2830,7 @@ function SongLyricsPage({
     track = state.playback.item;
   const shift = offset - wait;
   const readTime = useCallback(() => read() + shift, [read, shift]);
+  const lyricSizeStyle = useLyricSizeStyle(state.settings.lyric_size);
   const seasonal = seasonalSettings(state.settings);
   const winter = useWinter(
     seasonal.snowfall,
@@ -3185,7 +3186,7 @@ function SongLyricsPage({
       style={
         {
           // Shared by the lyric lines and, in Space Gravity, its countdown.
-          "--lyric-size": `${Math.round(state.settings.lyric_size * 1.6)}px`,
+          ...lyricSizeStyle,
           "--lyrics-cover-color": coverColour,
           ...(background === "color" ? { "--hero": coverColour } : {}),
         } as CSSProperties

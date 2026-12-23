@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useLyricSizeStyle } from "./lyric-size";
 import "./styles.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Heart, X } from "lucide-react";
@@ -77,6 +78,7 @@ export function LyricsPopout() {
     const timer = setTimeout(() => dispatch({ type: "toast_clear" }), 6000);
     return () => clearTimeout(timer);
   }, [state.toast, dispatch]);
+  const lyricSizeStyle = useLyricSizeStyle(state.settings.lyric_size);
   const motion = useMotionCover(
     track,
     state.settings.animated_covers !== false && !state.settings.reduce_motion,
@@ -105,7 +107,7 @@ export function LyricsPopout() {
       style={
         {
           ...fonts,
-          "--lyric-size": `${Math.round(state.settings.lyric_size * 1.6)}px`,
+          ...lyricSizeStyle,
         } as CSSProperties
       }
     >

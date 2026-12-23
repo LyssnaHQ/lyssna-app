@@ -3631,7 +3631,7 @@ small {
   padding-inline: 0.4em;
 }
 .lyrics-title .song-title {
-  font-size: clamp(22px, 2.9cqw, 38px);
+  font-size: calc(clamp(22px, 2.9cqw, 38px) * var(--lyrics-display-scale, 1));
   font-weight: var(--custom-lyric-weight, 780);
   line-height: 1.35;
   letter-spacing: -0.8px;
@@ -3641,7 +3641,7 @@ small {
   justify-content: center;
   align-items: baseline;
   min-width: 0;
-  font-size: clamp(14px, 1.8cqw, 21px);
+  font-size: calc(clamp(14px, 1.8cqw, 21px) * var(--lyrics-display-scale, 1));
   margin-top: 10px;
   color: light-dark(#131313cf, #ecececcf);
   text-align: center;
@@ -3703,7 +3703,7 @@ small {
   margin-inline: 0;
 }
 .lyrics-page.narrow .lyrics-title .song-title {
-  font-size: 20px;
+  font-size: calc(20px * var(--lyrics-display-scale, 1));
 }
 /* Left-aligned, the marquee's italic padding pushed the title in from the
    year beside the artists. Pull it back by that padding so the text lines
@@ -3713,7 +3713,7 @@ small {
 }
 .lyrics-page.narrow .lyrics-artists {
   justify-content: flex-start;
-  font-size: 14px;
+  font-size: calc(14px * var(--lyrics-display-scale, 1));
   margin: 2px 0 0;
   align-self: start;
 }
@@ -9019,14 +9019,14 @@ button.contributor-avatar {
   min-width: 0;
 }
 .lyrics-popout-title strong {
-  font-size: 17px;
+  font-size: calc(17px * var(--lyrics-display-scale, 1));
   font-weight: 800;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .lyrics-popout-title span {
-  font-size: 14px;
+  font-size: calc(14px * var(--lyrics-display-scale, 1));
   color: light-dark(rgb(0 0 0 / 0.75), rgb(255 255 255 / 0.75));
   overflow: hidden;
   text-overflow: ellipsis;
