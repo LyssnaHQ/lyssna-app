@@ -11386,14 +11386,17 @@ const CLOSE_SHEET: &str = "lyssna-close";
 /// its navigation handler acts on instead.
 const SONG_SHEET_SCRIPT: &str = r##"(() => {
   if (window.top !== window) return;
+  const local = location.origin !== "https://lyssna.org";
+  const shown = () => new URL((local && new URLSearchParams(location.search).get("page")) || location.href);
   const go = (marker) => {
-    const page = new URL(location.href);
+    const page = shown();
     page.searchParams.set(marker, "1");
     location.href = page.href;
   };
   const icon = (paths, size = 15) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const add = () => {
     if (document.getElementById("lyssna-sheet-actions")) return;
+    const kind = shown().pathname.startsWith("/song/") ? "song page" : "profile";
     const bar = document.createElement("div");
     bar.id = "lyssna-sheet-actions";
     bar.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;display:flex;align-items:center;gap:8px";
@@ -11410,7 +11413,7 @@ const SONG_SHEET_SCRIPT: &str = r##"(() => {
     };
     bar.append(
       button("Open in browser", `${icon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>')} Open in browser`, "lyssna-browser"),
-      button("Close Lyssna song page", icon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 18), "lyssna-close"),
+      button(`Close Lyssna ${kind}`, icon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 18), "lyssna-close"),
     );
     document.body.append(bar);
     const edge = () => document.documentElement.style.setProperty(
@@ -11526,6 +11529,45 @@ async fn open_profile_page(
 ) -> std::result::Result<(), String> {
     open_site_sheet(app, caller, profile_page_url(&user))
 }
+/// The app's own page a sheet opens on: a skeleton until lyssna.org answers,
+/// or a message when it can't be reached.
+const SHEET_PAGE: &str = "site-sheet.html";
+struct SheetPages {
+    local: Option<url::Url>,
+    site: url::Url,
+}
+fn is_sheet_page(url: &url::Url) -> bool {
+    url.path().trim_start_matches('/') == SHEET_PAGE
+        && matches!(
+            url.host_str(),
+            Some("tauri.localhost" | "localhost" | "127.0.0.1")
+        )
+}
+/// Swaps the browser's own error page, or a skeleton that has waited too
+/// long, for the sheet's message.
+fn show_sheet_failure(window: &tauri::WebviewWindow, pages: &Arc<Mutex<SheetPages>>, late: bool) {
+    let pages = pages.clone();
+    let sheet = window.clone();
+    let _ = window.eval_with_callback("location.href", move |found| {
+        let shown = serde_json::from_str::<String>(&found)
+            .ok()
+            .and_then(|href| url::Url::parse(&href).ok());
+        let Ok(pages) = pages.lock() else { return };
+        let waiting = shown.as_ref().is_some_and(is_sheet_page);
+        let failed = shown.is_some_and(|url| {
+            url.scheme() == "chrome-error"
+                || (late && waiting && !url.query_pairs().any(|(key, _)| key == "failed"))
+        });
+        if let (true, Some(mut target)) = (failed, pages.local.clone()) {
+            target
+                .query_pairs_mut()
+                .clear()
+                .append_pair("page", pages.site.as_str())
+                .append_pair("failed", "");
+            let _ = sheet.navigate(target);
+        }
+    });
+}
 fn open_site_sheet(
     app: tauri::AppHandle,
     caller: tauri::WebviewWindow,
@@ -11539,7 +11581,21 @@ fn open_site_sheet(
         }
         let main = caller;
         let listens = app.clone();
-        let window = webview_window(&app, LABEL, tauri::WebviewUrl::External(url))
+        let still = lock(&app.state::<Desktop>().0.snapshot)?
+            .settings
+            .reduce_motion;
+        let local = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("page", url.as_str())
+            .extend_pairs(still.then_some(("still", "")))
+            .finish();
+        let asked = Arc::new(Mutex::new(SheetPages {
+            local: None,
+            site: url,
+        }));
+        let visits = asked.clone();
+        let loads = asked.clone();
+        let start = tauri::WebviewUrl::App(format!("{SHEET_PAGE}?{local}").into());
+        let window = webview_window(&app, LABEL, start)
             .title("Lyssna lyrics")
             .decorations(false)
             .resizable(false)
@@ -11575,6 +11631,15 @@ fn open_site_sheet(
                     && url.host_str() == Some("lyssna.org")
                     && (url.path().starts_with("/song/") || is_profile_path(url.path()))
                 {
+                    if let Ok(mut pages) = visits.lock() {
+                        pages.site = url.clone();
+                    }
+                    return true;
+                }
+                if is_sheet_page(url) {
+                    if let Ok(mut pages) = visits.lock() {
+                        pages.local.get_or_insert_with(|| url.clone());
+                    }
                     return true;
                 }
                 if url.scheme() == "https" {
@@ -11582,7 +11647,17 @@ fn open_site_sheet(
                 }
                 false
             })
+            .on_page_load(move |window, load| {
+                if matches!(load.event(), tauri::webview::PageLoadEvent::Finished) {
+                    show_sheet_failure(&window, &loads, false);
+                }
+            })
             .build()?;
+        let late = window.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            show_sheet_failure(&late, &asked, true);
+        });
         if let Err(problem) = place_sheet(&main, &window, 1200., 860.) {
             let _ = window.close();
             return Err(problem);
@@ -13789,6 +13864,23 @@ mod tests {
         );
         for bad in ["", "admin", "me", "../account", "a/b", "x", "name?q=1"] {
             assert!(profile_page_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_the_apps_own_sheet_page_opens_beside_the_site() {
+        for (address, own) in [
+            ("http://tauri.localhost/site-sheet.html?page=x", true),
+            ("tauri://localhost/site-sheet.html", true),
+            ("http://127.0.0.1:1420/site-sheet.html", true),
+            ("http://tauri.localhost/index.html", false),
+            ("https://example.com/site-sheet.html", false),
+        ] {
+            assert_eq!(
+                is_sheet_page(&url::Url::parse(address).unwrap()),
+                own,
+                "{address}"
+            );
         }
     }
 

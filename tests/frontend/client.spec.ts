@@ -29645,3 +29645,35 @@ test("rainbow lyrics run one gradient along each row", async ({ page }) => {
   );
   await expect(row.locator(".lyric-main")).toHaveCSS("animation-name", "none");
 });
+
+test("a site sheet shows its skeleton, then the page, or says it could not load", async ({
+  page,
+}) => {
+  const site = "https://lyssna.org/song/0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
+  const sheet = (address: string, more = "") =>
+    page.goto(`/site-sheet.html?page=${encodeURIComponent(address)}${more}`, {
+      waitUntil: "commit",
+    });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("https://lyssna.org/**", async (route) => {
+    await held;
+    await route.fulfill({
+      contentType: "text/html",
+      body: "<h1>The song</h1>",
+    });
+  });
+  await sheet(site);
+  await expect(page.locator(".song-skeleton")).toBeVisible();
+  await page.screenshot({ path: "target/diagnostics/sheet-song.png" });
+  answer();
+  await expect(page.getByText("The song", { exact: true })).toBeVisible();
+  await sheet("https://lyssna.org/Someone", "&failed=");
+  await expect(page.getByRole("alert")).toContainText("profile couldn’t load");
+  await page.screenshot({ path: "target/diagnostics/sheet-failed.png" });
+  // Only lyssna.org is ever opened from here.
+  await sheet("https://example.com/Someone");
+  await expect(page.locator(".profile-skeleton")).toBeVisible();
+  await page.screenshot({ path: "target/diagnostics/sheet-profile.png" });
+  expect(page.url()).toContain("site-sheet.html");
+});
