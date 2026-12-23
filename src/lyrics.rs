@@ -538,6 +538,8 @@ fn fetch_sources(
     let song_source = crate::lyric_sources::song_source(&track.uri);
     let (client, track, native) = (client.clone(), track.clone(), native.clone());
     let sources = crate::lyric_sources::enabled();
+    let uncurated = matches!(pick, SourcePick::Shown { .. })
+        && crate::lyric_sources::UNCURATED.load(std::sync::atomic::Ordering::Relaxed);
     let fetch = move |source: &str| -> Result<Lyrics> {
         let is_ytm = track.uri.starts_with("ytm:track:");
         let is_spotify = track.uri.starts_with("spotify:track:");
@@ -583,19 +585,24 @@ fn fetch_sources(
             "lrclib" => cache.get("lrclib", &|| crate::lyric_sources::lrclib(&client, &track)),
             // Renamed when background brackets parsing changed, and again
             // when line-by-line Apple Music lyrics stopped being credited.
-            "lyssna" => cache.get("lyssna-4", &|| {
-                crate::lyssna_lyrics::fetch_with_isrcs(
-                    &client,
-                    || {
-                        if track.is_local || is_ytm {
-                            crate::local_isrc::resolve_non_spotify_all(&client, &track)
-                        } else {
-                            native.isrc(&track.uri).ok().flatten().into_iter().collect()
-                        }
-                    },
-                    &track,
-                )
-            }),
+            "lyssna" => {
+                let isrcs = || {
+                    if track.is_local || is_ytm {
+                        crate::local_isrc::resolve_non_spotify_all(&client, &track)
+                    } else {
+                        native.isrc(&track.uri).ok().flatten().into_iter().collect()
+                    }
+                };
+                if uncurated {
+                    cache.get("lyssna-open", &|| {
+                        crate::lyssna_lyrics::fetch_uncurated(&client, isrcs, &track)
+                    })
+                } else {
+                    cache.get("lyssna-4", &|| {
+                        crate::lyssna_lyrics::fetch_with_isrcs(&client, isrcs, &track)
+                    })
+                }
+            }
             // Renamed when parsing changed, and again when model-timed
             // syncs were marked.
             "lrcred" => {

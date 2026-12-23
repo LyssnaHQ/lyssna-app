@@ -292,6 +292,7 @@ export interface Settings {
   lyrics_escape_exits?: boolean;
   lyrics_source_order?: string[];
   lrcred_allow_ai_syncs?: boolean;
+  lyrics_display_uncurated?: boolean;
   unison_spotify?: boolean;
   fullscreen_video_background?: boolean;
   lyrics_sources_disabled?: string[];
@@ -383,6 +384,8 @@ export interface Lyrics {
   split_words?: boolean;
   /** Lyssna cut or corrected these words' syllables for playback. */
   syllable_splits?: boolean;
+  /** A Lyssna sync still waiting for review. */
+  uncurated?: boolean;
   /** Line boundaries were estimated from static text and track duration. */
   estimated_lines?: boolean;
   /** Lyssna community members credited, largest share first. */

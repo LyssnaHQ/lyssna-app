@@ -15744,6 +15744,35 @@ test("lyrics show a loading skeleton until they arrive or fail", async ({
     .toBe(false);
 });
 
+test("lyrics awaiting review say they are not curated yet", async ({ page }) => {
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const emit = (uncurated: boolean) =>
+    page.evaluate(
+      ({ uri, uncurated }) =>
+        (window as any).__clientTest.emit({
+          type: "lyrics",
+          uri,
+          lyrics: {
+            source: "lyssna",
+            synced: true,
+            uncurated,
+            credits: [{ user_id: "a", username: "maker", share: 0 }],
+            lines: [
+              { start_ms: 0, end_ms: 9000, text: "Hello there", words: [] },
+            ],
+          },
+        }),
+      { uri: track.uri, uncurated },
+    );
+  await emit(true);
+  const credit = page.locator(".lyrics-page .lyric-source").first();
+  await expect(credit).toContainText("not yet been curated");
+  await emit(false);
+  await expect(credit).toContainText("maker");
+  await expect(credit).not.toContainText("curated");
+});
+
 test("credits follow a duet that ends on the right when asked", async ({
   page,
 }) => {

@@ -1407,6 +1407,12 @@ export function SettingsWindow({
         <option value="bottom">Bottom</option>
       </select>
     </SettingRow>,
+    flag(
+      "lyrics_display_uncurated",
+      "Display uncurated lyrics",
+      "Show Lyssna syncs that are still waiting for review, where a song has one. A note under the lyrics says so.",
+      "lyssna community pending approval review uncurated",
+    ),
     <SettingRow
       key="always-show"
       label="Always show in full screen"
@@ -2836,7 +2842,7 @@ export function SettingsWindow({
     [
       "Sources",
       "Providers and imports",
-      rowsFor("sources", "ttml", "database"),
+      rowsFor("sources", "lyrics_display_uncurated", "ttml", "database"),
     ],
     [
       "Sources",

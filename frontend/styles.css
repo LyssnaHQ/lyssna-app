@@ -2524,6 +2524,10 @@ small {
   font-size: 14px;
   padding: 0;
 }
+.lyrics-curation-note {
+  display: block;
+  margin-top: 0.3em;
+}
 .lyric-source.expanded > span {
   display: block;
   margin-top: 8px;

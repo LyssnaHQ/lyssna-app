@@ -41,6 +41,9 @@ pub struct Lyrics {
     /// lrc.red says a model timed this sync rather than a person.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub timing_by_model: bool,
+    /// A Lyssna sync still waiting for review.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncurated: bool,
 }
 
 /// A seasonal effect's window, in the listener's local time

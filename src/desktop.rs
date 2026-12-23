@@ -1996,6 +1996,10 @@ impl Desktop {
             settings.lrcred_allow_ai_syncs,
             settings.unison_spotify,
         );
+        crate::lyric_sources::UNCURATED.store(
+            settings.lyrics_display_uncurated,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         crate::lyric_sources::forget_musixmatch_token();
         apply_quality(&settings);
         updater::set_channel(&settings.update_channel);
@@ -9047,7 +9051,8 @@ fn apply_settings(
             || settings.local_sources != snapshot.settings.local_sources;
         let sources_changed = settings.lyrics_source_order != snapshot.settings.lyrics_source_order
             || settings.lyrics_sources_disabled != snapshot.settings.lyrics_sources_disabled
-            || settings.unison_spotify != snapshot.settings.unison_spotify;
+            || settings.unison_spotify != snapshot.settings.unison_spotify
+            || settings.lyrics_display_uncurated != snapshot.settings.lyrics_display_uncurated;
         if output_changed {
             ensure!(snapshot.profile.is_some(), "Sign in first");
             ensure!(
@@ -9096,6 +9101,10 @@ fn apply_settings(
             &settings.lyrics_sources_disabled,
             settings.lrcred_allow_ai_syncs,
             settings.unison_spotify,
+        );
+        crate::lyric_sources::UNCURATED.store(
+            settings.lyrics_display_uncurated,
+            std::sync::atomic::Ordering::Relaxed,
         );
         apply_quality(&settings);
         // Reload the playing song's lyrics so a source change shows at once;

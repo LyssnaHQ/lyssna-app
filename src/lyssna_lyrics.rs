@@ -19,6 +19,8 @@ use crate::model::Track;
 struct LyricsView {
     song: Song,
     #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
     revision_id: String,
     #[serde(default)]
     offset_ms: i64,
@@ -219,13 +221,96 @@ pub fn fetch_with_isrcs(
     isrcs: impl FnOnce() -> Vec<String>,
     track: &Track,
 ) -> Result<Lyrics> {
+    fetch_channel(client, &asked_isrcs(isrcs()), track, false).map(|(lyrics, _)| lyrics)
+}
+
+/// The song's lyrics still waiting for review when it has any, else its
+/// published ones.
+pub fn fetch_uncurated(
+    client: &Client,
+    isrcs: impl FnOnce() -> Vec<String>,
+    track: &Track,
+) -> Result<Lyrics> {
+    let isrcs = asked_isrcs(isrcs());
+    let (published, open) = std::thread::scope(|scope| {
+        let open = scope.spawn(|| fetch_channel(client, &isrcs, track, true));
+        let published = fetch_channel(client, &isrcs, track, false);
+        (published, open.join().ok().and_then(Result::ok))
+    });
+    newest(published, open)
+}
+
+/// The uncurated answer can lag behind an approval, so the published copy of
+/// the same revision wins.
+fn newest(published: Result<(Lyrics, String)>, open: Option<(Lyrics, String)>) -> Result<Lyrics> {
+    match (published, open) {
+        (Ok((published, revision)), Some((open, newer)))
+            if !open.uncurated || revision == newer =>
+        {
+            Ok(published)
+        }
+        (_, Some((open, _))) => Ok(open),
+        (published, None) => published.map(|(lyrics, _)| lyrics),
+    }
+}
+
+fn asked_isrcs(isrcs: Vec<String>) -> Vec<String> {
     const MOST_ASKED: usize = 4;
-    let isrcs: Vec<String> = isrcs()
+    isrcs
         .into_iter()
         .map(|isrc| isrc.trim().to_ascii_uppercase())
         .filter(|isrc| isrc.len() == 12 && isrc.bytes().all(|b| b.is_ascii_alphanumeric()))
         .take(MOST_ASKED)
-        .collect();
+        .collect()
+}
+
+/// The uncurated channel says a song has nothing with `source: null`.
+fn answer(client: &Client, url: &str) -> Result<Option<LyssnaAnswer>> {
+    let Some(body) = view::<serde_json::Value>(client, url)? else {
+        return Ok(None);
+    };
+    if body.get("source").is_some_and(serde_json::Value::is_null) {
+        return Ok(None);
+    }
+    serde_json::from_value(body)
+        .map(Some)
+        .context("Unreadable Lyssna lyrics")
+}
+
+/// Who sent in a revision nobody has reviewed: it has no shares to credit yet.
+fn pending_author(client: &Client, revision: &str) -> Option<Credit> {
+    #[derive(Deserialize)]
+    struct Author {
+        author_id: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Profile {
+        username: String,
+        #[serde(default)]
+        avatar_url: Option<String>,
+    }
+    let part = |id: &str| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    let api = crate::lyssna_account::API;
+    if !part(revision) {
+        return None;
+    }
+    let author = view::<Author>(client, &format!("{api}/v1/revisions/{revision}")).ok()??;
+    let id = author.author_id.filter(|id| part(id))?;
+    let profile = view::<Profile>(client, &format!("{api}/v1/users/{id}")).ok()??;
+    (!profile.username.trim().is_empty()).then(|| Credit {
+        user_id: Some(id),
+        username: Some(profile.username),
+        avatar_url: profile.avatar_url,
+        ..Credit::default()
+    })
+}
+
+fn fetch_channel(
+    client: &Client,
+    isrcs: &[String],
+    track: &Track,
+    uncurated: bool,
+) -> Result<(Lyrics, String)> {
     let video = track.uri.strip_prefix("ytm:track:").filter(|id| {
         (8..=20).contains(&id.len())
             && id
@@ -271,11 +356,15 @@ pub fn fetch_with_isrcs(
     } else {
         bail!("Lyssna needs this song's ISRC to find its lyrics");
     };
-    for url in urls {
-        match view::<LyssnaAnswer>(client, &url)? {
+    for mut url in urls {
+        if uncurated {
+            url = url.replacen("source=lyssna", "source=lyssna&channel=uncurated", 1);
+        }
+        match answer(client, &url)? {
             None => continue,
+            Some(LyssnaAnswer::Lyrics(view)) if !uncurated && awaits_review(&view) => continue,
             Some(LyssnaAnswer::Lyrics(view)) => {
-                if let Some(video) = video {
+                if let Some(video) = video.filter(|_| !uncurated) {
                     let (client, song, video, offset) = (
                         client.clone(),
                         view.song.id.clone(),
@@ -290,15 +379,19 @@ pub fn fetch_with_isrcs(
                 let mut lyrics = read_view(view, track.duration_ms)?;
                 let (apple, writers) = std::thread::scope(|scope| {
                     let writers = scope.spawn(|| missing_songwriters(client, &lyrics));
-                    let apple = apple_credit(client, &lyrics, &revision);
+                    let apple = if lyrics.uncurated && lyrics.credits.is_empty() {
+                        pending_author(client, &revision)
+                    } else {
+                        apple_credit(client, &lyrics, &revision)
+                    };
                     (apple, writers.join().unwrap_or_default())
                 });
                 lyrics.credits.extend(apple);
                 lyrics.songwriters.extend(writers);
-                return Ok(lyrics);
+                return Ok((lyrics, revision));
             }
             Some(LyssnaAnswer::Instrumental(view)) if view.instrumental => {
-                return Ok(Lyrics {
+                let lyrics = Lyrics {
                     instrumental: true,
                     synced: true,
                     source: "lyssna".into(),
@@ -306,7 +399,8 @@ pub fn fetch_with_isrcs(
                     winter: Season::winter(view.gimmicks.as_ref()),
                     new_year: Season::new_year(view.gimmicks.as_ref()),
                     ..Lyrics::default()
-                });
+                };
+                return Ok((lyrics, String::new()));
             }
             Some(LyssnaAnswer::Instrumental(_)) => continue,
         }
@@ -415,8 +509,16 @@ fn apple_music_credit(credits: &[Credit]) -> Option<Credit> {
     })
 }
 
+fn awaits_review(view: &LyricsView) -> bool {
+    matches!(
+        view.status.as_deref(),
+        Some("pending" | "changes_requested")
+    )
+}
+
 /// A song marked instrumental that has no lyrics lines shows as instrumental.
 fn read_view(view: LyricsView, duration_ms: u64) -> Result<Lyrics> {
+    let uncurated = awaits_review(&view);
     let mut lyrics = if view.song.instrumental && view.ttml.trim().is_empty() {
         Lyrics::default()
     } else {
@@ -426,6 +528,7 @@ fn read_view(view: LyricsView, duration_ms: u64) -> Result<Lyrics> {
     lyrics.instrumental |= view.song.instrumental && lyrics.lines.is_empty();
     lyrics.synced |= lyrics.instrumental;
     lyrics.source = "lyssna".into();
+    lyrics.uncurated = uncurated;
     lyrics.credits = view.contributors;
     lyrics.reviewers = view.reviewers;
     lyrics.song_id = Some(view.song.id);
@@ -799,6 +902,29 @@ pub fn record_apple_play(client: &Client, apple_id: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sync_awaiting_review_shows_until_it_is_the_published_one() {
+        let sync = |uncurated| Lyrics {
+            uncurated,
+            ..Lyrics::default()
+        };
+        let picked = |published: Option<&str>, open: Option<(bool, &str)>| {
+            super::newest(
+                published
+                    .map(|revision| (sync(false), revision.to_owned()))
+                    .ok_or_else(|| anyhow::anyhow!("none")),
+                open.map(|(uncurated, revision)| (sync(uncurated), revision.to_owned())),
+            )
+            .ok()
+            .map(|lyrics| lyrics.uncurated)
+        };
+        assert_eq!(picked(Some("a"), Some((true, "b"))), Some(true));
+        assert_eq!(picked(Some("a"), Some((true, "a"))), Some(false));
+        assert_eq!(picked(Some("a"), Some((false, "b"))), Some(false));
+        assert_eq!(picked(None, Some((true, "b"))), Some(true));
+        assert_eq!(picked(None, None), None);
+    }
+
     #[test]
     fn only_word_synced_apple_music_keeps_a_credit() {
         let revision = |id: &str, parent: &str, source: &str, timing_kind: &str| super::Revision {

@@ -40,6 +40,8 @@ pub const DEFAULT_DISABLED: [&str; 1] = ["lrclib"];
 static ACTIVE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static LRC_RED_AI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static UNISON_SPOTIFY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether Lyssna syncs still waiting for review are shown.
+pub static UNCURATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 type YtmLyricsFetcher = Box<dyn Fn(&Track) -> Result<Lyrics> + Send + Sync>;
 static YTM_LYRICS: std::sync::OnceLock<YtmLyricsFetcher> = std::sync::OnceLock::new();
 

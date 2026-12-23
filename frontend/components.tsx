@@ -1752,6 +1752,7 @@ function LyssnaContributors({
   const named = shown
     .filter(
       (person) =>
+        ranked.length === 1 ||
         person.share > 30 ||
         person.text_share >= 30 ||
         person.timing_share >= 30,
@@ -1886,6 +1887,11 @@ const LyricCredits = memo(function LyricCredits({
       /* Missing profile links remain plain credit text. */
     }
   };
+  const uncuratedNote = lyrics.uncurated && (
+    <span className="lyrics-curation-note">
+      These lyrics have not yet been curated
+    </span>
+  );
   if (lyrics.source === "lyssna" && lyrics.credits?.length) {
     // Lyrics that are mostly Apple Music's original sync credit Apple Music first.
     const top = lyrics.credits.reduce((best, person) =>
@@ -1903,6 +1909,7 @@ const LyricCredits = memo(function LyricCredits({
           reviewers={lyrics.reviewers}
           song={lyrics.song_id}
         />
+        {uncuratedNote}
       </div>
     );
   }
@@ -2050,6 +2057,7 @@ const LyricCredits = memo(function LyricCredits({
             </span>
           );
         })}
+      {uncuratedNote}
     </div>
   );
 });
