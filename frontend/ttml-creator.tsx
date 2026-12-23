@@ -98,6 +98,7 @@ import { IS_MAC, MODIFIER } from "./platform";
 import {
   applyIssueFix,
   autoFix,
+  inSongCase,
   issueCursor,
   type FormatCheck,
   type FormatIssue,
@@ -106,6 +107,7 @@ import {
   FormatCheckButton,
   spotifyAlbum,
   useFormatCheck,
+  useSongCase,
 } from "./format-check-panel";
 import {
   AutoFetchPrompt,
@@ -4964,6 +4966,52 @@ export function TtmlCreator({
       !!track && done > 0 && !reviewingOther && !askingAutomation,
   });
   const checked = formatCheck.check;
+  const songCase = useSongCase(
+    track,
+    checked,
+    lines.length > 0 && !reviewingOther && !askingAutomation,
+    () =>
+      toTtml(
+        [
+          {
+            units: [{ text: "la", start: 0, end: 500, joined: false }],
+            background: false,
+            opposite: false,
+          },
+        ],
+        meta(track!),
+      ),
+  );
+  const caseSaid = useRef<string>(undefined);
+  // A lowercase song stays lowercase however its words arrive: typed,
+  // pasted, fetched or undone to. Only the first change can be undone, to
+  // get capitals back after the song's style is corrected.
+  useEffect(() => {
+    if (!songCase || songCase === "normal" || !track) return;
+    if (reviewingOther || askingAutomation || linesNow.current !== lines)
+      return;
+    const disputed = Object.values(formatCheck.disputes).map(
+      (entry) => entry.text,
+    );
+    const next = inSongCase(
+      lines,
+      songCase,
+      (line, index) =>
+        inline?.line === index || disputed.includes(textOf(line)),
+    );
+    if (next === lines) return;
+    const seeded =
+      !!sectionSeed.current && onlyTimingDiffers(sectionSeed.current, lines);
+    const said = `${track.uri} ${songCase}`;
+    const first = caseSaid.current !== said;
+    if (first) setLines(next);
+    else setLinesRaw(next);
+    if (seeded) sectionSeed.current = linesNow.current;
+    if (!first) return;
+    caseSaid.current = said;
+    notify(`This song's lyrics are written in ${songCase}, so yours are too.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [songCase, lines, !!inline, reviewingOther, askingAutomation]);
   const canFix = (issue: FormatIssue) =>
     !!checked &&
     (issue.suggestion != null || !!issue.split) &&

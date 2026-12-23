@@ -37,11 +37,17 @@ import {
   type FormatChoice,
   type FormatIssue,
   type SpellingRegionName,
+  lowercaseTitle,
 } from "./format-check";
 
 const CHECK_DELAY_MS = 900;
 
-type Result = { key: string; check?: FormatCheck | null; error?: string };
+type Result = {
+  key: string;
+  uri?: string;
+  check?: FormatCheck | null;
+  error?: string;
+};
 
 export interface FormatCheckState {
   check?: FormatCheck;
@@ -199,7 +205,7 @@ export function useFormatCheck({
         (check): Result => {
           if (check?.syllable_version)
             void refreshGuide(check.syllable_version);
-          return { key: sent.key, check };
+          return { key: sent.key, uri: sent.track?.uri, check };
         },
         (error): Result => ({ key: sent.key, error: String(error) }),
       )
@@ -233,7 +239,8 @@ export function useFormatCheck({
   const checking = !!key && !current;
   const offline = current && result?.check === null;
   const error = current ? result?.error : undefined;
-  const check = result?.check ?? undefined;
+  // The last song's check lingers for a render after the song changes.
+  const check = (result?.uri === uri && result?.check) || undefined;
   const blocking = check?.issues.filter(blocks).length ?? 0;
   const enforced = !!check?.enforced;
   // Spotify's explicit tag answers the version question when Lyssna can't;
@@ -288,6 +295,48 @@ export function useFormatCheck({
       setAttempt((count) => count + 1);
     },
   };
+}
+
+/** The case a song's lyrics are written in, or undefined until known. Lyssna
+ *  only checks timed words, so before there are any a lowercase title is
+ *  confirmed with `probe`, the smallest lyrics it accepts. */
+export function useSongCase(
+  track: Track | undefined,
+  check: FormatCheck | undefined,
+  active: boolean,
+  probe: () => string,
+): CapitalisationStyle | undefined {
+  const uri = track?.uri;
+  const [known, setKnown] = useState<{
+    uri: string;
+    style: CapitalisationStyle;
+  }>();
+  const checked = check?.capitalisation?.style;
+  const style = checked ?? (known?.uri === uri ? known?.style : undefined);
+  const ask = active && !!track && !style && lowercaseTitle(track.name);
+  useEffect(() => {
+    if (uri && checked) setKnown({ uri, style: checked });
+  }, [uri, checked]);
+  useEffect(() => {
+    if (!ask || !track) return;
+    let live = true;
+    const settle = (answer?: FormatCheck | null) =>
+      live &&
+      setKnown({
+        uri: track.uri,
+        style: answer?.capitalisation?.style ?? "lowercase",
+      });
+    void rpc<FormatCheck | null>("lyssna_format_check", {
+      ttml: probe(),
+      track,
+      format: { disputes: [] },
+    }).then(settle, () => settle());
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask, uri]);
+  return style;
 }
 
 const SOURCE_NAMES = { spotify: "Spotify", apple_music: "Apple Music" };

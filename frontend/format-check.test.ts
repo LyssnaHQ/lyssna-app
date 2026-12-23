@@ -14,6 +14,8 @@ import {
   spanEdit,
   type FormatCheck,
   type FormatIssue,
+  inSongCase,
+  lowercaseTitle,
 } from "./format-check";
 import {
   textOf,
@@ -513,5 +515,44 @@ describe("format disputes", () => {
       isDisputeEntry({ dispute: { issue_id: "a" }, line: "1", text: "" }),
     ).toBe(false);
     expect(isDisputeEntry(null)).toBe(false);
+  });
+});
+
+describe("a song's case", () => {
+  it("reads lowercase from the title, credits and versions aside", () => {
+    for (const title of [
+      "meant to be",
+      "misery.",
+      "good 4 u",
+      "stay (feat. Justin Bieber)",
+      "drivers license - Radio Edit",
+      "sorry ft. Someone",
+    ])
+      expect(lowercaseTitle(title), title).toBe(true);
+    for (const title of ["Misery", "LUNCH", "iPhone", "4:44", "yes (Interlude)"])
+      expect(lowercaseTitle(title), title).toBe(false);
+  });
+
+  it("changes words with no time yet and leaves the rest alone", () => {
+    const untimed = (...texts: string[]) => ({
+      units: texts.map((text) => ({ text, joined: false })),
+      background: false,
+      opposite: false,
+    });
+    const lines = [
+      untimed("'Cause", "I", "know"),
+      untimed("i", "know"),
+      untimed("NASA"),
+    ];
+    const lower = inSongCase(lines, "lowercase", (_, index) => index === 2);
+    expect(
+      lower.map((line) => line.units.map((unit) => unit.text).join(" ")),
+    ).toEqual(["'cause i know", "i know", "NASA"]);
+    expect(lower[1]).toBe(lines[1]);
+    expect(inSongCase(lower, "lowercase", (_, index) => index === 2)).toBe(
+      lower,
+    );
+    expect(inSongCase(lines, "normal")).toBe(lines);
+    expect(inSongCase(lines, "uppercase")[1].units[0].text).toBe("I");
   });
 });

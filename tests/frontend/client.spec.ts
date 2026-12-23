@@ -5819,8 +5819,12 @@ test("song title resolves native album metadata before navigating", async ({
 });
 
 // Explicit track with 30 synced lines; the first line starts at 10 s.
-async function playLyricTrack(page: Page, playing = true) {
-  await page.evaluate((playing) => {
+async function playLyricTrack(
+  page: Page,
+  playing = true,
+  name = "Come & Go (with Marshmello)",
+) {
+  await page.evaluate(({ playing, name }) => {
     const host = (window as any).__clientTest;
     host.emit({
       type: "library",
@@ -5856,7 +5860,7 @@ async function playLyricTrack(page: Page, playing = true) {
         item: {
           id: "0123456789abcdefghijkl",
           uri: "spotify:track:0123456789abcdefghijkl",
-          name: "Come & Go (with Marshmello)",
+          name,
           explicit: true,
           artists: [
             { id: "a", name: "Juice WRLD" },
@@ -5891,7 +5895,7 @@ async function playLyricTrack(page: Page, playing = true) {
         })),
       },
     });
-  }, playing);
+  }, { playing, name });
 }
 test("a small scroll resumes following while the current lyric stays on screen", async ({
   page,
@@ -21759,7 +21763,7 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
     (window as any).__lyssnaAccount = { id: "me", role: "moderator" };
     const text = "I am just a lyric line number 1";
     (window as any).__formatCheck = (args: any) => {
-      const flagged = new RegExp(`${text}(?!\\d)`).test(args.ttml);
+      const flagged = new RegExp(`${text}(?!\\d)`, "i").test(args.ttml);
       const start = text.indexOf("lyric");
       return {
         passed: !flagged,
@@ -21970,7 +21974,7 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await panel.getByRole("button", { name: "Use lyrical" }).click();
   await expect(
     creator.locator(".ttml-card").first().locator(".ttml-word"),
-  ).toHaveText("I am just a lyrical line number 1".split(" "));
+  ).toHaveText("i am just a lyrical line number 1".split(" "));
   await expect(check.locator(".format-ok")).toBeVisible();
   await expect(
     creator.getByRole("button", { name: "Submit to Lyssna" }),
@@ -22442,6 +22446,64 @@ test("TTML Creator waits to fix a line until its words are typed", async ({
   await creator.getByRole("textbox", { name: "Add words to line 1" }).blur();
   await expect(words).toHaveText("I am just a lyrick line number 1".split(" "));
 });
+
+for (const [style, first, typed] of [
+  [undefined, "i am just a lyric line number 1", "'cause i know"],
+  ["normal", "I am just a lyric line number 1", "'Cause I know"],
+] as const)
+  test(`TTML Creator keeps a lowercase song's lines in case (${style ?? "from its title"})`, async ({
+    page,
+  }) => {
+    await page.addInitScript((style) => {
+      (window as any).__formatCheck = () => ({
+        passed: true,
+        enforced: false,
+        lines: [],
+        issues: [],
+        skipped: [],
+        needs_version: false,
+        ...(style && {
+          capitalisation: { style, source: "song", title: "misery." },
+        }),
+        content_version: {
+          used: "explicit",
+          detected: "explicit",
+          source: "spotify",
+          override: false,
+        },
+      });
+    }, style);
+    await startClient(page);
+    await playLyricTrack(page, false, "misery.");
+    await openSettings(page, "Tools");
+    await page
+      .getByRole("switch", { name: "TTML Creator", exact: true })
+      .check();
+    await page
+      .getByRole("dialog", { name: "Lyssna settings" })
+      .getByRole("button", { name: "Close settings" })
+      .click();
+    await page
+      .locator(".player-extras")
+      .getByTitle("TTML Creator", { exact: true })
+      .click();
+    const creator = page.getByRole("region", { name: "TTML Creator" });
+    const words = (line: number) =>
+      creator
+        .locator(".ttml-card")
+        .nth(line)
+        .locator(".ttml-word")
+        .allInnerTexts()
+        .then((texts) => texts.map((text) => text.trim()).join(" "));
+    await expect.poll(() => words(0)).toContain(first);
+    // Words added by hand have no time, so Lyssna's own check never sees them.
+    const box = creator.getByRole("textbox", { name: "Add words to line 1" });
+    await box.fill("'Cause I know");
+    await box.press("Enter");
+    await expect.poll(() => words(0)).toContain(`${first} ${typed}`);
+    await page.waitForTimeout(1500);
+    expect(await words(0)).toContain(`${first} ${typed}`);
+  });
 
 test("TTML Creator runs one formatting check at a time", async ({ page }) => {
   await page.addInitScript(() => {

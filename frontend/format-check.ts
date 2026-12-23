@@ -553,6 +553,48 @@ export function applyIssueFix(
   );
 }
 
+const TITLE_EXTRA =
+  "(?:feat|ft|featuring|with|prod|remix|mix|version|edit|live|acoustic|remaster|remastered|deluxe|instrumental|demo)";
+
+/** Lyssna's own rule: an all-lowercase title means lowercase lyrics, with
+ *  credits and version tags left out of the title. */
+export function lowercaseTitle(title: string) {
+  const core = title
+    .replace(new RegExp(`[([][^)\\]]*\\b${TITLE_EXTRA}\\b[^)\\]]*[)\\]]`, "gi"), "")
+    .replace(new RegExp(`\\s-\\s[^-]*\\b${TITLE_EXTRA}\\b.*$`, "i"), "")
+    .replace(/\s(?:feat|ft)\.?\s.*$/i, "");
+  return /\p{Ll}/u.test(core) && !/\p{Lu}/u.test(core);
+}
+
+/** Every line in a lowercase or uppercase song's case, timed or not. The
+ *  same lines when nothing changed; `keep` leaves a line as it is. */
+export function inSongCase(
+  lines: CreatorLine[],
+  style: Capitalisation["style"],
+  keep?: (line: CreatorLine, index: number) => boolean,
+): CreatorLine[] {
+  if (style === "normal") return lines;
+  const convert = (text: string) =>
+    style === "lowercase" ? text.toLowerCase() : text.toUpperCase();
+  let changed = false;
+  const next = lines.map((line, index) => {
+    if (
+      line.units.every((unit) => convert(unit.text) === unit.text) ||
+      keep?.(line, index)
+    )
+      return line;
+    changed = true;
+    return {
+      ...line,
+      units: line.units.map((unit) => {
+        const text = convert(unit.text);
+        return text === unit.text ? unit : { ...unit, text };
+      }),
+    };
+  });
+  return changed ? next : lines;
+}
+
 /** A check leaves out words without a time, so what looks like a line's
  *  opening word may not be. A song all in one case has no opening capital
  *  to misplace: any of its words may change. */
