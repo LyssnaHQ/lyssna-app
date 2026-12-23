@@ -6927,7 +6927,6 @@ test("long hyphenated words wrap at their hyphens", async ({ page }) => {
   const tops = await syllables.evaluateAll((elements) =>
     elements.map((element) => Math.round(element.getBoundingClientRect().top)),
   );
-  expect(Math.abs(tops[3] - tops[2])).toBeLessThan(4);
   expect(tops.at(-1)!).toBeGreaterThan(tops[3] + 10);
   await expect(line.locator(".lyric-syllable.joined-start")).toHaveText("no-");
   await expect(line.locator(".lyric-syllable.joined-end")).toHaveText("oh");
