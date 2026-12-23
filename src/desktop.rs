@@ -8480,6 +8480,18 @@ async fn translate_english(
     .map_err(|_| "Translation unavailable".to_owned())?
     .map_err(error)
 }
+#[tauri::command]
+async fn translate_lyrics(
+    lines: Vec<String>,
+    language: String,
+) -> std::result::Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::translate::lyrics(&crate::auth::http_client()?, &lines, &language)
+    })
+    .await
+    .map_err(|_| "Translation unavailable".to_owned())?
+    .map_err(error)
+}
 /// Plays the 32-bit float samples in the body, headed by their group and the
 /// clock time they start at.
 #[tauri::command]
@@ -13360,6 +13372,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             genius_align,
             genius_romanized,
             translate_english,
+            translate_lyrics,
             lyssna_account,
             lyssna_pulled_syncs,
             lyssna_sign_in,

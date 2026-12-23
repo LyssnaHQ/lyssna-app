@@ -682,7 +682,7 @@ const GravityWord = memo(function GravityWord({
   );
 });
 
-/** A reading under the floating words, brightening as it is sung. */
+/** A reading or translation under the floating words, brightening as it is sung. */
 function GravityAnnotation({ line, time }: { line: Line; time: number }) {
   return (
     <div className="lyric-translation gravity-translation" dir="auto">
@@ -752,7 +752,7 @@ export function SpaceGravityLyrics({
     [signature],
   );
   const annotated = useMemo(
-    () => lyrics.lines.some((line) => line.reading),
+    () => lyrics.lines.some((line) => line.reading || line.translatedLine),
     [lyrics.lines],
   );
   const gap = vocalGap(lyrics.lines, time);
@@ -1224,12 +1224,17 @@ export function SpaceGravityLyrics({
       </div>
       <div className="gravity-credits">
         {annotated &&
-          activeLines(lyrics.lines, time).map((index) => {
-            const { reading } = lyrics.lines[index];
-            return (
-              reading && (
-                <GravityAnnotation key={index} line={reading} time={time} />
-              )
+          activeLines(lyrics.lines, time).flatMap((index) => {
+            const { reading, translatedLine } = lyrics.lines[index];
+            return [reading, translatedLine].map(
+              (line, kind) =>
+                line && (
+                  <GravityAnnotation
+                    key={`${index}:${kind}`}
+                    line={line}
+                    time={time}
+                  />
+                ),
             );
           })}
         {credits}

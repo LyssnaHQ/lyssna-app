@@ -1,4 +1,4 @@
-//! English translations for the TTML Creator: a person's translation from
+//! Translations. For the TTML Creator, into English: a person's translation from
 //! Genius where one matches the line, Google Translate for the rest.
 
 use std::collections::HashMap;
@@ -28,7 +28,24 @@ pub fn english(client: &Client, track: Option<&Track>, lines: &[String]) -> Resu
         .and_then(|track| crate::genius::english(client, track).ok().flatten())
         .map(|(original, english)| pair_lines(&original, &english))
         .unwrap_or_default();
-    fill(lines, &known, |wanted| google(client, wanted))
+    fill(lines, &known, |wanted| google(client, wanted, "en"))
+}
+
+/// Translates lyrics into the listener's language; empty where a line
+/// already is in it.
+pub fn lyrics(client: &Client, lines: &[String], language: &str) -> Result<Vec<String>> {
+    anyhow::ensure!(
+        (2..=7).contains(&language.len())
+            && language
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-'),
+        "Unknown translation language"
+    );
+    anyhow::ensure!(lines.len() <= 250, "Too many lines to translate");
+    fill(lines, &HashMap::new(), |wanted| {
+        google(client, wanted, language)
+    })
+    .map(|translated| translated.lines)
 }
 
 fn fill(
@@ -77,8 +94,8 @@ fn fill(
     Ok(out)
 }
 
-/// Translates each line to English, returning the language Google detected.
-fn google(client: &Client, lines: &[&str]) -> Result<(Vec<String>, String)> {
+/// Translates each line, returning the language Google detected.
+fn google(client: &Client, lines: &[&str], language: &str) -> Result<(Vec<String>, String)> {
     let mut out = Vec::with_capacity(lines.len());
     let mut source = String::new();
     let mut start = 0;
@@ -90,12 +107,12 @@ fn google(client: &Client, lines: &[&str]) -> Result<(Vec<String>, String)> {
             end += 1;
         }
         let batch = &lines[start..end];
-        let (mut translated, found) = google_request(client, &batch.join("\n"))?;
+        let (mut translated, found) = google_request(client, &batch.join("\n"), language)?;
         // Google sometimes joins or splits lines; then each goes on its own.
         if translated.len() != batch.len() {
             translated = batch
                 .iter()
-                .map(|line| google_request(client, line).map(|(text, _)| text.concat()))
+                .map(|line| google_request(client, line, language).map(|(text, _)| text.concat()))
                 .collect::<Result<_>>()?;
         }
         if source.is_empty() {
@@ -107,13 +124,15 @@ fn google(client: &Client, lines: &[&str]) -> Result<(Vec<String>, String)> {
     Ok((out, source))
 }
 
-fn google_request(client: &Client, text: &str) -> Result<(Vec<String>, String)> {
+fn google_request(client: &Client, text: &str, language: &str) -> Result<(Vec<String>, String)> {
     let body = format!(
         "q={}",
         url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>()
     );
     let found: Value = client
-        .post("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t")
+        .post(format!(
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={language}&dt=t"
+        ))
         .header(
             "Content-Type",
             "application/x-www-form-urlencoded;charset=utf-8",

@@ -27,6 +27,7 @@ import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics, syllableMode } from "./word-sync";
 import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
+import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
 import { onWindowActivity, windowActivity } from "./window-activity";
@@ -1559,7 +1560,7 @@ export function LyricsDisplay({
                   lyricTime,
                 )}
                 readTime={highlighter ? follows : undefined}
-                translation={settings.lyrics_translations}
+                translation={translationMode(settings) === "inline"}
               />
               {gaps.has(index) && waitingDots(gaps.get(index)!)}
             </Fragment>
@@ -2193,14 +2194,24 @@ const LyricRow = memo(function LyricRow({
           <LyricWords line={line.reading} appleStyle={appleStyle} />
         </span>
       )}
-      {translation && line.translation && (
-        <span
-          className="lyric-translation"
-          dir={textDirection(line.translation)}
-        >
-          {line.translation}
-        </span>
-      )}
+      {translation &&
+        (line.translatedLine ? (
+          <span
+            className="lyric-translation sung"
+            dir={lineDirection(line.translatedLine)}
+          >
+            <LyricWords line={line.translatedLine} appleStyle={appleStyle} />
+          </span>
+        ) : (
+          line.translation && (
+            <span
+              className="lyric-translation"
+              dir={textDirection(line.translation)}
+            >
+              {line.translation}
+            </span>
+          )
+        ))}
     </button>
   );
 });
@@ -2259,7 +2270,7 @@ export function TimedLyricsPreview({
   const { time: current, readTime } = useLyricClock(state, state.lyrics);
   // Re-render when romanized lyrics finish converting.
   useRomanization();
-  const lyrics = filterWords(
+  const shown = filterWords(
     displayLyrics(
       state.lyrics,
       !!state.settings.experimental_word_sync,
@@ -2269,6 +2280,7 @@ export function TimedLyricsPreview({
     ),
     state.settings.lyrics_word_filter,
   );
+  const lyrics = useTranslations(shown, state.lyrics, state.settings, false);
   return lyrics ? (
     <LyricsDisplay
       lyrics={lyrics}
@@ -3055,7 +3067,7 @@ function SongLyricsPage({
   );
   // Re-render when romanized lyrics finish converting.
   useRomanization();
-  const lyrics = filterWords(
+  const shownLyrics = filterWords(
     displayLyrics(
       state.lyrics,
       !!state.settings.experimental_word_sync || gravity,
@@ -3065,6 +3077,7 @@ function SongLyricsPage({
     ),
     state.settings.lyrics_word_filter,
   );
+  const lyrics = useTranslations(shownLyrics, state.lyrics, state.settings);
   const year = state.settings.lyrics_year_position ?? "left";
   // Cover art and Artist header put a plain image behind the lyrics; the
   // artist's header falls back to the cover until it is known.

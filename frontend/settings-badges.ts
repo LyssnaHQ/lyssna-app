@@ -27,6 +27,8 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   gravity_rotation_speed: { revision: 1 },
   gravity_bounce: { revision: 1 },
   gravity_current_line: { revision: 1 },
+  lyrics_translations: { revision: 1, label: "Updated" },
+  lyrics_translate: { revision: 1 },
   romanization_below: { revision: 1, label: "Updated" },
   "word-filter": { revision: 1, label: "Updated" },
   animator: { revision: 1, label: "Updated" },

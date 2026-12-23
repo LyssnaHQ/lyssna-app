@@ -8527,6 +8527,7 @@ test("romanization replaces non-Latin lyrics in normal, floating and preview vie
   const romanization = page
     .getByRole("toolbar", { name: "Lyrics" })
     .getByTitle("Romanization", { exact: true });
+  await page.locator(".lyrics-page").dispatchEvent("mousemove");
   await romanization.click();
   const samples = [
     ["안녕하세요", "", "Annyeonghaseyo"],
@@ -8637,6 +8638,7 @@ test("romanization shows under each line by default and in place in the preview"
 }) => {
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.locator(".lyrics-page").dispatchEvent("mousemove");
   await page
     .getByRole("toolbar", { name: "Lyrics" })
     .getByTitle("Romanization", { exact: true })
@@ -8771,6 +8773,7 @@ test("turning romanization on keeps the lyrics in place", async ({ page }) => {
       return same && now > 0;
     })
     .toBe(true);
+  await page.locator(".lyrics-page").dispatchEvent("mousemove");
   await page
     .getByRole("toolbar", { name: "Lyrics" })
     .getByTitle("Romanization", { exact: true })
@@ -14616,9 +14619,65 @@ test("bundled translations stay hidden unless turned on", async ({ page }) => {
   await expect(line).toContainText("Look to the rising sun");
   await expect(page.locator(".lyric-translation")).toHaveCount(0);
   await openSettings(page, "Lyrics");
-  await page.getByRole("switch", { name: "Show translations" }).check();
+  await page
+    .getByRole("combobox", { name: "Translations" })
+    .selectOption("inline");
   await page.keyboard.press("Escape");
   await expect(page.locator(".lyric-translation")).toHaveText("迎着初升的朝阳");
+});
+
+test("lines without a translation are translated only once asked for", async ({
+  page,
+}) => {
+  await startClient(page);
+  await showLyrics(page);
+  await page.evaluate((uri) => {
+    const host = (window as any).__clientTest;
+    host.answers = { ...host.answers, translate_lyrics: ["I love you", ""] };
+    const line = (text: string, start_ms: number) => ({
+      text,
+      start_ms,
+      end_ms: start_ms + 2000,
+      translation: "",
+      romanization: "",
+      background: false,
+      opposite: false,
+      words: [],
+    });
+    host.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Test",
+        synced: true,
+        instrumental: false,
+        lines: [line("Te quiero", 0), line("Ooh", 3000)],
+      },
+    });
+  }, track.uri);
+  const asked = () =>
+    page.evaluate(() =>
+      (window as any).__clientTest.commands
+        .filter((entry: any) => entry.command === "translate_lyrics")
+        .map((entry: any) => entry.args.lines),
+    );
+  const lines = page.locator(".lyrics-page .lyric-line");
+  await expect(lines.first()).toContainText("Te quiero");
+  expect(await asked()).toEqual([]);
+  const choose = async (mode: string) => {
+    await openSettings(page, "Lyrics");
+    await page
+      .getByRole("combobox", { name: "Translations" })
+      .selectOption(mode);
+    await page.keyboard.press("Escape");
+  };
+  await choose("inline");
+  await expect(page.locator(".lyric-translation")).toHaveText(["I love you"]);
+  expect(await asked()).toEqual([["Te quiero", "Ooh"]]);
+  await choose("replace");
+  await expect(lines.first().locator(".lyric-main")).toHaveText("I love you");
+  await expect(lines.nth(1).locator(".lyric-main")).toHaveText("Ooh");
+  expect(await asked()).toHaveLength(1);
 });
 
 test("Space Gravity over Canvas starts words across the page, not bunched left", async ({

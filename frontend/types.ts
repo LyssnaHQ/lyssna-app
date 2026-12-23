@@ -224,6 +224,8 @@ export interface Settings {
   gravity_bounce?: boolean;
   gravity_current_line?: boolean;
   lyrics_translations?: boolean;
+  lyrics_translation_below?: boolean;
+  lyrics_translate?: boolean;
   lyrics_animator?: AnimatorSettings;
   experimental_word_sync?: boolean;
   estimate_syllables?: boolean;
@@ -357,6 +359,8 @@ export interface Line {
   romanization_words?: Word[];
   /** Romanized reading shown under the line, timed like the line. */
   reading?: Line;
+  /** The line in the listener's language, timed like the line. */
+  translatedLine?: Line;
   words: Word[];
   background: boolean;
   /** A background vocal in a paragraph of its own, not answering a lead. */

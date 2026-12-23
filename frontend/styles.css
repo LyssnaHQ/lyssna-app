@@ -4416,8 +4416,8 @@ small {
   line-height: 1.5;
   margin-top: 9px;
 }
-/* The reading under a line paints its words as they are sung. */
-.lyric-romanization.sung {
+/* The rows under a line paint their words as they are sung. */
+:is(.lyric-romanization, .lyric-translation).sung {
   color: transparent;
   -webkit-text-fill-color: transparent;
   opacity: 0.85;

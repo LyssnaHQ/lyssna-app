@@ -92,6 +92,12 @@ import { OffsetSetting } from "./lyric-offset";
 import { LyssnaAccount, type Account } from "./lyssna-account";
 import { WinterGimmickSetting } from "./seasonal-admin";
 import {
+  translationMode,
+  translationModes,
+  translationPatch,
+  type TranslationMode,
+} from "./translations";
+import {
   expireSettingBadges,
   markSettingsRead,
   subscribeUnreadSettings,
@@ -1080,12 +1086,38 @@ export function SettingsWindow({
         ? undefined
         : "Turn on Show romanized lyrics first",
     ),
-    flag(
-      "lyrics_translations",
-      "Show translations",
-      "Show translations that come with the lyrics under each line.",
-      "translation translate language",
-    ),
+    <SettingRow
+      key="lyrics_translations"
+      label="Translations"
+      help="Inline shows each line's translation under it. Replace shows only the translation."
+      keywords="show translation translate language inline replace"
+    >
+      <select
+        className="settings-select"
+        aria-label="Translations"
+        value={translationMode(settings)}
+        onChange={(event) =>
+          onSettings(translationPatch(event.target.value as TranslationMode))
+        }
+      >
+        {translationModes.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </SettingRow>,
+    settings.lyrics_translations || searching
+      ? flag(
+          "lyrics_translate",
+          "Translate automatically",
+          "Lines without a translation are sent to Google Translate, which returns them in your system's language. Nothing else is sent, and lyrics you import or make yourself never are.",
+          "google automatic translate translation language privacy",
+          settings.lyrics_translations
+            ? undefined
+            : "Turn on Translations first",
+        )
+      : null,
     flag(
       "lyrics_early_scroll",
       "Early scroll",
@@ -2586,6 +2618,7 @@ export function SettingsWindow({
       rowsFor(
         "romanized",
         "lyrics_translations",
+        "lyrics_translate",
         "romanization_below",
         "romaji_as_written",
       ),

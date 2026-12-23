@@ -26,6 +26,7 @@ import {
 } from "./components";
 import { displayLyrics, syllableMode } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
+import { useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
 import { emptyState, formatTime } from "./state";
 import type { PlayerRequest } from "./types";
@@ -60,7 +61,7 @@ export function LyricsPopout() {
   }, [track?.name]);
   // Re-render when romanized lyrics finish converting.
   useRomanization();
-  const lyrics =
+  const shown =
     state.lyrics &&
     filterWords(
       displayLyrics(
@@ -72,6 +73,7 @@ export function LyricsPopout() {
       ),
       state.settings.lyrics_word_filter,
     );
+  const lyrics = useTranslations(shown, state.lyrics, state.settings);
   const play = (request: PlayerRequest) => sendPlayer(state, request, dispatch);
   useEffect(() => {
     if (!state.toast) return;

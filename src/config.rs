@@ -292,6 +292,10 @@ pub struct Settings {
     pub gravity_current_line: bool,
     /// Translations bundled with lyrics; hidden unless asked for.
     pub lyrics_translations: bool,
+    pub lyrics_translation_below: bool,
+    /// Unset until first run after it was added: someone who already showed
+    /// supplied translations never agreed to send lyrics to Google.
+    pub lyrics_translate: Option<bool>,
     pub experimental_word_sync: bool,
     pub estimate_syllables: bool,
     pub split_existing_words: bool,
@@ -528,6 +532,8 @@ impl Default for Settings {
             gravity_bounce: false,
             gravity_current_line: false,
             lyrics_translations: false,
+            lyrics_translation_below: true,
+            lyrics_translate: None,
             experimental_word_sync: false,
             estimate_syllables: false,
             split_existing_words: false,
@@ -717,6 +723,8 @@ impl Settings {
     }
     /// Keeps Spicy Lyrics display options inside the ranges Settings offers.
     pub fn clean_lyrics_options(&mut self) {
+        self.lyrics_translate
+            .get_or_insert(!self.lyrics_translations);
         self.lyrics_early_scroll_ms = self.lyrics_early_scroll_ms.min(800);
         self.lyrics_visualiser_opacity = self.lyrics_visualiser_opacity.clamp(5, 100);
         self.lyrics_snow_density = self.lyrics_snow_density.clamp(25, 200);
@@ -1015,6 +1023,21 @@ mod tests {
         }
         let older: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(older.lyrics_pinned_footer, PinnedLyricsFooter::Off);
+    }
+
+    #[test]
+    fn lyrics_go_to_the_translator_only_for_people_who_chose_it() {
+        let clean = |json: &str| {
+            let mut settings: Settings = serde_json::from_str(json).unwrap();
+            settings.clean_lyrics_options();
+            settings.lyrics_translate
+        };
+        assert_eq!(clean("{}"), Some(true));
+        assert_eq!(clean(r#"{"lyrics_translations":true}"#), Some(false));
+        assert_eq!(
+            clean(r#"{"lyrics_translations":true,"lyrics_translate":true}"#),
+            Some(true)
+        );
     }
 
     #[test]
