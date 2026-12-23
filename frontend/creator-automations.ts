@@ -60,12 +60,21 @@ export const FETCHED_AUTOMATIONS: ReadonlySet<CreatorAutomation> = new Set([
   "singers",
 ]);
 
-const storageKey = (name: CreatorAutomation) => `lyssna.ttml-auto-${name}`;
+const STORAGE_KEYS: Record<CreatorAutomation, string> = {
+  lyrics: "lyssna.ttml-auto-lyrics",
+  sections: "lyssna.ttml-auto-sections",
+  singers: "lyssna.ttml-auto-singers",
+  colors: "lyssna.ttml-auto-colors",
+  hyphens: "lyssna.ttml-auto-hyphens",
+  format: "lyssna.ttml-auto-format",
+  explicit: "lyssna.ttml-auto-explicit",
+  pause: "lyssna.ttml-auto-pause",
+};
 
 export function readCreatorAutomations(): CreatorAutomations {
   const on = (name: CreatorAutomation) => {
     try {
-      return localStorage.getItem(storageKey(name)) !== "0";
+      return localStorage.getItem(STORAGE_KEYS[name]) !== "0";
     } catch {
       return true;
     }
@@ -80,8 +89,8 @@ export function useCreatorAutomations() {
   const change = (name: CreatorAutomation, on: boolean) => {
     setAutomations((all) => ({ ...all, [name]: on }));
     try {
-      if (on) localStorage.removeItem(storageKey(name));
-      else localStorage.setItem(storageKey(name), "0");
+      if (on) localStorage.removeItem(STORAGE_KEYS[name]);
+      else localStorage.setItem(STORAGE_KEYS[name], "0");
     } catch {
       // The choice still applies until the editor closes.
     }
