@@ -194,6 +194,24 @@ describe("TTML Creator model", () => {
     );
   });
 
+  it("reads headings without brackets when asked", () => {
+    const text = "Chorus\none\nVerse 2:\ntwo\npost – drop\nthree\nHook";
+    const lines = parseText(text, { bareSections: true });
+    expect(lines.map((line) => line.part)).toEqual([
+      "Chorus",
+      "Verse",
+      "Post-Drop",
+      undefined,
+    ]);
+    expect(toText([lines[3]])).toBe("Hook");
+    expect(parseText(text)).toHaveLength(7);
+    expect(
+      parseText("Chorus of angels\nBridge over", { bareSections: true }).some(
+        (line) => line.part,
+      ),
+    ).toBe(false);
+  });
+
   it("exports each section as its own tagged div, untagged songs as one", () => {
     const tagged = toTtml(timeAll("[Verse]\none\ntwo\n[Chorus]\nthree"), meta);
     expect(tagged.match(/<div [^>]*>/g)).toHaveLength(2);

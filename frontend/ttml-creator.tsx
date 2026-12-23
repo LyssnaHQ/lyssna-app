@@ -2416,7 +2416,11 @@ export function TtmlCreator({
         `Not a Genius section, so left out: ${[...new Set(unknown)].slice(0, 3).join(", ")}`,
         true,
       );
-    let parsed = keepTimings(lines, parseText(text), geniusText.current);
+    let parsed = keepTimings(
+      lines,
+      parseText(text, { bareSections: text !== toText(lines) }),
+      geniusText.current,
+    );
     geniusText.current = false;
     const fresh = !lines.length;
     if (fresh) {
@@ -3920,7 +3924,10 @@ export function TtmlCreator({
         .replace(/\r\n?/g, "\n");
       if (!text) return;
       const copied = copiedLines.current;
-      const copies = copied?.text === text ? copied.lines : parseText(text);
+      const copies =
+        copied?.text === text
+          ? copied.lines
+          : parseText(text, { bareSections: true });
       const after = destination();
       if (after === undefined || !copies.length) return;
       event.preventDefault();

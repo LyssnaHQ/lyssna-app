@@ -15,6 +15,7 @@ import {
   normalizeSongPart,
   sectionLabel,
   singerList,
+  bareSongPart,
   songSection,
   voicesOf,
   type SongSection,
@@ -420,13 +421,20 @@ function enclosed(text: string) {
   return true;
 }
 
-export function parseText(text: string): CreatorLine[] {
+export function parseText(
+  text: string,
+  { bareSections = false } = {},
+): CreatorLine[] {
   const lines: CreatorLine[] = [];
+  const rows = text.split(/\r?\n/);
+  // A name on the last line has nothing below it to head.
+  const last = bareSections ? text.trimEnd().split(/\r?\n/).length - 1 : -1;
   let section: SongSection | undefined;
-  for (const raw of text.split(/\r?\n/)) {
-    if (isSectionLine(raw)) {
+  for (const [index, raw] of rows.entries()) {
+    const bare = index < last ? bareSongPart(raw) : undefined;
+    if (bare || isSectionLine(raw)) {
       if (section) lines.push(emptySection(section));
-      section = sectionOf(raw);
+      section = bare ? { part: bare } : sectionOf(raw);
       continue;
     }
     let body = raw.trim();

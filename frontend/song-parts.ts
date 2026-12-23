@@ -40,6 +40,23 @@ export function normalizeSongPart(name: string): string {
   return part ? (number ? `${part} ${number}` : part) : name;
 }
 
+const plain = new Map(
+  SONG_PARTS.map((part) => [part.toLowerCase().replace(/-/g, " "), part]),
+);
+
+/** The section a line without brackets names: "Chorus", "verse 2:". English
+ *  names only, as others are more likely to be lyrics. */
+export function bareSongPart(line: string): string | undefined {
+  const name = line
+    .trim()
+    .replace(/\s*:$/, "")
+    .replace(/\s+\d+$/, "");
+  return (
+    plain.get(name.toLowerCase().replace(/[\s\p{Dash_Punctuation}]+/gu, " ")) ??
+    hyphenated.get(partKey(name))
+  );
+}
+
 /** "Kanye West, Kanye West & JAY-Z" as each artist once, in order. */
 export const artistNames = (singer: string): string[] =>
   engine.artistNames(singer);
