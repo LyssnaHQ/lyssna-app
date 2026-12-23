@@ -1,0 +1,12 @@
+/* Vazirmatn Non-Latin v33.003: Arabic and Persian only, so it never replaces
+   another font's Latin letters. */
+@font-face {
+  font-family: "Lyssna Vazirmatn";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./vazirmatn-nl.woff2") format("woff2");
+  unicode-range:
+    U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+200C-200D, U+FB50-FDFF,
+    U+FE70-FEFF;
+}

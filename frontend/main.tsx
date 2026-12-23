@@ -9,6 +9,7 @@ import "@fontsource/metropolis/latin-600.css";
 import "@fontsource/metropolis/latin-700.css";
 import "@fontsource/metropolis/latin-800.css";
 import "@fontsource/metropolis/latin-900.css";
+import "./vazirmatn.css";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./fullscreen-lyrics.css";

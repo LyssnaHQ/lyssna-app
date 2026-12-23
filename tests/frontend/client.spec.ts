@@ -4110,6 +4110,159 @@ test("timed syllables lift independently and font choices apply separately", asy
   ).toContain("Consolas");
 });
 
+test("a repeated song plays and marks only the copy clicked", async ({
+  page,
+}) => {
+  const route = "playlist:0123456789abcdefghijkl";
+  await startClient(page, route);
+  await expect(page.locator(".track-row")).toHaveCount(150);
+  const tracks = [0, 1, 0, 2, 0].map((id) => ({
+    ...track,
+    uri: `spotify:track:${String(id).padStart(22, "0")}`,
+    name: `Song ${id}`,
+  }));
+  await page.evaluate(
+    ({ tracks, route }) => {
+      const host = (window as any).__clientTest;
+      host.emit({
+        type: "tracks",
+        key: route,
+        generation: host.commands
+          .filter(
+            (entry: any) =>
+              entry.command === "browse" && entry.args.key === route,
+          )
+          .at(-1).args.generation,
+        offset: 0,
+        more: false,
+        tracks,
+      });
+    },
+    { tracks, route },
+  );
+  const rows = page.locator(".track-row");
+  await expect(rows).toHaveCount(5);
+  await rows.nth(2).locator(".track-name").click();
+  await expect(rows.nth(2)).toHaveClass(/playing/);
+  await expect(page.locator(".track-row.playing")).toHaveCount(1);
+  const requests = () =>
+    page.evaluate(() =>
+      (window as any).__clientTest.commands
+        .filter((entry: any) => entry.command === "player")
+        .map((entry: any) => entry.args.request),
+    );
+  expect((await requests()).at(-1)).toMatchObject({
+    command: "play_uris",
+    context: `spotify:${route}`,
+    offset: 2,
+  });
+  // Playing on through the list reaches the last copy, not the first.
+  const play = (item: unknown) =>
+    page.evaluate(
+      ({ item, base }) =>
+        (window as any).__clientTest.emit({
+          type: "playback",
+          playback: { ...base, item, is_playing: true },
+          observed_at: Date.now(),
+          changed: true,
+        }),
+      { item, base: emptyState.playback },
+    );
+  await play(tracks[2]);
+  await play(tracks[3]);
+  await expect(rows.nth(3)).toHaveClass(/playing/);
+  await play(tracks[4]);
+  await expect(rows.nth(4)).toHaveClass(/playing/);
+  await expect(page.locator(".track-row.playing")).toHaveCount(1);
+});
+
+test("playing from Random turns shuffle off so the shown order plays", async ({
+  page,
+}) => {
+  await startClient(page, "liked");
+  await expect(page.locator(".track-row").first()).toBeVisible();
+  await page.evaluate(
+    ({ base }) =>
+      (window as any).__clientTest.emit({
+        type: "playback",
+        playback: { ...base, shuffle_state: true },
+        observed_at: Date.now(),
+        changed: false,
+      }),
+    { base: emptyState.playback },
+  );
+  await page.getByTitle("Sort and filter", { exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Sort and filter" })
+    .getByRole("button", { name: "Random", exact: true })
+    .click();
+  await page.keyboard.press("Escape");
+  await page.locator(".track-row .track-name").nth(1).click();
+  const sent = await page.evaluate(() =>
+    (window as any).__clientTest.commands
+      .filter((entry: any) => entry.command === "player")
+      .map((entry: any) => entry.args.request)
+      .slice(-2),
+  );
+  expect(sent[0]).toMatchObject({ command: "shuffle", enabled: false });
+  expect(sent[1]).toMatchObject({ command: "play_uris", offset: 1 });
+});
+
+test("Unmute brings back the volume from before", async ({ page }) => {
+  await startClient(page);
+  const slider = page.getByRole("slider", { name: "Volume", exact: true });
+  await slider.focus();
+  await slider.fill("35");
+  await expect(slider).toHaveValue("35");
+  await page.getByTitle("Mute", { exact: true }).click();
+  await expect(slider).toHaveValue("0");
+  await page.getByTitle("Unmute", { exact: true }).click();
+  await expect(slider).toHaveValue("35");
+  const box = (await slider.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 20, box.y + box.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(slider).toHaveValue("0");
+  await page.getByTitle("Unmute", { exact: true }).click();
+  await expect(slider).toHaveValue("35");
+});
+
+test("dragging text out of a dialog keeps it open", async ({ page }) => {
+  await startClient(page);
+  await openSettings(page, "Appearance");
+  const dialog = page.locator(".lyrics-settings");
+  const field = page.getByLabel("App font", { exact: true });
+  await field.scrollIntoViewIfNeeded();
+  const box = (await field.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(5, 300, { steps: 5 });
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 300);
+  await expect(dialog).toHaveCount(0);
+});
+
+test("a font this computer lacks is not saved", async ({ page }) => {
+  await startClient(page);
+  await openSettings(page, "Appearance");
+  const field = page.getByLabel("App font", { exact: true });
+  const saved = () =>
+    page.evaluate(
+      () =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === "save_settings")
+          .at(-1)?.args.settings.ui_font ?? "",
+    );
+  await field.fill("Nonexistent Face 9000");
+  await expect(field).toHaveValue("Nonexistent Face 9000");
+  await field.press("Enter");
+  await expect(page.getByText(/is not installed on this computer/)).toBeVisible();
+  await expect(field).toHaveValue("");
+  expect(await saved()).toBe("");
+});
+
 test("typed Windows font names apply immediately", async ({ page }) => {
   await startClient(page);
   await openSettings(page, "Appearance");

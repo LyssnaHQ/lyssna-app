@@ -21,6 +21,8 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   experimental_word_sync: { revision: 1, label: "Updated" },
   split_existing_words: { revision: 1 },
   show_connection_status: { revision: 1 },
+  lyric_font: { revision: 1, label: "Updated" },
+  ui_font: { revision: 1, label: "Updated" },
   automate: { revision: 1, label: "Updated" },
 };
 

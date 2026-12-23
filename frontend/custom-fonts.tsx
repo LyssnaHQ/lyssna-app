@@ -98,12 +98,29 @@ export async function loadSelectedFonts(families: (string | undefined)[]) {
     fonts.filter((font) => wanted.includes(font.family)).map(registerFont),
   );
 }
-export function fontFamily(family?: string) {
+const APP_FALLBACK =
+  'Metropolis, "Lyssna Vazirmatn", "Segoe UI Variable Text", "Segoe UI", Arial, sans-serif';
+const LYRIC_FALLBACK =
+  '"Inter Variable", "Lyssna Vazirmatn", "Segoe UI", sans-serif';
+export function fontFamily(family?: string, fallback = APP_FALLBACK) {
   if (!family?.trim() || family.length > 100 || /[\x00-\x1f\x7f]/.test(family))
     return undefined;
-  return `"${family.trim().replace(/["\\]/g, "\\$&")}", "Segoe UI", sans-serif`;
+  return `"${family.trim().replace(/["\\]/g, "\\$&")}", ${fallback}`;
 }
-const DEFAULT_LYRIC_FONT = '"Inter Variable", "Segoe UI", sans-serif';
+/** Whether this computer has a font: text set in a missing one measures the
+ *  same as each fallback. */
+function fontInstalled(name: string) {
+  const context = document.createElement("canvas").getContext("2d");
+  if (!context) return true;
+  const family = name.trim().replace(/["\\]/g, "\\$&");
+  const sample = "AWilm90 中あ한عאक★";
+  return ["monospace", "serif", "sans-serif"].some((fallback) => {
+    context.font = `48px ${fallback}`;
+    const without = context.measureText(sample).width;
+    context.font = `48px "${family}", ${fallback}`;
+    return context.measureText(sample).width !== without;
+  });
+}
 /** The interface and lyrics fonts a window's root uses, loading chosen
  *  custom fonts, so every window shows lyrics in the same typeface. */
 export function useAppFonts(
@@ -114,10 +131,10 @@ export function useAppFonts(
       () => {},
     );
   }, [settings.ui_font, settings.lyric_font]);
-  const lyrics = fontFamily(settings.lyric_font);
+  const lyrics = fontFamily(settings.lyric_font, LYRIC_FALLBACK);
   return {
     fontFamily: fontFamily(settings.ui_font),
-    "--lyric-font": lyrics || DEFAULT_LYRIC_FONT,
+    "--lyric-font": lyrics || LYRIC_FALLBACK,
     "--custom-lyric-weight": lyrics ? "400" : undefined,
     // Song details beside the lyrics follow a chosen lyrics font, and
     // otherwise keep the app font (Metropolis).
@@ -142,7 +159,9 @@ export function FontSettings({
   onNotice: (message: string) => void;
 }) {
   const [fonts, setFonts] = useState<StoredFont[]>([]),
-    [importing, setImporting] = useState(false);
+    [importing, setImporting] = useState(false),
+    // A typed name stays here until it names a font this computer has.
+    [typed, setTyped] = useState<{ key: string; name: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let disposed = false;
@@ -155,6 +174,11 @@ export function FontSettings({
       disposed = true;
     };
   }, []);
+  const checkTyped = () => {
+    if (!typed) return;
+    setTyped(null);
+    onNotice(`${typed.name.trim()} is not installed on this computer.`);
+  };
   const importFont = async (file: File) => {
     setImporting(true);
     try {
@@ -212,7 +236,7 @@ export function FontSettings({
           <SettingRow
             key={key}
             label={label}
-            help={`${help} Type an installed font name to apply immediately.`}
+            help={`${help} Type an installed font name; it applies once the name matches.`}
             keywords="font typeface"
           >
             <div className="font-control">
@@ -226,20 +250,33 @@ export function FontSettings({
                 spellCheck={false}
                 maxLength={100}
                 value={
-                  fonts.find((font) => font.family === settings[key])?.name ??
-                  (isCustomFont(settings[key])
-                    ? "Saved custom font"
-                    : (settings[key] ?? ""))
+                  typed?.key === key
+                    ? typed.name
+                    : (fonts.find((font) => font.family === settings[key])
+                        ?.name ??
+                      (isCustomFont(settings[key])
+                        ? "Saved custom font"
+                        : (settings[key] ?? "")))
                 }
                 onChange={(event) => {
                   const name = event.target.value;
-                  if (name.trim().toLowerCase() === "default")
-                    return onSettings({ [key]: "" });
+                  if (/^(default)?$/i.test(name.trim())) {
+                    setTyped(null);
+                    if (settings[key]) onSettings({ [key]: "" });
+                    return;
+                  }
                   const imported = fonts.find(
                     (font) => font.name.toLowerCase() === name.toLowerCase(),
                   );
-                  onSettings({ [key]: imported?.family ?? name });
+                  if (imported || fontInstalled(name)) {
+                    setTyped(null);
+                    onSettings({ [key]: imported?.family ?? name });
+                  } else setTyped({ key, name });
                 }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") checkTyped();
+                }}
+                onBlur={checkTyped}
               />
               {settings[key] && (
                 <button
@@ -247,7 +284,10 @@ export function FontSettings({
                   className="icon-button font-reset"
                   aria-label={`Use the default ${label.toLowerCase()}`}
                   title="Use the default font"
-                  onClick={() => onSettings({ [key]: "" })}
+                  onClick={() => {
+                    setTyped(null);
+                    onSettings({ [key]: "" });
+                  }}
                 >
                   <RotateCcw size={15} aria-hidden="true" />
                 </button>
