@@ -366,7 +366,7 @@ type Amount = {
 }[keyof Settings];
 
 /** Holds the lyrics page's Canvas on one frame until reset. */
-function CanvasFrameRow() {
+function CanvasFrameRow({ on }: { on: boolean }) {
   const { video, held } = useCanvasFrame();
   const [, refresh] = useState(0);
   useEffect(() => {
@@ -388,7 +388,13 @@ function CanvasFrameRow() {
       label="Canvas frame"
       help="Hold the Canvas on the frame you pick. Reset plays it again."
       keywords="canvas freeze frame hold pause still"
-      unavailable={max ? undefined : "Open lyrics with a Canvas playing"}
+      unavailable={
+        !on
+          ? "Turn on Canvas in lyrics first"
+          : max
+            ? undefined
+            : "Open lyrics with a Canvas playing"
+      }
     >
       <SettingsRange
         label="Canvas frame"
@@ -502,6 +508,9 @@ export function SettingsWindow({
   const needsPremium = free
     ? "Needs Spotify Premium. Your choice comes back on a Premium account."
     : undefined;
+  const needsCrossfade =
+    needsPremium ??
+    (settings.crossfade ? undefined : "Turn on Crossfade songs first");
   const [audioOutputs, setAudioOutputs] = useState<string[] | null>(null);
   const [audioRefresh, setAudioRefresh] = useState(0);
   const [testingOutput, setTestingOutput] = useState(false);
@@ -755,7 +764,12 @@ export function SettingsWindow({
       />
     </SettingRow>
   );
-  /** A slider row; `off` hides it while the option it tunes is turned off. */
+  /** Rows that only do something with another option on are left out until
+   *  then, except in a search or the hidden list, where they say why. */
+  const dependents =
+    searching || (tab === "Advanced" && !!settings.settings_allow_hiding);
+  const shown = (blocked?: string | false) => !blocked || dependents;
+  /** A slider row; `off` says what it waits for while it has no effect. */
   const range = (
     key: Amount,
     label: string,
@@ -764,12 +778,18 @@ export function SettingsWindow({
     [min, max, step]: [number, number, number],
     fallback: number,
     unit = "",
-    off = false,
+    off?: string | false,
   ) => {
-    if (off) return null;
+    if (!shown(off)) return null;
     const value = settings[key] ?? fallback;
     return (
-      <SettingRow key={key} label={label} help={help} keywords={keywords}>
+      <SettingRow
+        key={key}
+        label={label}
+        help={help}
+        keywords={keywords}
+        unavailable={off || undefined}
+      >
         <SettingsRange
           label={label}
           value={value}
@@ -798,6 +818,11 @@ export function SettingsWindow({
     [next[index], next[to]] = [next[to], next[index]];
     onSettings({ lyrics_source_order: next });
   };
+  const needsGravity =
+    !settings.space_gravity && "Turn on Space Gravity first";
+  const needsHighlighter =
+    !settings.lyrics_highlighter && "Turn on Highlighter first";
+  const needsLinks = needsHighlighter || needsGravity;
   const pool: React.ReactNode[] = [
     <SettingRow
       key="lyrics-cache"
@@ -863,7 +888,8 @@ export function SettingsWindow({
       [15, 240, 1],
       60,
       " fps",
-      !settings.animation_fps_cap_enabled,
+      !settings.animation_fps_cap_enabled &&
+        "Turn on Limit animation frame rate first",
     ),
     flag(
       "background_fps_cap",
@@ -934,7 +960,8 @@ export function SettingsWindow({
       [0, 48, 1],
       0,
       " px",
-      !["cover", "artist"].includes(settings.lyrics_background ?? ""),
+      !["cover", "artist"].includes(settings.lyrics_background ?? "") &&
+        "Set Background to Cover art or Artist header first",
     ),
     <SettingRow
       key="pinned-footer"
@@ -1026,12 +1053,15 @@ export function SettingsWindow({
         <option value="syllables">Syllables</option>
       </select>
     </SettingRow>,
-    settings.experimental_word_sync || searching
+    settings.experimental_word_sync || dependents
       ? flag(
           "split_existing_words",
           "Auto split syllables on existing word syncs",
           "Split words into syllables. Lyssna and Unison syncs stay as made.",
           "experimental word sync syllables",
+          settings.experimental_word_sync
+            ? undefined
+            : "Turn on Experimental word sync first",
         )
       : null,
     flag(
@@ -1092,7 +1122,7 @@ export function SettingsWindow({
         </select>
       </span>
     </SettingRow>,
-    settings.lyrics_translations || searching
+    settings.lyrics_translations || dependents
       ? flag(
           "lyrics_translate",
           "Translate automatically",
@@ -1117,7 +1147,7 @@ export function SettingsWindow({
       [0, 800, 1],
       200,
       " ms",
-      !settings.lyrics_early_scroll,
+      !settings.lyrics_early_scroll && "Turn on Early scroll first",
     ),
     flag(
       "lyrics_smooth_scroll",
@@ -1195,17 +1225,17 @@ export function SettingsWindow({
       "Show snowfall on winter songs and a countdown and fireworks for New Year.",
       "snow snowflake winter christmas seasonal new year fireworks countdown",
     ),
-    settings.lyrics_visualiser && !soloistPlays
-      ? range(
-          "lyrics_visualiser_opacity",
-          "Visualiser opacity",
-          "How strongly the visualiser bars show behind the lyrics.",
-          "visualiser visualizer opacity transparency bars",
-          [5, 100, 1],
-          40,
-          "%",
-        )
-      : null,
+    range(
+      "lyrics_visualiser_opacity",
+      "Visualiser opacity",
+      "How strongly the visualiser bars show behind the lyrics.",
+      "visualiser visualizer opacity transparency bars",
+      [5, 100, 1],
+      40,
+      "%",
+      soloistPlays ??
+        (!settings.lyrics_visualiser && "Turn on Visualiser first"),
+    ),
     flag(
       "lyrics_right_align",
       "Right align lyrics",
@@ -1261,7 +1291,8 @@ export function SettingsWindow({
       [50, 150, 1],
       100,
       "%",
-      !settings.space_gravity || settings.gravity_current_line,
+      needsGravity ||
+        (!!settings.gravity_current_line && "Turn off Current line only first"),
     ),
     range(
       "gravity_max_rotation",
@@ -1271,7 +1302,7 @@ export function SettingsWindow({
       [0, 180, 1],
       180,
       "°",
-      !settings.space_gravity,
+      needsGravity,
     ),
     range(
       "gravity_rotation_speed",
@@ -1281,22 +1312,25 @@ export function SettingsWindow({
       [0, 300, 1],
       100,
       "%",
-      !settings.space_gravity || settings.gravity_max_rotation === 0,
+      needsGravity ||
+        (settings.gravity_max_rotation === 0 && "Raise Maximum rotation first"),
     ),
-    settings.space_gravity ? (
+    shown(needsGravity) ? (
       flag(
         "gravity_bounce",
         "Bounce words apart",
         "Words knock each other away when they touch instead of floating across one another.",
         "space gravity float words bounce collide overlap",
+        needsGravity || undefined,
       )
     ) : null,
-    settings.space_gravity ? (
+    shown(needsGravity) ? (
       flag(
         "gravity_current_line",
         "Current line only",
         "Show only the words of the line being sung.",
         "space gravity float words active line focus",
+        needsGravity || undefined,
       )
     ) : null,
     pinnable(
@@ -1304,22 +1338,24 @@ export function SettingsWindow({
       "A marker pen sweeps behind each line as it's sung, row by row, and over each floating word in Space Gravity.",
       "highlighter marker highlight pen lyrics player style",
     ),
-    settings.lyrics_highlighter ? (
+    shown(needsHighlighter) ? (
       <MarkerColourRow
         key="highlighter-colour"
         value={settings.lyrics_highlighter_color ?? DEFAULT_MARKER}
+        unavailable={needsHighlighter || undefined}
         onChange={(lyrics_highlighter_color) =>
           onSettings({ lyrics_highlighter_color })
         }
       />
     ) : null,
-    ...(settings.lyrics_highlighter && settings.space_gravity
+    ...(shown(needsLinks)
       ? [
           flag(
             "gravity_links",
             "Connecting lines",
             "In Space Gravity, a marker line joins each sung word to the next.",
             "highlighter space gravity line link connect brainstorm",
+            needsLinks || undefined,
           ),
           range(
             "gravity_link_width",
@@ -1329,7 +1365,9 @@ export function SettingsWindow({
             [10, 100, 1],
             100,
             "%",
-            settings.gravity_links === false,
+            needsLinks ||
+              (settings.gravity_links === false &&
+                "Turn on Connecting lines first"),
           ),
         ]
       : []),
@@ -1406,7 +1444,9 @@ export function SettingsWindow({
         <option value="cover">Cover</option>
       </select>
     </SettingRow>,
-    settings.canvas_lyrics ? <CanvasFrameRow key="canvas-frame" /> : null,
+    settings.canvas_lyrics || dependents ? (
+      <CanvasFrameRow key="canvas-frame" on={!!settings.canvas_lyrics} />
+    ) : null,
     flag(
       "npv_ambience",
       "Dynamic background in Now playing",
@@ -1850,12 +1890,17 @@ export function SettingsWindow({
       "Hide settings you never change. Hidden ones are listed below, where they can be shown again.",
       "hide hidden settings manage",
     ),
-    settings.settings_allow_hiding ? (
+    settings.settings_allow_hiding || searching ? (
       <SettingRow
         key="hide-buttons"
         label="Show hide buttons"
         help="Put a hide button beside each setting's name."
         keywords="hide hidden settings buttons eye"
+        unavailable={
+          settings.settings_allow_hiding
+            ? undefined
+            : "Turn on Allow hiding settings first"
+        }
       >
         <Toggle
           label="Show hide buttons"
@@ -1872,12 +1917,15 @@ export function SettingsWindow({
       "Allow the developer tools, opened with F12 or the button below, for inspecting the interface.",
       "developer mode devtools debug inspect console",
     ),
-    settings.developer_mode ? (
+    settings.developer_mode || searching ? (
       <SettingRow
         key="devtools"
         label="Developer tools"
         help="Inspect Lyssna's interface. Anything you run there acts as you."
         keywords="developer devtools debug inspect console"
+        unavailable={
+          settings.developer_mode ? undefined : "Turn on Developer mode first"
+        }
       >
         <button
           className="pill outline"
@@ -2247,12 +2295,13 @@ export function SettingsWindow({
                 "crossfade fade transition gapless overlap blend",
                 needsPremium,
               ),
-              settings.crossfade && !free ? (
+              (settings.crossfade && !free) || dependents ? (
                 <SettingRow
                   key="crossfade-seconds"
                   label="Crossfade length"
                   help="How long the end of one song overlaps the start of the next."
                   keywords="crossfade seconds length duration"
+                  unavailable={needsCrossfade}
                 >
                   <SettingsRange
                     label="Crossfade seconds"
@@ -2267,12 +2316,13 @@ export function SettingsWindow({
                   />
                 </SettingRow>
               ) : null,
-              settings.crossfade && !free
+              (settings.crossfade && !free) || dependents
                 ? flag(
                     "crossfade_picked",
                     "Crossfade when you pick or skip",
                     "Also fade when you play a song yourself or skip forward or back. Off starts the new song straight away.",
                     "crossfade manual pick skip click play song",
+                    needsCrossfade,
                   )
                 : null,
             ]),
@@ -2863,7 +2913,9 @@ export function SettingsWindow({
               [0, 100, 1],
               30,
               "%",
-              !seasonal.fireworks && !seasonal.countdown,
+              !seasonal.fireworks &&
+                !seasonal.countdown &&
+                "Turn on the countdown or fireworks first",
             ),
             seasonalFlag(
               "lyrics_new_year_lower_music",
@@ -3427,9 +3479,11 @@ export function SettingsWindow({
  *  colour from the picker. */
 function MarkerColourRow({
   value,
+  unavailable,
   onChange,
 }: {
   value: string;
+  unavailable?: string;
   onChange: (colour: string) => void;
 }) {
   const preset =
@@ -3441,6 +3495,7 @@ function MarkerColourRow({
       label="Marker colour"
       help="The Highlighter's ink. Cover colour follows the artwork; Custom takes any colour."
       keywords="highlighter marker colour color ink custom cover"
+      unavailable={unavailable}
     >
       <span className="marker-colour">
         <select

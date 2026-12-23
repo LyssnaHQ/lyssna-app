@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { LucideIcon } from "lucide-react";
-import { SettingRow, Toggle } from "./setting-row";
+import { SettingLocation, SettingRow, Toggle } from "./setting-row";
 
 export type SettingsSection<T extends string = string> = [
   tab: T,
@@ -148,7 +148,9 @@ export function SettingsSections({
             <div
               className={`lyrics-settings-group${columns || toggleGrid(rows) ? " settings-toggle-grid" : ""}`}
             >
-              {rows}
+              <SettingLocation.Provider value={`${key} ${title}`}>
+                {rows}
+              </SettingLocation.Provider>
             </div>
           </section>
         );

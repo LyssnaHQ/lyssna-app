@@ -50,12 +50,18 @@ export const HiddenSettings = createContext<{
   hide: (id: string) => void;
 }>({ allow: false, buttons: false, hidden: new Set(), hide: () => {} });
 
+/** The tab and section a row sits in, so search finds rows by them too. */
+export const SettingLocation = createContext("");
+
 export function matchesSetting(
   query: string,
   ...texts: (string | undefined)[]
 ) {
-  const needle = query.trim().toLowerCase();
-  return !needle || texts.some((text) => text?.toLowerCase().includes(needle));
+  const all = texts.join(" ").toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => all.includes(word));
 }
 
 /** A typed slider value inside its range, or nothing when it is no number. */
@@ -93,11 +99,12 @@ export function SettingRow({
   children?: ReactNode;
 }) {
   const query = useContext(SettingsQuery);
+  const location = useContext(SettingLocation);
   const hiding = useContext(HiddenSettings);
   const text = [label, help].filter(
     (part): part is string => typeof part === "string",
   );
-  if (!matchesSetting(query, ...text, keywords)) return null;
+  if (!matchesSetting(query, ...text, keywords, location)) return null;
   if (hideId && hiding.allow && hiding.hidden.has(hideId)) return null;
   return (
     <div

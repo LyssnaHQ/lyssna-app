@@ -29800,3 +29800,28 @@ test("Load TTML matches a local file to its recording before submitting", async 
   await match.getByRole("button", { name: "Cancel" }).click();
   await expect(done).toBeVisible();
 });
+
+test("settings search matches separate words, sections and waiting settings", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page);
+  const search = page.getByLabel("Search settings");
+  await search.fill("density words");
+  const density = page
+    .locator(".setting-row")
+    .filter({ hasText: "Word density" });
+  await expect(density).toContainText("Turn on Space Gravity first");
+  await expect(density.locator(".setting-control")).toHaveAttribute(
+    "inert",
+    "",
+  );
+  // A tab and section name find their rows.
+  await search.fill("views separate cinema");
+  await expect(
+    page.getByRole("switch", { name: "Enable Cinema Lyrics Window" }),
+  ).toBeVisible();
+  await search.fill("");
+  await openSettings(page, "Effects");
+  await expect(density).toHaveCount(0);
+});
