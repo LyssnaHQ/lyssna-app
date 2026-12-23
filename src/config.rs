@@ -264,6 +264,8 @@ pub struct Settings {
     pub canvas_lyrics: bool,
     /// Apple Music's animated album covers, looked up per album.
     pub animated_covers: bool,
+    /// Play animated covers in the cover, never in place of a Canvas.
+    pub animated_covers_in_cover: bool,
     /// The Now playing panel draws the moving artwork behind itself.
     pub npv_ambience: bool,
     /// The full screen seek bar is frosted glass with a glowing fill.
@@ -503,6 +505,7 @@ impl Default for Settings {
             theme: "dark".into(),
             canvas_lyrics: true,
             animated_covers: true,
+            animated_covers_in_cover: false,
             npv_ambience: true,
             glass_seek: true,
             space_gravity: false,

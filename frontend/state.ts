@@ -178,6 +178,7 @@ export const emptyState: AppState = {
     theme: "dark",
     canvas_lyrics: true,
     animated_covers: true,
+    animated_covers_in_cover: false,
     npv_ambience: true,
     glass_seek: true,
     space_gravity: false,

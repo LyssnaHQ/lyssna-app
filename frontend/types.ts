@@ -197,6 +197,8 @@ export interface Settings {
   theme?: "dark" | "light" | "system";
   canvas_lyrics?: boolean;
   animated_covers?: boolean;
+  /** Play animated covers in the cover, never in place of a Canvas. */
+  animated_covers_in_cover?: boolean;
   npv_ambience?: boolean;
   glass_seek?: boolean;
   space_gravity?: boolean;

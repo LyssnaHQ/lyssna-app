@@ -1,4 +1,5 @@
 import { MAX_BACKGROUND_BRIGHTNESS } from "./ambience";
+import { holdCanvas, releaseCanvas, useCanvasFrame } from "./canvas-frame";
 import { dismissOnBackdrop } from "./backdrop";
 import { PINNABLE_EFFECTS } from "./toolbar-icons";
 import {
@@ -356,6 +357,46 @@ type Flag = {
 type Amount = {
   [K in keyof Settings]-?: Settings[K] extends number | undefined ? K : never;
 }[keyof Settings];
+
+/** Holds the lyrics page's Canvas on one frame until reset. */
+function CanvasFrameRow() {
+  const { video, held } = useCanvasFrame();
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!video) return;
+    const update = () => refresh((count) => count + 1);
+    const events = ["loadedmetadata", "durationchange", "timeupdate"];
+    for (const event of events) video.addEventListener(event, update);
+    return () => {
+      for (const event of events) video.removeEventListener(event, update);
+    };
+  }, [video]);
+  const length = video?.duration ?? 0;
+  const max = Number.isFinite(length)
+    ? Math.max(0, Math.ceil(length * 100) - 1) / 100
+    : 0;
+  const value = Math.min(max, held ?? video?.currentTime ?? 0);
+  return (
+    <SettingRow
+      label="Canvas frame"
+      help="Hold the Canvas on the frame you pick. Reset plays it again."
+      keywords="canvas freeze frame hold pause still"
+      unavailable={max ? undefined : "Open lyrics with a Canvas playing"}
+    >
+      <SettingsRange
+        label="Canvas frame"
+        value={Math.round(value * 100) / 100}
+        min={0}
+        max={max || 1}
+        step={0.01}
+        onReset={held === undefined ? undefined : releaseCanvas}
+        onChange={holdCanvas}
+      >
+        {value.toFixed(2)} s
+      </SettingsRange>
+    </SettingRow>
+  );
+}
 
 /** Every Lyssna setting in one window: category tabs, search across all
  *  of them, rows grouped into cards and a footer with links and the build. */
@@ -1246,12 +1287,35 @@ export function SettingsWindow({
       "Play the track's Canvas video behind the lyrics page.",
       "video background",
     ),
-    flag(
-      "animated_covers",
-      "Animated covers",
-      "Play Apple Music's animated album covers where an album has one. Lyssna looks each album up on Apple Music, so Apple sees which albums you play.",
-      "motion artwork animated album cover video apple music",
-    ),
+    <SettingRow
+      key="animated_covers"
+      label="Animated covers"
+      help="Play Apple Music's animated album covers where an album has one. Canvas also plays them behind the lyrics when a song has no Canvas and Canvas in lyrics is on; Cover keeps them in the cover. Lyssna looks each album up on Apple Music, so Apple sees which albums you play."
+      keywords="motion artwork animated album cover video apple music canvas"
+    >
+      <select
+        className="settings-select"
+        aria-label="Animated covers"
+        value={
+          settings.animated_covers === false
+            ? "off"
+            : settings.animated_covers_in_cover
+              ? "cover"
+              : "canvas"
+        }
+        onChange={(event) =>
+          onSettings({
+            animated_covers: event.target.value !== "off",
+            animated_covers_in_cover: event.target.value === "cover",
+          })
+        }
+      >
+        <option value="off">Off</option>
+        <option value="canvas">Canvas</option>
+        <option value="cover">Cover</option>
+      </select>
+    </SettingRow>,
+    settings.canvas_lyrics ? <CanvasFrameRow key="canvas-frame" /> : null,
     flag(
       "npv_ambience",
       "Dynamic background in Now playing",
@@ -2436,7 +2500,7 @@ export function SettingsWindow({
       rowsFor("animated_covers", "cover_animation"),
       true,
     ],
-    ["Appearance", "Spotify Canvas", rowsFor("canvas_lyrics")],
+    ["Appearance", "Spotify Canvas", rowsFor("canvas_lyrics", "canvas-frame")],
     [
       "Appearance",
       "Interface",

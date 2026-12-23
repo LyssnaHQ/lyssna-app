@@ -2940,8 +2940,11 @@ function SongLyricsPage({
   const motionAllowed =
     !state.settings.reduce_motion &&
     !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // An album's animated cover stands in for a missing Canvas.
-  const canvasUrl = state.canvas_url || motion;
+  // An album's animated cover stands in for a missing Canvas, unless it is
+  // set to play in the cover.
+  const canvasUrl =
+    state.canvas_url ||
+    (state.settings.animated_covers_in_cover ? undefined : motion);
   const isMusicVideo =
     !!youtubeEmbedId(state.canvas_url) ||
     (!!state.canvas_url?.startsWith("http://127.0.0.1:") &&

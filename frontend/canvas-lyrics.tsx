@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { canvasHeld, offerCanvas, useCanvasFrame } from "./canvas-frame";
 import { IS_MAC } from "./platform";
 import { useCanvasSource } from "./canvas-source";
 import { frameDue } from "./frame-cap";
@@ -69,6 +70,10 @@ function LyricsCanvasVideo({
   const { src, retry } = useCanvasSource(video, playing, url);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (video.current) return offerCanvas(video.current);
+  }, [url, failed]);
+  const held = canvasHeld(useCanvasFrame().video);
+  useEffect(() => {
     onActive?.(!!video.current && video.current.readyState >= 2);
   }, [url, onActive]);
   const latestSync = useRef(syncTimeMs);
@@ -79,6 +84,7 @@ function LyricsCanvasVideo({
     const element = video.current;
     if (
       !element ||
+      canvasHeld(element) ||
       syncTimeMs === undefined ||
       element.readyState < 1 ||
       element.seeking
@@ -121,9 +127,9 @@ function LyricsCanvasVideo({
   useEffect(() => {
     const element = video.current;
     if (!element || !src) return;
-    if (playing) void element.play().catch(() => {});
+    if (playing && !held) void element.play().catch(() => {});
     else element.pause();
-  }, [playing, src]);
+  }, [playing, src, held]);
   useEffect(() => {
     const element = video.current;
     const canvas = backdrop?.current;

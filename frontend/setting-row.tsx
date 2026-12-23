@@ -150,15 +150,19 @@ export function SettingsRange({
   fallback,
   children,
   onChange,
+  onReset,
 }: {
   label: string;
   value: number;
   min: number;
   max: number;
   step?: number;
-  fallback: number;
+  fallback?: number;
   children?: ReactNode;
   onChange: (value: number) => void;
+  /** Replaces going back to `fallback`; missing while there is nothing to
+   *  reset. */
+  onReset?: () => void;
 }) {
   const fill = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
   return (
@@ -167,8 +171,8 @@ export function SettingsRange({
         type="button"
         className="settings-range-reset"
         aria-label={`Reset ${label}`}
-        disabled={value === fallback}
-        onClick={() => onChange(fallback)}
+        disabled={!onReset && (fallback === undefined || value === fallback)}
+        onClick={onReset ?? (() => onChange(fallback!))}
       >
         Reset
       </button>

@@ -6569,15 +6569,15 @@ test("animated covers play over the artwork by default and turn off", async ({
   );
 
   await openSettings(page, "Appearance");
-  const toggle = page.getByLabel("Animated covers");
-  await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  const covers = page.getByLabel("Animated covers");
+  await expect(covers).toHaveValue("canvas");
+  await covers.selectOption("off");
   await page.keyboard.press("Escape");
   await expect(video).toHaveCount(0);
   await expect(page.locator(".now-playing .now-artwork")).toBeVisible();
 
   await openSettings(page, "Appearance");
-  await page.getByLabel("Animated covers").check();
+  await page.getByLabel("Animated covers").selectOption("canvas");
   await page.keyboard.press("Escape");
   await expect(video).toHaveAttribute(
     "src",
