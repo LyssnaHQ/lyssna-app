@@ -11709,17 +11709,23 @@ fn show_sheet_failure(window: &tauri::WebviewWindow, pages: &Arc<Mutex<SheetPage
         let shown = serde_json::from_str::<String>(&found)
             .ok()
             .and_then(|href| url::Url::parse(&href).ok());
-        let Ok(pages) = pages.lock() else { return };
+        // Released before navigating, whose handler takes the lock again.
+        let Ok((local, site)) = pages
+            .lock()
+            .map(|pages| (pages.local.clone(), pages.site.clone()))
+        else {
+            return;
+        };
         let waiting = shown.as_ref().is_some_and(is_sheet_page);
         let failed = shown.is_some_and(|url| {
             url.scheme() == "chrome-error"
                 || (late && waiting && !url.query_pairs().any(|(key, _)| key == "failed"))
         });
-        if let (true, Some(mut target)) = (failed, pages.local.clone()) {
+        if let (true, Some(mut target)) = (failed, local) {
             target
                 .query_pairs_mut()
                 .clear()
-                .append_pair("page", pages.site.as_str())
+                .append_pair("page", site.as_str())
                 .append_pair("failed", "");
             let _ = sheet.navigate(target);
         }

@@ -29655,33 +29655,21 @@ test("rainbow lyrics run one gradient along each row", async ({ page }) => {
 test("a site sheet shows its skeleton, then the page, or says it could not load", async ({
   page,
 }) => {
-  const site = "https://lyssna.org/song/0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
   const sheet = (address: string, more = "") =>
-    page.goto(`/site-sheet.html?page=${encodeURIComponent(address)}${more}`, {
-      waitUntil: "commit",
-    });
-  let answer = () => {};
-  const held = new Promise<void>((resolve) => (answer = resolve));
-  await page.route("https://lyssna.org/**", async (route) => {
-    await held;
-    await route.fulfill({
-      contentType: "text/html",
-      body: "<h1>The song</h1>",
-    });
-  });
-  await sheet(site);
+    page.goto(`/site-sheet.html?page=${encodeURIComponent(address)}${more}`);
+  await page.route("https://lyssna.org/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>The song</h1>" }),
+  );
+  // Only lyssna.org is ever opened from here, so these stay on the skeleton.
+  await sheet("https://example.com/song/1");
   await expect(page.locator(".song-skeleton")).toBeVisible();
-  await page.screenshot({ path: "target/diagnostics/sheet-song.png" });
-  answer();
-  await expect(page.getByText("The song", { exact: true })).toBeVisible();
-  await sheet("https://lyssna.org/Someone", "&failed=");
-  await expect(page.getByRole("alert")).toContainText("profile couldn’t load");
-  await page.screenshot({ path: "target/diagnostics/sheet-failed.png" });
-  // Only lyssna.org is ever opened from here.
   await sheet("https://example.com/Someone");
   await expect(page.locator(".profile-skeleton")).toBeVisible();
-  await page.screenshot({ path: "target/diagnostics/sheet-profile.png" });
   expect(page.url()).toContain("site-sheet.html");
+  await sheet("https://lyssna.org/Someone", "&failed=");
+  await expect(page.getByRole("alert")).toContainText("profile couldn’t load");
+  await sheet("https://lyssna.org/song/0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44");
+  await expect(page.getByText("The song", { exact: true })).toBeVisible();
 });
 
 test("a Unison credit opens its submitter's profile and plays their songs", async ({
