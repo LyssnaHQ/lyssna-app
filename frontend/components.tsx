@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { refreshCapitals } from "./capital-guide";
 import { useLyricSizeStyle } from "./lyric-size";
 import { isThisComputer } from "./local-device";
 import { contextName } from "./playing-context";
@@ -1013,6 +1014,10 @@ export function LyricsDisplay({
   lastPosition.current = lyricTime;
   // New springs pick up the animator preset's curves and tuning.
   const tuning = JSON.stringify(settings.lyrics_animator ?? {});
+  const sentences = settings.lyrics_word_filter === "sentence";
+  useEffect(() => {
+    if (sentences) void refreshCapitals();
+  }, [sentences]);
   const appleStyle =
     presetOf(settings.lyrics_animator) === "AppleStyle" &&
     lyrics.synced &&

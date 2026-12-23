@@ -805,8 +805,13 @@ impl FormatChoice {
     }
 }
 
-pub fn syllables(client: &Client, etag: Option<String>) -> Result<Option<(String, String)>> {
-    let mut request = client.get(format!("{API}/v1/syllables/en"));
+/// Downloads a public English guide, `syllables` or `capitals`, and its ETag.
+pub fn guide(
+    client: &Client,
+    name: &str,
+    etag: Option<String>,
+) -> Result<Option<(String, String)>> {
+    let mut request = client.get(format!("{API}/v1/{name}/en"));
     if let Some(tag) = etag {
         request = request.header("If-None-Match", tag);
     }

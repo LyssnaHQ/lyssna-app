@@ -8085,8 +8085,22 @@ static FORMAT_CHECK_ISRCS: std::sync::Mutex<Option<(String, Vec<String>)>> =
 async fn lyssna_syllables(
     etag: Option<String>,
 ) -> std::result::Result<Option<(String, String)>, String> {
+    lyssna_guide("syllables", etag).await
+}
+
+#[tauri::command]
+async fn lyssna_capitals(
+    etag: Option<String>,
+) -> std::result::Result<Option<(String, String)>, String> {
+    lyssna_guide("capitals", etag).await
+}
+
+async fn lyssna_guide(
+    name: &'static str,
+    etag: Option<String>,
+) -> std::result::Result<Option<(String, String)>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::lyssna_account::syllables(&crate::auth::http_client()?, etag)
+        crate::lyssna_account::guide(&crate::auth::http_client()?, name, etag)
     })
     .await
     .map_err(|_| "Lyssna guide worker unavailable".to_owned())?
@@ -13355,6 +13369,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_act_as_clear,
             lyssna_submit,
             lyssna_syllables,
+            lyssna_capitals,
             lyssna_format_check,
             lyssna_check_submission_track,
             lyssna_review,

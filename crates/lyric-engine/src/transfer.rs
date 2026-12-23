@@ -121,6 +121,7 @@ const CHOICES: [ChoiceSpec; 11] = [
         "lyrics_word_filter",
         &[
             ("Off", ChoiceVal::Str("off")),
+            ("Sentence case", ChoiceVal::Str("sentence")),
             ("Gibberish", ChoiceVal::Str("gibberish")),
             ("all lowercase", ChoiceVal::Str("lower")),
             ("ALL UPPERCASE", ChoiceVal::Str("upper")),

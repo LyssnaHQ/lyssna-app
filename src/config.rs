@@ -797,7 +797,9 @@ impl Settings {
         } else {
             "#d4b80f".into()
         };
-        if !["off", "gibberish", "lower", "upper"].contains(&self.lyrics_word_filter.as_str()) {
+        if !["off", "sentence", "gibberish", "lower", "upper"]
+            .contains(&self.lyrics_word_filter.as_str())
+        {
             self.lyrics_word_filter = "off".into();
         }
         if !["song", "reload", "all"].contains(&self.lyrics_cache_action.as_str()) {

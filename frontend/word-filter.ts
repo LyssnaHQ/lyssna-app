@@ -1,12 +1,14 @@
 import type { Line, Lyrics } from "./types";
+import { needsSentenceCase, sentenceCaseLine } from "./sentence-case";
 import { gibberishLine, gibberishSyllables } from "./gibberish";
 
-/** Unique Word Filters from Spicy Lyrics' Effects: every lyric word in
- *  lower or upper case, or respelled as gibberish (see gibberish.ts).
+/** Unique word filters: lyrics in sentence case, every word in lower or
+ *  upper case, or respelled as gibberish (see gibberish.ts).
  *  Translations and readings are left alone. */
-export type WordFilter = "off" | "gibberish" | "lower" | "upper";
+export type WordFilter = "off" | "sentence" | "gibberish" | "lower" | "upper";
 
 const filtered = {
+  sentence: new WeakMap<Lyrics, Lyrics>(),
   gibberish: new WeakMap<Lyrics, Lyrics>(),
   lower: new WeakMap<Lyrics, Lyrics>(),
   upper: new WeakMap<Lyrics, Lyrics>(),
@@ -34,21 +36,27 @@ export function filterWords<T extends Lyrics | null | undefined>(
   const cache = filtered[filter];
   let result = cache.get(lyrics);
   if (!result) {
+    if (filter === "sentence" && !needsSentenceCase(lyrics.lines)) {
+      cache.set(lyrics, lyrics);
+      return lyrics;
+    }
     const change = (text: string) =>
       filter === "lower" ? text.toLocaleLowerCase() : text.toLocaleUpperCase();
     result = {
       ...lyrics,
       lines: lyrics.lines.map((line) =>
-        filter === "gibberish"
-          ? gibberish(line)
-          : {
-              ...line,
-              text: change(line.text),
-              words: line.words.map((word) => ({
-                ...word,
-                text: change(word.text),
-              })),
-            },
+        filter === "sentence"
+          ? sentenceCaseLine(line)
+          : filter === "gibberish"
+            ? gibberish(line)
+            : {
+                ...line,
+                text: change(line.text),
+                words: line.words.map((word) => ({
+                  ...word,
+                  text: change(word.text),
+                })),
+              },
       ),
     };
     cache.set(lyrics, result);
