@@ -256,6 +256,7 @@ export const emptyState: AppState = {
     lyrics_display_uncurated: false,
     unison_spotify: false,
     fullscreen_video_background: false,
+    fullscreen_remember_state: false,
     settings_remember_place: true,
     show_connection_status: false,
     ui_font: "",

@@ -77,7 +77,11 @@ import { LevelBars } from "./level-bars";
 import { isJamLink } from "./jam-link";
 import { listen } from "@tauri-apps/api/event";
 import type { CinemaRequest } from "./cinema";
-import type { FullscreenMode } from "./view-session";
+import {
+  readViewSession,
+  saveViewSession,
+  type FullscreenMode,
+} from "./view-session";
 import { startIdleTrim } from "./memory-trim";
 import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout, slideSidePanel } from "./layout-transition";
@@ -2596,6 +2600,33 @@ function App() {
       fullscreenBusy.current = false;
     }
   };
+  const restoredView = useRef(__LYSSNA_WEB__);
+  const signedInView = sessionScreen(state) === "client";
+  useEffect(() => {
+    if (!signedInView || restoredView.current) return;
+    restoredView.current = true;
+    const { lyrics, fullscreen: mode } = readViewSession();
+    if (!lyrics || centerRef.current !== "browse") return;
+    setCenter("lyrics");
+    if (mode && state.settings.fullscreen_remember_state && !document.hidden)
+      void Promise.all([
+        windowHandle().isMinimized(),
+        windowHandle().isVisible(),
+      ]).then(
+        ([minimized, visible]) => {
+          if (!minimized && visible !== false) void fullscreen(true, mode);
+        },
+        () => {},
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedInView]);
+  useEffect(() => {
+    if (__LYSSNA_WEB__ || !signedInView || !restoredView.current) return;
+    saveViewSession({
+      lyrics: center === "lyrics",
+      fullscreen: immersive ? (windowed ? "cinema" : "display") : undefined,
+    });
+  }, [signedInView, center, immersive, windowed]);
   manageAnimator.current = () => {
     setAnimatorPanel(true);
     animatorFullscreen.current = !immersive;

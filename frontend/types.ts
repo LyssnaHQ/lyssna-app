@@ -304,6 +304,7 @@ export interface Settings {
   lyrics_display_uncurated?: boolean;
   unison_spotify?: boolean;
   fullscreen_video_background?: boolean;
+  fullscreen_remember_state?: boolean;
   lyrics_sources_disabled?: string[];
   settings_remember_place?: boolean;
   developer_mode?: boolean;

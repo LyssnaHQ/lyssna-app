@@ -1639,7 +1639,14 @@ async function startClient(
             handlers.delete(args.eventId);
             return;
           }
-          if (command === "bootstrap") return structuredClone(snapshot);
+          if (command === "bootstrap") {
+            const saved = structuredClone(snapshot);
+            Object.assign(
+              saved.settings,
+              JSON.parse(sessionStorage.getItem("saved-settings") ?? "{}"),
+            );
+            return saved;
+          }
           if (command === "home") {
             emit({ type: "home_loading", account: "test-user" });
             setTimeout(
@@ -29881,6 +29888,34 @@ test("Cinema mode fills the window, keeps its buttons and leaves on Escape", asy
   expect(asked).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(app).not.toHaveClass(/immersive|windowed/);
+});
+
+test("Lyssna reopens on the lyrics it was closed on", async ({ page }) => {
+  await startClient(page);
+  await showLyrics(page);
+  await page.keyboard.press("Shift+F11");
+  const app = page.locator(".application");
+  await expect(app).toHaveClass(/immersive windowed/);
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem("lyssna.view-session"));
+  await expect.poll(saved).toBe('{"lyrics":true,"fullscreen":"cinema"}');
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      "saved-settings",
+      '{"fullscreen_remember_state":true}',
+    ),
+  );
+  await page.reload();
+  await expect(app).toHaveClass(/immersive windowed/);
+
+  // Full screen comes back only with its setting on.
+  await page.evaluate(() => sessionStorage.removeItem("saved-settings"));
+  await page.reload();
+  await expect(page.locator(".lyrics-page")).toBeVisible();
+  await expect(app).not.toHaveClass(/immersive/);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await expect(page.locator(".lyrics-page")).toHaveCount(0);
+  await expect.poll(saved).toBe('{"lyrics":false}');
 });
 
 test("full screen without artwork hides the song title with the cover", async ({

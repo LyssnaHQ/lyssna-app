@@ -1611,6 +1611,12 @@ export function SettingsWindow({
       "fullscreen full screen music video background behind lyrics",
     ),
     flag(
+      "fullscreen_remember_state",
+      "Remember full screen",
+      "Reopen Lyssna in full screen or Cinema mode if you left it there.",
+      "fullscreen full screen restore reopen restart cinema remember",
+    ),
+    flag(
       "lyrics_hide_npv",
       "Hide lyrics in Now playing",
       "Never show the lyrics card in the Now playing panel.",
@@ -2966,6 +2972,7 @@ export function SettingsWindow({
         "escape",
         "fullscreen_animate_close",
         "fullscreen_video_background",
+        "fullscreen_remember_state",
         "glass_seek",
       ),
     ],
