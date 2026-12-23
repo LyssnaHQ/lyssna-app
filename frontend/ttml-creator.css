@@ -1852,6 +1852,13 @@
   background: transparent;
   text-decoration: underline;
 }
+.format-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .format-version-pick.format-filters {
   background: #0003;
   flex-wrap: wrap;

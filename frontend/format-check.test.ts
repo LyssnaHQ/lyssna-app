@@ -3,6 +3,7 @@ import {
   applyFix,
   applyIssueFix,
   autoFix,
+  clearFix,
   categoriesOf,
   categoryName,
   disputeEntry,
@@ -385,6 +386,25 @@ describe("problem kinds", () => {
         "ain't",
         "enough",
       ]);
+    });
+
+    it("fixes every clear suggestion when asked for all of them", () => {
+      const spelled = at({
+        rule: "spelling",
+        start: 1,
+        end: 2,
+        suggestion: "T",
+      });
+      const report = (issue: FormatIssue) => ({
+        ...splitCheck,
+        issues: [issue],
+      });
+      const all = (issue: FormatIssue) =>
+        autoFix([split], report(issue), undefined, clearFix).fixed;
+      expect(autoFix([split], report(spelled)).fixed).toBe(0);
+      expect(all(spelled)).toBe(1);
+      expect(all({ ...spelled, alternatives: ["T", "D"] })).toBe(0);
+      expect(all({ ...spelled, disputed: true })).toBe(0);
     });
 
     it("holds back fixes the caller is not ready for", () => {

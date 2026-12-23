@@ -98,6 +98,8 @@ import { IS_MAC, MODIFIER } from "./platform";
 import {
   applyIssueFix,
   autoFix,
+  clearFix,
+  disputeKey,
   inSongCase,
   issueCursor,
   type FormatCheck,
@@ -5028,6 +5030,23 @@ export function TtmlCreator({
     if (next) setLines(next);
     else notify("That line changed since the check. Fix it in the editor.", true);
   };
+  const fixAllLines = () => {
+    if (!checked) return { lines, fixed: 0 };
+    return autoFix(
+      lines,
+      checked,
+      (issue) => !!formatCheck.disputes[disputeKey(issue)],
+      clearFix,
+    );
+  };
+  const fixAll = () => {
+    const { lines: next, fixed } = fixAllLines();
+    if (!fixed) return;
+    setLines(next);
+    notify(
+      `Fixed ${fixed} formatting ${fixed === 1 ? "problem" : "problems"}. ${MODIFIER}+Z undoes it.`,
+    );
+  };
   // Text the house style decides (capitals, regional spelling, dashes,
   // quotes) is fixed as soon as a check for the current draft says so.
   // A line still being typed waits: "Ooh-" ends the line only until the
@@ -5445,6 +5464,8 @@ export function TtmlCreator({
                 state={formatCheck}
                 disabled={!done}
                 canFix={canFix}
+                fixable={() => fixAllLines().fixed}
+                onFixAll={fixAll}
                 styles={{
                   artist: track?.artists[0]?.name,
                   songId:

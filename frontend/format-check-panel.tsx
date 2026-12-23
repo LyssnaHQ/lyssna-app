@@ -377,6 +377,8 @@ export function FormatCheckButton({
   state,
   disabled,
   canFix,
+  fixable,
+  onFixAll,
   lineOf,
   onFix,
   onJump,
@@ -384,6 +386,9 @@ export function FormatCheckButton({
 }: {
   state: FormatCheckState;
   disabled: boolean;
+  /** How many problems Fix all would fix; worked out while the panel is open. */
+  fixable: () => number;
+  onFixAll: () => void;
   styles: FormatStyleControl;
   canFix: (issue: FormatIssue) => boolean;
   /** The editor's row for a problem, which counts backing vocals apart. */
@@ -484,6 +489,8 @@ export function FormatCheckButton({
               check={check}
               state={state}
               canFix={canFix}
+              fixable={fixable()}
+              onFixAll={onFixAll}
               lineOf={lineOf}
               styles={styles}
               onFix={onFix}
@@ -506,12 +513,16 @@ function FormatResults({
   check,
   state,
   canFix,
+  fixable,
+  onFixAll,
   lineOf,
   onFix,
   onJump,
   styles,
 }: {
   check: FormatCheck;
+  fixable: number;
+  onFixAll: () => void;
   state: FormatCheckState;
   styles: FormatStyleControl;
   canFix: (issue: FormatIssue) => boolean;
@@ -648,22 +659,33 @@ function FormatResults({
             Syllable splits skipped ({skip.reason.replaceAll("_", " ")}).
           </p>
         ))}
-      <div
-        className="format-version-pick format-filters"
-        role="group"
-        aria-label="Filter problems"
-      >
-        {(["all", "error", "warning"] as const).map((key) => (
+      <div className="format-tools">
+        <div
+          className="format-version-pick format-filters"
+          role="group"
+          aria-label="Filter problems"
+        >
+          {(["all", "error", "warning"] as const).map((key) => (
+            <button
+              key={key}
+              aria-pressed={filter === key}
+              className={filter === key ? "active" : ""}
+              onClick={() => setFilter(key)}
+            >
+              {{ all: "All", error: "Errors", warning: "Warnings" }[key]} (
+              {counts[key]})
+            </button>
+          ))}
+        </div>
+        {!!fixable && (
           <button
-            key={key}
-            aria-pressed={filter === key}
-            className={filter === key ? "active" : ""}
-            onClick={() => setFilter(key)}
+            title="Applies every suggestion that has only one answer"
+            disabled={state.checking}
+            onClick={onFixAll}
           >
-            {{ all: "All", error: "Errors", warning: "Warnings" }[key]} (
-            {counts[key]})
+            <span>Fix all ({fixable})</span>
           </button>
-        ))}
+        )}
       </div>
       {orphaned.map(([key, entry]) => (
         <p key={key} className="format-note format-orphan" role="status">

@@ -22013,6 +22013,15 @@ test("TTML Creator checks formatting before submitting", async ({ page }) => {
   await panel.getByRole("button", { name: "Errors (1)" }).click();
   await panel.getByText("“lyric” isn't in the word list.").click();
   await expect(panel.locator(".format-context mark")).toHaveText("lyric");
+  const fixAll = panel.getByRole("button", { name: "Fix all (1)" });
+  await expect(fixAll).toBeVisible();
+  const [box, label] = await Promise.all([
+    fixAll.boundingBox(),
+    fixAll.locator("span").boundingBox(),
+  ]);
+  expect(
+    Math.abs(box!.y + box!.height / 2 - label!.y - label!.height / 2),
+  ).toBeLessThan(1);
   await expect(panel).toContainText("Censoring follows the explicit version");
   await expect(panel).toContainText("Capitalisation: Sentence case");
   await expect(panel).toContainText("Spelling: American English");

@@ -345,6 +345,15 @@ export const autoFixable = (issue: FormatIssue) =>
   issue.suggestion !== undefined &&
   !issue.disputed;
 
+/** A suggestion with only one answer, so Fix all can take it. Splits change
+ *  timing and stay one at a time. */
+export const clearFix = (issue: FormatIssue) =>
+  issue.suggestion !== null &&
+  issue.suggestion !== undefined &&
+  !issue.split &&
+  !issue.disputed &&
+  !issue.alternatives?.some((value) => value !== issue.suggestion);
+
 interface Segment {
   line: number;
   unit: number;
@@ -560,7 +569,10 @@ const TITLE_EXTRA =
  *  credits and version tags left out of the title. */
 export function lowercaseTitle(title: string) {
   const core = title
-    .replace(new RegExp(`[([][^)\\]]*\\b${TITLE_EXTRA}\\b[^)\\]]*[)\\]]`, "gi"), "")
+    .replace(
+      new RegExp(`[([][^)\\]]*\\b${TITLE_EXTRA}\\b[^)\\]]*[)\\]]`, "gi"),
+      "",
+    )
     .replace(new RegExp(`\\s-\\s[^-]*\\b${TITLE_EXTRA}\\b.*$`, "i"), "")
     .replace(/\s(?:feat|ft)\.?\s.*$/i, "");
   return /\p{Ll}/u.test(core) && !/\p{Lu}/u.test(core);
@@ -627,8 +639,9 @@ export function autoFix(
   lines: CreatorLine[],
   check: FormatCheck,
   hold?: (issue: FormatIssue) => boolean,
+  wanted = autoFixable,
 ): { lines: CreatorLine[]; fixed: number; held: number } {
-  const fixable = check.issues.filter(autoFixable);
+  const fixable = check.issues.filter(wanted);
   const issues = fixable
     .filter((issue) => !hold?.(issue))
     .sort((a, b) => (b.line ?? -1) - (a.line ?? -1) || b.start - a.start);
