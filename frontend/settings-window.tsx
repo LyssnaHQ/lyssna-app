@@ -827,9 +827,20 @@ export function SettingsWindow({
     <SettingRow
       key="lyrics-cache"
       label="Lyrics cache"
-      help="Saved lyrics are reused for three days. Clear them to fetch newly uploaded lyrics for every song. Imported lyrics are kept."
-      keywords="lyrics cache clear refresh upload spicy stale"
+      help="Fetch newly uploaded lyrics. Imported lyrics are kept."
+      keywords="lyrics cache clear refresh upload spicy stale saved current this song all"
     >
+      <button
+        className="pill outline"
+        disabled={!state.playback.item}
+        onClick={() =>
+          void onCall("refresh_lyrics", { keepSaved: false }).then(() =>
+            onNotice("Fetching fresh lyrics…"),
+          )
+        }
+      >
+        Clear this song
+      </button>
       <button
         className="pill outline"
         onClick={() =>

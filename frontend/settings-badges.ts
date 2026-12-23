@@ -33,6 +33,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   romanization_below: { revision: 1, label: "Updated" },
   "word-filter": { revision: 1, label: "Updated" },
   animator: { revision: 1, label: "Updated" },
+  "lyrics-cache": { revision: 1, label: "Updated" },
   animated_covers: { revision: 1, label: "Updated" },
   "canvas-frame": { revision: 1 },
   lyric_font: { revision: 1, label: "Updated" },
