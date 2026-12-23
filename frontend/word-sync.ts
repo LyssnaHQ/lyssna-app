@@ -1,6 +1,7 @@
 import type { Line, Lyrics, Settings, Word } from "./types";
 import * as engine from "./lyric-engine";
 import { wordGroups } from "./lyric-motion";
+import type { SongAnalysis } from "./song-analysis";
 import { guide } from "./syllable-guide";
 import {
   correctedSplit,
@@ -227,6 +228,7 @@ const cache = new WeakMap<
   {
     durationMs: number;
     syllables: SyllableMode;
+    analysis?: SongAnalysis;
     version: string;
     lyrics: Lyrics;
   }
@@ -238,6 +240,7 @@ export function displayLyrics<T extends Lyrics | null | undefined>(
   romanized: boolean | RomanizeOptions = false,
   durationMs = 0,
   syllables: SyllableMode = "off",
+  analysis?: SongAnalysis,
 ): T {
   if (lyrics && romanized) {
     const options = romanized === true ? {} : romanized;
@@ -254,14 +257,20 @@ export function displayLyrics<T extends Lyrics | null | undefined>(
     !shown ||
     shown.durationMs !== timingDuration ||
     shown.syllables !== syllables ||
+    shown.analysis !== analysis ||
     (syllables !== "off" && shown.version !== guide.version)
   ) {
-    const timed = through((json) => engine.wordSyncDisplay(json, durationMs))(
-      lyrics,
-    );
+    const timed = through((json) =>
+      engine.wordSyncDisplay(
+        json,
+        durationMs,
+        analysis && JSON.stringify(analysis),
+      ),
+    )(lyrics);
     shown = {
       durationMs: timingDuration,
       syllables,
+      analysis,
       version: guide.version,
       lyrics: syllables === "off" ? timed : playbackSyllables(timed, syllables),
     };

@@ -80,6 +80,7 @@ pub mod soloist;
 #[cfg(windows)]
 mod soloist_capture;
 pub mod soloist_link;
+pub mod song_analysis;
 pub mod spotify;
 mod time_stretch;
 pub mod track_facts;

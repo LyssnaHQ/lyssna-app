@@ -27,6 +27,7 @@ import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics, syllableMode } from "./word-sync";
 import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
+import { useTimingAnalysis } from "./song-analysis";
 import { rainbowMode, watchRainbowRows } from "./rainbow-text";
 import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
@@ -2283,6 +2284,11 @@ export function TimedLyricsPreview({
   const { time: current, readTime } = useLyricClock(state, state.lyrics);
   // Re-render when romanized lyrics finish converting.
   useRomanization();
+  const analysis = useTimingAnalysis(
+    state.lyrics,
+    state.playback.item,
+    state.settings,
+  );
   const shown = filterWords(
     displayLyrics(
       state.lyrics,
@@ -2290,6 +2296,7 @@ export function TimedLyricsPreview({
       romanizeFor(state.settings, false),
       state.playback.item?.duration_ms,
       syllableMode(state.settings),
+      analysis,
     ),
     state.settings.lyrics_word_filter,
   );
@@ -3080,6 +3087,12 @@ function SongLyricsPage({
   );
   // Re-render when romanized lyrics finish converting.
   useRomanization();
+  const analysis = useTimingAnalysis(
+    state.lyrics,
+    track,
+    state.settings,
+    gravity,
+  );
   const shownLyrics = filterWords(
     displayLyrics(
       state.lyrics,
@@ -3087,6 +3100,7 @@ function SongLyricsPage({
       romanizeFor(state.settings),
       track?.duration_ms,
       syllableMode(state.settings),
+      analysis,
     ),
     state.settings.lyrics_word_filter,
   );

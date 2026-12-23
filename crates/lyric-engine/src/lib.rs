@@ -1,6 +1,7 @@
 //! Lyssna's lyric timing and motion. The web view loads this as WebAssembly
 //! and keeps only DOM work in TypeScript.
 
+mod audio;
 pub mod collection;
 pub mod colors;
 pub mod formats;
@@ -1396,14 +1397,17 @@ pub fn resolve_song_voices_wasm(lines_json: &str) -> String {
 }
 
 #[wasm_bindgen(js_name = wordSyncDisplay)]
-pub fn word_sync_display(lyrics: &str, duration_ms: f64) -> String {
-    with_lyrics(lyrics, |lyrics| word_sync::display(lyrics, duration_ms))
+pub fn word_sync_display(lyrics: &str, duration_ms: f64, analysis: Option<String>) -> String {
+    let audio = analysis.as_deref().and_then(audio::Audio::parse);
+    with_lyrics(lyrics, |lyrics| {
+        word_sync::display(lyrics, duration_ms, audio.as_ref())
+    })
 }
 
 #[wasm_bindgen(js_name = convertToWordSync)]
 pub fn convert_to_word_sync(lyrics: &str, duration_ms: f64) -> String {
     with_lyrics(lyrics, |lyrics| {
-        word_sync::convert_to_word_sync(lyrics, duration_ms)
+        word_sync::convert_to_word_sync(lyrics, duration_ms, None)
     })
 }
 
@@ -1451,7 +1455,7 @@ pub fn effective_line_end(lines: &str, index: usize) -> f64 {
     if index >= lines.len() {
         return f64::NAN;
     }
-    word_sync::effective_line_end(&lines, index)
+    word_sync::effective_line_end(&lines, index, None)
 }
 
 #[cfg(test)]

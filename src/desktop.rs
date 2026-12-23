@@ -6663,6 +6663,16 @@ fn audio_spectrum() -> Vec<u8> {
     crate::audio::spectrum().to_vec()
 }
 #[tauri::command]
+async fn song_analysis(
+    uri: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<std::sync::Arc<crate::song_analysis::Analysis>, String> {
+    let session = state.0.controls.session().map_err(error)?;
+    crate::song_analysis::load(&session, &uri)
+        .await
+        .map_err(error)
+}
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn track_spectrogram(
     uri: String,
@@ -13349,6 +13359,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             track_waveform,
             audio_levels,
             audio_spectrum,
+            song_analysis,
             bulk_lyrics,
             attach_lyrics,
             discord_username,

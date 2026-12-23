@@ -323,7 +323,7 @@ export function wordGoal(start: number, end: number, time: number): Float64Array
 
 export function wordGroupSizes(texts: string[]): Uint32Array;
 
-export function wordSyncDisplay(lyrics: string, duration_ms: number): string;
+export function wordSyncDisplay(lyrics: string, duration_ms: number, analysis?: string | null): string;
 
 export function wordWindow(anchor: number, total: number, count: number): Float64Array;
 
@@ -471,7 +471,7 @@ export interface InitOutput {
     readonly voicesOf: (a: number, b: number, c: number) => void;
     readonly wordGoal: (a: number, b: number, c: number, d: number) => void;
     readonly wordGroupSizes: (a: number, b: number, c: number) => void;
-    readonly wordSyncDisplay: (a: number, b: number, c: number, d: number) => void;
+    readonly wordSyncDisplay: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wordWindow: (a: number, b: number, c: number, d: number) => void;
     readonly wrappedCountdownPlaces: (a: number, b: number, c: number) => void;
     readonly wrappedStoryChoices: (a: number, b: number, c: number) => void;

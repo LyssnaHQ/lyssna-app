@@ -13,6 +13,7 @@
 //!
 //! Lyrics travel as JSON so fields this module doesn't know pass through.
 
+use crate::audio::Audio;
 use serde_json::{Map, Value, json};
 
 const OPENERS: [char; 5] = ['(', '[', '{', '\u{FF08}', '\u{3010}'];
@@ -472,7 +473,7 @@ pub fn spoken_duration(text: &str) -> f64 {
 /// Line-synced sources often end every line exactly where the next begins.
 /// When that end is far later than the words need, finish the words sooner
 /// so they do not crawl through an instrumental gap.
-pub fn effective_line_end(lines: &[&Value], index: usize) -> f64 {
+pub fn effective_line_end(lines: &[&Value], index: usize, audio: Option<&Audio>) -> f64 {
     let line = lines[index];
     let end = num(&line["end_ms"]);
     let next = lines[index + 1..]
@@ -500,7 +501,10 @@ pub fn effective_line_end(lines: &[&Value], index: usize) -> f64 {
     } else {
         1.22
     };
-    end.min(round(start + predicted * trim))
+    let sung = end.min(round(start + predicted * trim));
+    audio
+        .and_then(|audio| audio.boundary(start, end, sung, false))
+        .unwrap_or(sung)
 }
 
 /// Untimed words need either authored line timing or a valid track duration.
@@ -543,8 +547,46 @@ fn sentences(row: &str) -> Vec<String> {
     out
 }
 
+/// Moves estimated phrases (every other range; pauses lie between) onto the
+/// nearest places the song breathes. Targets stay put, so nothing drifts.
+fn settle_on_audio(audio: &Audio, phrases: &[Value], ranges: &mut [Range]) {
+    let last = ranges.len() - 1;
+    let song_end = ranges[last].end;
+    let mut sung = 0f64;
+    for (index, phrase) in phrases.iter().enumerate() {
+        let at = index * 2;
+        let Range { start, end } = ranges[at];
+        let from = if index == 0 {
+            start - 370.0
+        } else {
+            sung - 60.0
+        };
+        let begin = audio
+            .boundary(from, start + 880.0, start, index > 0)
+            .unwrap_or(start)
+            .max(sung);
+        let pause = str_of(&phrase["text"])
+            .chars()
+            .last()
+            .is_some_and(|c| ",:;.!?。！？".contains(c));
+        let finish = if at == last {
+            end
+        } else {
+            let reach = if pause { 830.0 } else { 580.0 };
+            audio
+                .boundary(begin, (end + reach).min(song_end), end, pause)
+                .unwrap_or(end)
+        };
+        sung = finish.max(begin + (end - start).min(340.0)).min(song_end);
+        ranges[at] = Range {
+            start: begin.min(sung),
+            end: sung,
+        };
+    }
+}
+
 /// Break paragraphs into readable phrases before estimating their time.
-fn time_static_lyrics(lyrics: &Value, duration_ms: f64) -> Value {
+fn time_static_lyrics(lyrics: &Value, duration_ms: f64, audio: Option<&Audio>) -> Value {
     let mut phrases: Vec<Value> = Vec::new();
     for line in lyrics["lines"].as_array().into_iter().flatten() {
         let mut texts = Vec::new();
@@ -588,7 +630,10 @@ fn time_static_lyrics(lyrics: &Value, duration_ms: f64) -> Value {
             weights.push(if full_stop { 350.0 } else { 150.0 });
         }
     }
-    let ranges = distribute(start, end, &weights);
+    let mut ranges = distribute(start, end, &weights);
+    if let Some(audio) = audio {
+        settle_on_audio(audio, &phrases, &mut ranges);
+    }
     for (index, line) in phrases.iter_mut().enumerate() {
         line["start_ms"] = ranges[index * 2].start.into();
         line["end_ms"] = ranges[index * 2].end.into();
@@ -608,7 +653,7 @@ fn with_lead_romanization(line: &Value, out: &mut Map<String, Value>) {
 }
 
 /// Converts line-synced or static lyrics to estimated word timing.
-pub fn convert_to_word_sync(lyrics: &Value, duration_ms: f64) -> Value {
+pub fn convert_to_word_sync(lyrics: &Value, duration_ms: f64, audio: Option<&Audio>) -> Value {
     if !needs_word_sync(lyrics, duration_ms) {
         return lyrics.clone();
     }
@@ -616,7 +661,7 @@ pub fn convert_to_word_sync(lyrics: &Value, duration_ms: f64) -> Value {
     let lyrics = if truthy(&lyrics["synced"]) {
         lyrics
     } else {
-        timed = time_static_lyrics(lyrics, duration_ms);
+        timed = time_static_lyrics(lyrics, duration_ms, audio);
         &timed
     };
     let estimated_lines = truthy(&lyrics["estimated_lines"]);
@@ -633,7 +678,7 @@ pub fn convert_to_word_sync(lyrics: &Value, duration_ms: f64) -> Value {
         let end = if estimated_lines {
             num(&line["end_ms"])
         } else {
-            effective_line_end(&source, index)
+            effective_line_end(&source, index, audio)
         };
         let parts = if truthy(&line["background"]) {
             Vec::new()
@@ -1017,9 +1062,9 @@ pub fn extract_bracket_backing(lyrics: &Value) -> Value {
 
 /// Lyrics as displayed while word sync is on: converted when untimed,
 /// otherwise with backing vocals and merged words split out.
-pub fn display(lyrics: &Value, duration_ms: f64) -> Value {
+pub fn display(lyrics: &Value, duration_ms: f64, audio: Option<&Audio>) -> Value {
     if needs_word_sync(lyrics, duration_ms) {
-        convert_to_word_sync(lyrics, duration_ms)
+        convert_to_word_sync(lyrics, duration_ms, audio)
     } else {
         split_merged_words(&extract_bracket_backing(lyrics))
     }
@@ -1096,5 +1141,25 @@ mod tests {
     fn splits_static_rows_at_sentence_ends() {
         assert_eq!(sentences("One. Two!  Three"), ["One.", "Two!", "Three"]);
         assert_eq!(sentences("一。二"), ["一。", "二"]);
+    }
+
+    #[test]
+    fn static_lyrics_settle_on_the_songs_pauses() {
+        let lyrics = json!({ "source": "Test", "synced": false, "lines": [
+            { "text": "One quiet line of words.", "start_ms": 0, "end_ms": 0 },
+            { "text": "Another line that follows", "start_ms": 0, "end_ms": 0 }
+        ]});
+        let plain = convert_to_word_sync(&lyrics, 60_000.0, None);
+        let target = num(&plain["lines"][0]["end_ms"]);
+        let breath = target / 1000.0 + 0.3;
+        let audio = Audio::parse(&format!(
+            r#"{{"segments":[{{"start":0,"duration":{breath},"loudness_max":-5,"loudness_end":-50}},
+                {{"start":{breath},"duration":60,"loudness_max":-5}}]}}"#
+        ))
+        .unwrap();
+        let settled = convert_to_word_sync(&lyrics, 60_000.0, Some(&audio));
+        assert_eq!(num(&settled["lines"][0]["end_ms"]), target + 300.0);
+        assert!(num(&settled["lines"][1]["start_ms"]) >= target + 300.0);
+        assert_eq!(settled["lines"][1]["end_ms"], plain["lines"][1]["end_ms"]);
     }
 }

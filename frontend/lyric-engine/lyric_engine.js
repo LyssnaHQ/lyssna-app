@@ -2069,24 +2069,27 @@ export function wordGroupSizes(texts) {
 /**
  * @param {string} lyrics
  * @param {number} duration_ms
+ * @param {string | null} [analysis]
  * @returns {string}
  */
-export function wordSyncDisplay(lyrics, duration_ms) {
-    let deferred2_0;
-    let deferred2_1;
+export function wordSyncDisplay(lyrics, duration_ms, analysis) {
+    let deferred3_0;
+    let deferred3_1;
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(lyrics, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         const len0 = WASM_VECTOR_LEN;
-        wasm.wordSyncDisplay(retptr, ptr0, len0, duration_ms);
+        var ptr1 = isLikeNone(analysis) ? 0 : passStringToWasm0(analysis, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        var len1 = WASM_VECTOR_LEN;
+        wasm.wordSyncDisplay(retptr, ptr0, len0, duration_ms, ptr1, len1);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        deferred2_0 = r0;
-        deferred2_1 = r1;
+        deferred3_0 = r0;
+        deferred3_1 = r1;
         return getStringFromWasm0(r0, r1);
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
-        wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
+        wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
 

@@ -26,6 +26,7 @@ import {
 } from "./components";
 import { displayLyrics, syllableMode } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
+import { useTimingAnalysis } from "./song-analysis";
 import { rainbowMode } from "./rainbow-text";
 import { useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
@@ -62,6 +63,7 @@ export function LyricsPopout() {
   }, [track?.name]);
   // Re-render when romanized lyrics finish converting.
   useRomanization();
+  const analysis = useTimingAnalysis(state.lyrics, track, state.settings);
   const shown =
     state.lyrics &&
     filterWords(
@@ -71,6 +73,7 @@ export function LyricsPopout() {
         romanizeFor(state.settings),
         track?.duration_ms,
         syllableMode(state.settings),
+        analysis,
       ),
       state.settings.lyrics_word_filter,
     );
