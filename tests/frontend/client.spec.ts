@@ -6636,7 +6636,7 @@ test("ambience warps the animated cover while it plays", async ({ page }) => {
   await expect(ambience).toHaveAttribute("data-source", "motion");
 
   await openSettings(page, "Appearance");
-  await page.getByLabel("Animated covers").uncheck();
+  await page.getByLabel("Animated covers").selectOption("off");
   await page.keyboard.press("Escape");
   await expect(ambience).not.toHaveAttribute("data-source", "motion");
 });
