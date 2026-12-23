@@ -6526,6 +6526,19 @@ async fn wrapped_playlist(
         })
         .map_err(error)
 }
+/// Adds a playlist to Your Library, answering once Spotify has.
+#[tauri::command]
+async fn wrapped_save_playlist(
+    id: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let controls = signed_in_controls(&state)?;
+    tauri::async_runtime::spawn_blocking(move || controls.follow_playlist(&id))
+        .await
+        .map_err(error)?
+        .map_err(error)?;
+    state.0.commands.send(Command::Library).map_err(error)
+}
 #[tauri::command]
 async fn wrapped_video(
     id: String,
@@ -6562,7 +6575,7 @@ async fn wrapped_clip_start(
         return Err("Invalid Wrapped clip".into());
     }
     // Soloist plays for accounts whose audio keys Lyssna's engine is refused,
-    // so the song can't be opened to line the clip up; it plays from the top.
+    // so the song can't be opened to line the clip up.
     if lock(&state.0.snapshot).is_ok_and(|snapshot| snapshot.settings.soloist) {
         return Ok(None);
     }
@@ -10647,17 +10660,6 @@ fn remove_from_playlist(
         .map_err(error)
 }
 #[tauri::command]
-fn follow_playlist(id: String, state: State<'_, Desktop>) -> std::result::Result<(), String> {
-    if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
-        return Err("Sign in first".into());
-    }
-    state
-        .0
-        .commands
-        .send(Command::FollowPlaylist { id })
-        .map_err(error)
-}
-#[tauri::command]
 fn remove_playlist(
     app: tauri::AppHandle,
     id: String,
@@ -13281,9 +13283,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             motion_cover,
             wrapped,
             wrapped_clip_start,
-            follow_playlist,
             wrapped_video,
             wrapped_playlist,
+            wrapped_save_playlist,
             wrapped_image,
             save_wrapped_card,
             prefetch_page,

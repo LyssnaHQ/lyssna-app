@@ -108,9 +108,6 @@ pub enum Command {
         uri: String,
         to: usize,
     },
-    FollowPlaylist {
-        id: String,
-    },
     /// Delete an owned playlist or unfollow another, as Spotify does.
     RemovePlaylist {
         id: String,
@@ -1736,15 +1733,6 @@ impl Backend {
                 } else {
                     format!("Added to {name}")
                 }));
-            }
-            Command::FollowPlaylist { id } => {
-                anyhow::ensure!(
-                    self.native_ready(),
-                    "Wait for native audio to connect, then add the playlist."
-                );
-                self.native_controls.follow_playlist(&id)?;
-                self.refresh_library()?;
-                self.emit(Event::Notice("Added to Your Library".into()));
             }
             Command::RemovePlaylist { id, name } => {
                 anyhow::ensure!(

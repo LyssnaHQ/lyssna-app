@@ -777,14 +777,13 @@ function App() {
     y: number;
   } | null>(null);
   const editableRef = useRef<string[]>([]);
-  const wrappedPlaylistCovers = useMemo(
+  const wrappedPlaylists = useMemo(
     () =>
       new Map(
-        state.playlists.flatMap((playlist) =>
-          playlist.images[0]?.url
-            ? [[playlist.name, playlist.images[0].url] as const]
-            : [],
-        ),
+        state.playlists.map((playlist) => [
+          playlist.name,
+          { id: playlist.id, image: playlist.images[0]?.url },
+        ]),
       ),
     [state.playlists],
   );
@@ -1885,12 +1884,22 @@ function App() {
     const account = state.profile?.id;
     if (!account || !state.native_ready) return;
     let live = true;
-    loadWrapped(account).then(
-      (wrapped) => live && setHasWrapped(wrapped.stories.length > 0),
-      () => {},
-    );
+    let timer = 0;
+    const check = (wait: number) =>
+      loadWrapped(account).then(
+        (wrapped) => live && setHasWrapped(wrapped.stories.length > 0),
+        () => {
+          if (live)
+            timer = window.setTimeout(
+              () => void check(Math.min(wait * 2, 600_000)),
+              wait,
+            );
+        },
+      );
+    void check(30_000);
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
   }, [state.profile?.id, state.native_ready]);
   // A song played on its own, like one under review, has nothing after it and
@@ -4850,12 +4859,20 @@ function App() {
               playingUri={state.playback.item?.uri}
               playing={state.playback.is_playing}
               track={state.playback.item ?? undefined}
+              positionMs={state.playback.progress_ms ?? 0}
+              observedAt={state.observed_at}
+              volume={
+                state.playback.device.volume_percent ??
+                state.settings.volume_percent ??
+                100
+              }
+              reduceMotion={!!state.settings.reduce_motion}
               animatedCovers={
                 state.settings.animated_covers !== false &&
                 !state.settings.reduce_motion
               }
               canvasUrl={state.canvas_url}
-              playlistCovers={wrappedPlaylistCovers}
+              playlists={wrappedPlaylists}
               libraryIds={new Set(state.playlists.map((item) => item.id))}
               lyrics={
                 sidebar ? undefined : (
@@ -4864,9 +4881,16 @@ function App() {
               }
               onPause={() => play({ command: "pause" })}
               onResume={() => play({ command: "play" })}
-              onAddPlaylist={(id) => {
-                // Shown at once; the library refresh then fills in its cover.
-                if (!state.playlists.some((item) => item.id === id))
+              onSeek={(positionMs) => play({ command: "seek", positionMs })}
+              onOpenPlaylist={(id) => {
+                setCenter("browse");
+                navigate(`playlist:${id}`);
+              }}
+              onAddPlaylist={async (id) => {
+                await rpc("wrapped_save_playlist", { id });
+                // The library refresh then fills in its cover.
+                const { playlists } = stateRef.current;
+                if (!playlists.some((item) => item.id === id))
                   dispatch({
                     type: "library",
                     playlists: [
@@ -4878,10 +4902,9 @@ function App() {
                         collaborative: false,
                         added_at: Date.now(),
                       },
-                      ...state.playlists,
+                      ...playlists,
                     ],
                   });
-                void call("follow_playlist", { id });
               }}
               onPlay={(uris, offset) =>
                 play({ command: "play_uris", uris, offset })

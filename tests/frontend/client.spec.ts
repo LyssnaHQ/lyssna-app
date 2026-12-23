@@ -2735,6 +2735,176 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
   await expect(view).toHaveCount(0);
 });
 
+/** Opens Wrapped on these stories. `failures` counts loads refused first. */
+async function openWrappedStories(page: Page, stories: any[], failures = 0) {
+  await page.addInitScript(
+    ({ stories, failures }) => {
+      let left = failures;
+      const blank = { label: "", lines: [], facts: [], songs: [], pictures: [] };
+      (window as any).__presetAnswers = {
+        get wrapped() {
+          if (left-- > 0) return Promise.reject("tcp connect error 10060");
+          return {
+            stories: stories.map((story: any) => ({ ...blank, ...story })),
+          };
+        },
+        get wrapped_save_playlist() {
+          (window as any).__saves = ((window as any).__saves ?? 0) + 1;
+          return (window as any).__saves === 1
+            ? Promise.reject("refused")
+            : null;
+        },
+        wrapped_playlist: { name: "Your Top Songs 2026" },
+        wrapped_image: Promise.resolve(
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        ),
+      };
+    },
+    { stories, failures },
+  );
+  if (failures) await page.clock.install();
+  await startClient(page, "home");
+  const button = page.getByRole("button", { name: "Wrapped", exact: true });
+  if (failures) {
+    await expect(button).toHaveCount(0);
+    await page.clock.fastForward(35_000);
+  }
+  await button.click();
+  return page.getByRole("region", { name: "Your Wrapped" });
+}
+
+test("Wrapped appears later when it couldn't load at first", async ({
+  page,
+}) => {
+  const view = await openWrappedStories(
+    page,
+    [{ id: "intro-1", lines: [{ text: "Hello again", size: 3 }] }],
+    1,
+  );
+  await expect(view).toContainText("Hello again");
+});
+
+test("Wrapped's playlists open and its controls work from the keyboard", async ({
+  page,
+}) => {
+  const playlist = { id: "1".padStart(22, "0"), name: "Night drives" };
+  const view = await openWrappedStories(page, [
+    { id: "intro-1", lines: [{ text: "Hello again", size: 3 }] },
+    {
+      id: "top-playlists-1",
+      lines: [
+        { text: "Your top playlists", size: 3 },
+        { text: "#1", size: 6 },
+        { text: playlist.name, size: 17 },
+      ],
+    },
+  ]);
+  await page.evaluate(
+    (playlist) =>
+      (window as any).__clientTest.emit({
+        type: "library",
+        playlists: [
+          {
+            ...playlist,
+            images: [],
+            owner: { id: "test-user" },
+            collaborative: false,
+          },
+        ],
+      }),
+    playlist,
+  );
+  await expect(view).toContainText("Hello again");
+  const pause = view.getByRole("button", { name: "Pause Wrapped" });
+  await pause.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    view.getByRole("button", { name: "Resume Wrapped" }),
+  ).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  const row = view.getByRole("button", { name: `Open ${playlist.name}` });
+  await row.click({ button: "right" });
+  await expect(row).toBeVisible();
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await expect(view).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: playlist.name, level: 1 }),
+  ).toBeVisible();
+});
+
+test("saving Wrapped's playlist waits for Spotify's answer", async ({
+  page,
+}) => {
+  const view = await openWrappedStories(page, [
+    {
+      id: "top-songs-1",
+      lines: [{ text: "Your top songs", size: 3 }],
+      save: {
+        uri: "spotify:playlist:7123456789abcdefghijkl",
+        label: "Add to Your Library",
+        done: "In Your Library",
+      },
+    },
+  ]);
+  const save = view.getByRole("button", { name: "Add to Your Library" });
+  await save.click();
+  await expect(view.getByRole("alert")).toContainText("couldn't save");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(
+    view.getByRole("button", { name: "In Your Library" }),
+  ).toBeDisabled();
+});
+
+test("a Wrapped card that can't be drawn offers another try", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const draw = HTMLCanvasElement.prototype.toDataURL;
+    (window as any).__noMemory = true;
+    HTMLCanvasElement.prototype.toDataURL = function (...args: any) {
+      if (this.width === 1080 && (window as any).__noMemory)
+        throw new Error("no memory");
+      return draw.apply(this, args);
+    };
+  });
+  const view = await openWrappedStories(page, [
+    {
+      id: "summary-1",
+      background: "#1F1F1FFF",
+      accent: "#CDED74",
+      lines: [
+        { text: "Your 2026", size: 3 },
+        { text: "Top Artist", size: 6 },
+        { text: "Kendrick Lamar", size: 3 },
+      ],
+      pictures: [{ url: "https://i.scdn.co/image/ab67" }],
+    },
+  ]);
+  await expect(view).toContainText("Couldn't draw this card.");
+  await page.evaluate(() => ((window as any).__noMemory = false));
+  await view.getByRole("button", { name: "Try again" }).click();
+  await expect(view.getByRole("img", { name: "Your 2026" })).toBeVisible();
+  await expect(view.getByRole("button", { name: "Share" })).toBeEnabled();
+});
+
+test("Wrapped waits for the listener when motion is reduced", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const view = await openWrappedStories(page, [
+    { id: "intro-1", number: 85910, lines: [{ text: "minutes", size: 3 }] },
+    { id: "intro-2", lines: [{ text: "Hello again", size: 3 }] },
+  ]);
+  await expect(view.locator(".wrapped-hero strong")).toHaveText("85,910", {
+    timeout: 1000,
+  });
+  await expect(view.locator(".wrapped-progress i")).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await expect(view).toContainText("Hello again");
+});
+
 test("DJ hides while Spotify Soloist plays", async ({ page }) => {
   await startClient(page, "home");
   const tile = page.getByRole("button", { name: "Start DJ", exact: true });

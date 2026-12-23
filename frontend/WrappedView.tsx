@@ -5,18 +5,21 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
 } from "react";
 import { youtubeEmbedId } from "./youtube-embed";
 import {
+  ArrowUpRight,
   Check,
   Download,
   LoaderCircle,
   Pause,
   Play,
   Plus,
+  RotateCcw,
   X,
 } from "lucide-react";
 import {
@@ -27,6 +30,9 @@ import {
   storySong,
   storyLayout,
   storyWaits,
+  storyHolds,
+  rankedArtists,
+  yearHeading,
   countdownPlaces,
   withPlace,
   playClip,
@@ -56,17 +62,45 @@ const SETTLE_MS = 700;
 const WARM_AFTER_MS = 2500;
 /** The story's picture or colour burst gets the stage before its words. */
 const LEAD_MS = 900;
+/** A long line's words all appear within this long. */
+const WORDS_MS = 550;
+const LOOP_LEAD_MS = 300;
+
+const isControl = (target: EventTarget | null) =>
+  target instanceof Element &&
+  !!target.closest("button, a, input, [role=button], [role=tab]");
+
+function useStill(reduceMotion: boolean) {
+  const [system, setSystem] = useState(
+    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    const media = matchMedia("(prefers-reduced-motion: reduce)");
+    const read = () => setSystem(media.matches);
+    media.addEventListener("change", read);
+    return () => media.removeEventListener("change", read);
+  }, []);
+  return reduceMotion || system;
+}
+
+type LibraryPlaylist = { id: string; image?: string };
 
 export function WrappedView({
   account,
   playingUri,
   playing,
   track,
+  positionMs,
+  observedAt,
+  volume,
+  reduceMotion,
   animatedCovers,
   canvasUrl,
-  playlistCovers,
+  playlists,
   libraryIds,
   onAddPlaylist,
+  onOpenPlaylist,
+  onSeek,
   onPause,
   onResume,
   lyrics,
@@ -78,12 +112,20 @@ export function WrappedView({
   playingUri?: string;
   playing: boolean;
   track?: Track;
+  /** Where the song was at `observedAt`. */
+  positionMs: number;
+  observedAt: number;
+  /** The player's volume, 0 to 100. */
+  volume: number;
+  reduceMotion: boolean;
   animatedCovers: boolean;
   canvasUrl?: string;
-  /** Library playlists' covers by name, for lists that send none. */
-  playlistCovers?: Map<string, string>;
+  /** Library playlists by name, for lists that send only names. */
+  playlists?: Map<string, LibraryPlaylist>;
   libraryIds?: Set<string>;
-  onAddPlaylist?: (id: string) => void;
+  onAddPlaylist?: (id: string) => Promise<unknown>;
+  onOpenPlaylist: (id: string) => void;
+  onSeek: (positionMs: number) => void;
   onPause?: () => void;
   onResume?: () => void;
   /** Lyrics for the playing song, shown above it while the Now playing
@@ -94,7 +136,9 @@ export function WrappedView({
   onClose: () => void;
 }) {
   const [wrapped, setWrapped] = useState<Wrapped | null>(null);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const still = useStill(reduceMotion);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [answered, setAnswered] = useState<number | null>(null);
@@ -102,14 +146,18 @@ export function WrappedView({
 
   useEffect(() => {
     let live = true;
+    setFailed(false);
     loadWrapped(account).then(
       (result) => live && setWrapped(result),
-      (reason) => live && setError(String(reason)),
+      (reason) => {
+        console.error("Wrapped didn't load:", reason);
+        if (live) setFailed(true);
+      },
     );
     return () => {
       live = false;
     };
-  }, [account]);
+  }, [account, attempt]);
 
   const stories = wrapped?.stories ?? [];
   const count = stories.length;
@@ -152,8 +200,40 @@ export function WrappedView({
   }, [onResume]);
   const playingRef = useRef(playingUri);
   playingRef.current = playingUri;
-  const players = useRef({ onPlay, onPlayAt });
-  players.current = { onPlay, onPlayAt };
+  // The song Wrapped started and where, so it can loop while a story waits.
+  const started = useRef<{ uri: string; startMs: number }>(undefined);
+  const players = useRef({ onPlay, onPlayAt, onSeek });
+  players.current = {
+    onPlay: (uris, offset) => {
+      started.current =
+        uris.length === 1 ? { uri: uris[0], startMs: 0 } : undefined;
+      onPlay(uris, offset);
+    },
+    onPlayAt: (uri, startMs) => {
+      started.current = { uri, startMs };
+      onPlayAt(uri, startMs);
+    },
+    onSeek,
+  };
+  const startSongs = useCallback(
+    (uris: string[], offset: number) => players.current.onPlay(uris, offset),
+    [],
+  );
+  const startAt = useCallback(
+    (uri: string, startMs: number) => players.current.onPlayAt(uri, startMs),
+    [],
+  );
+  const durationMs = track?.duration_ms ?? 0;
+  useEffect(() => {
+    const looped = started.current;
+    if (!playing || !durationMs || looped?.uri !== playingUri) return;
+    const left = durationMs - positionMs - (Date.now() - observedAt);
+    const timer = window.setTimeout(
+      () => players.current.onSeek(looped?.startMs ?? 0),
+      Math.max(0, left - LOOP_LEAD_MS),
+    );
+    return () => window.clearTimeout(timer);
+  }, [playing, playingUri, durationMs, positionMs, observedAt]);
   useEffect(() => {
     if (!song || song.uri === lastSong.current) return;
     if (song.uri === playingRef.current) {
@@ -165,11 +245,7 @@ export function WrappedView({
     // the listener skips ahead a story's song waits to see if they stay.
     const timer = window.setTimeout(() => {
       lastSong.current = song.uri;
-      cancel = playClip(
-        song,
-        (uris, offset) => players.current.onPlay(uris, offset),
-        (uri, positionMs) => players.current.onPlayAt(uri, positionMs),
-      );
+      cancel = playClip(song, startSongs, startAt);
     }, SETTLE_MS);
     return () => {
       cancel();
@@ -196,11 +272,22 @@ export function WrappedView({
 
   // A quiz waits for its answer, and a timeline or the summary for the
   // listener to move on.
-  const [videoLive, setVideoLive] = useState("");
+  const [videoState, setVideoState] = useState<{
+    id: string;
+    failed: boolean;
+  }>();
+  const videoNow =
+    story?.video && videoState?.id === story.video.id ? videoState : undefined;
   const waiting =
     !!story &&
-    ((storyWaits(story) && answered == null) ||
-      (!!story.video && videoLive !== story.video.id));
+    ((storyWaits(story) && answered == null) || (!!story.video && !videoNow));
+  // These fill their bar, then stay until the listener moves on.
+  const holds =
+    !!story &&
+    (still ||
+      !!story.quiz ||
+      (!!story.video && !videoNow?.failed) ||
+      storyHolds(stories, index));
   useEffect(() => {
     for (const ahead of stories.slice(index, index + 3))
       if (ahead.video) void artistVideo(ahead.video.id);
@@ -230,8 +317,7 @@ export function WrappedView({
 
   // Click to go on, right-click to go back; hold to pause.
   const press = (event: PointerEvent) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest("button"))
-      return;
+    if (event.button !== 0 || isControl(event.target)) return;
     const timer = window.setTimeout(() => {
       if (held.current) held.current.holding = true;
       setPaused(true);
@@ -251,7 +337,7 @@ export function WrappedView({
   };
   const back = (event: MouseEvent) => {
     event.preventDefault();
-    step(-1);
+    if (!isControl(event.target)) step(-1);
   };
 
   const motion = useMotionCover(track, animatedCovers);
@@ -264,14 +350,14 @@ export function WrappedView({
 
   return (
     <section
-      className={`wrapped-view ${story?.video ? "watching" : ""}`}
+      className={`wrapped-view ${story?.video ? "watching" : ""} ${still ? "still" : ""}`}
       aria-label="Your Wrapped"
       style={
         {
           "--wrapped-bg": story?.background ?? "#121212",
           "--wrapped-accent": story?.accent ?? "#cded74",
           "--wrapped-grain": grain ? `url("${grain}")` : "none",
-          "--lead": `${LEAD_MS}ms`,
+          "--lead": still ? "0ms" : `${LEAD_MS}ms`,
         } as CSSProperties
       }
       onPointerDown={press}
@@ -297,7 +383,7 @@ export function WrappedView({
         )}
         <span className="wrapped-blob one" />
         <span className="wrapped-blob two" />
-        {!story?.video && <WrappedRing playing={playing} />}
+        {!story?.video && <WrappedRing playing={playing} still={still} />}
         {story && <span key={story.id} className="wrapped-burst" />}
       </div>
       <header className="wrapped-top">
@@ -305,9 +391,15 @@ export function WrappedView({
           {stories.map((item, at) => (
             <span
               key={item.id}
-              className={at < index ? "seen" : at === index ? "now" : ""}
+              className={
+                at < index || (still && at === index)
+                  ? "seen"
+                  : at === index
+                    ? "now"
+                    : ""
+              }
             >
-              {at === index && (
+              {at === index && !still && (
                 <i
                   key={`${item.id}-${answered ?? "open"}`}
                   style={{
@@ -315,7 +407,9 @@ export function WrappedView({
                     animationPlayState:
                       paused || waiting ? "paused" : "running",
                   }}
-                  onAnimationEnd={() => step(1)}
+                  onAnimationEnd={() => {
+                    if (!holds) step(1);
+                  }}
                 />
               )}
             </span>
@@ -342,8 +436,19 @@ export function WrappedView({
       </header>
       {!wrapped ? (
         <div className="wrapped-status" role="status">
-          {error ? (
-            <p>Couldn't load your Wrapped. {error}</p>
+          {failed ? (
+            <div className="wrapped-retry">
+              <p>
+                Couldn't load your Wrapped. Check your connection and try again.
+              </p>
+              <button
+                className="wrapped-save"
+                onClick={() => setAttempt((value) => value + 1)}
+              >
+                <RotateCcw aria-hidden />
+                <span>Try again</span>
+              </button>
+            </div>
           ) : (
             <LoaderCircle className="spin" size={32} aria-label="Loading" />
           )}
@@ -371,11 +476,13 @@ export function WrappedView({
           motion={motion ?? undefined}
           trackCover={track?.album.images[0]?.url}
           summary={summary}
-          playlistCovers={playlistCovers}
+          still={still}
+          playlists={playlists}
           answered={answered}
           onAnswer={setAnswered}
-          onPlay={onPlay}
-          onPlayAt={onPlayAt}
+          onOpenPlaylist={onOpenPlaylist}
+          onPlay={startSongs}
+          onPlayAt={startAt}
         />
       )}
       {story?.video && (
@@ -384,9 +491,8 @@ export function WrappedView({
           id={story.video.id}
           paused={paused}
           playing={playing}
-          onLive={() => setVideoLive(story.video!.id)}
-          onFail={() => step(1)}
-          onEnded={() => step(1)}
+          volume={volume}
+          onState={setVideoState}
           onPause={onPause}
           onResume={afterVideo}
         />
@@ -429,10 +535,12 @@ function StoryContent({
   video,
   motion,
   trackCover,
-  playlistCovers,
+  still,
+  playlists: libraryPlaylists,
   summary,
   answered,
   onAnswer,
+  onOpenPlaylist,
   onPlay,
   onPlayAt,
   after,
@@ -443,13 +551,16 @@ function StoryContent({
   video?: string;
   motion?: string;
   trackCover?: string;
-  playlistCovers?: Map<string, string>;
+  still: boolean;
+  playlists?: Map<string, LibraryPlaylist>;
   summary: SummaryContext;
   answered: number | null;
   onAnswer: (choice: number) => void;
+  onOpenPlaylist: (id: string) => void;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
 }) {
+  const [year, setYear] = useState(0);
   const hero = storyHero(story);
   const {
     lines,
@@ -463,7 +574,8 @@ function StoryContent({
     feature,
     dense,
     spotlight,
-  } = storyLayout(story);
+    playlists,
+  } = storyLayout(story, summary.artists);
   const uris = songs.map((song) => song.uri);
   const media =
     pictures.length > 0 ||
@@ -512,18 +624,22 @@ function StoryContent({
         {hero && (
           <div className="wrapped-hero" style={enter()}>
             <strong>
-              <CountUp value={hero.value} delay={LEAD_MS} />
+              <CountUp value={hero.value} delay={LEAD_MS} still={still} />
             </strong>
             {hero.label && <span>{hero.label}</span>}
             {story.tiers && story.tiers.length > 0 && (
-              <Tiers tiers={story.tiers} />
+              <Tiers tiers={story.tiers} still={still} />
             )}
           </div>
         )}
         {lines.map((line) => (
           <TextLine
             key={line.text}
-            line={line}
+            line={
+              years.length
+                ? { ...line, text: yearHeading(line.text, year) }
+                : line
+            }
             style={enter()}
             words={spotlight}
             song={story.audio}
@@ -557,6 +673,7 @@ function StoryContent({
           <QuizCard
             quiz={story.quiz}
             answered={answered}
+            still={still}
             onAnswer={onAnswer}
             enter={enter}
           />
@@ -597,6 +714,8 @@ function StoryContent({
           {years.length > 0 && (
             <YearTimeline
               years={years}
+              shown={year}
+              onShow={setYear}
               style={enter()}
               onPlay={onPlay}
               onPlayAt={onPlayAt}
@@ -604,70 +723,79 @@ function StoryContent({
           )}
           {entries.length > 0 && (
             <ol className="wrapped-entries">
-              {entries.map((entry, at) => (
-                <li
-                  key={entry.title}
-                  style={enter()}
-                  className={
-                    // A song list marks what is playing; Spotify's labelled
-                    // lists build up to their last entry.
-                    (
-                      entries.some((item) => item.uri ?? item.extra?.uri)
-                        ? (entry.uri ?? entry.extra?.uri) === playingUri
-                        : !!entry.eyebrow && at === entries.length - 1
-                    )
-                      ? "now"
-                      : undefined
-                  }
-                  onClick={
-                    (entry.uri ?? entry.extra?.uri)
-                      ? (event) => {
-                          event.stopPropagation();
-                          onPlay([(entry.uri ?? entry.extra?.uri)!], 0);
-                        }
-                      : undefined
-                  }
-                  onPointerDown={
-                    (entry.uri ?? entry.extra?.uri)
-                      ? (event) => event.stopPropagation()
-                      : undefined
-                  }
-                  data-playable={
-                    (entry.uri ?? entry.extra?.uri) ? "" : undefined
-                  }
-                  title={
-                    (entry.uri ?? entry.extra?.uri)
-                      ? `Play ${entry.extra?.title ?? entry.title}`
-                      : undefined
-                  }
-                >
-                  {entries.length > 2 && !entry.eyebrow && (
-                    <span className="wrapped-rank">
-                      <b>{at + 1}</b>
-                      <Play aria-hidden />
-                    </span>
-                  )}
-                  {(entry.image ?? playlistCovers?.get(entry.title)) && (
-                    <img
-                      src={entry.image ?? playlistCovers?.get(entry.title)}
-                      alt=""
-                      draggable={false}
-                    />
-                  )}
-                  <div>
-                    {entry.eyebrow && <small>{entry.eyebrow}</small>}
-                    <strong>{entry.title}</strong>
-                    {entry.sub && <span>{entry.sub}</span>}
-                    {entry.note && <p>{entry.note}</p>}
-                    {entry.extra && (
-                      <em>
-                        <img src={entry.extra.image} alt="" draggable={false} />
-                        {entry.extra.title}
-                      </em>
+              {entries.map((entry, at) => {
+                const uri = entry.uri ?? entry.extra?.uri;
+                const owned = playlists
+                  ? libraryPlaylists?.get(entry.title)
+                  : undefined;
+                const image = entry.image ?? owned?.image;
+                const open = owned
+                  ? () => onOpenPlaylist(owned.id)
+                  : uri
+                    ? () => onPlay([uri], 0)
+                    : undefined;
+                const name = owned
+                  ? `Open ${entry.title}`
+                  : `Play ${entry.extra?.title ?? entry.title}`;
+                return (
+                  <li
+                    key={`${entry.title}:${at}`}
+                    style={enter()}
+                    className={
+                      // A song list marks what is playing; Spotify's labelled
+                      // lists build up to their last entry.
+                      (
+                        entries.some((item) => item.uri ?? item.extra?.uri)
+                          ? uri === playingUri
+                          : !!entry.eyebrow && at === entries.length - 1
+                      )
+                        ? "now"
+                        : undefined
+                    }
+                    {...(open && {
+                      role: "button",
+                      tabIndex: 0,
+                      title: name,
+                      "aria-label": name,
+                      "data-playable": "",
+                      onClick: open,
+                      onKeyDown: (event: ReactKeyboardEvent) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        open();
+                      },
+                    })}
+                  >
+                    {(playlists || entries.length > 2) && !entry.eyebrow && (
+                      <span className="wrapped-rank">
+                        <b>{entry.rank ?? at + 1}</b>
+                        {owned ? (
+                          <ArrowUpRight className="line" aria-hidden />
+                        ) : (
+                          <Play aria-hidden />
+                        )}
+                      </span>
                     )}
-                  </div>
-                </li>
-              ))}
+                    {image && <img src={image} alt="" draggable={false} />}
+                    <div>
+                      {entry.eyebrow && <small>{entry.eyebrow}</small>}
+                      <strong>{entry.title}</strong>
+                      {entry.sub && <span>{entry.sub}</span>}
+                      {entry.note && <p>{entry.note}</p>}
+                      {entry.extra && (
+                        <em>
+                          <img
+                            src={entry.extra.image}
+                            alt=""
+                            draggable={false}
+                          />
+                          {entry.extra.title}
+                        </em>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           )}
           {pictures.length > 0 && (
@@ -738,6 +866,7 @@ function TextLine({
   words?: boolean;
   song?: WrappedSong;
 }) {
+  const tokens = words ? line.text.split(" ") : [];
   const by = song && line.text.startsWith(`${song.title} by `);
   if (by)
     return (
@@ -761,8 +890,15 @@ function TextLine({
       }}
     >
       {words ? (
-        <span className="wrapped-words-in">
-          {line.text.split(" ").map((word, at) => (
+        <span
+          className="wrapped-words-in"
+          style={
+            {
+              "--word-step": `${Math.min(90, WORDS_MS / Math.max(1, tokens.length - 1))}ms`,
+            } as CSSProperties
+          }
+        >
+          {tokens.map((word, at) => (
             <span
               key={at}
               className="wrapped-word"
@@ -782,11 +918,13 @@ function TextLine({
 function QuizCard({
   quiz,
   answered,
+  still,
   onAnswer,
   enter,
 }: {
   quiz: WrappedQuiz;
   answered: number | null;
+  still: boolean;
   onAnswer: (choice: number) => void;
   enter: () => CSSProperties;
 }) {
@@ -801,7 +939,7 @@ function QuizCard({
         <div className="wrapped-hero" style={enter()}>
           <strong key={done ? "after" : "before"}>
             {done && quiz.before != null ? (
-              <CountUp value={number} from={quiz.before} />
+              <CountUp value={number} from={quiz.before} still={still} />
             ) : (
               number.toLocaleString()
             )}
@@ -938,83 +1076,152 @@ function Picks({
   );
 }
 
+/** Lyssna's own volume curve, so the voice sits level with the music. */
+const voiceGain = (volume: number) =>
+  volume > 0 ? 10 ** (2.5 * (Math.min(volume, 100) / 100 - 1)) : 0;
+
 /** The artist's message: Spotify sends the picture and the voice apart, so
  * the two play side by side with the song paused underneath. */
 function ArtistVideo({
   id,
   paused,
   playing,
-  onLive,
-  onFail,
-  onEnded,
+  volume,
+  onState,
   onPause,
   onResume,
 }: {
-  onEnded: () => void;
   id: string;
   paused: boolean;
   playing: boolean;
-  onLive: () => void;
-  onFail: () => void;
+  volume: number;
+  onState: (state: { id: string; failed: boolean }) => void;
   onPause?: () => void;
   onResume?: () => void;
 }) {
-  const [files, setFiles] = useState<{ video: string; audio: string } | null>(
-    null,
-  );
+  const [files, setFiles] = useState<{ video: string; audio: string }>();
+  const [state, setState] = useState<
+    "loading" | "playing" | "blocked" | "finished" | "failed"
+  >("loading");
   const picture = useRef<HTMLVideoElement>(null);
   const voice = useRef<HTMLAudioElement>(null);
   const wasPlaying = useRef(playing);
-  const pauseSong = useRef({ onPause, onResume, onFail });
-  pauseSong.current = { onPause, onResume, onFail };
+  const calls = useRef({ onPause, onResume, onState });
+  calls.current = { onPause, onResume, onState };
+  const fail = useCallback(() => {
+    voice.current?.pause();
+    setState("failed");
+    calls.current.onState({ id, failed: true });
+  }, [id]);
   useEffect(() => {
     let live = true;
     void artistVideo(id).then((found) => {
       if (!live) return;
       if (found) setFiles(found);
-      else pauseSong.current.onFail();
+      else fail();
     });
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, fail]);
   useEffect(() => {
     if (!files) return;
     const resume = wasPlaying.current;
-    pauseSong.current.onPause?.();
+    calls.current.onPause?.();
     return () => {
-      if (resume) pauseSong.current.onResume?.();
+      if (resume) calls.current.onResume?.();
     };
   }, [files]);
   useEffect(() => {
+    if (voice.current) voice.current.volume = voiceGain(volume);
+  }, [volume, files]);
+  const start = async () => {
     const video = picture.current;
     const audio = voice.current;
     if (!video || !audio) return;
-    if (paused) {
+    audio.currentTime = video.currentTime;
+    try {
+      await Promise.all([video.play(), audio.play()]);
+    } catch (reason) {
+      // Pausing or leaving mid-start isn't a refusal to play.
+      if ((reason as DOMException).name !== "NotAllowedError") return;
       video.pause();
       audio.pause();
-    } else {
-      audio.currentTime = video.currentTime;
-      void Promise.all([video.play(), audio.play()]).catch(() => undefined);
+      setState("blocked");
     }
+  };
+  useEffect(() => {
+    if (!files) return;
+    if (paused) {
+      picture.current?.pause();
+      voice.current?.pause();
+    } else if (!picture.current?.ended) void start();
   }, [paused, files]);
-  if (!files) return null;
+  const sync = () => {
+    const video = picture.current;
+    const audio = voice.current;
+    if (
+      video &&
+      audio &&
+      Math.abs(audio.currentTime - video.currentTime) > 0.12
+    )
+      audio.currentTime = video.currentTime;
+  };
+  if (state === "failed" || !files)
+    return (
+      <div className="wrapped-artist-video">
+        <p role="status">
+          {state === "failed" ? (
+            <span>This artist's video isn't available right now.</span>
+          ) : (
+            <>
+              <LoaderCircle className="spin" size={20} aria-hidden />
+              <span>Loading the artist's video…</span>
+            </>
+          )}
+        </p>
+      </div>
+    );
   return (
-    <div className="wrapped-artist-video">
+    <div className={`wrapped-artist-video ${state}`}>
       <video
         ref={picture}
         src={files.video}
+        aria-label="Artist's video message"
         muted
         playsInline
-        onPlaying={onLive}
-        onEnded={onEnded}
-        onError={onFail}
-        onSeeked={() => {
-          if (voice.current && picture.current)
-            voice.current.currentTime = picture.current.currentTime;
+        onPlaying={() => {
+          setState("playing");
+          onState({ id, failed: false });
+          sync();
+          if (!paused) void voice.current?.play().catch(() => undefined);
         }}
+        onTimeUpdate={sync}
+        onSeeked={sync}
+        onWaiting={() => voice.current?.pause()}
+        onEnded={() => {
+          voice.current?.pause();
+          setState("finished");
+        }}
+        onError={fail}
       />
       <audio ref={voice} src={files.audio} />
+      {(state === "finished" || state === "blocked") && (
+        <button
+          className="wrapped-save"
+          onClick={() => {
+            if (picture.current?.ended) picture.current.currentTime = 0;
+            void start();
+          }}
+        >
+          {state === "finished" ? (
+            <RotateCcw aria-hidden />
+          ) : (
+            <Play fill="currentColor" aria-hidden />
+          )}
+          <span>{state === "finished" ? "Watch again" : "Play video"}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -1026,9 +1233,9 @@ function SaveButton({
 }: {
   save: NonNullable<WrappedStory["save"]>;
   saved?: boolean;
-  onAdd: (id: string) => void;
+  onAdd: (id: string) => Promise<unknown>;
 }) {
-  const [added, setAdded] = useState(false);
+  const [state, setState] = useState<"" | "saving" | "added" | "failed">("");
   const [playlist, setPlaylist] = useState<{
     name: string;
     image?: string;
@@ -1044,7 +1251,8 @@ function SaveButton({
       live = false;
     };
   }, [id]);
-  const done = saved || added;
+  const done = saved || state === "added";
+  const saving = state === "saving" && !done;
   return (
     <div className="wrapped-playlist">
       <div className="wrapped-playlist-cover">
@@ -1055,15 +1263,30 @@ function SaveButton({
       {playlist?.name && <strong>{playlist.name}</strong>}
       <button
         className={`wrapped-save ${done ? "done" : ""}`}
-        disabled={done}
+        disabled={done || saving}
+        aria-busy={saving}
         onClick={() => {
-          setAdded(true);
-          onAdd(id);
+          setState("saving");
+          onAdd(id).then(
+            () => setState("added"),
+            () => setState("failed"),
+          );
         }}
       >
-        {done ? <Check aria-hidden /> : <Plus aria-hidden />}
-        {done ? save.done : save.label}
+        {done ? (
+          <Check aria-hidden />
+        ) : saving ? (
+          <LoaderCircle className="spin" aria-hidden />
+        ) : (
+          <Plus aria-hidden />
+        )}
+        <span>{done ? save.done : save.label}</span>
       </button>
+      {state === "failed" && !done && (
+        <small role="alert">
+          Spotify couldn't save this playlist. Try again in a moment.
+        </small>
+      )}
     </div>
   );
 }
@@ -1071,19 +1294,22 @@ function SaveButton({
 /** One year at a time, picked by the listener. */
 function YearTimeline({
   years,
+  shown,
+  onShow,
   style,
   onPlay,
   onPlayAt,
 }: {
+  shown: number;
+  onShow: (year: number) => void;
   years: WrappedYear[];
   style: CSSProperties;
   onPlay: (uris: string[], offset: number) => void;
   onPlayAt: (uri: string, positionMs: number) => void;
 }) {
-  const [shown, setShown] = useState(0);
   const cancel = useRef(() => {});
   const pick = (at: number) => {
-    setShown(at);
+    onShow(at);
     const song = years[at].song;
     cancel.current();
     if (!song) return;
@@ -1131,6 +1357,8 @@ function YearTimeline({
 type SummaryContext = {
   /** Every name in the Wrapped with its picture. */
   art: Map<string, string>;
+  /** The year's top artists in order. */
+  artists: string[];
   palette: string[];
   age?: number;
 };
@@ -1150,7 +1378,7 @@ function summaryContext(stories: WrappedStory[]): SummaryContext {
     ),
   ];
   const age = stories.find((story) => story.quiz?.after != null)?.quiz?.after;
-  return { art, palette, age };
+  return { art, artists: rankedArtists(stories), palette, age };
 }
 
 /** The summary as portrait cards to save and share. */
@@ -1218,19 +1446,28 @@ function SummaryCard({
   style: CSSProperties;
 }) {
   const [png, setPng] = useState("");
+  const [finished, setFinished] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [saved, setSaved] = useState("");
   const key = JSON.stringify([card, cardStyle]);
   useEffect(() => {
     let live = true;
-    drawCard(card, cardStyle, seed).then(
-      (drawn) => live && setPng(drawn),
-      () => undefined,
-    );
+    setFinished(false);
+    setFailed(false);
+    drawCard(card, cardStyle, seed, (drawn, whole) => {
+      if (!live) return;
+      setPng(drawn);
+      setFinished(whole);
+    }).catch((reason) => {
+      console.error("Wrapped card didn't draw:", reason);
+      if (live) setFailed(true);
+    });
     return () => {
       live = false;
     };
     // The card is redrawn only when what it shows changes.
-  }, [key, seed]);
+  }, [key, seed, attempt]);
   const save = () => {
     setSaved("Saving…");
     rpc<string>("save_wrapped_card", { name: card.title, png }).then(
@@ -1240,7 +1477,11 @@ function SummaryCard({
   };
   return (
     <figure className="wrapped-card" style={style}>
-      {png ? (
+      {failed ? (
+        <span className="wrapped-card-wait" role="status">
+          Couldn't draw this card.
+        </span>
+      ) : png ? (
         <img src={png} alt={card.title} draggable={false} />
       ) : (
         <span className="wrapped-card-wait">
@@ -1248,19 +1489,27 @@ function SummaryCard({
         </span>
       )}
       <figcaption>
-        <button disabled={!png} onClick={save}>
-          <Download size={16} />
-          {saved || "Share"}
-        </button>
+        {failed ? (
+          <button onClick={() => setAttempt((value) => value + 1)}>
+            <RotateCcw size={16} />
+            <span>Try again</span>
+          </button>
+        ) : (
+          <button disabled={!finished} onClick={save}>
+            <Download size={16} />
+            <span>{saved || "Share"}</span>
+          </button>
+        )}
       </figcaption>
     </figure>
   );
 }
 
 /** Spotify flashes its cheers as the count climbs, ending on the last. */
-function Tiers({ tiers }: { tiers: WrappedLine[] }) {
+function Tiers({ tiers, still }: { tiers: WrappedLine[]; still: boolean }) {
   const [shown, setShown] = useState(-1);
   useEffect(() => {
+    if (still) return setShown(tiers.length - 1);
     const timers = tiers.map((_, at) =>
       window.setTimeout(
         () => setShown(at),
@@ -1268,7 +1517,7 @@ function Tiers({ tiers }: { tiers: WrappedLine[] }) {
       ),
     );
     return () => timers.forEach(window.clearTimeout);
-  }, [tiers]);
+  }, [tiers, still]);
   const tier = tiers[shown];
   if (!tier) return null;
   return (
@@ -1289,13 +1538,16 @@ function CountUp({
   value,
   from = 0,
   delay = 0,
+  still,
 }: {
+  still: boolean;
   value: number;
   from?: number;
   delay?: number;
 }) {
   const [shown, setShown] = useState(from);
   useEffect(() => {
+    if (still) return setShown(value);
     let frame = 0;
     let start = 0;
     const tick = (now: number) => {
@@ -1308,6 +1560,6 @@ function CountUp({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [value, from, delay]);
+  }, [value, from, delay, still]);
   return <>{shown.toLocaleString()}</>;
 }

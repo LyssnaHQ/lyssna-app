@@ -18,19 +18,27 @@ export type CardStyle = {
   shape: "square" | "collage" | "circle";
 };
 
-async function picture(url?: string) {
-  if (!url) return null;
-  try {
-    // Pictures come through Lyssna so the canvas can still be saved.
-    const data = await rpc<string>("wrapped_image", { url });
-    if (typeof data !== "string") return null;
-    const image = new Image();
-    image.src = data;
-    await image.decode();
-    return image;
-  } catch {
-    return null;
+const ART_WAIT_MS = 2000;
+const pictures = new Map<string, Promise<HTMLImageElement | null>>();
+
+function picture(url: string) {
+  let found = pictures.get(url);
+  if (!found) {
+    found = (async () => {
+      // Pictures come through Lyssna so the canvas can still be saved.
+      const data = await rpc<string>("wrapped_image", { url });
+      const image = new Image();
+      image.src = data;
+      await image.decode();
+      return image;
+    })().catch(() => {
+      pictures.delete(url);
+      return null;
+    });
+    pictures.set(url, found);
+    if (pictures.size > 24) pictures.delete(pictures.keys().next().value!);
   }
+  return found;
 }
 
 function fit(context: CanvasRenderingContext2D, text: string, width: number) {
@@ -98,6 +106,7 @@ function swirl(
   context: CanvasRenderingContext2D,
   palette: string[],
   seed: number,
+  scale: number,
 ) {
   let state = seed * 9301 + 49297;
   const random = () => {
@@ -106,7 +115,7 @@ function swirl(
   };
   const colours = palette.length ? palette : ["#a1a2f7", "#cded74"];
   context.save();
-  context.filter = "blur(34px)";
+  context.filter = `blur(${34 * scale}px)`;
   context.fillStyle = colours[0];
   context.fillRect(-60, -60, WIDTH + 120, ART_BOTTOM + 120);
   const centre = { x: WIDTH * (0.3 + random() * 0.4), y: 420 + random() * 160 };
@@ -173,34 +182,66 @@ function figures(
   }
 }
 
+/** Draws a card, first without its artwork so it shows at once, then in full.
+ * Artwork slower than two seconds is added when it arrives. */
+export async function drawCard(
+  card: WrappedCard,
+  style: CardStyle,
+  seed: number,
+  show: (png: string, finished: boolean) => void,
+) {
+  const art: (HTMLImageElement | null)[] = style.art.map(() => null);
+  const loaded = Promise.all(
+    style.art.map(async (url, at) => {
+      art[at] = await picture(url);
+    }),
+  );
+  if (art.length) show(paintCard(card, style, seed, [], 0.5), false);
+  const late = await Promise.race([
+    loaded.then(() => false),
+    new Promise<boolean>((resolve) =>
+      setTimeout(() => resolve(true), ART_WAIT_MS),
+    ),
+  ]);
+  show(paintCard(card, style, seed, art, 1), true);
+  if (!late) return;
+  await loaded;
+  if (art.some(Boolean)) show(paintCard(card, style, seed, art, 1), true);
+}
+
 /** A portrait card to share, 1080 by 1920: artwork over a swirl of the
  * year's colours, then labelled values in two columns. */
-export async function drawCard(card: WrappedCard, style: CardStyle, seed = 0) {
+function paintCard(
+  card: WrappedCard,
+  style: CardStyle,
+  seed: number,
+  art: (HTMLImageElement | null)[],
+  scale: number,
+) {
   const canvas = document.createElement("canvas");
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
+  canvas.width = WIDTH * scale;
+  canvas.height = HEIGHT * scale;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("No canvas");
+  context.scale(scale, scale);
   const font = getComputedStyle(document.body).fontFamily || "sans-serif";
   const type = (size: number, weight = 800) =>
     (context.font = `${weight} ${size}px ${font}`);
 
   context.fillStyle = style.background;
   context.fillRect(0, 0, WIDTH, HEIGHT);
-  swirl(context, style.palette, seed + 1);
+  swirl(context, style.palette, seed + 1, scale);
   const fade = context.createLinearGradient(0, ART_BOTTOM - 220, 0, ART_BOTTOM);
-  fade.addColorStop(0, `${style.background}00`);
+  fade.addColorStop(0, `${style.background.slice(0, 7)}00`);
   fade.addColorStop(1, style.background);
   context.fillStyle = fade;
   context.fillRect(0, ART_BOTTOM - 220, WIDTH, 220);
   context.fillStyle = style.background;
   context.fillRect(0, ART_BOTTOM, WIDTH, HEIGHT - ART_BOTTOM);
 
-  const images = (await Promise.all(style.art.map(picture))).filter(
-    (image): image is HTMLImageElement => !!image,
-  );
+  const images = art.filter((image) => image !== null);
   context.shadowColor = "#00000066";
-  context.shadowBlur = 40;
+  context.shadowBlur = 40 * scale;
   if (style.shape === "collage" && images.length >= 2) {
     const spots = [
       [40, 168],
@@ -244,7 +285,11 @@ export async function drawCard(card: WrappedCard, style: CardStyle, seed = 0) {
       section.values.slice(0, 5).forEach((value, place) => {
         type(44, 800);
         context.fillText(`${place + 1}`, x, row);
-        context.fillText(fit(context, value.text, COLUMN - 100), x + 48, row);
+        const width = COLUMN - 74;
+        const wanted = context.measureText(value.text).width;
+        if (wanted > width)
+          type(Math.max(33, Math.floor((44 * width) / wanted)), 800);
+        context.fillText(fit(context, value.text, width), x + 48, row);
         row += 62;
       });
       bottom = Math.max(bottom, row);
@@ -265,9 +310,16 @@ export async function drawCard(card: WrappedCard, style: CardStyle, seed = 0) {
       line += 14;
       const [main, ...rest] = section.values;
       type(68, 900);
+      const widest = Math.max(
+        ...main.text
+          .split(/\s+/)
+          .map((word) => context.measureText(word).width),
+      );
+      if (widest > width)
+        type(Math.max(36, Math.floor((68 * width) / widest)), 900);
       for (const text of wrap(context, main.text, width, 2)) {
         line += 76;
-        context.fillText(text, x, line);
+        context.fillText(fit(context, text, width), x, line);
       }
       for (const value of rest) {
         line += 58;

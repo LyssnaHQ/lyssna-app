@@ -1,5 +1,8 @@
 import { rpc } from "./bridge";
 import * as engine from "./lyric-engine";
+import { vocalGap } from "./lyric-motion";
+import type { Lyrics, Track } from "./types";
+import { displayLyrics } from "./word-sync";
 
 export type WrappedLine = {
   text: string;
@@ -52,6 +55,8 @@ export type WrappedStory = {
   save?: { uri: string; label: string; done: string };
   /** An artist's video message. */
   video?: { id: string; ms: number };
+  /** Artist trading cards. */
+  cards?: { name: string; rank: number }[];
 };
 export type Wrapped = { stories: WrappedStory[] };
 
@@ -113,12 +118,44 @@ export function artistVideo(id: string) {
         video: blob(files.video),
         audio: blob(files.audio),
       }))
-      .catch(() => null);
+      .catch(() => {
+        videos.delete(id);
+        return null;
+      });
     videos.set(id, found);
   }
   return found;
 }
 
+/** Somewhere in the middle of a song whose clip can't be found, the same
+ * place each time. */
+export function middleStart(uri: string, durationMs = 0) {
+  if (!(durationMs > 0)) return null;
+  let hash = 2166136261;
+  for (let at = 0; at < uri.length; at++)
+    hash = Math.imul(hash ^ uri.charCodeAt(at), 16777619);
+  return Math.round(durationMs * (0.35 + ((hash >>> 0) / 2 ** 32) * 0.3));
+}
+
+/** The next sung line when `start` falls in an instrumental stretch. */
+export function sungStart(
+  lyrics: Lyrics | undefined,
+  start: number,
+  durationMs?: number,
+) {
+  if (!lyrics?.synced) return start;
+  // Line-synced lyrics hold a line through the break after it until its
+  // sung end is estimated.
+  const { lines } = displayLyrics(lyrics, true, false, durationMs);
+  const gap = vocalGap(lines, start);
+  if (!gap) return start;
+  return (
+    lines.find((line) => !line.background && line.start_ms >= gap.end)
+      ?.start_ms ?? start
+  );
+}
+
+const LYRICS_WAIT_MS = 450;
 const clipStarts = new Map<string, Promise<number | null>>();
 
 /** Where the section's clip sits in its song, so Lyssna plays it from there. */
@@ -127,14 +164,32 @@ export function clipStart(song: WrappedSong) {
   const key = `${song.uri} ${song.preview}`;
   let found = clipStarts.get(key);
   if (!found) {
-    found = rpc<number | null>("wrapped_clip_start", {
-      uri: song.uri,
-      preview: song.preview,
-    }).catch(() => {
-      // A refused or throttled lookup may work next time.
-      clipStarts.delete(key);
-      return null;
-    });
+    found = (async () => {
+      const track = rpc<Track>("resolve_track", { uri: song.uri }).catch(
+        () => undefined,
+      );
+      const lyrics = track
+        .then((item) => item && rpc<Lyrics>("source_lyrics", { track: item }))
+        .catch(() => undefined);
+      const aligned = await rpc<number | null>("wrapped_clip_start", {
+        uri: song.uri,
+        preview: song.preview,
+      }).catch(() => {
+        // A refused or throttled lookup may work next time.
+        clipStarts.delete(key);
+        return null;
+      });
+      const start =
+        aligned ?? middleStart(song.uri, (await track)?.duration_ms);
+      if (start == null) return null;
+      const words = await Promise.race([
+        lyrics,
+        new Promise<undefined>((resolve) =>
+          setTimeout(resolve, LYRICS_WAIT_MS),
+        ),
+      ]);
+      return sungStart(words, start, words && (await track)?.duration_ms);
+    })();
     clipStarts.set(key, found);
   }
   return found;
@@ -198,6 +253,7 @@ export function stopWarming() {
 
 export type WrappedFeature = { image?: string; uri?: string; caption?: string };
 export type WrappedEntry = {
+  rank?: number;
   image?: string;
   title: string;
   eyebrow?: string;
@@ -233,6 +289,8 @@ export type WrappedStoryLayout = {
   feature: WrappedFeature | null;
   dense: boolean;
   spotlight: boolean;
+  /** The entries are the listener's playlists. */
+  playlists: boolean;
 };
 
 /** Songs a story can play when tapped: its picks' first songs and its
@@ -285,8 +343,63 @@ export function storyWaits(story: WrappedStory) {
   return engine.wrappedStoryWaits(JSON.stringify(story));
 }
 
-export function storyLayout(story: WrappedStory): WrappedStoryLayout {
+/** The end of a section, where the listener moves on when ready. */
+export function storyHolds(stories: WrappedStory[], index: number) {
+  const story = stories[index];
+  const next = stories[index + 1];
+  if (!story) return false;
+  if (!next || /^(?:summary|outro)(?:-|$)/i.test(story.id)) return true;
+  const section = (id?: string) => id?.replace(/-\d+$/, "");
+  const own = section(story.id);
+  return (
+    own !== section(next.id) &&
+    !/^intro(?:-|$)/i.test(story.id) &&
+    (own === section(stories[index - 1]?.id) || story.songs.length > 1)
+  );
+}
+
+/** The year's top artists in order, from the longest run of artist cards. */
+export function rankedArtists(stories: WrappedStory[]) {
+  let best: string[] = [];
+  for (const { cards = [] } of stories) {
+    const names: string[] = [];
+    for (let rank = 1; rank <= 5; rank++) {
+      const card = cards.find((item) => item.rank === rank);
+      if (!card) break;
+      names.push(card.name);
+    }
+    if (names.length > best.length) best = names;
+  }
+  return best;
+}
+
+const ORDINALS = [
+  "first",
+  "second",
+  "third",
+  "fourth",
+  "fifth",
+  "sixth",
+  "seventh",
+  "eighth",
+  "ninth",
+  "tenth",
+];
+
+/** "your first year on Spotify", counting on with the year shown. */
+export function yearHeading(text: string, year: number) {
+  const ordinal = ORDINALS[year];
+  if (!ordinal) return text;
+  return text.replace(/\bfirst(?=\s+year\b)/i, (first) =>
+    first[0] === "F" ? ordinal[0].toUpperCase() + ordinal.slice(1) : ordinal,
+  );
+}
+
+export function storyLayout(
+  story: WrappedStory,
+  ranked_artists?: string[],
+): WrappedStoryLayout {
   return JSON.parse(
-    engine.wrappedStoryLayout(JSON.stringify(story)),
+    engine.wrappedStoryLayout(JSON.stringify({ ...story, ranked_artists })),
   ) as WrappedStoryLayout;
 }

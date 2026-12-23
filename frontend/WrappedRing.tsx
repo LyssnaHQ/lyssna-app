@@ -1,19 +1,37 @@
 import { useEffect, useRef } from "react";
 import { rpc } from "./bridge";
+import { frameDue } from "./frame-cap";
 import { shape } from "./level-bars";
 
 /** The song's spectrum as bars around a ring, in the story's colour. */
-export function WrappedRing({ playing }: { playing: boolean }) {
+export function WrappedRing({
+  playing,
+  still,
+}: {
+  playing: boolean;
+  still: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef(playing);
   live.current = playing;
+  const spectrum = useRef<() => void>(undefined);
+  useEffect(() => {
+    if (playing) spectrum.current?.();
+  }, [playing]);
   useEffect(() => {
     let targets: number[] = [];
     let shown: number[] = [];
     let peaks: number[] = [];
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let polling = false;
     const poll = async () => {
+      if (!live.current || still) {
+        polling = false;
+        targets = targets.map(() => 0);
+        return;
+      }
+      polling = true;
       try {
         const bytes = await rpc<number[]>("audio_spectrum");
         if (Array.isArray(bytes)) {
@@ -22,7 +40,7 @@ export function WrappedRing({ playing }: { playing: boolean }) {
             shown = bytes.map(() => 0);
           }
           targets = bytes.map((byte, index) => {
-            const level = live.current ? byte / 255 : 0;
+            const level = byte / 255;
             peaks[index] = Math.max(level, peaks[index] * 0.997, 0.5);
             return shape(level / peaks[index], 0.3);
           });
@@ -32,10 +50,17 @@ export function WrappedRing({ playing }: { playing: boolean }) {
       }
       if (!stopped) timer = setTimeout(poll, 33);
     };
-    void poll();
+    spectrum.current = () => {
+      if (!polling) void poll();
+    };
+    spectrum.current();
     let turn = 0;
     let last = 0;
     let frame = requestAnimationFrame(function draw(time) {
+      if (!frameDue(last, time) || (still && last && time - last < 500)) {
+        frame = requestAnimationFrame(draw);
+        return;
+      }
       const element = canvas.current;
       const context = element?.getContext("2d");
       if (element && context && element.clientWidth > 16) {
@@ -47,10 +72,12 @@ export function WrappedRing({ playing }: { playing: boolean }) {
         }
         const step = last ? Math.min(time - last, 50) : 16;
         last = time;
-        turn += step * 0.00008;
+        if (!still) turn += step * 0.00008;
+        const frames = (step * 60) / 1000;
         shown = shown.map((value, index) => {
           const target = targets[index] ?? 0;
-          return value + (target - value) * (target > value ? 0.5 : 0.14);
+          const kept = target > value ? 0.5 : 0.86;
+          return target + (value - target) * kept ** frames;
         });
         const colour =
           getComputedStyle(element).getPropertyValue("--wrapped-accent") ||
@@ -95,6 +122,6 @@ export function WrappedRing({ playing }: { playing: boolean }) {
       clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [still]);
   return <canvas ref={canvas} className="wrapped-ring" aria-hidden />;
 }

@@ -113,6 +113,8 @@ struct WrappedStory {
     has_quiz: bool,
     quiz_reveal: Vec<WrappedLine>,
     video_ms: Option<f64>,
+    /// The year's top artists in order, for a summary.
+    ranked_artists: Vec<String>,
 }
 
 impl WrappedStory {
@@ -155,6 +157,17 @@ impl WrappedStory {
             has_quiz: quiz.is_some(),
             quiz_reveal,
             video_ms,
+            ranked_artists: v
+                .get("ranked_artists")
+                .and_then(Value::as_array)
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }
@@ -215,9 +228,30 @@ fn is_year(text: &str) -> bool {
         && bytes[3].is_ascii_digit()
 }
 
-fn is_rank(text: &str) -> bool {
+/// "3" or "#3", the places a ranking numbers itself with.
+fn rank_of(text: &str) -> Option<u32> {
     let t = text.trim();
-    (1..=2).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())
+    let digits = t.strip_prefix('#').unwrap_or(t);
+    if !(1..=2).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+fn is_playlist_heading(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    text.strip_prefix("your ").unwrap_or(&text) == "top playlists"
+}
+
+fn is_playlist_story(story: &WrappedStory) -> bool {
+    let id = story.id.to_lowercase();
+    ["top-playlists", "top-playlist"].iter().any(|name| {
+        id.strip_prefix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    }) || story
+        .lines
+        .iter()
+        .any(|line| is_playlist_heading(&line.text))
 }
 
 fn is_title_case(text: &str) -> bool {
@@ -231,6 +265,7 @@ fn is_title_case(text: &str) -> bool {
 
 #[derive(Clone, Debug)]
 struct WrappedEntry {
+    rank: Option<u32>,
     image: Option<String>,
     title: String,
     eyebrow: Option<String>,
@@ -243,6 +278,9 @@ struct WrappedEntry {
 impl WrappedEntry {
     fn to_val(&self) -> Value {
         let mut m = Map::new();
+        if let Some(rank) = self.rank {
+            m.insert("rank".into(), Value::Number(rank.into()));
+        }
         if let Some(image) = &self.image {
             m.insert("image".into(), Value::String(image.clone()));
         }
@@ -377,6 +415,8 @@ struct Layout {
     feature: Option<WrappedFeature>,
     dense: bool,
     spotlight: bool,
+    /// The entries are the listener's playlists.
+    playlists: bool,
 }
 
 impl Layout {
@@ -393,6 +433,7 @@ impl Layout {
             "feature": self.feature.as_ref().map(WrappedFeature::to_val).unwrap_or(Value::Null),
             "dense": self.dense,
             "spotlight": self.spotlight,
+            "playlists": self.playlists,
         })
     }
 }
@@ -433,6 +474,7 @@ fn story_entries(story: &WrappedStory) -> Option<(Vec<WrappedEntry>, Vec<Wrapped
         };
         used.insert(at);
         let mut item = WrappedEntry {
+            rank: None,
             image: Some(picture.url.clone()),
             title: alt.to_owned(),
             eyebrow: None,
@@ -497,6 +539,7 @@ fn story_entries(story: &WrappedStory) -> Option<(Vec<WrappedEntry>, Vec<Wrapped
             .iter()
             .enumerate()
             .map(|(at, picture)| WrappedEntry {
+                rank: None,
                 image: Some(picture.url.clone()),
                 title: lines[start + at * 2].text.clone(),
                 eyebrow: None,
@@ -572,17 +615,27 @@ fn story_years(story: &WrappedStory) -> Option<(Vec<WrappedYear>, Vec<WrappedLin
 }
 
 fn story_ranked(story: &WrappedStory) -> Option<(Vec<WrappedEntry>, Vec<WrappedLine>)> {
-    let lines: Vec<&WrappedLine> = story
-        .lines
-        .iter()
-        .filter(|line| !is_rank(&line.text))
-        .collect();
+    let mut ranks: HashMap<usize, u32> = HashMap::new();
+    let mut lines: Vec<&WrappedLine> = Vec::with_capacity(story.lines.len());
+    for (at, line) in story.lines.iter().enumerate() {
+        match rank_of(&line.text) {
+            None => lines.push(line),
+            Some(rank) => {
+                if rank > 0 && story.lines.get(at + 1).is_some_and(|next| next.size == 17) {
+                    ranks.insert(lines.len(), rank);
+                }
+            }
+        }
+    }
+    let playlists = is_playlist_story(story);
     let starts: Vec<usize> = lines
         .iter()
         .enumerate()
-        .filter_map(|(at, line)| (line.size == 17).then_some(at))
+        .filter_map(|(at, line)| {
+            (line.size == 17 && !(playlists && is_playlist_heading(&line.text))).then_some(at)
+        })
         .collect();
-    if starts.len() < 3 {
+    if starts.len() < if playlists { 1 } else { 3 } {
         return None;
     }
     let songs: HashMap<&str, &WrappedSong> =
@@ -598,7 +651,7 @@ fn story_ranked(story: &WrappedStory) -> Option<(Vec<WrappedEntry>, Vec<WrappedL
         })
         .collect();
 
-    let items = starts
+    let mut items: Vec<WrappedEntry> = starts
         .iter()
         .enumerate()
         .map(|(place, &start)| {
@@ -612,6 +665,7 @@ fn story_ranked(story: &WrappedStory) -> Option<(Vec<WrappedEntry>, Vec<WrappedL
                         .then(|| story.pictures[place].url.clone())
                 });
             let mut item = WrappedEntry {
+                rank: Some(ranks.get(&start).copied().unwrap_or(place as u32 + 1)),
                 title,
                 uri: song.map(|s| s.uri.clone()),
                 image,
@@ -642,6 +696,7 @@ fn story_ranked(story: &WrappedStory) -> Option<(Vec<WrappedEntry>, Vec<WrappedL
             item
         })
         .collect();
+    items.sort_by_key(|item| item.rank);
 
     let rest = lines[..starts[0]].iter().map(|&l| l.clone()).collect();
     Some((items, rest))
@@ -670,6 +725,18 @@ fn story_cards(story: &WrappedStory) -> Option<Vec<WrappedCard>> {
         if let Some((_, values)) = card.sections.last_mut() {
             values.push((text.to_owned(), (1..=3).contains(&line.size)));
         }
+    }
+
+    // The artist cards hold the full order; the summary may list fewer.
+    let ranked = &story.ranked_artists;
+    if !ranked.is_empty()
+        && let Some((_, values)) = cards
+            .iter_mut()
+            .flat_map(|card| card.sections.iter_mut())
+            .find(|(label, _)| label.eq_ignore_ascii_case("top artists"))
+        && (ranked.len() == 5 || values.iter().all(|(text, _)| ranked.contains(text)))
+    {
+        *values = ranked.iter().map(|name| (name.clone(), false)).collect();
     }
 
     let lists: Vec<(String, String)> = cards
@@ -924,6 +991,20 @@ pub fn story_layout(story_val: &Value) -> Value {
         }
         .to_val();
     }
+    if is_playlist_story(&story)
+        && let Some((entries, rest)) = story_ranked(&story)
+    {
+        return finish(
+            &story,
+            Layout {
+                lines: rest,
+                entries,
+                playlists: true,
+                ..Default::default()
+            },
+        )
+        .to_val();
+    }
     if let Some((years, rest)) = story_years(&story) {
         return finish(
             &story,
@@ -1135,5 +1216,46 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0]["sections"][1]["values"][0]["text"], "Artist A");
         assert_eq!(cards[0]["sections"][1]["values"][0]["big"], true);
+
+        let mut ranked = summary.clone();
+        ranked["ranked_artists"] = serde_json::json!(["E", "D", "C", "B", "A"]);
+        let sections = story_layout(&ranked)["cards"][0]["sections"].clone();
+        assert_eq!(sections[0]["values"][4]["text"], "A");
+        assert_eq!(sections[1]["values"][0]["text"], "E");
+
+        ranked["ranked_artists"] = serde_json::json!(["Someone else"]);
+        let sections = story_layout(&ranked)["cards"][0]["sections"].clone();
+        assert_eq!(sections[0]["values"][0]["text"], "Artist A");
+    }
+
+    #[test]
+    fn ranks_playlists_by_the_feeds_own_numbers() {
+        let story = serde_json::json!({
+            "id": "top-playlists-1",
+            "lines": [
+                { "text": "Your top playlists", "size": 17 },
+                { "text": "#2", "size": 6 },
+                { "text": "Gym", "size": 17 },
+                { "text": "#1", "size": 6 },
+                { "text": "Focus", "size": 17 },
+                { "text": "900 minutes", "size": 6 }
+            ],
+            "songs": [], "pictures": []
+        });
+        let layout = story_layout(&story);
+        let entries = layout["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["title"], "Focus");
+        assert_eq!(entries[0]["rank"], 1);
+        assert_eq!(entries[0]["sub"], "900 minutes");
+        assert_eq!(entries[1]["title"], "Gym");
+        assert_eq!(layout["playlists"], true);
+
+        let one = serde_json::json!({
+            "id": "top-playlists-1",
+            "lines": [{ "text": "Focus", "size": 17 }],
+            "songs": [], "pictures": []
+        });
+        assert_eq!(story_layout(&one)["entries"][0]["title"], "Focus");
     }
 }

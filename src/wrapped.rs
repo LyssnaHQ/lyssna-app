@@ -859,9 +859,9 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
         story.songs.push(song);
         return;
     }
-    if let Some(url) = field_text(fields, 1).filter(|url| is_picture(url)) {
+    if let Some(url) = field_text(fields, 1).and_then(picture_url) {
         story.pictures.push(Picture {
-            url: url.to_owned(),
+            url,
             alt: field_text(fields, 2)
                 .filter(|alt| !alt.starts_with("https://"))
                 .map(str::to_owned),
@@ -871,11 +871,8 @@ fn walk(fields: &[(u64, Value)], story: &mut Story, depth: usize) {
     for (_, value) in fields {
         if let Some(url) = text(value).filter(|url| is_texture(url)) {
             story.texture.get_or_insert_with(|| url.to_owned());
-        } else if let Some(url) = text(value).filter(|url| is_picture(url)) {
-            story.pictures.push(Picture {
-                url: url.to_owned(),
-                alt: None,
-            });
+        } else if let Some(url) = text(value).and_then(picture_url) {
+            story.pictures.push(Picture { url, alt: None });
         } else if let Some(inner) = message(value) {
             walk(&inner, story, depth + 1);
         }
@@ -958,8 +955,7 @@ fn choice_quiz(fields: &[(u64, Value)], story: &mut Story) -> Option<Quiz> {
                 image
                     .iter()
                     .filter_map(|(_, value)| text(value))
-                    .find(|url| is_picture(url))
-                    .map(str::to_owned)
+                    .find_map(picture_url)
                     .or_else(|| read(image).pictures.first().map(|p| p.url.clone()))
             }),
             uri: field_text(item, 1)
@@ -1077,9 +1073,9 @@ fn song(fields: &[(u64, Value)]) -> Option<Song> {
         uri: uri.to_owned(),
         title: field_text(fields, 1)?.to_owned(),
         artists: field_text(fields, 2).unwrap_or_default().to_owned(),
-        image: field_text(fields, 4)
-            .filter(|url| url.starts_with("https://"))
-            .map(str::to_owned),
+        image: field_text(fields, 4).and_then(|url| {
+            picture_url(url).or_else(|| url.starts_with("https://").then(|| url.to_owned()))
+        }),
         preview: None,
     })
 }
@@ -1115,8 +1111,32 @@ fn is_property(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-fn is_picture(url: &str) -> bool {
-    url.starts_with("https://i.scdn.co/image/") || url.starts_with("https://mosaic.scdn.co/")
+/// The web address of a picture the feed names, by address or by URI.
+fn picture_url(source: &str) -> Option<String> {
+    let is_hex = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if let Some(id) = source.strip_prefix("spotify:image:") {
+        return is_hex(id).then(|| format!("https://i.scdn.co/image/{id}"));
+    }
+    if let Some(ids) = source.strip_prefix("spotify:mosaic:") {
+        let id = ids.replace(':', "");
+        return (id.len() == 160 && is_hex(&id))
+            .then(|| format!("https://mosaic.scdn.co/640/{id}"));
+    }
+    let (host, path) = source.strip_prefix("https://")?.split_once('/')?;
+    let known = match host {
+        "i.scdn.co" | "pickasso.spotifycdn.com" => path.starts_with("image/"),
+        "mosaic.scdn.co" => true,
+        _ => host
+            .strip_prefix("image-cdn-")
+            .and_then(|rest| rest.strip_suffix(".spotifycdn.com"))
+            .is_some_and(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            }),
+    };
+    known.then(|| source.to_owned())
 }
 
 #[cfg(test)]
@@ -1447,6 +1467,35 @@ mod tests {
         assert!(is_bright("#CDED74"));
         assert!(!is_bright("#1F1F1F"));
         assert!(!is_bright("#232323"));
+    }
+
+    #[test]
+    fn pictures_come_from_spotifys_hosts_and_uris() {
+        assert_eq!(
+            picture_url("spotify:image:ab67").as_deref(),
+            Some("https://i.scdn.co/image/ab67")
+        );
+        let id = "a".repeat(40);
+        assert_eq!(
+            picture_url(&format!("spotify:mosaic:{id}:{id}:{id}:{id}")),
+            Some(format!("https://mosaic.scdn.co/640/{}", id.repeat(4)))
+        );
+        for url in [
+            "https://i.scdn.co/image/ab67",
+            "https://pickasso.spotifycdn.com/image/ab67/dt/v3",
+            "https://image-cdn-ak.spotifycdn.com/image/ab67",
+        ] {
+            assert_eq!(picture_url(url).as_deref(), Some(url));
+        }
+        for url in [
+            "https://image-cdn-.spotifycdn.com/x",
+            "https://image-cdn-a.evil.com/.spotifycdn.com/x",
+            "https://pickasso.spotifycdn.com/video/x",
+            "http://i.scdn.co/image/ab67",
+            "spotify:image:../x",
+        ] {
+            assert_eq!(picture_url(url), None);
+        }
     }
 
     #[test]
