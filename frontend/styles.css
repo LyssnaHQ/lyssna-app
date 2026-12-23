@@ -3828,8 +3828,20 @@ small {
 .lyric-scroll::-webkit-scrollbar {
   display: none;
 }
+/* Writers stay at the bottom when the whole song fits without scrolling. */
+.lyric-scroll:has(> .lyric-writers-end) {
+  display: flex;
+  flex-direction: column;
+}
+.lyric-scroll:has(> .lyric-writers-end) > * {
+  flex-shrink: 0;
+}
+.lyric-writers-end {
+  margin-top: auto;
+}
 .lyric-scroll[data-at-end="true"],
-.lyric-scroll[data-hold-end] {
+.lyric-scroll[data-hold-end],
+.lyric-scroll[data-writers-visible] {
   --lyric-end-alpha: 1;
 }
 .compact .lyric-scroll[data-at-end="true"],

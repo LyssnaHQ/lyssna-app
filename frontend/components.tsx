@@ -1412,6 +1412,27 @@ export function LyricsDisplay({
       for (const main of painted) main.style.removeProperty("--voice-presence");
     };
   }, [voiceFades, voiceFadeClock, lyricTime, lyrics, songVoices]);
+  const scrollingWriters = useRef<HTMLDivElement>(null);
+  const writersScroll = footerMode === "no_writers" && writerNames.length > 0;
+  useLayoutEffect(() => {
+    const container = scroll.current,
+      credits = scrollingWriters.current;
+    if (!writersScroll || !container || !credits) return;
+    // Writers clear the bottom fade even when the lyrics never scroll.
+    const observer = new IntersectionObserver(
+      ([entry]) =>
+        container.toggleAttribute(
+          "data-writers-visible",
+          entry.intersectionRatio >= 1,
+        ),
+      { root: container, threshold: 1 },
+    );
+    observer.observe(credits);
+    return () => {
+      observer.disconnect();
+      container.removeAttribute("data-writers-visible");
+    };
+  }, [writersScroll, lyrics]);
   const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
   if (lyrics.instrumental) return null;
@@ -1524,7 +1545,10 @@ export function LyricsDisplay({
           );
         })}
         {footerMode !== "full" && (!compact || writerNames.length > 0) && (
-          <div className="lyric-end-credits">
+          <div
+            className={`lyric-end-credits ${footerMode === "no_writers" && writerNames.length ? "lyric-writers-end" : ""}`}
+            ref={scrollingWriters}
+          >
             {writerCredits}
             {footerMode === "off" && (
               <div className={upNext ? "lyric-credits-row" : undefined}>
@@ -2243,6 +2267,13 @@ function LyricsCard({
   onExpand: (expanded: boolean) => void;
   folded?: boolean;
 }) {
+  const seasonal = seasonalSettings(state.settings);
+  const winter = useWinter(
+    seasonal.snowfall,
+    seasonal.snowAll,
+    state.playback.item?.uri,
+    state.lyrics?.winter,
+  );
   const [saved, setSaved] = useState(savedCardView);
   // While the TTML Creator is open the card folds without forgetting the
   // layout the listener chose; changes made meanwhile last until it closes.
@@ -2269,6 +2300,8 @@ function LyricsCard({
   return (
     <article
       className={`now-card lyric-preview ${view.open ? "" : "collapsed"} ${expanded ? "expanded" : ""}`}
+      data-frost={(winter && seasonal.frost) || undefined}
+      data-icy-glow={(winter && seasonal.glow) || undefined}
     >
       <div className="card-heading">
         <span>Lyrics</span>
