@@ -223,11 +223,16 @@ export const decideReview = (
   },
 ) => post<ReviewSubmission>(`/v1/submissions/${id}/${action}`, decision);
 /** Saves corrected lyrics as the submission's new version. */
-export const saveReviewTtml = (id: string, ttml: string, revision?: string) =>
+export const saveReviewTtml = (
+  id: string,
+  ttml: string,
+  revision?: string,
+  assist?: object,
+) =>
   rpc<ReviewSubmission>("lyssna_review", {
     method: "put",
     path: `/v1/submissions/${id}/ttml`,
-    body: { ttml, expected_head_revision_id: revision },
+    body: { ttml, expected_head_revision_id: revision, assist },
   });
 
 function spotifyReviewUri(links?: ReviewLink[]) {

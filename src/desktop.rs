@@ -8095,18 +8095,26 @@ async fn lyssna_check_submission_track(
 #[allow(clippy::too_many_arguments)]
 async fn lyssna_submit(
     ttml: Option<String>,
-    track: Track,
-    review_isrc: Option<String>,
-    spotify_uri: Option<String>,
     authored_at: Option<String>,
     apple_original: Option<crate::lyrics::AppleOriginal>,
     format: Option<crate::lyssna_account::FormatChoice>,
+    assist: Option<serde_json::Value>,
+    track: Track,
+    review_isrc: Option<String>,
+    spotify_uri: Option<String>,
     resend: Option<crate::lyssna_account::Resend>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<crate::lyssna_account::Submission, String> {
     let controls = state.0.controls.clone();
     let bridge = state.0.ytm_bridge.clone();
     let mut submitted = track.clone();
+    let upload = crate::lyssna_account::Upload {
+        ttml,
+        authored_at,
+        apple_original,
+        format,
+        assist,
+    };
     let acting = crate::lyssna_account::act_as();
     let (result, isrc) = tauri::async_runtime::spawn_blocking(move || {
         let client = crate::auth::http_client()?;
@@ -8115,19 +8123,12 @@ async fn lyssna_submit(
                 .context("Invalid YouTube Music track")?;
             crate::providers::ytm::innertube::require_audio_for_submission(&bridge, video_id)?;
         }
-        let isrcs = submission_isrcs(&client, &controls, &track, review_isrc, spotify_uri.clone())?;
-        let recording = crate::lyssna_account::Recording {
-            spotify_id: submission_spotify_id(&controls, &track, &isrcs, spotify_uri.as_deref()),
-            isrcs,
-        };
+        let recording = submission_recording(&client, &controls, &track, review_isrc, spotify_uri)?;
         let submission = crate::lyssna_account::submit(
             &client,
-            ttml.as_deref(),
+            &upload,
             &track,
             &recording,
-            authored_at.as_deref(),
-            apple_original.as_ref(),
-            &format.unwrap_or_default(),
             resend.as_ref(),
             acting.as_ref(),
         )?;
@@ -8154,6 +8155,52 @@ async fn lyssna_submit(
     follow_source_order(&submitted);
     lyssna_changed(&state, &submitted);
     Ok(result)
+}
+
+/// The credit these lyrics would earn, asked before they are submitted.
+#[tauri::command]
+async fn lyssna_credit_preview(
+    ttml: Option<String>,
+    authored_at: Option<String>,
+    apple_original: Option<crate::lyrics::AppleOriginal>,
+    format: Option<crate::lyssna_account::FormatChoice>,
+    assist: Option<serde_json::Value>,
+    track: Track,
+    review_isrc: Option<String>,
+    spotify_uri: Option<String>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Option<serde_json::Value>, String> {
+    let controls = state.0.controls.clone();
+    let upload = crate::lyssna_account::Upload {
+        ttml,
+        authored_at,
+        apple_original,
+        format,
+        assist,
+    };
+    let acting = crate::lyssna_account::act_as();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = crate::auth::http_client()?;
+        let recording = submission_recording(&client, &controls, &track, review_isrc, spotify_uri)?;
+        crate::lyssna_account::credit_preview(&client, &upload, &track, &recording, acting.as_ref())
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)
+}
+
+fn submission_recording(
+    client: &reqwest::blocking::Client,
+    controls: &native::NativeControls,
+    track: &Track,
+    review_isrc: Option<String>,
+    spotify_uri: Option<String>,
+) -> anyhow::Result<crate::lyssna_account::Recording> {
+    let isrcs = submission_isrcs(client, controls, track, review_isrc, spotify_uri.clone())?;
+    Ok(crate::lyssna_account::Recording {
+        spotify_id: submission_spotify_id(controls, track, &isrcs, spotify_uri.as_deref()),
+        isrcs,
+    })
 }
 
 fn is_youtube_music(track: &Track) -> bool {
@@ -13812,6 +13859,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             lyssna_act_as_set,
             lyssna_act_as_clear,
             lyssna_submit,
+            lyssna_credit_preview,
             lyssna_syllables,
             lyssna_capitals,
             lyssna_format_check,

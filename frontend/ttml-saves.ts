@@ -1,4 +1,5 @@
 import type { CreatorLine, MetaEntry } from "./ttml-creator-model";
+import type { DraftAssist } from "./ttml-assist";
 import type { AppleOriginal, Track } from "./types";
 
 // Like amll-ttml-tool's autosave: the latest state per song plus a few dated
@@ -37,6 +38,8 @@ export interface Draft {
   linkOffset?: number;
   /** Reset to source turned Auto fetch off for this draft. */
   automationPaused?: boolean;
+  /** Missing from drafts saved before it was kept. */
+  assist?: DraftAssist;
   review?: DraftReview;
 }
 export interface SavedSong {
@@ -52,8 +55,9 @@ export interface DraftVersion {
   lines: CreatorLine[];
   text: string;
   metadata?: MetaEntry[];
-  /** Missing from versions saved before it was kept. */
+  /** Missing from versions saved before they were kept. */
   appleOriginal?: AppleOriginal;
+  assist?: DraftAssist;
 }
 
 function readStorage(key: string): string | null {

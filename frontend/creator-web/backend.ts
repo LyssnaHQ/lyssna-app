@@ -533,6 +533,7 @@ async function submit(
   ttml?: string,
   authoredAt?: string,
   format?: FormatChoice,
+  assist?: object,
 ) {
   if (matched?.uri !== asked.uri)
     throw new Error("Match this file to an ISRC before submitting lyrics");
@@ -549,7 +550,7 @@ async function submit(
     ...(authoredAt ? { authored_at: authoredAt } : {}),
     ...(ttml === undefined
       ? { instrumental: true }
-      : { ttml, ...formatFields(format) }),
+      : { ttml, ...formatFields(format), ...(assist && { assist }) }),
   };
   let sent = await lyssna("/v1/submissions", body);
   // Lyssna can hold the ISRC and the Spotify ID as two songs and refuses an
@@ -987,6 +988,7 @@ async function invoke(command: string, args: any = {}) {
         args.ttml ?? undefined,
         args.authoredAt,
         args.format,
+        args.assist,
       );
     case "lyssna_syllables": {
       const response = await fetch(API + "/v1/syllables/en", {

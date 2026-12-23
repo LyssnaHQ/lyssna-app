@@ -881,40 +881,104 @@ pub fn format_check(
     Ok(Some(report))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn submit(
+/// Lyrics on their way to Lyssna, for review or for a credit estimate.
+#[derive(Default)]
+pub struct Upload {
+    /// Missing for an instrumental.
+    pub ttml: Option<String>,
+    pub authored_at: Option<String>,
+    pub apple_original: Option<crate::lyrics::AppleOriginal>,
+    pub format: Option<FormatChoice>,
+    /// What the creator did for the person.
+    pub assist: Option<serde_json::Value>,
+}
+
+fn assist_tool() -> serde_json::Value {
+    serde_json::json!({ "name": "lyssna-desktop", "version": env!("CARGO_PKG_VERSION") })
+}
+
+impl Upload {
+    fn body(&self, track: &Track, recording: &Recording) -> Result<serde_json::Value> {
+        let ttml = self.ttml.as_deref();
+        let mut body = submission_body(ttml, track, recording, self.authored_at.as_deref())?;
+        check_size(&body)?;
+        if ttml.is_none() {
+            return Ok(body);
+        }
+        if let Some(choice) = &self.format {
+            choice.apply(&mut body);
+        }
+        // An edit of Apple Music's sync names it, so Apple keeps the credit for what it timed.
+        if let Some(apple) = &self.apple_original {
+            body["apple_original"] =
+                serde_json::json!({ "apple_id": apple.apple_id, "sha256": apple.sha256 });
+        }
+        if let Some(assist) = self.assist.as_ref().filter(|assist| assist.is_object()) {
+            body["assist"] = assist.clone();
+            body["assist"]["tool"] = assist_tool();
+        }
+        Ok(body)
+    }
+}
+
+/// What the account's share of the song's credit would be were these lyrics
+/// approved now. `None` on a server without estimates.
+pub fn credit_preview(
     client: &Client,
-    ttml: Option<&str>,
+    upload: &Upload,
     track: &Track,
     recording: &Recording,
-    authored: Option<&str>,
-    apple: Option<&crate::lyrics::AppleOriginal>,
-    choice: &FormatChoice,
+    acting: Option<&ActAs>,
+) -> Result<Option<serde_json::Value>> {
+    let mut body = upload.body(track, recording)?;
+    let Some(token) = access_token(client)? else {
+        bail!("Sign in to Lyssna to estimate your credit");
+    };
+    let path = with_act_as("/v1/credit-preview", acting);
+    loop {
+        still_acting_as(acting)?;
+        let rejected = match exchange(client, Some(&token), || {
+            client.post(format!("{API}{path}")).json(&body)
+        })? {
+            Ok(response) => return Ok(Some(response.json()?)),
+            Err(rejected) => rejected,
+        };
+        if drops_apple_credit(&rejected, &mut body)
+            || drops_spotify_link(&rejected, &mut body)
+            || drops_assist(&rejected, &mut body)
+        {
+            continue;
+        }
+        if rejected.status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        return Err(rejected.into_error());
+    }
+}
+
+pub fn submit(
+    client: &Client,
+    upload: &Upload,
+    track: &Track,
+    recording: &Recording,
     resend: Option<&Resend>,
     acting: Option<&ActAs>,
 ) -> Result<Submission> {
-    let mut body = submission_body(ttml, track, recording, authored)?;
-    check_size(&body)?;
-    if ttml.is_some() {
-        choice.apply(&mut body);
-    }
-    // An edit of Apple Music's sync names it, so Apple keeps the credit for what it timed.
-    if let (Some(apple), Some(_)) = (apple, ttml) {
-        body["apple_original"] =
-            serde_json::json!({ "apple_id": apple.apple_id, "sha256": apple.sha256 });
-    }
+    let ttml = upload.ttml.as_deref();
+    let mut body = upload.body(track, recording)?;
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna in Settings to submit lyrics");
     };
     if let (Some(resend), Some(_)) = (resend, ttml) {
-        match update_submission(
-            client,
-            &token,
-            &resend.id,
-            Some(&resend.revision),
-            &body,
-            acting,
-        )? {
+        let revision = Some(resend.revision.as_str());
+        let mut answer = update_submission(client, &token, &resend.id, revision, &body, acting)?;
+        if answer
+            .as_ref()
+            .is_err_and(|rejected| drops_assist(rejected, &mut body))
+        {
+            answer = update_submission(client, &token, &resend.id, revision, &body, acting)?;
+        }
+        match answer {
             Ok(updated) => return Ok(updated),
             // Decided meanwhile, so the changes go in as a new submission.
             Err(rejected) if rejected.code.as_deref() == Some("closed") => {}
@@ -932,7 +996,10 @@ pub fn submit(
         };
         // Lyssna credits Apple Music only for its word-synced lyrics; a draft
         // saved from its line-synced ones goes up without the credit.
-        if !drops_apple_credit(&rejected, &mut body) && !drops_spotify_link(&rejected, &mut body) {
+        if !drops_apple_credit(&rejected, &mut body)
+            && !drops_spotify_link(&rejected, &mut body)
+            && !drops_assist(&rejected, &mut body)
+        {
             break rejected;
         }
     };
@@ -1074,7 +1141,7 @@ fn update_submission(
 
 fn submission_update(body: &serde_json::Value, revision: Option<&str>) -> serde_json::Value {
     let mut update = serde_json::json!({ "ttml": body["ttml"] });
-    for field in ["authored_at", "content_version", "disputes"] {
+    for field in ["authored_at", "content_version", "disputes", "assist"] {
         if let Some(value) = body.get(field) {
             update[field] = value.clone();
         }
@@ -1093,6 +1160,20 @@ fn drops_apple_credit(rejected: &Rejection, body: &mut serde_json::Value) -> boo
             .as_object_mut()
             .and_then(|fields| fields.remove("apple_original"))
             .is_some()
+}
+
+/// The report of what the creator did is only a hint; a refused one never
+/// holds up the lyrics.
+fn drops_assist(rejected: &Rejection, body: &mut serde_json::Value) -> bool {
+    let dropped = rejected.code.as_deref() == Some("invalid_assist")
+        && body
+            .as_object_mut()
+            .and_then(|fields| fields.remove("assist"))
+            .is_some();
+    if dropped {
+        crate::native::diagnostic("Lyssna refused the assisted-edit report");
+    }
+    dropped
 }
 
 /// Lyssna can hold the ISRC and the Spotify ID as two songs and refuses an
@@ -1571,13 +1652,27 @@ pub fn review(
     let ttml = method == ReviewMethod::Get && url.path().ends_with("/ttml");
     let notifications = method == ReviewMethod::Get && url.path() == "/v1/me/notifications";
     let body = body.unwrap_or_else(|| serde_json::json!({}));
+    let mut body = body;
+    if body["assist"].is_object() {
+        body["assist"]["tool"] = assist_tool();
+    }
     check_size(&body)?;
-    let response = match exchange(client, Some(&token), || match method {
-        ReviewMethod::Get => client.get(url.clone()),
-        ReviewMethod::Post => client.post(url.clone()).json(&body),
-        ReviewMethod::Put => client.put(url.clone()).json(&body),
-        ReviewMethod::Delete => client.delete(url.clone()),
-    })? {
+    let send = |body: &serde_json::Value| {
+        exchange(client, Some(&token), || match method {
+            ReviewMethod::Get => client.get(url.clone()),
+            ReviewMethod::Post => client.post(url.clone()).json(body),
+            ReviewMethod::Put => client.put(url.clone()).json(body),
+            ReviewMethod::Delete => client.delete(url.clone()),
+        })
+    };
+    let mut answer = send(&body)?;
+    if answer
+        .as_ref()
+        .is_err_and(|rejected| drops_assist(rejected, &mut body))
+    {
+        answer = send(&body)?;
+    }
+    let response = match answer {
         Ok(response) => response,
         Err(rejected) => match rejected.code.as_deref() {
             Some("forbidden") => bail!("Your Lyssna account can't review lyrics"),
@@ -2087,6 +2182,43 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_upload_carries_what_the_creator_did() {
+        let track = Track {
+            name: "Song".into(),
+            ..Default::default()
+        };
+        let recording = Recording {
+            isrcs: vec!["USUM71703861".into()],
+            spotify_id: None,
+        };
+        let mut upload = Upload {
+            ttml: Some("<tt/>".into()),
+            format: Some(FormatChoice {
+                content_version: Some("clean".into()),
+                ..Default::default()
+            }),
+            assist: Some(serde_json::json!({ "version": 1, "features": ["auto_split"] })),
+            ..Default::default()
+        };
+        let mut body = upload.body(&track, &recording).unwrap();
+        assert_eq!(body["content_version"], "clean");
+        assert_eq!(body["assist"]["features"][0], "auto_split");
+        assert_eq!(body["assist"]["tool"]["name"], "lyssna-desktop");
+        let refused = Rejection {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            retry_after: None,
+            code: Some("invalid_assist".into()),
+            message: None,
+        };
+        assert!(submission_update(&body, None)["assist"].is_object());
+        assert!(drops_assist(&refused, &mut body));
+        assert!(body.get("assist").is_none());
+        assert!(!drops_assist(&refused, &mut body));
+        upload.ttml = None;
+        assert!(upload.body(&track, &recording).unwrap()["assist"].is_null());
+    }
 
     #[test]
     fn uploads_go_to_the_chosen_account_until_cleared() {
