@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { refreshCapitals } from "./capital-guide";
 import { useLyricSizeStyle } from "./lyric-size";
-import { isThisComputer } from "./local-device";
+import { isThisComputer, playingElsewhere } from "./local-device";
 import { contextName } from "./playing-context";
 import { fillFromKnown, knownTracks } from "./queue-fill";
 import { IS_MAC } from "./platform";
@@ -3371,12 +3371,7 @@ function SongLyricsPage({
             read={readTime}
             playerVolume={readPlayerVolume}
             onVolume={(volume) => onPlayer({ command: "volume", volume })}
-            elsewhere={
-              state.playback.device.is_active === true &&
-              state.playback.device.id !== "ytm" &&
-              !!state.playback.device.name &&
-              !isThisComputer(state, state.playback.device)
-            }
+            elsewhere={playingElsewhere(state)}
           />
         )}
       {state.settings.lyrics_visualiser && (
@@ -3384,6 +3379,11 @@ function SongLyricsPage({
           playing={state.playback.is_playing}
           opacity={state.settings.lyrics_visualiser_opacity ?? 40}
           motion={visualiserFrame}
+          estimate={
+            playingElsewhere(state) && !state.settings.soloist
+              ? { uri: track?.uri, lyrics: state.lyrics, read: readTime }
+              : undefined
+          }
         />
       )}
       {track ? (

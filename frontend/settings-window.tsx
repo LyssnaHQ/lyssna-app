@@ -1190,7 +1190,7 @@ export function SettingsWindow({
     ),
     pinnable(
       "lyrics_visualiser",
-      "Show bars that move with the music behind the lyrics, coloured by the album cover.",
+      "Show bars that move with the music behind the lyrics, coloured by the album cover. They are estimated while another device plays.",
       "visualiser visualizer bars spectrum equalizer audio",
       soloistPlays,
     ),

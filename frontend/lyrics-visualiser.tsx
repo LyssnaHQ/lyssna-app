@@ -1,7 +1,10 @@
-import { memo, useEffect, useRef, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, type RefObject } from "react";
 import { rpc } from "./bridge";
 import { frameDue } from "./frame-cap";
 import { shape } from "./level-bars";
+import { intervalAt, useSongAnalysis } from "./song-analysis";
+import { estimateBars, lyricAccents } from "./visualiser-estimate";
+import type { Lyrics } from "./types";
 import { VISUALISER_BAR_FILL, type VisualiserFrame } from "./visualiser-frame";
 import { onWindowActivity, windowActivity } from "./window-activity";
 
@@ -12,12 +15,29 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
   playing,
   opacity,
   motion,
+  estimate,
 }: {
   playing: boolean;
   opacity: number;
   /** Where Space Gravity reads the bars to bounce words off them. */
   motion?: RefObject<VisualiserFrame | null>;
+  /** Set while another device plays: bars then follow the song's analysis. */
+  estimate?: {
+    uri?: string;
+    lyrics?: Lyrics | null;
+    read?: () => number;
+  };
 }) {
+  const analysis = useSongAnalysis(estimate?.uri, !!estimate);
+  const lyrics = estimate?.lyrics;
+  const accents = useMemo(() => lyricAccents(lyrics), [lyrics]);
+  const remote = useRef<() => number[]>(undefined);
+  remote.current =
+    estimate?.read &&
+    (() => {
+      const time = estimate.read!() / 1000;
+      return estimateBars(analysis, time, intervalAt(accents, time)?.start);
+    });
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef(playing);
   live.current = playing;
@@ -52,12 +72,19 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
         targets = targets.map(() => 0);
         return;
       }
+      if (remote.current) {
+        targets = remote.current();
+        if (shown.length !== targets.length) shown = targets.map(() => 0);
+        peaks = [];
+        timer = setTimeout(poll, 33);
+        return;
+      }
       try {
         const bytes = await rpc<number[]>("audio_spectrum");
         if (Array.isArray(bytes)) {
           if (peaks.length !== bytes.length) {
             peaks = bytes.map(() => 0.6);
-            shown = bytes.map(() => 0);
+            if (shown.length !== bytes.length) shown = bytes.map(() => 0);
           }
           targets = bytes.map((byte, index) => {
             const level = live.current ? byte / 255 : 0;

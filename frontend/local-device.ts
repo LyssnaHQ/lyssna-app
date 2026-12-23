@@ -15,3 +15,17 @@ export function isThisComputer(
     device.id === "offline"
   );
 }
+
+/** Whether the music comes out of some other Connect device. */
+export function playingElsewhere(
+  state: Pick<AppState, "playback"> &
+    Partial<Pick<AppState, "local_device_id" | "local_device_name">>,
+) {
+  const { device } = state.playback;
+  return (
+    device.is_active === true &&
+    device.id !== "ytm" &&
+    !!device.name &&
+    !isThisComputer(state, device)
+  );
+}
