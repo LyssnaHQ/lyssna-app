@@ -88,26 +88,18 @@ import { animateLayout, slideSidePanel } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
 import { controlSongVideo, useSongVideo } from "./song-video";
 import {
-  pickerActive,
-  PINNABLE_PICKERS,
-  QuickEffectMenu,
-  type PickerId,
-} from "./quick-effects";
+  LyricsToggles,
+  RefreshLyrics,
+  usePinnedEffects,
+  useSourcePicker,
+} from "./lyrics-toolbar";
 import {
   CinemaIcon,
   CinemaModeIcon,
   PopoutIcon,
-  CompactIcon,
   FullScreenIcon,
-  HideArtworkIcon,
-  PINNABLE_EFFECTS,
-  RetryIcon,
-  SourceIcon,
-  SwapSidesIcon,
   TimingIcon,
-  TranslateIcon,
   UploadIcon,
-  WordSyncIcon,
 } from "./toolbar-icons";
 import { HomePage, Shelf } from "./HomePage";
 import { ScrollRow } from "./scroll-row";
@@ -235,10 +227,8 @@ import {
   trackIds,
 } from "./spotify-plus";
 import {
-  DEFAULT_SOURCES,
   lastSettingsTab,
   SettingsWindow,
-  SOURCES,
   type SettingsTab,
 } from "./settings-window";
 import { AppMenu, type AppMenuGroup } from "./app-menu";
@@ -357,18 +347,6 @@ type EntityMenu = {
   y: number;
 };
 const windowHandle = () => getCurrentWindow();
-/** What the lyrics toolbar's cache button clears before fetching again. */
-const CACHE_ACTIONS = {
-  song: {
-    title: "Refresh lyrics (clears this song's saved copy)",
-  },
-  reload: {
-    title: "Reload lyrics (keeps saved copies)",
-  },
-  all: {
-    title: "Refresh lyrics (clears every saved copy)",
-  },
-} as const;
 /** How long the lyrics take to slide away when full screen closes. */
 const FULLSCREEN_EXIT_MS = 450;
 /** Fit menus using their rendered size, including newly added actions. */
@@ -845,15 +823,6 @@ function App() {
   const closeCoverView = useCallback(() => setCoverView(false), []);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [ttmlOpen, setTtmlOpen] = useState<false | "load" | "database">(false);
-  const [songSource, setSongSource] = useState<string | null>(null);
-  const [quickMenu, setQuickMenu] = useState<{
-    id: PickerId;
-    anchor: HTMLElement;
-  } | null>(null);
-  const [sourceMenu, setSourceMenu] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
   const [timingMenu, setTimingMenu] = useState<{
     x: number;
     y: number;
@@ -864,38 +833,6 @@ function App() {
     state.lyrics.song_id
       ? state.playback.item?.uri
       : undefined;
-  const songSourceUri = state.playback.item?.uri;
-  useEffect(() => {
-    setSongSource(null);
-    if (!songSourceUri) return;
-    let active = true;
-    void rpc<string | null>("lyrics_song_source", { uri: songSourceUri }).then(
-      (source) => {
-        if (active) setSongSource(source ?? null);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [songSourceUri]);
-  const lyricSources = [
-    ...(state.settings.lyrics_source_order ?? DEFAULT_SOURCES),
-    ...DEFAULT_SOURCES,
-  ]
-    .filter((id, index, all) => SOURCES[id] && all.indexOf(id) === index)
-    .map((id) => ({ id, name: SOURCES[id].name }));
-  const chooseSongSource = (source: string | null) => {
-    setSourceMenu(null);
-    void call("set_lyrics_song_source", { source }).then(() => {
-      setSongSource(source);
-      notify(
-        source
-          ? `${SOURCES[source]?.name ?? source} lyrics for this song whenever it has them.`
-          : "This song follows your source order again.",
-      );
-    });
-  };
   // undefined while checking, null when signed out of Lyssna.
   const [lyssnaRole, setLyssnaRole] = useState<string | null | undefined>();
   const reviewer = canReview(lyssnaRole);
@@ -1427,6 +1364,12 @@ function App() {
     },
     [notify],
   );
+  const pinnedEffects = usePinnedEffects(state.settings, updateSettings);
+  const sourcePicker = useSourcePicker(
+    state.playback.item?.uri,
+    state.settings.lyrics_source_order,
+    notify,
+  );
   // The TTML Creator takes the room of Now playing and a full library, and
   // gives back whatever layout was there before it opened. That layout is
   // kept on disk too, since closing the app inside the Creator never leaves it.
@@ -1474,7 +1417,6 @@ function App() {
     }
   }, [center, updateSettings, state.booted]);
   // Styles that differ between animator presets key off the root.
-  const cacheAction = state.settings.lyrics_cache_action ?? "song";
   useEffect(() => {
     setFrameCap(
       state.settings.animation_fps_cap_enabled
@@ -5192,108 +5134,20 @@ function App() {
                   role="toolbar"
                   aria-label="Lyrics"
                 >
-                  {(
-                    [
-                      ["romanized", "Romanization", TranslateIcon],
-                      [
-                        "experimental_word_sync",
-                        "Experimental word sync",
-                        WordSyncIcon,
-                      ],
-                      ["lyrics_compact", "Compact lyrics", CompactIcon],
-                      ["lyrics_hide_artwork", "Hide artwork", HideArtworkIcon],
-                      [
-                        "lyrics_artwork_right",
-                        "Artwork on the right",
-                        SwapSidesIcon,
-                      ],
-                    ] as const
-                  ).map(([key, label, Icon]) => {
-                    const on = !!state.settings[key];
-                    return (
-                      <button
-                        key={key}
-                        className={`icon-button ${on ? "active" : ""}`}
-                        data-icon={key}
-                        title={label}
-                        aria-pressed={on}
-                        onClick={() =>
-                          // Layout toggles glide to their new place.
-                          key === "lyrics_artwork_right" ||
-                          key === "lyrics_hide_artwork" ||
-                          key === "lyrics_compact"
-                            ? animateLayout(
-                                () => updateSettings({ [key]: !on }),
-                                "lyrics",
-                                state.settings.reduce_motion,
-                              )
-                            : updateSettings({ [key]: !on })
-                        }
-                      >
-                        <Icon />
-                      </button>
-                    );
-                  })}
-                  {(state.settings.pinned_lyric_effects ?? []).map((key) => {
-                    if (key in PINNABLE_PICKERS) {
-                      const id = key as PickerId;
-                      const { label, Icon } = PINNABLE_PICKERS[id];
-                      const open = quickMenu?.id === id;
-                      return (
-                        <button
-                          key={id}
-                          className={`icon-button ${open || pickerActive(id, state.settings) ? "active" : ""}`}
-                          data-icon={id}
-                          title={label}
-                          aria-haspopup="menu"
-                          aria-expanded={open}
-                          onClick={(event) =>
-                            setQuickMenu({ id, anchor: event.currentTarget })
-                          }
-                        >
-                          <Icon />
-                        </button>
-                      );
+                  <LyricsToggles
+                    settings={state.settings}
+                    onSettings={updateSettings}
+                    glide={(update) =>
+                      animateLayout(
+                        update,
+                        "lyrics",
+                        state.settings.reduce_motion,
+                      )
                     }
-                    if (!(key in PINNABLE_EFFECTS)) return null;
-                    const toggle = key as keyof typeof PINNABLE_EFFECTS;
-                    const effect = PINNABLE_EFFECTS[toggle];
-                    const on = !!state.settings[toggle];
-                    return (
-                      <button
-                        key={key}
-                        className={`icon-button ${on ? "active" : ""}`}
-                        data-icon={key}
-                        title={effect.label}
-                        aria-pressed={on}
-                        onClick={() => updateSettings({ [key]: !on })}
-                      >
-                        <effect.Icon />
-                      </button>
-                    );
-                  })}
+                  />
+                  {pinnedEffects.buttons}
                   <span className="toolbar-divider" aria-hidden="true" />
-                  <button
-                    className={`icon-button ${songSource || sourceMenu ? "active" : ""}`}
-                    title="Lyrics source"
-                    data-icon="source"
-                    aria-haspopup="menu"
-                    aria-expanded={!!sourceMenu}
-                    onClick={(event) => {
-                      if (sourceMenu) return setSourceMenu(null);
-                      const box = event.currentTarget.getBoundingClientRect();
-                      setSourceMenu({ x: box.left, y: box.bottom + 8 });
-                      if (songSourceUri)
-                        void rpc<string | null>("lyrics_song_source", {
-                          uri: songSourceUri,
-                        }).then(
-                          (source) => setSongSource(source ?? null),
-                          () => {},
-                        );
-                    }}
-                  >
-                    <SourceIcon />
-                  </button>
+                  {sourcePicker.button}
                   {ytmTimingUri && (
                     <button
                       className={`icon-button ${timingMenu || (songVideo.video ? songVideo.draft !== null : state.settings.lyric_song_offsets?.[ytmTimingUri]) ? "active" : ""}`}
@@ -5318,24 +5172,7 @@ function App() {
                   >
                     <UploadIcon />
                   </button>
-                  {state.settings.lyrics_cache_button !== false && (
-                    <button
-                      className="icon-button"
-                      title={CACHE_ACTIONS[cacheAction].title}
-                      data-icon="retry"
-                      onClick={() =>
-                        void (
-                          cacheAction === "all"
-                            ? call("clear_lyrics_cache")
-                            : call("refresh_lyrics", {
-                                keepSaved: cacheAction === "reload",
-                              })
-                        ).then(() => notify("Fetching fresh lyrics…"))
-                      }
-                    >
-                      <RetryIcon />
-                    </button>
-                  )}
+                  <RefreshLyrics settings={state.settings} notify={notify} />
                   {!__LYSSNA_WEB__ && (
                     <button
                       className={`icon-button ${windowed ? "active" : ""}`}
@@ -7032,49 +6869,8 @@ function App() {
           onClose={() => setTimingMenu(null)}
         />
       )}
-      {quickMenu && (
-        <QuickEffectMenu
-          id={quickMenu.id}
-          anchor={quickMenu.anchor}
-          settings={state.settings}
-          onSettings={updateSettings}
-          onClose={() => setQuickMenu(null)}
-        />
-      )}
-      {sourceMenu && (
-        <>
-          <div
-            className="popover-dismiss"
-            onClick={() => setSourceMenu(null)}
-          />
-          <div
-            className="song-menu popover source-menu"
-            role="menu"
-            aria-label="Lyrics source"
-            style={{ left: sourceMenu.x, top: sourceMenu.y }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setSourceMenu(null);
-            }}
-          >
-            {[{ id: null, name: "Your source order" }, ...lyricSources].map(
-              ({ id, name }) => (
-                <button
-                  key={id ?? ""}
-                  role="menuitemradio"
-                  aria-checked={songSource === id}
-                  className={songSource === id ? "active" : ""}
-                  onClick={() => chooseSongSource(id)}
-                >
-                  {name}
-                  {songSource === id && (
-                    <Check className="menu-chevron" size={16} />
-                  )}
-                </button>
-              ),
-            )}
-          </div>
-        </>
-      )}
+      {pinnedEffects.menu}
+      {sourcePicker.menu}
       {songMenu && (
         <>
           <div

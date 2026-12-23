@@ -10,16 +10,14 @@ import { useAppFonts } from "./custom-fonts";
 import { GlassRefractionFilter } from "./glass-refraction";
 import { IS_MAC } from "./platform";
 import { sendPlayer, useDesktopState } from "./desktop-state";
+import { FullScreenIcon, UploadIcon } from "./toolbar-icons";
 import {
-  CompactIcon,
-  FullScreenIcon,
-  HideArtworkIcon,
-  RetryIcon,
-  SwapSidesIcon,
-  TranslateIcon,
-  UploadIcon,
-  WordSyncIcon,
-} from "./toolbar-icons";
+  LyricsToggles,
+  RefreshLyrics,
+  usePinnedEffects,
+  useSourcePicker,
+} from "./lyrics-toolbar";
+import { canMarkInstrumental } from "./review-api";
 import type { AppState } from "./state";
 import type { Album, Artist, Track } from "./types";
 
@@ -39,15 +37,6 @@ export type CinemaRequest =
 const askMain = (request: CinemaRequest) =>
   void emitTo("main", "cinema-request", request).catch(() => {});
 
-/** The layout toggles the lyrics toolbar shares with the main window. */
-const TOGGLES = [
-  ["romanized", "Romanization", TranslateIcon],
-  ["experimental_word_sync", "Experimental word sync", WordSyncIcon],
-  ["lyrics_compact", "Compact lyrics", CompactIcon],
-  ["lyrics_hide_artwork", "Hide artwork", HideArtworkIcon],
-  ["lyrics_artwork_right", "Artwork on the right", SwapSidesIcon],
-] as const;
-
 /** Cinema Lyrics, as the pixels-spicy-lyrics fork's: the full screen lyrics
  *  page in a window of its own that can be moved, resized or made full
  *  screen, following the same playback as the main window. Native here, so
@@ -61,6 +50,17 @@ export function CinemaLyrics() {
     useState<ReturnType<typeof lastSettingsTab>>();
   const settingsOpen = useRef(false);
   settingsOpen.current = !!settingsTab;
+  const menuOpen = useRef(false);
+  const [marksInstrumental, setMarksInstrumental] = useState(false);
+  useEffect(() => {
+    void rpc<{ role: string; tier?: number } | null>("lyssna_account").then(
+      (account) =>
+        setMarksInstrumental(
+          canMarkInstrumental(account?.role, account?.tier ?? 0),
+        ),
+      () => {},
+    );
+  }, []);
   const notify = useCallback(
     (message: string, error = false) =>
       dispatch({ type: "notice", message, error }),
@@ -98,7 +98,7 @@ export function CinemaLyrics() {
       if (event.key === "F11") {
         event.preventDefault();
         void fullscreen();
-      } else if (event.key === "Escape" && !settingsOpen.current)
+      } else if (event.key === "Escape" && !settingsOpen.current && !menuOpen.current)
         void getCurrentWindow()
           .isFullscreen()
           .then((on) => {
@@ -113,6 +113,13 @@ export function CinemaLyrics() {
     dispatch({ type: "settings", settings });
     void rpc("save_settings", { settings }).catch(() => {});
   };
+  const pinnedEffects = usePinnedEffects(state.settings, updateSettings);
+  const sourcePicker = useSourcePicker(
+    track?.uri,
+    state.settings.lyrics_source_order,
+    notify,
+  );
+  menuOpen.current = pinnedEffects.open || sourcePicker.open;
   const save = (song: Track) => {
     const saved = !state.saved[song.uri];
     dispatch({ type: "saved", uri: song.uri, saved });
@@ -144,24 +151,17 @@ export function CinemaLyrics() {
             onCreate={() => askMain({ kind: "create" })}
             onRetry={() => void rpc("retry_lyrics").catch(() => {})}
             onSave={save}
+            notify={notify}
+            marksInstrumental={marksInstrumental}
           >
             <div className="lyrics-toolbar" role="toolbar" aria-label="Lyrics">
-              {TOGGLES.map(([key, label, Icon]) => {
-                const on = !!state.settings[key];
-                return (
-                  <button
-                    key={key}
-                    className={`icon-button ${on ? "active" : ""}`}
-                    data-icon={key}
-                    title={label}
-                    aria-pressed={on}
-                    onClick={() => updateSettings({ [key]: !on })}
-                  >
-                    <Icon />
-                  </button>
-                );
-              })}
+              <LyricsToggles
+                settings={state.settings}
+                onSettings={updateSettings}
+              />
+              {pinnedEffects.buttons}
               <span className="toolbar-divider" aria-hidden="true" />
+              {sourcePicker.button}
               <button
                 className="icon-button"
                 title="Load TTML"
@@ -170,26 +170,7 @@ export function CinemaLyrics() {
               >
                 <UploadIcon />
               </button>
-              {state.settings.lyrics_cache_button !== false && (
-                <button
-                  className="icon-button"
-                  title="Refresh lyrics"
-                  data-icon="retry"
-                  onClick={() => {
-                    // The same action the main toolbar's button is set to.
-                    const action = state.settings.lyrics_cache_action ?? "song";
-                    void (
-                      action === "all"
-                        ? rpc("clear_lyrics_cache")
-                        : rpc("refresh_lyrics", {
-                            keepSaved: action === "reload",
-                          })
-                    ).catch(() => {});
-                  }}
-                >
-                  <RetryIcon />
-                </button>
-              )}
+              <RefreshLyrics settings={state.settings} notify={notify} />
               <button
                 className="icon-button"
                 title="Full screen"
@@ -247,6 +228,8 @@ export function CinemaLyrics() {
           }}
         />
       )}
+      {pinnedEffects.menu}
+      {sourcePicker.menu}
       {state.toast && (
         <div
           className={`toast ${state.toast.error ? "error" : ""}`}

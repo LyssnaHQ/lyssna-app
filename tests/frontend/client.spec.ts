@@ -19162,6 +19162,74 @@ test("the Cinema window shows the full screen lyrics page and its toolbar", asyn
   await expect(cinema.locator(".lyrics-page.narrow")).toHaveCount(1);
 });
 
+test("Cinema has the pinned effects, the source picker and lyric requests", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.goto("/?view=cinema");
+  const cinema = page.locator(".application.immersive.cinema");
+  await expect(cinema.locator(".lyrics-page")).toBeVisible();
+  await page.evaluate(
+    ({ settings, uri, base, track }) => {
+      const { emit } = (window as any).__clientTest;
+      emit({
+        type: "settings",
+        settings: {
+          ...settings,
+          pinned_lyric_effects: ["lyrics_snowfall", "word-filter"],
+          // Over the cover, a song without lyrics shows only its artwork.
+          lyrics_hide_artwork: true,
+        },
+      });
+      emit({
+        type: "playback",
+        changed: true,
+        observed_at: Date.now(),
+        playback: { ...base, item: { ...track, id: uri.slice(14), uri } },
+      });
+      emit({
+        type: "lyric_error",
+        uri,
+        message: "No lyrics found for this song",
+      });
+    },
+    {
+      settings: emptyState.settings,
+      base: emptyState.playback,
+      track,
+      uri: "spotify:track:0123456789abcdefghijkl",
+    },
+  );
+  await expect(
+    cinema.getByRole("button", { name: "Request lyrics" }),
+  ).toBeVisible();
+  const toolbar = cinema.getByRole("toolbar", { name: "Lyrics" });
+  const sent = (command: string) =>
+    page.evaluate(
+      (command) =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === command)
+          .at(-1)?.args,
+      command,
+    );
+  await page.mouse.move(400, 300);
+  await page.mouse.move(420, 320);
+  await toolbar.getByTitle("Lyric styling", { exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Sentence case" }).click();
+  await expect
+    .poll(async () => (await sent("save_settings"))?.settings)
+    .toMatchObject({ lyrics_word_filter: "sentence" });
+  await page.mouse.move(440, 340);
+  await page.mouse.move(460, 360);
+  await toolbar.getByTitle("Lyrics source", { exact: true }).click();
+  const menu = page.getByRole("menu", { name: "Lyrics source" });
+  await menu.getByRole("menuitemradio").nth(1).click();
+  await expect(menu).toHaveCount(0);
+  await expect
+    .poll(async () => typeof (await sent("set_lyrics_song_source"))?.source)
+    .toBe("string");
+});
+
 test("Cinema opens Settings over itself and Escape closes only Settings", async ({
   page,
 }) => {
