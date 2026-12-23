@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -55,6 +56,18 @@ export function matchesSetting(
 ) {
   const needle = query.trim().toLowerCase();
   return !needle || texts.some((text) => text?.toLowerCase().includes(needle));
+}
+
+/** A typed slider value inside its range, or nothing when it is no number. */
+export function typedAmount(
+  text: string,
+  min: number,
+  max: number,
+  precision = 0,
+) {
+  const plain = text.trim().replace(/^\u2212/, "-").replace(",", ".");
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(plain)) return undefined;
+  return Math.min(max, Math.max(min, Number(Number(plain).toFixed(precision))));
 }
 
 export function SettingRow({
@@ -151,8 +164,8 @@ export function SettingsRange({
   min,
   max,
   step = 1,
+  unit = "",
   fallback,
-  children,
   onChange,
   onReset,
 }: {
@@ -161,14 +174,23 @@ export function SettingsRange({
   min: number;
   max: number;
   step?: number;
+  unit?: string;
   fallback?: number;
-  children?: ReactNode;
   onChange: (value: number) => void;
   /** Replaces going back to `fallback`; missing while there is nothing to
    *  reset. */
   onReset?: () => void;
 }) {
+  const [typed, setTyped] = useState<string>();
+  const precision = String(step).split(".")[1]?.length ?? 0;
+  const display = precision ? value.toFixed(precision) : `${Math.round(value)}`;
   const fill = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
+  const commit = () => {
+    if (typed === undefined) return;
+    setTyped(undefined);
+    const next = typedAmount(typed, min, max, precision);
+    if (next !== undefined && next !== value) onChange(next);
+  };
   return (
     <span className="settings-range">
       <button
@@ -183,6 +205,7 @@ export function SettingsRange({
       <input
         type="range"
         aria-label={label}
+        aria-valuetext={`${display}${unit}`}
         min={min}
         max={max}
         step={step}
@@ -190,7 +213,25 @@ export function SettingsRange({
         style={{ "--fill": `${fill}%` } as CSSProperties}
         onChange={(event) => onChange(Number(event.target.value))}
       />
-      {children !== undefined && <output>{children}</output>}
+      <label className="settings-range-value">
+        <input
+          type="text"
+          inputMode="decimal"
+          aria-label={`${label} value`}
+          value={typed ?? display}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setTyped(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.currentTarget.blur();
+            else if (event.key === "Escape" && typed !== undefined) {
+              event.stopPropagation();
+              setTyped(undefined);
+            }
+          }}
+        />
+        {unit && <span aria-hidden="true">{unit.trim()}</span>}
+      </label>
     </span>
   );
 }

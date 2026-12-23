@@ -17657,23 +17657,45 @@ test("settings slider values stay inside their rows", async ({ page }) => {
   for (const tab of ["Appearance", "Lyrics", "Effects"]) {
     await openSettings(page, tab);
     const overflow = await page
-      .locator(".lyrics-settings .settings-range:has(output)")
-      .evaluateAll((ranges) =>
-        ranges.map((range) => {
-          const row = range.closest(".setting-row")!.getBoundingClientRect();
-          const output = range.querySelector("output")!;
-          // The text itself, which can spill past a too-narrow output box.
-          const text = document.createRange();
-          text.selectNodeContents(output);
+      .locator(".lyrics-settings .settings-range-value")
+      .evaluateAll((boxes) =>
+        boxes.map((box) => {
+          const row = box.closest(".setting-row")!.getBoundingClientRect();
+          const input = box.querySelector("input")!;
           return {
-            text: output.textContent,
-            past: text.getBoundingClientRect().right - (row.right - 16),
+            text: input.value,
+            past: box.getBoundingClientRect().right - (row.right - 16),
+            cut: input.scrollWidth - input.clientWidth,
           };
         }),
       );
-    for (const { text, past } of overflow)
+    for (const { text, past, cut } of overflow) {
       expect(past, `${text} on ${tab}`).toBeLessThanOrEqual(0.5);
+      expect(cut, `${text} on ${tab}`).toBeLessThanOrEqual(0);
+    }
   }
+});
+
+test("a slider's value can be typed, and Escape puts it back", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "Appearance");
+  const slider = page.getByRole("slider", { name: "Lyric text size" });
+  const box = page.getByRole("textbox", { name: "Lyric text size value" });
+  await box.fill("41");
+  await box.press("Enter");
+  await expect(slider).toHaveValue("41");
+  await box.fill("900");
+  await box.blur();
+  await expect(box).toHaveValue("60");
+  await box.fill("large");
+  await box.press("Enter");
+  await expect(box).toHaveValue("60");
+  await box.fill("20");
+  await box.press("Escape");
+  await expect(box).toHaveValue("60");
+  await expect(slider).toHaveValue("60");
 });
 
 test("gibberish respells lyrics and long phrases still wrap", async ({

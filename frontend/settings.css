@@ -196,7 +196,7 @@
   align-items: center;
   gap: 12px;
 }
-.settings-range input {
+.settings-range input[type="range"] {
   appearance: none;
   width: 160px;
   height: 4px;
@@ -208,14 +208,14 @@
   );
   cursor: pointer;
 }
-.settings-range input:hover {
+.settings-range input[type="range"]:hover {
   background: linear-gradient(
     to right,
     #1ed760 var(--fill, 50%),
     light-dark(#b2b2b2, #4d4d4d) var(--fill, 50%)
   );
 }
-.settings-range input::-webkit-slider-thumb {
+.settings-range input[type="range"]::-webkit-slider-thumb {
   appearance: none;
   width: 12px;
   height: 12px;
@@ -224,7 +224,7 @@
   box-shadow: 0 2px 4px #0006;
 }
 .settings-range-reset {
-  padding: 0;
+  padding: 2px 0 0;
   border: 0;
   background: transparent;
   color: light-dark(#4c4c4c, #b3b3b3);
@@ -240,12 +240,35 @@
   opacity: 0.55;
   cursor: default;
 }
-.settings-range output {
-  min-width: 24px;
-  white-space: nowrap;
-  font-size: 14px;
+.settings-range-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: 72px;
+  height: 28px;
+  /* Capitals and figures sit above the line box's centre. */
+  padding: 3px 8px 0;
+  border: 1px solid light-dark(#0000001a, #ffffff1a);
+  border-radius: 7px;
+  background: light-dark(#00000012, #ffffff12);
   color: light-dark(#4c4c4c, #b3b3b3);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
+  cursor: text;
+}
+.settings-range-value:focus-within {
+  border-color: light-dark(#00000080, #ffffff80);
+}
+.settings-range-value input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: light-dark(#000, #fff);
+  font: inherit;
+  text-align: right;
 }
 .settings-range.off {
   opacity: 0.45;
@@ -775,17 +798,11 @@
 .lyrics-settings .font-control {
   width: 220px;
 }
-.lyrics-settings .settings-range input {
+.lyrics-settings .settings-range input[type="range"] {
   width: 180px;
 }
-/* Room for the widest value, such as "-2000 ms", so sliders line up. */
 .lyrics-settings .settings-range {
   flex-shrink: 0;
-}
-.lyrics-settings .settings-range output {
-  min-width: 60px;
-  text-align: right;
-  font-size: 13px;
 }
 .lyrics-settings .settings-number {
   font-size: 13px;

@@ -507,10 +507,9 @@ export function CreatorSettingsDialog({
             max={100}
             value={primaryShare}
             fallback={DEFAULT_PRIMARY_SHARE}
+            unit="%"
             onChange={onPrimaryShare}
-          >
-            {primaryShare}%
-          </SettingsRange>
+          />
         </SettingRow>,
       ],
     ],

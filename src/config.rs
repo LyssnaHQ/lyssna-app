@@ -742,8 +742,8 @@ impl Settings {
         self.animation_fps_cap = self.animation_fps_cap.clamp(15, 240);
         self.gravity_link_width = self.gravity_link_width.clamp(10, 100);
         self.gravity_max_rotation = self.gravity_max_rotation.min(180);
-        self.gravity_rotation_speed = self.gravity_rotation_speed.min(300) / 5 * 5;
-        self.gravity_word_density = (self.gravity_word_density.clamp(50, 150) + 2) / 5 * 5;
+        self.gravity_rotation_speed = self.gravity_rotation_speed.min(300);
+        self.gravity_word_density = self.gravity_word_density.clamp(50, 150);
         let mut seen = std::collections::HashSet::new();
         self.hidden_settings.retain(|id| {
             !id.is_empty()

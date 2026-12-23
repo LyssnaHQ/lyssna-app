@@ -396,11 +396,10 @@ function CanvasFrameRow() {
         min={0}
         max={max || 1}
         step={0.01}
+        unit=" s"
         onReset={held === undefined ? undefined : releaseCanvas}
         onChange={holdCanvas}
-      >
-        {value.toFixed(2)} s
-      </SettingsRange>
+      />
     </SettingRow>
   );
 }
@@ -777,12 +776,10 @@ export function SettingsWindow({
           min={min}
           max={max}
           step={step}
+          unit={unit}
           fallback={fallback}
           onChange={(next) => onSettings({ [key]: next })}
-        >
-          {value}
-          {unit}
-        </SettingsRange>
+        />
       </SettingRow>
     );
   };
@@ -863,7 +860,7 @@ export function SettingsWindow({
       "Animation frame rate",
       "The most frames per second animations draw while the limit is on.",
       "fps frame rate limit cap animation",
-      [15, 240, 5],
+      [15, 240, 1],
       60,
       " fps",
       !settings.animation_fps_cap_enabled,
@@ -893,9 +890,7 @@ export function SettingsWindow({
         max={60}
         fallback={36}
         onChange={(lyric_size) => onSettings({ lyric_size })}
-      >
-        {Math.round(lyricSize)}
-      </SettingsRange>
+      />
     </SettingRow>,
     <SettingRow
       key="background"
@@ -1119,7 +1114,7 @@ export function SettingsWindow({
       "Early scroll time",
       "How far ahead Early scroll moves to the next line.",
       "scroll ahead lead milliseconds",
-      [0, 800, 10],
+      [0, 800, 1],
       200,
       " ms",
       !settings.lyrics_early_scroll,
@@ -1206,7 +1201,7 @@ export function SettingsWindow({
           "Visualiser opacity",
           "How strongly the visualiser bars show behind the lyrics.",
           "visualiser visualizer opacity transparency bars",
-          [5, 100, 5],
+          [5, 100, 1],
           40,
           "%",
         )
@@ -1263,7 +1258,7 @@ export function SettingsWindow({
       "Word density",
       "How many words float around the current line.",
       "space gravity float words density fewer more",
-      [50, 150, 5],
+      [50, 150, 1],
       100,
       "%",
       !settings.space_gravity || settings.gravity_current_line,
@@ -1283,7 +1278,7 @@ export function SettingsWindow({
       "Rotation speed",
       "How quickly floating words turn. Zero stops them turning.",
       "space gravity float words rotation spin speed",
-      [0, 300, 5],
+      [0, 300, 1],
       100,
       "%",
       !settings.space_gravity || settings.gravity_max_rotation === 0,
@@ -1331,7 +1326,7 @@ export function SettingsWindow({
             "Connecting line thickness",
             "How broad the lines are, as a share of the Highlighter's band.",
             "highlighter space gravity line link thickness width",
-            [10, 100, 5],
+            [10, 100, 1],
             100,
             "%",
             settings.gravity_links === false,
@@ -2255,7 +2250,7 @@ export function SettingsWindow({
               settings.crossfade && !free ? (
                 <SettingRow
                   key="crossfade-seconds"
-                  label={`Crossfade length: ${settings.crossfade_seconds || 5} s`}
+                  label="Crossfade length"
                   help="How long the end of one song overlaps the start of the next."
                   keywords="crossfade seconds length duration"
                 >
@@ -2264,6 +2259,7 @@ export function SettingsWindow({
                     value={settings.crossfade_seconds || 5}
                     min={1}
                     max={12}
+                    unit=" s"
                     fallback={5}
                     onChange={(crossfade_seconds) =>
                       onSettings({ crossfade_seconds })
@@ -2786,7 +2782,7 @@ export function SettingsWindow({
           "Snow density",
           "Adjust how many flakes appear.",
           "winter snowfall amount",
-          [25, 200, 5],
+          [25, 200, 1],
           100,
           "%",
         ),
@@ -2795,7 +2791,7 @@ export function SettingsWindow({
           "Flake size",
           "Choose fine snow or larger crystals.",
           "winter snowfall",
-          [50, 200, 5],
+          [50, 200, 1],
           100,
           "%",
         ),
@@ -2804,7 +2800,7 @@ export function SettingsWindow({
           "Fall speed",
           "Set how quickly snow falls.",
           "winter snowfall",
-          [25, 200, 5],
+          [25, 200, 1],
           100,
           "%",
         ),
@@ -2813,7 +2809,7 @@ export function SettingsWindow({
           "Wind",
           "Negative values blow flakes left. Positive values blow them right.",
           "winter snowfall drift",
-          [-100, 100, 5],
+          [-100, 100, 1],
           0,
           "%",
         ),
