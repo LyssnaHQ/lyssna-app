@@ -230,6 +230,8 @@ export class LyricAnimator {
     private reduceMotion: boolean,
     private simple = false,
     private appleStyle = false,
+    /** The Highlighter estimates words for lines that carry no timing. */
+    private estimatedWords = false,
   ) {
     this.ends = lyrics.lines.map(vocalEnd);
     const wake = () => {
@@ -445,7 +447,7 @@ export class LyricAnimator {
           : 0);
     let moving = false;
     this.lyrics.lines.forEach((line, index) => {
-      if (line.words.length) return;
+      if (line.words.length || this.estimatedWords) return;
       const position = engine.lineWipe(
         line.start_ms,
         this.ends[index],
@@ -457,7 +459,7 @@ export class LyricAnimator {
     });
     if (!simple) this.dropOldLayers();
     this.lyrics.lines.forEach((line, index) => {
-      if (!line.words.length) return;
+      if (!line.words.length && !this.estimatedWords) return;
       const active = line.start_ms <= entry && time < this.ends[index];
       let syllables = this.live.get(index);
       if (!active && !syllables) return;

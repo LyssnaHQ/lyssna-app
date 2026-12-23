@@ -17842,6 +17842,63 @@ test("highlighter ink darkens when slow and marks a pause", async ({
     .toBeGreaterThan(early);
 });
 
+test("highlighter moves held letters and lines without word timing", async ({
+  page,
+}) => {
+  await startClient(page);
+  await showLyrics(page);
+  await page.evaluate(
+    ({ uri, settings }) => {
+      const host = (window as any).__clientTest;
+      host.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_highlighter: true },
+      });
+      host.emit({
+        type: "lyrics",
+        uri,
+        lyrics: {
+          source: "Imported TTML",
+          synced: true,
+          lines: [
+            {
+              start_ms: 1000,
+              end_ms: 9000,
+              text: "Stay",
+              words: [{ text: "Stay", start_ms: 1000, end_ms: 9000 }],
+            },
+            { start_ms: 9000, end_ms: 15000, text: "just tonight", words: [] },
+          ],
+        },
+      });
+    },
+    { uri: track.uri, settings: emptyState.settings },
+  );
+  const at = (position_ms: number) =>
+    page.evaluate(
+      ({ uri, position_ms }) =>
+        (window as any).__clientTest.emit({
+          type: "native_position",
+          uri,
+          position_ms,
+          playing: false,
+          observed_at: Date.now(),
+        }),
+      { uri: track.uri, position_ms },
+    );
+  const lines = page.locator(".lyrics-page .lyric-line");
+  const scale = (item: Locator) =>
+    item.evaluate((node: HTMLElement) => Number(node.style.scale) || 1);
+  await at(4000);
+  const letters = lines.nth(0).locator(".lyric-letter");
+  await expect(letters).toHaveCount(4);
+  await expect.poll(() => scale(letters.nth(1))).toBeGreaterThan(1.01);
+  await at(12000);
+  await expect
+    .poll(() => scale(lines.nth(1).locator(".highlighter-piece").nth(1)))
+    .toBeGreaterThan(1.005);
+});
+
 test("highlighter tip glides and ink stays through the next line", async ({
   page,
 }) => {

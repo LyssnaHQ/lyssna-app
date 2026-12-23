@@ -5,6 +5,9 @@ import {
   useMemo,
   useRef,
 } from "react";
+import type { AnimatedWord } from "./lyric-motion";
+import { animatedLetters, appleWordTiming } from "./lyric-word";
+import { joinsLetters } from "./text-direction";
 import type { Line } from "./types";
 
 /* Highlighter: a lyrics player where a marker pen highlights each line as
@@ -570,6 +573,7 @@ export const HighlighterWords = memo(function HighlighterWords({
   time,
   readTime,
   followingStart,
+  appleStyle = false,
 }: {
   line: Line;
   time: number;
@@ -577,6 +581,7 @@ export const HighlighterWords = memo(function HighlighterWords({
    *  without rendering again. */
   readTime?: () => number;
   followingStart?: number;
+  appleStyle?: boolean;
 }) {
   const pieces = useMemo(() => highlighterPieces(line, followingStart), [line, followingStart]);
   // Syllables of one word stay together, so rows break only between
@@ -683,7 +688,7 @@ export const HighlighterWords = memo(function HighlighterWords({
       cancelBatched(element);
       layout.current = undefined;
     };
-  }, [pieces, seed]);
+  }, [pieces, seed, appleStyle]);
   const follows = Number.isFinite(time) ? readTime : undefined;
   useLayoutEffect(() => {
     clock.current = follows;
@@ -692,27 +697,55 @@ export const HighlighterWords = memo(function HighlighterWords({
     // Upcoming floating words need an anchor before the pen arrives.
     if (time === -Infinity) resetInk.current();
     else redraw.current();
-  }, [pieces, time, seed, follows]);
+  }, [pieces, time, seed, follows, appleStyle]);
   const content = useMemo(() => words.map((word) => {
     const last = word.at(-1)!;
     const trailing = /\s$/u.test(pieces[last].text);
     const early = word.some((index) => pieces[index].sungEnd !== undefined);
+    const timing =
+      appleStyle && line.words.length
+        ? appleWordTiming(word.map((index) => line.words[index]))
+        : undefined;
+    // Cursive letters only join inside one run of text.
+    const cursive = word.some((index) => joinsLetters(pieces[index].text));
     return (
       <Fragment key={word[0]}>
-        <span className="highlighter-word">
+        <span
+          className="highlighter-word"
+          data-word-start={timing?.ripple ? timing.start : undefined}
+          data-word-end={timing?.ripple ? timing.end : undefined}
+        >
           {word.map((index) => {
             const piece = pieces[index];
-            return <span key={index} className="highlighter-piece lyric-syllable"
-              data-start={piece.start_ms} data-end={piece.sungEnd ?? piece.end_ms}
-              data-sync-layer={early || undefined}>
-              {index === last ? piece.text.trimEnd() : piece.text}
-            </span>;
+            const source = line.words[index] as AnimatedWord | undefined;
+            const text = index === last ? piece.text.trimEnd() : piece.text;
+            const letters =
+              source && !cursive ? animatedLetters(source, text, timing) : [];
+            return (
+              <span
+                key={index}
+                className={`highlighter-piece lyric-syllable${letters.length ? " emphasis" : ""}`}
+                data-start={piece.start_ms}
+                data-end={piece.sungEnd ?? piece.end_ms}
+                data-letter-offset={source?.letterOffset}
+                data-letter-count={source?.letterCount}
+                data-sync-layer={early || undefined}
+              >
+                {letters.length
+                  ? letters.map((letter, part) => (
+                      <span key={part} className="lyric-letter">
+                        {letter}
+                      </span>
+                    ))
+                  : text}
+              </span>
+            );
           })}
         </span>
         {trailing ? " " : null}
       </Fragment>
     );
-  }), [words, pieces]);
+  }), [words, pieces, line, appleStyle]);
   return (
     <span className="highlighter-words" ref={root}>
       <span className="highlighter-ink" aria-hidden="true" ref={ink} />

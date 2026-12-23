@@ -1025,6 +1025,7 @@ export function LyricsDisplay({
       !!settings.reduce_motion,
       !!settings.lyrics_simple,
       appleStyle,
+      !!settings.lyrics_highlighter && lyrics.synced,
     );
     animator.current = instance;
     return instance.attachClock(scroll.current);
@@ -1032,6 +1033,7 @@ export function LyricsDisplay({
     lyrics,
     settings.reduce_motion,
     settings.lyrics_simple,
+    settings.lyrics_highlighter,
     tuning,
     appleStyle,
   ]);
@@ -2153,7 +2155,12 @@ const LyricRow = memo(function LyricRow({
     >
       <span className="lyric-main">
         {highlighter ? (
-          <HighlighterWords line={line} time={time} readTime={readTime} />
+          <HighlighterWords
+            line={line}
+            time={time}
+            readTime={readTime}
+            appleStyle={appleStyle}
+          />
         ) : (
           <LyricWords
             line={line}
