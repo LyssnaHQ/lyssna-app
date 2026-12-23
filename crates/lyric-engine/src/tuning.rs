@@ -247,6 +247,17 @@ pub fn clean_values_map(input: &Value) -> Map<String, Value> {
     out
 }
 
+/// Bouncy Lyrics, over the defaults.
+const BOUNCY: [(&str, f64); 7] = [
+    ("wordPeakScale", 1.2),
+    ("letterPeakScale", 1.5),
+    ("verticalStrength", 15.0),
+    ("scaleFrequency", 4.0),
+    ("scaleDamping", 0.28),
+    ("verticalFrequency", 4.0),
+    ("verticalDamping", 0.28),
+];
+
 pub fn resolved_values_map(preset: &str, custom: Option<&Value>) -> Map<String, Value> {
     let mut out = Map::new();
     if preset == "Legacy" {
@@ -263,6 +274,11 @@ pub fn resolved_values_map(preset: &str, custom: Option<&Value>) -> Map<String, 
     {
         for (k, v) in clean_values_map(raw) {
             out.insert(k, v);
+        }
+    }
+    if preset == "Bouncy" {
+        for (id, value) in BOUNCY {
+            out.insert(id.into(), serde_json::json!(value));
         }
     }
     out

@@ -1,14 +1,16 @@
 import * as engine from "./lyric-engine";
 
-export type AnimatorPreset = "Lyssna" | "Legacy" | "Custom";
+export type AnimatorPreset = "Lyssna" | "Legacy" | "Bouncy" | "Custom";
 export type AnimatorDetail = "Basic" | "Advanced" | "Full" | "Full + Extras";
 export const ANIMATOR_PRESETS: AnimatorPreset[] = [
   "Lyssna",
+  "Bouncy",
   "Legacy",
   "Custom",
 ];
 export const ANIMATOR_PRESET_LABELS: Record<AnimatorPreset, string> = {
   Lyssna: "Lyssna (Default)",
+  Bouncy: "Bouncy Lyrics",
   Legacy: "Lyssna (Legacy)",
   Custom: "Custom",
 };

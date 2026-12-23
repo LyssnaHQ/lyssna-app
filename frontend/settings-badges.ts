@@ -22,6 +22,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   split_existing_words: { revision: 1 },
   show_connection_status: { revision: 1 },
   lyrics_sections: { revision: 1, label: "Updated" },
+  animator: { revision: 1, label: "Updated" },
   animated_covers: { revision: 1, label: "Updated" },
   "canvas-frame": { revision: 1 },
   lyric_font: { revision: 1, label: "Updated" },

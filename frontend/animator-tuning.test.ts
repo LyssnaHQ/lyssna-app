@@ -38,6 +38,18 @@ describe("animator presets", () => {
         .wordPeakScale,
     ).toBe(1.075);
   });
+  it("springs further under Bouncy Lyrics", () => {
+    expect(animatorValues({ preset: "Bouncy" })).toEqual({
+      ...ANIMATOR_DEFAULTS,
+      wordPeakScale: 1.2,
+      letterPeakScale: 1.5,
+      verticalStrength: 15,
+      scaleFrequency: 4,
+      scaleDamping: 0.28,
+      verticalFrequency: 4,
+      verticalDamping: 0.28,
+    });
+  });
   it("copies the playing values the first time Custom is chosen", () => {
     const custom = choosePreset({ preset: "Lyssna" }, "Custom");
     expect(custom.custom).toEqual(ANIMATOR_DEFAULTS);
