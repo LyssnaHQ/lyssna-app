@@ -192,6 +192,7 @@ export const emptyState: AppState = {
     gravity_max_rotation: 180,
     gravity_rotation_speed: 100,
     gravity_bounce: false,
+    lyrics_rainbow: false,
     gravity_current_line: false,
     lyrics_translations: false,
     lyrics_translation_below: true,

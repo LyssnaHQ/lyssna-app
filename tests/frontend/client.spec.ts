@@ -29490,3 +29490,75 @@ test("settings with a list can be pinned to the lyrics toolbar", async ({
   await expect(translations).toHaveClass(/active/);
   await expect(translations).toBeFocused();
 });
+
+test("rainbow lyrics run one gradient along each row", async ({ page }) => {
+  await startClient(page);
+  await showLyrics(page);
+  await page.evaluate(
+    ({ settings, uri }) => {
+      const host = (window as any).__clientTest;
+      host.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_rainbow: true },
+      });
+      host.emit({
+        type: "lyrics",
+        uri,
+        lyrics: {
+          source: "Test",
+          synced: true,
+          instrumental: false,
+          lines: ["Midnight", "Sunrise"].map((first, index) => ({
+            text: `${first} colours everywhere`,
+            translation: "",
+            romanization: "",
+            start_ms: index * 4000 + 1000,
+            end_ms: index * 4000 + 4900,
+            background: false,
+            opposite: false,
+            words: [first, " colours", " everywhere"].map((text, at) => ({
+              text,
+              start_ms: index * 4000 + 1000 + at * 1300,
+              end_ms: index * 4000 + 2300 + at * 1300,
+            })),
+          })),
+        },
+      });
+      host.emit({
+        type: "native_position",
+        uri,
+        position_ms: 2900,
+        playing: false,
+        observed_at: Date.now(),
+      });
+    },
+    { settings: emptyState.settings, uri: track.uri },
+  );
+  const row = page.locator(".lyrics-page .lyric-line.active");
+  await expect(row).toHaveAttribute("data-rainbow-near", "");
+  const starts = () =>
+    row
+      .locator(".lyric-paint")
+      .evaluateAll((pieces) =>
+        pieces.map((piece) =>
+          parseFloat((piece as HTMLElement).style.getPropertyValue("--rainbow-x")),
+        ),
+      );
+  const [first, second, third] = await starts();
+  expect(second).toBeLessThan(first);
+  expect(third).toBeLessThan(second);
+  await expect(row.locator(".lyric-main")).toHaveCSS(
+    "animation-name",
+    "rainbow-lyrics",
+  );
+  await page.screenshot({ path: "target/diagnostics/rainbow.png" });
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_rainbow: true, reduce_motion: true },
+      }),
+    emptyState.settings,
+  );
+  await expect(row.locator(".lyric-main")).toHaveCSS("animation-name", "none");
+});

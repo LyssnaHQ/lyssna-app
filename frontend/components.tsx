@@ -27,6 +27,7 @@ import { SpaceGravityLyrics } from "./space-gravity-lyrics";
 import { displayLyrics, syllableMode } from "./word-sync";
 import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
+import { rainbowMode, watchRainbowRows } from "./rainbow-text";
 import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
@@ -1453,6 +1454,17 @@ export function LyricsDisplay({
       container.removeAttribute("data-writers-visible");
     };
   }, [writersScroll, lyrics]);
+  const rainbow = !!settings.lyrics_rainbow;
+  useLayoutEffect(() => {
+    if (rainbow && scroll.current) return watchRainbowRows(scroll.current);
+  }, [
+    rainbow,
+    lyrics,
+    highlighter,
+    settings.lyrics_animator,
+    settings.lyrics_sections,
+    gap?.start,
+  ]);
   const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
   if (lyrics.instrumental) return null;
@@ -1460,6 +1472,7 @@ export function LyricsDisplay({
     <div
       className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${flipDuet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${lyrics.lines.some((line) => line.opposite) ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(flipDuet || !!settings.lyrics_right_align) ? "credits-right" : ""}`}
       data-following={following}
+      data-rainbow-lyrics={rainbowMode(rainbow, settings.reduce_motion)}
       data-apple-style={appleStyle || undefined}
       style={
         {
@@ -3277,6 +3290,10 @@ function SongLyricsPage({
       ref={page}
       data-frost={(winter && seasonal.frost) || undefined}
       data-icy-glow={(winter && seasonal.glow) || undefined}
+      data-rainbow-lyrics={rainbowMode(
+        state.settings.lyrics_rainbow,
+        state.settings.reduce_motion,
+      )}
       className={`lyrics-page ${canvas ? "canvas-lyrics" : ""} ${canvas && isMusicVideo ? "has-video" : ""} ${canvas && isMusicVideo && state.settings.fullscreen_video_background ? "video-background" : ""} ${canvas && noLyrics && isMusicVideo ? "ytm-fullscreen-video" : ""} ${narrow ? "narrow" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${gravity ? "space-gravity" : ""} ${state.settings.lyrics_hide_artwork ? "no-artwork" : ""} ${state.settings.lyrics_artwork_right ? "artwork-right" : ""} ${background === "color" ? "colour-background" : ""} ${state.settings.lyrics_toolbar_bottom ? "toolbar-bottom" : ""} ${state.settings.glass_seek === false ? "flat-seek" : ""} ${coverLayout && noLyrics ? "no-lyrics" : ""} ${outro ? "lyrics-outro" : ""} ${lyrics?.instrumental ? "instrumental" : ""}`}
       style={
         {

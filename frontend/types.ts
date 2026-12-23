@@ -263,6 +263,7 @@ export interface Settings {
   ytm_discord_presence?: boolean;
   lyrics_visualiser_opacity?: number;
   lyrics_keep_overlaps?: boolean;
+  lyrics_rainbow?: boolean;
   lyrics_word_filter?: import("./word-filter").WordFilter;
   lyrics_line_hover?: boolean;
   lyrics_sections?: boolean;

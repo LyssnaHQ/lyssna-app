@@ -666,6 +666,9 @@ const GravityWord = memo(function GravityWord({
     <button
       ref={wordRef}
       className={`gravity-word ${role} ${entity.opposite ? "opposite" : ""} ${entity.background ? "background" : ""} ${exiting ? "exiting" : ""}`}
+      // A gradient across a turning word leaves a line at its box's edge, so
+      // each floating word takes one step of the rainbow instead.
+      style={{ "--rainbow-hue": (entity.seed % 24) * 15 } as CSSProperties}
       onClick={() => onSeek(entity.start)}
       tabIndex={exiting ? -1 : 0}
     >

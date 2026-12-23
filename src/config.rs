@@ -289,6 +289,7 @@ pub struct Settings {
     pub gravity_max_rotation: u8,
     pub gravity_rotation_speed: u16,
     pub gravity_bounce: bool,
+    pub lyrics_rainbow: bool,
     pub gravity_current_line: bool,
     /// Translations bundled with lyrics; hidden unless asked for.
     pub lyrics_translations: bool,
@@ -530,6 +531,7 @@ impl Default for Settings {
             gravity_max_rotation: 180,
             gravity_rotation_speed: 100,
             gravity_bounce: false,
+            lyrics_rainbow: false,
             gravity_current_line: false,
             lyrics_translations: false,
             lyrics_translation_below: true,

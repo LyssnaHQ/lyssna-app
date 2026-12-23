@@ -1171,6 +1171,12 @@ export function SettingsWindow({
       </select>
     </SettingRow>,
     flag(
+      "lyrics_rainbow",
+      "Rainbow lyrics",
+      "Rainbow colours drift across lyrics, song details and credits. They hold still under Reduce motion.",
+      "rainbow colors colour gradient text effect",
+    ),
+    flag(
       "lyrics_simple",
       "Simple lyrics mode",
       "Words fill with a softer gradient and rise gently, without the bounce and glow, and resting lines are dimmer.",
@@ -2666,7 +2672,7 @@ export function SettingsWindow({
     [
       "Effects",
       "Animation and text effects",
-      rowsFor("animator", "word-filter"),
+      rowsFor("animator", "word-filter", "lyrics_rainbow"),
     ],
     [
       "Effects",

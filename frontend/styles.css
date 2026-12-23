@@ -10230,3 +10230,116 @@ button.contributor-avatar {
   border-color: transparent;
   color: #000;
 }
+
+/* Rainbow lyrics: one gradient runs along each row, and every glyph shows its
+   own part of it. The row's hue turns as a filter, which the compositor runs
+   without repainting text. */
+[data-rainbow-lyrics] {
+  --rainbow-period: clamp(240px, 65vw, 780px);
+  --rainbow-gradient: linear-gradient(
+    90deg in oklch increasing hue,
+    oklch(0.82 0.15 20),
+    oklch(0.82 0.15 140),
+    oklch(0.82 0.15 260),
+    oklch(0.82 0.15 20)
+  );
+}
+[data-rainbow-lyrics]
+  :is(.lyric-main, .lyric-romanization, .lyric-translation, .highlighter-words) {
+  position: relative;
+}
+[data-rainbow-lyrics]
+  [data-rainbow-near]
+  :is(
+    .lyric-paint,
+    .lyric-plain,
+    .highlighter-piece:not(.emphasis),
+    .highlighter-piece > .lyric-letter
+  ),
+[data-rainbow-lyrics]
+  :is(
+    .lyrics-title .song-title,
+    .lyrics-artists :is(.artist-link, .artist-separator, .lyrics-year),
+    .lyrics-instrumental-note,
+    .lyric-section > span,
+    .writer-credits > span,
+    .lyric-source > .community-lead,
+    .lyric-source:not(.community-credits, .lyssna-credits),
+    .gravity-translation,
+    .lyrics-popout-title :is(bdi, span)
+  ) {
+  background-image: var(--rainbow-gradient);
+  background-size: var(--rainbow-period) 100%;
+  background-position: var(--rainbow-x, 0) 0;
+  background-repeat: repeat-x;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+[data-rainbow-lyrics] .lyrics-title .song-title {
+  padding: 0.25em 0.4em;
+  margin: -0.25em -0.4em;
+}
+[data-rainbow-lyrics] .lyric-section-voice {
+  text-shadow: none;
+}
+[data-rainbow-lyrics] [data-rainbow-near] .lyric-paint {
+  --sweep-width: calc(100% - 2 * var(--glyph-bleed));
+  --sweep-edge: calc(
+    var(--glyph-bleed) + var(--sweep-width) * var(--sweep) +
+      var(--sweep-overrun)
+  );
+  mask-image: linear-gradient(
+    var(--sweep-angle, 90deg),
+    rgb(0 0 0 / var(--sung-alpha)) var(--sweep-edge),
+    rgb(0 0 0 / var(--unsung-alpha))
+      calc(var(--sweep-edge) + var(--sweep-width) * var(--sweep-soft, 0.2))
+  );
+}
+[data-rainbow-lyrics] .lyric-line :is(.lyric-plain, .highlighter-piece) {
+  opacity: var(--unsung-alpha);
+}
+[data-rainbow-lyrics]
+  .lyric-line:is(.active, .past)
+  :is(.lyric-plain, .highlighter-piece) {
+  opacity: var(--sung-alpha);
+}
+[data-rainbow-lyrics] .lyric-wait i {
+  --rainbow-dot: oklch(0.82 0.15 20);
+  background: var(--rainbow-dot);
+  box-shadow: 0 0 calc(4px + var(--dot-glow) * 6px)
+    color-mix(in srgb, var(--rainbow-dot) calc(var(--dot-glow) * 90%), transparent);
+}
+[data-rainbow-lyrics] .lyric-wait i:nth-child(2) {
+  --rainbow-dot: oklch(0.82 0.15 140);
+}
+[data-rainbow-lyrics] .lyric-wait i:nth-child(3) {
+  --rainbow-dot: oklch(0.82 0.15 260);
+}
+[data-rainbow-lyrics]
+  .gravity-line
+  .gravity-word
+  :is(.lyric-paint, .highlighter-piece) {
+  -webkit-text-fill-color: oklch(0.82 0.15 var(--rainbow-hue, 20));
+}
+@keyframes rainbow-lyrics {
+  to {
+    filter: hue-rotate(-360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-rainbow-lyrics="animated"]
+    [data-rainbow-near]
+    > :is(
+      .lyric-main,
+      .lyric-romanization,
+      .lyric-translation,
+      .lyric-wait-dots,
+      .writer-credits
+    ),
+  [data-rainbow-lyrics="animated"] [data-rainbow-near].lyric-section > span,
+  [data-rainbow-lyrics="animated"]
+    :is(.gravity-stage, .gravity-translation, .lyrics-title, .lyrics-artists) {
+    animation: rainbow-lyrics 8s linear var(--rainbow-delay, 0ms) infinite;
+  }
+}

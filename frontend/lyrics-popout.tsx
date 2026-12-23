@@ -26,6 +26,7 @@ import {
 } from "./components";
 import { displayLyrics, syllableMode } from "./word-sync";
 import { romanizeFor, useRomanization } from "./romanization";
+import { rainbowMode } from "./rainbow-text";
 import { useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
 import { emptyState, formatTime } from "./state";
@@ -98,6 +99,10 @@ export function LyricsPopout() {
   return (
     <div
       className="lyrics-popout"
+      data-rainbow-lyrics={rainbowMode(
+        state.settings.lyrics_rainbow,
+        state.settings.reduce_motion,
+      )}
       data-awake={awake || undefined}
       data-tauri-drag-region
       onPointerMove={wake}
