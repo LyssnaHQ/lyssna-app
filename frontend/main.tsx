@@ -18,10 +18,12 @@ import { installOverlayScrollbars } from "./overlay-scrollbar";
 import { LyricsPopout, POPOUT_VIEW } from "./lyrics-popout";
 import { CINEMA_VIEW, CinemaLyrics } from "./cinema";
 import { SETUP_VIEW, Setup } from "./setup";
+import { startDataReset } from "./settings-reset";
 installOverlayScrollbars();
 // The lyrics popout and Cinema windows load the same page with their own
 // view.
 const view = new URLSearchParams(location.search).get("view");
+const dataReset = view ? undefined : await startDataReset();
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     {view === SETUP_VIEW ? (
@@ -32,7 +34,7 @@ createRoot(document.getElementById("root")!).render(
       <CinemaLyrics />
     ) : (
       <CreatorProfiles>
-        <App />
+        <App dataReset={dataReset?.finished} />
       </CreatorProfiles>
     )}
   </React.StrictMode>,

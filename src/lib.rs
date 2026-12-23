@@ -22,6 +22,7 @@ pub mod config;
 pub mod connection_check;
 mod creator_stream;
 pub mod credential;
+mod data_reset;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 pub mod discord;

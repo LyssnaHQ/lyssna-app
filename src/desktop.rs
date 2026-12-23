@@ -13210,6 +13210,31 @@ async fn clear_audio_cache() -> std::result::Result<u64, String> {
         .map_err(|_| "Cache cleanup was interrupted".to_owned())?
         .map_err(error)
 }
+/// Reloads the main window, which finishes a data reset as it loads. The
+/// other app windows close first so they cannot save a draft again.
+#[tauri::command]
+fn reload_for_reset(app: tauri::AppHandle) -> std::result::Result<(), String> {
+    for label in ["cinema", "lyrics-popout"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.close();
+        }
+    }
+    app.get_webview_window("main")
+        .ok_or("The main window is closed")?
+        .reload()
+        .map_err(error)
+}
+/// Deletes saved lyrics, caches and logs for Reset all Lyssna data, then
+/// fetches the playing song's lyrics again.
+#[tauri::command]
+async fn clear_saved_data(state: State<'_, Desktop>) -> std::result::Result<(), String> {
+    let cleared = tauri::async_runtime::spawn_blocking(crate::data_reset::clear)
+        .await
+        .map_err(|_| "Data reset was interrupted".to_owned())?
+        .map_err(error);
+    clear_lyrics_cache(state)?;
+    cleared
+}
 /// Drop WebView2 caches once after browsing, while the window stays usable.
 #[tauri::command]
 fn trim_memory(window: tauri::WebviewWindow) {
@@ -13610,6 +13635,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             trim_memory,
             audio_cache_size,
             clear_audio_cache,
+            clear_saved_data,
+            reload_for_reset,
             prefetch_metadata,
             sign_out,
             connect_provider,

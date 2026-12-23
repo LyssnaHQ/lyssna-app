@@ -35,6 +35,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   animator: { revision: 1, label: "Updated" },
   fullscreen_remember_state: { revision: 1 },
   fullscreen_f_shortcut: { revision: 1 },
+  reset: { revision: 1, label: "Updated" },
   lyrics_popout_button: { revision: 1 },
   "lyrics-cache": { revision: 1, label: "Updated" },
   animated_covers: { revision: 1, label: "Updated" },

@@ -396,6 +396,14 @@ fn forget_cached_in(directory: &Path, track: &Track) {
     }
 }
 
+/// Forget every lyric in memory and delete the caches and imports.
+pub fn clear_all() -> Result<()> {
+    if let Ok(mut session) = SESSION.lock() {
+        session.clear();
+    }
+    clear_cache()
+}
+
 /// Delete every saved source answer and each song's chosen source;
 /// imported lyrics stay.
 pub fn clear_cache() -> Result<()> {

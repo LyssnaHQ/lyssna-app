@@ -411,7 +411,7 @@ function isOwnedPlaylist(playlist: Playlist, state: AppState): boolean {
   );
 }
 
-function App() {
+function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   const [djRequest, setDJRequest] = useState(false);
   const [entityMenu, setEntityMenu] = useState<EntityMenu | null>(null);
   const [rawState, dispatch] = useReducer(reducer, emptyState);
@@ -1054,6 +1054,13 @@ function App() {
       dispatch({ type: "notice", message, error }),
     [],
   );
+  useEffect(() => {
+    void dataReset?.then((done) =>
+      done
+        ? notify("All Lyssna data was reset.")
+        : notify("Some Lyssna data could not be deleted. Try again.", true),
+    );
+  }, [dataReset, notify]);
   // Reviewers reach the creator's Review panel even with the creator off.
   useEffect(() => {
     if (center === "ttml" && !state.settings.ttml_creator && !reviewer)

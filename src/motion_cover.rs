@@ -70,6 +70,13 @@ fn with_store<T>(work: impl FnOnce(&mut Store) -> T) -> T {
     work(store)
 }
 
+/// Drop the covers held in memory; the caller deletes the file.
+pub fn forget_all() {
+    *STORE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
 fn save() {
     let bytes = with_store(|store| {
         let now = now();

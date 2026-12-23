@@ -116,7 +116,7 @@ import { PinButton } from "./quick-effects";
 import { WORD_FILTERS } from "./word-filter";
 import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
-import { resetSettings } from "./settings-reset";
+import { queueDataReset, resetSettings } from "./settings-reset";
 
 /** Default source order; LRCLIB starts off. */
 export const DEFAULT_SOURCES = [
@@ -591,10 +591,11 @@ export function SettingsWindow({
   useEffect(() => {
     if (resetOpen) cancelReset.current?.focus();
   }, [resetOpen]);
-  const reset = async () => {
+  const reset = async (allData: boolean) => {
     setResetting(true);
     setResetError(false);
     try {
+      if (allData) return await queueDataReset(settings);
       await resetSettings(settings);
       setResetOpen(false);
       onNotice("Settings reset to defaults.");
@@ -3040,8 +3041,8 @@ export function SettingsWindow({
         <SettingRow
           key="reset"
           label="Reset Lyssna"
-          help="Restore default settings. Your accounts and downloads stay."
-          keywords="factory reset restore defaults clear"
+          help="Restore default settings or delete your Lyssna data."
+          keywords="factory reset restore defaults clear delete data"
         >
           <button
             type="button"
@@ -3396,10 +3397,16 @@ export function SettingsWindow({
                   and shortcuts. Your accounts, sign-ins, downloads, playlist
                   folders, saved animator presets and Creator drafts stay.
                 </p>
+                <p>
+                  <strong>Reset all Lyssna data</strong> also deletes saved
+                  lyrics, Creator drafts, animator presets, imported fonts and
+                  caches, and signs you out of Lyssna. Lyssna reloads. Your
+                  music service sign-ins, downloads and playlist folders stay.
+                </p>
               </div>
               {resetError && (
                 <p className="settings-reset-error" role="alert">
-                  Could not reset settings. Try again.
+                  Could not reset Lyssna. Try again.
                 </p>
               )}
               <div className="load-ttml-actions settings-reset-actions">
@@ -3414,9 +3421,16 @@ export function SettingsWindow({
                 <button
                   type="button"
                   disabled={resetting}
-                  onClick={() => void reset()}
+                  onClick={() => void reset(false)}
                 >
                   Reset all settings
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void reset(true)}
+                >
+                  Reset all Lyssna data
                 </button>
               </div>
             </div>

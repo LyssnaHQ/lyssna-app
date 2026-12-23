@@ -28985,6 +28985,64 @@ test("Advanced resets settings to their defaults after asking, keeping sign-ins"
     expect(await commandArgs(page, command), command).toHaveLength(0);
 });
 
+test("Reset all Lyssna data clears drafts, fonts and caches and signs out", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(async () => {
+    localStorage.setItem("lyssna.ttml-draft.spotify:track:mine", "draft");
+    localStorage.setItem("unrelated", "kept");
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.open("lyssna-fonts", 1);
+      request.onupgradeneeded = () =>
+        request.result.createObjectStore("fonts", { keyPath: "family" });
+      request.onsuccess = () => {
+        const store = request.result
+          .transaction("fonts", "readwrite")
+          .objectStore("fonts");
+        store.put({ family: "LyssnaFont_1", name: "Mine" }).onsuccess = () => {
+          request.result.close();
+          resolve();
+        };
+      };
+    });
+  });
+  await openSettings(page, "Advanced");
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Reset", exact: true })
+    .click();
+  await page
+    .getByRole("alertdialog", { name: "Reset Lyssna?" })
+    .getByRole("button", { name: "Reset all Lyssna data" })
+    .click();
+  await expect
+    .poll(async () => (await commandArgs(page, "reload_for_reset")).length)
+    .toBe(1);
+  // The native side reloads the main window here.
+  await page.reload();
+  await expect(page.getByText("All Lyssna data was reset.")).toBeVisible();
+  for (const command of ["clear_saved_data", "lyssna_sign_out"])
+    expect(await commandArgs(page, command), command).toHaveLength(1);
+  for (const command of ["sign_out", "remove_account", "disconnect_provider"])
+    expect(await commandArgs(page, command), command).toHaveLength(0);
+  const left = await page.evaluate(async () => ({
+    draft: localStorage.getItem("lyssna.ttml-draft.spotify:track:mine"),
+    unrelated: localStorage.getItem("unrelated"),
+    fonts: await new Promise((resolve) => {
+      const request = indexedDB.open("lyssna-fonts");
+      request.onsuccess = () => {
+        request.result
+          .transaction("fonts")
+          .objectStore("fonts")
+          .count().onsuccess = (event) =>
+          resolve((event.target as IDBRequest).result);
+      };
+    }),
+  }));
+  expect(left).toEqual({ draft: null, unrelated: "kept", fonts: 0 });
+});
+
 test("authors whose syncs were pulled are told how to ask for copies, once", async ({
   page,
 }) => {

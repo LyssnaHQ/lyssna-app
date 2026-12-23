@@ -1336,6 +1336,11 @@
 }
 .settings-reset-actions button {
   border-radius: var(--lyssna-button-radius);
+  display: block;
+  height: 30px;
+  padding-block: 0;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
 .settings-reset-actions button:last-child {
   color: light-dark(#9b2029, #ff9c9f);
