@@ -23,12 +23,63 @@ export interface GeniusLyrics {
   voice_colors?: VoiceColorAnswer;
 }
 
+export type GeniusLink = { id: number } | { url: string };
+
+/** A Genius lyrics page or song ID as typed; undefined for anything else. */
+export function parseGeniusLink(text: string): GeniusLink | undefined {
+  const value = text.trim();
+  const id =
+    /^(?:https?:\/\/(?:www\.)?genius\.com\/songs\/)?([1-9]\d{0,14})\/?$/i.exec(
+      value,
+    )?.[1];
+  if (id) return { id: Number(id) };
+  const slug =
+    /^https?:\/\/(?:www\.)?genius\.com\/([^/?#]+-lyrics)\/?(?:[?#].*)?$/i.exec(
+      value,
+    )?.[1];
+  return slug ? { url: `https://genius.com/${slug}` } : undefined;
+}
+export const geniusPageUrl = (link: GeniusLink) =>
+  "url" in link ? link.url : `https://genius.com/songs/${link.id}`;
+
+// Only for songs without an ISRC; Lyssna keeps everyone else's.
+const LINKS_KEY = "lyssna.genius-links";
+const MAX_LINKS = 200;
+type SavedLink = [uri: string, link: GeniusLink];
+function localLinks(): SavedLink[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(LINKS_KEY) ?? "[]");
+    return Array.isArray(saved)
+      ? saved.filter((entry): entry is SavedLink => Array.isArray(entry))
+      : [];
+  } catch {
+    return [];
+  }
+}
+export const localLink = (uri: string) =>
+  localLinks().find(([saved]) => saved === uri)?.[1];
+const keepLinks = (links: SavedLink[]) =>
+  localStorage.setItem(LINKS_KEY, JSON.stringify(links.slice(0, MAX_LINKS)));
+export const saveLocalLink = (uri: string, link: GeniusLink) =>
+  keepLinks([[uri, link], ...localLinks().filter(([saved]) => saved !== uri)]);
+export const forgetLocalLink = (uri: string) =>
+  keepLinks(localLinks().filter(([saved]) => saved !== uri));
+
 /** A song's lyrics from Genius, through Lyssna as the signed-in user. */
 export const geniusLyrics = (track: Track) =>
-  rpc<GeniusLyrics>("genius_lyrics", { track }).then((lyrics) => {
+  rpc<GeniusLyrics>("genius_lyrics", { track, link: localLink(track.uri) }).then((lyrics) => {
     learnVoiceColors(lyrics.voice_colors);
     return lyrics;
   });
+
+export interface GeniusPage {
+  id?: number;
+  url?: string;
+}
+interface GeniusAnswer extends GeniusAlignment {
+  genius_song?: GeniusPage;
+  voice_colors?: VoiceColorAnswer;
+}
 
 export interface AlignRequest {
   mode: GeniusKind | "draft";
@@ -43,11 +94,12 @@ export interface AlignRequest {
 }
 
 /** Genius's sections, lyrics fixes or a fresh draft, lined up with the
- *  draft by Lyssna. Without `genius_text` the track's title and artist find
- *  the song. */
+ *  draft by Lyssna. Without `genius_text` the song is looked up first and
+ *  `genius_song` names its page. */
 export const geniusAlign = (track: Track, request: AlignRequest) =>
-  rpc<GeniusAlignment & { voice_colors?: VoiceColorAnswer }>("genius_align", {
+  rpc<GeniusAnswer>("genius_align", {
     track,
+    link: localLink(track.uri),
     request: {
       ...request,
       ...(request.lines && { lines: linesToApi(request.lines) }),
@@ -55,7 +107,7 @@ export const geniusAlign = (track: Track, request: AlignRequest) =>
     },
   }).then((answer) => {
     learnVoiceColors(answer.voice_colors);
-    return alignmentFromApi(answer);
+    return { ...alignmentFromApi(answer), genius_song: answer.genius_song };
   });
 
 /** Wording for a failed Genius request: a sign-in or wait on its own,

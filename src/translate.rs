@@ -23,9 +23,14 @@ pub struct Translated {
     pub source: String,
 }
 
-pub fn english(client: &Client, track: Option<&Track>, lines: &[String]) -> Result<Translated> {
+pub fn english(
+    client: &Client,
+    track: Option<&Track>,
+    link: Option<&crate::genius::Link>,
+    lines: &[String],
+) -> Result<Translated> {
     let known = track
-        .and_then(|track| crate::genius::english(client, track).ok().flatten())
+        .and_then(|track| crate::genius::english(client, track, link).ok().flatten())
         .map(|(original, english)| pair_lines(&original, &english))
         .unwrap_or_default();
     fill(lines, &known, |wanted| google(client, wanted, "en"))

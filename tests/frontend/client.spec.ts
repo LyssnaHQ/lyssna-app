@@ -1328,6 +1328,14 @@ async function startClient(
               text: geniusText(),
               unknown_sections: [],
             };
+          if (command === "genius_match")
+            return (
+              (window as any).__geniusMatch ?? {
+                isrc: "USUM71703861",
+                page: null,
+                acting: false,
+              }
+            );
           if (command === "genius_align")
             return (host.__geniusAlign ?? fakeGeniusAlign)(args.request);
           if (command === "search_suggestions") {
@@ -22939,6 +22947,89 @@ test("TTML Creator takes plain lyrics from Genius into the text editor", async (
     .toBe(true);
   await creator.getByRole("button", { name: "Done" }).click();
   await expect(creator.locator(".ttml-word").first()).toHaveText("From");
+});
+
+test("Genius menu links the page a song uses", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).__lyssnaAccount = { id: "me", role: "user" };
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const menu = creator.getByRole("button", { name: "Genius", exact: true });
+  const calls = (command: string) =>
+    page.evaluate(
+      (command) =>
+        (window as any).__clientTest.commands
+          .filter((call: any) => call.command === command)
+          .map((call: any) => call.args),
+      command,
+    );
+  await menu.click();
+  const duet = creator.getByRole("menuitem", { name: "Apply suggested Duet" });
+  await expect(duet).toBeDisabled();
+  await creator.getByRole("menuitem", { name: "Link Genius song…" }).click();
+  const form = creator.getByRole("group", { name: "Link Genius song" });
+  const box = form.getByLabel("Genius link or song ID");
+  await expect(form).toContainText("Changes apply to everyone.");
+  await box.fill("https://example.com/song-lyrics");
+  await form.getByRole("button", { name: "Save link" }).click();
+  await expect(page.getByText("Paste a Genius lyrics link")).toBeVisible();
+  expect(await calls("set_genius_match")).toHaveLength(0);
+  await box.fill("https://genius.com/Juice-wrld-come-and-go-lyrics?x=1");
+  await box.press("Enter");
+  await expect(form).toHaveCount(0);
+  expect((await calls("set_genius_match"))[0]).toMatchObject({
+    isrc: "USUM71703861",
+    link: { url: "https://genius.com/Juice-wrld-come-and-go-lyrics" },
+    none: false,
+  });
+
+  await page.evaluate(() => {
+    (window as any).__geniusMatch = {
+      isrc: "USUM71703861",
+      page: {
+        genius_id: 5,
+        url: "https://genius.com/Juice-wrld-come-and-go-lyrics",
+        title: "Come & Go",
+        artist: "Juice WRLD",
+        source: "reviewer",
+      },
+      acting: false,
+    };
+  });
+  await creator.getByRole("menuitem", { name: "Link Genius song…" }).click();
+  await expect(form).toContainText("Only reviewers can change it.");
+  await expect(box).toBeDisabled();
+  await expect(form.getByRole("button", { name: "Save link" })).toHaveCount(0);
+  await form.getByRole("button", { name: "Back" }).click();
+  await creator.getByRole("menuitem", { name: "Open Genius in browser" }).click();
+  await expect
+    .poll(() => calls("open_review_link"))
+    .toEqual([{ url: "https://genius.com/Juice-wrld-come-and-go-lyrics" }]);
+
+  await page.evaluate(() => {
+    (window as any).__geniusMatch = { isrc: null, page: null, acting: false };
+  });
+  await menu.click();
+  await creator.getByRole("menuitem", { name: "Link Genius song…" }).click();
+  await expect(form).toContainText("stays on this device");
+  await box.fill("84851");
+  await box.press("Enter");
+  await creator.getByRole("menuitem", { name: "Lyrics from Genius" }).first().click();
+  await expect
+    .poll(async () => (await calls("genius_lyrics")).at(-1)?.link)
+    .toEqual({ id: 84851 });
 });
 
 test("Lyrics from Genius wraps long lines inside its panel", async ({

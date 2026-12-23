@@ -1979,31 +1979,78 @@ fn genius_call(client: &Client, build: impl Fn() -> RequestBuilder) -> Result<se
         .json()?)
 }
 
-/// A song's lyrics from Genius, with italic and bold marked as U+E000…U+E003;
-/// or, `romanized`, Genius Romanizations' page for it in plain text.
-pub fn genius_lyrics(
+#[derive(Clone, Copy)]
+pub enum GeniusRoute {
+    /// Lyrics with italic and bold marked as U+E000…U+E003.
+    Lyrics,
+    /// Genius Romanizations' page for the song, in plain text.
+    Romanized,
+    /// The lyrics beside Genius's English translation, both plain; `original`
+    /// and `english` are null when it has none or is already in English.
+    Translation,
+}
+
+pub fn genius_lookup(
     client: &Client,
-    title: &str,
-    artist: &str,
-    romanized: bool,
+    route: GeniusRoute,
+    song: &[(&str, String)],
 ) -> Result<serde_json::Value> {
-    let mut query = vec![("title", title), ("artist", artist)];
-    if romanized {
-        query.push(("romanized", "1"));
-    }
+    let (path, romanized) = match route {
+        GeniusRoute::Lyrics => ("lyrics", None),
+        GeniusRoute::Romanized => ("lyrics", Some(("romanized", "1"))),
+        GeniusRoute::Translation => ("translation", None),
+    };
     genius_call(client, || {
-        client.get(format!("{API}/v1/genius/lyrics")).query(&query)
+        client
+            .get(format!("{API}/v1/genius/{path}"))
+            .query(song)
+            .query(&romanized.as_slice())
     })
 }
 
-/// A song's lyrics beside Genius's English translation, both plain; `original`
-/// and `english` are null when it has none or is already in English.
-pub fn genius_translation(client: &Client, title: &str, artist: &str) -> Result<serde_json::Value> {
-    genius_call(client, || {
-        client
-            .get(format!("{API}/v1/genius/translation"))
-            .query(&[("title", title), ("artist", artist)])
-    })
+fn genius_match_url(isrc: &str) -> Result<String> {
+    let isrc = crate::local_isrc::normalize(isrc).context("Invalid ISRC")?;
+    Ok(format!("{API}/v1/genius/matches/{isrc}"))
+}
+
+/// The Genius page Lyssna keeps for a recording, if any; a null `genius_id`
+/// marks it as having none.
+pub fn genius_match(client: &Client, isrc: &str) -> Result<Option<serde_json::Value>> {
+    let url = genius_match_url(isrc)?;
+    match genius_call(client, || client.get(&url)) {
+        Ok(mut answer) => Ok(Some(answer["match"].take()).filter(|found| !found.is_null())),
+        Err(error) if error.is::<GeniusNotFound>() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Points every client at another Genius page for a recording, or, without
+/// one, forgets the page so the next lookup searches again.
+pub fn set_genius_match(
+    client: &Client,
+    isrc: &str,
+    page: Option<serde_json::Value>,
+) -> Result<()> {
+    let url = genius_match_url(isrc)?;
+    let Some(token) = access_token(client)? else {
+        bail!(GENIUS_SIGN_IN);
+    };
+    let answer = exchange(client, Some(&token), || match &page {
+        Some(page) => client.put(&url).json(page),
+        None => client.delete(&url),
+    })?;
+    let Err(rejected) = answer else {
+        return Ok(());
+    };
+    match (rejected.status, rejected.code.as_deref()) {
+        (_, Some("match_locked")) => bail!("Only reviewers can change this Genius link"),
+        (StatusCode::NOT_FOUND, _) if page.is_none() => Ok(()),
+        (StatusCode::NOT_FOUND, _) => bail!("Genius has no lyrics on that page"),
+        (StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY, _) => {
+            bail!("Check the Genius link or song ID")
+        }
+        _ => Err(genius_failure(rejected)),
+    }
 }
 
 /// The colours stored for these artists, which anyone may read.

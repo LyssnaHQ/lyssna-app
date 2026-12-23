@@ -119,6 +119,7 @@ import {
   rememberAutomation,
   saveAutomationStart,
 } from "./auto-fetch";
+import { GeniusLinkForm, openGenius } from "./genius-link";
 import { TOUR_KEY, TtmlTour } from "./ttml-tour";
 import {
   type CreatorLine,
@@ -228,6 +229,7 @@ import {
   geniusAlign,
   geniusFailure,
   geniusLyrics,
+  localLink,
 } from "./genius";
 import { MetadataDialog } from "./ttml-metadata";
 import { CreatorSpeed, TtmlWave } from "./ttml-bar";
@@ -2087,11 +2089,14 @@ export function TtmlCreator({
     return false;
   };
   const [geniusOpen, setGeniusOpen] = useState(false);
+  const [linkingGenius, setLinkingGenius] = useState(false);
   const geniusMenu = (
     <span className="ttml-export ttml-genius">
       <button
         onClick={() => {
-          if (!needsSignIn()) setGeniusOpen(!geniusOpen);
+          if (needsSignIn()) return;
+          setLinkingGenius(false);
+          setGeniusOpen(!geniusOpen);
         }}
         disabled={!track || fetching}
         aria-expanded={geniusOpen}
@@ -2111,7 +2116,16 @@ export function TtmlCreator({
               : "Genius"}
         </span>
       </button>
-      {geniusOpen && (
+      {geniusOpen && linkingGenius && track && (
+        <GeniusLinkForm
+          key={track.uri}
+          track={track}
+          reviewer={reviewer}
+          notify={notify}
+          onDone={() => setLinkingGenius(false)}
+        />
+      )}
+      {geniusOpen && !linkingGenius && (
         <div className="ttml-meta-menu" role="menu">
           <button
             role="menuitem"
@@ -2144,6 +2158,48 @@ export function TtmlCreator({
             }}
           >
             Sections from Genius
+          </button>
+          <button
+            role="menuitem"
+            disabled={
+              textMode ||
+              !lines.some(
+                (line) =>
+                  line.singer || line.units.some((unit) => unit.sungBy),
+              )
+            }
+            title="Puts singers on sides from the sections in this draft"
+            onClick={() => {
+              setGeniusOpen(false);
+              if (track)
+                setLines(
+                  duetsFromSingers(lines, track.artists, true, primaryShare),
+                );
+            }}
+          >
+            Apply suggested Duet
+          </button>
+          <button
+            role="menuitem"
+            title="Choose the Genius page this song uses"
+            onClick={() => setLinkingGenius(true)}
+          >
+            Link Genius song…
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setGeniusOpen(false);
+              if (track)
+                openGenius(track).catch((error) =>
+                  notify(
+                    error instanceof Error ? error.message : String(error),
+                    true,
+                  ),
+                );
+            }}
+          >
+            Open Genius in browser
           </button>
         </div>
       )}
@@ -2746,7 +2802,11 @@ export function TtmlCreator({
       lines: string[];
       from_genius: number;
       source: string;
-    }>("translate_english", { track: track ?? null, lines: wanted }).catch(
+    }>("translate_english", {
+      track: track ?? null,
+      link: track && localLink(track.uri),
+      lines: wanted,
+    }).catch(
       () => null,
     );
     if (job !== translateJob.current) return;

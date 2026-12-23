@@ -190,11 +190,15 @@ export async function prepare(file: File, as?: Track) {
 }
 
 /** Lyssna's API as the visitor signed in on lyssna.org, by its session cookie. */
-async function lyssna(path: string, body?: unknown) {
+async function lyssna(
+  path: string,
+  body?: unknown,
+  method = body === undefined ? "GET" : "POST",
+) {
   let response: Response;
   try {
     response = await fetch(API + path, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       headers: {
         "Lyssna-Key": KEY,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -216,11 +220,13 @@ async function lyssna(path: string, body?: unknown) {
 }
 
 /** Same messages as the desktop's Genius calls. */
-async function genius(path: string, body?: unknown) {
-  const answer = await lyssna(path, body);
+async function genius(path: string, body?: unknown, method?: string) {
+  const answer = await lyssna(path, body, method);
   if (!answer?.failed) return answer;
   const { failed, failure } = answer;
   const later = (busy: string) => `${busy}. Try again in a moment`;
+  if (failure?.error === "match_locked")
+    throw new Error("Only reviewers can change this Genius link");
   if (failed === 404) throw new Error(GENIUS_NOT_FOUND);
   if (failed === 429) throw new Error(later("Too many Genius requests"));
   if (failed === 503) throw new Error(later("Genius is busy"));
@@ -573,6 +579,21 @@ function songQuery(asked?: Track) {
   return { title: song.name, artist: song.artists[0]?.name ?? "" };
 }
 
+type LinkedPage = { id: number } | { url: string };
+const recordingOf = (song?: Track) =>
+  matched && matched.uri === (song ?? track)?.uri
+    ? matched.isrcs[0]
+    : undefined;
+function lookupQuery(
+  asked?: Track,
+  link?: LinkedPage,
+): Record<string, string> {
+  if (link)
+    return "url" in link ? { url: link.url } : { id: String(link.id) };
+  const isrc = recordingOf(asked);
+  return { ...songQuery(asked), ...(isrc && { isrc }) };
+}
+
 async function account() {
   const me = await lyssna("/v1/me");
   if (me?.failed) return null;
@@ -916,7 +937,7 @@ async function invoke(command: string, args: any = {}) {
       const song = args.track ?? track;
       const found = song?.name
         ? await lyssna(
-            `/v1/genius/translation?${new URLSearchParams(songQuery(song))}`,
+            `/v1/genius/translation?${new URLSearchParams(lookupQuery(song, args.link))}`,
           ).catch(() => null)
         : null;
       const known =
@@ -995,8 +1016,24 @@ async function invoke(command: string, args: any = {}) {
     }
     case "genius_lyrics":
       return genius(
-        `/v1/genius/lyrics?${new URLSearchParams(songQuery(args.track))}`,
+        `/v1/genius/lyrics?${new URLSearchParams(lookupQuery(args.track, args.link))}`,
       );
+    case "genius_match": {
+      const isrc = recordingOf(args.track) ?? null;
+      const found = isrc && (await lyssna(`/v1/genius/matches/${isrc}`));
+      return {
+        isrc,
+        page: found && !found.failed ? (found.match ?? null) : null,
+        acting: false,
+      };
+    }
+    case "set_genius_match":
+      await genius(
+        `/v1/genius/matches/${encodeURIComponent(args.isrc)}`,
+        args.none ? { none: true } : args.link,
+        args.none || args.link ? "PUT" : "DELETE",
+      );
+      return null;
     case "genius_romanized": {
       const found = await genius(
         `/v1/genius/lyrics?${new URLSearchParams({ ...songQuery(args.track), romanized: "1" })}`,
@@ -1006,9 +1043,15 @@ async function invoke(command: string, args: any = {}) {
     }
     case "genius_align": {
       const request = { ...(args.request ?? {}) };
-      if (!("genius_text" in request) && !("genius_id" in request))
-        Object.assign(request, songQuery(args.track));
-      return genius("/v1/genius/align", request);
+      if ("genius_text" in request) return genius("/v1/genius/align", request);
+      const found = await genius(
+        `/v1/genius/lyrics?${new URLSearchParams(lookupQuery(args.track, args.link))}`,
+      );
+      const answer = await genius("/v1/genius/align", {
+        ...request,
+        genius_text: found.text,
+      });
+      return { ...answer, genius_song: found.song };
     }
     case "import_lyrics":
     case "source_lyrics":

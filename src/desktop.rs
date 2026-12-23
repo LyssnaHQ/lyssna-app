@@ -8605,9 +8605,16 @@ async fn lyssna_voice_colors(names: Vec<String>) -> std::result::Result<serde_js
     .map_err(error)
 }
 #[tauri::command]
-async fn genius_lyrics(track: Track) -> std::result::Result<serde_json::Value, String> {
+async fn genius_lyrics(
+    track: Track,
+    link: Option<crate::genius::Link>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<serde_json::Value, String> {
+    let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::genius::lyrics(&crate::auth::http_client()?, &track)
+        let client = crate::auth::http_client()?;
+        let track = with_recording(&client, &controls, track);
+        crate::genius::lyrics(&client, &track, link.as_ref())
     })
     .await
     .map_err(|_| "Genius lookup unavailable".to_owned())?
@@ -8616,19 +8623,99 @@ async fn genius_lyrics(track: Track) -> std::result::Result<serde_json::Value, S
 #[tauri::command]
 async fn genius_align(
     track: Track,
+    link: Option<crate::genius::Link>,
     request: serde_json::Value,
+    state: State<'_, Desktop>,
 ) -> std::result::Result<serde_json::Value, String> {
+    let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::genius::align(&crate::auth::http_client()?, &track, request)
+        let client = crate::auth::http_client()?;
+        let track = if request.get("genius_text").is_some() {
+            track
+        } else {
+            with_recording(&client, &controls, track)
+        };
+        crate::genius::align(&client, &track, link.as_ref(), request)
     })
     .await
     .map_err(|_| "Genius lookup unavailable".to_owned())?
     .map_err(error)
 }
 #[tauri::command]
-async fn genius_romanized(track: Track) -> std::result::Result<String, String> {
+async fn genius_romanized(
+    track: Track,
+    state: State<'_, Desktop>,
+) -> std::result::Result<String, String> {
+    let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::genius::romanized(&crate::auth::http_client()?, &track)
+        let client = crate::auth::http_client()?;
+        let track = with_recording(&client, &controls, track);
+        crate::genius::romanized(&client, &track)
+    })
+    .await
+    .map_err(|_| "Genius lookup unavailable".to_owned())?
+    .map_err(error)
+}
+/// The song with its recording's ISRC, which Lyssna keeps Genius pages under.
+fn with_recording(
+    client: &reqwest::blocking::Client,
+    controls: &native::NativeControls,
+    mut track: Track,
+) -> Track {
+    if let Ok(isrcs) = submission_isrcs(client, controls, &track, None, None) {
+        track.isrc = isrcs.into_iter().next().or(track.isrc);
+    }
+    track
+}
+#[derive(serde::Serialize)]
+struct GeniusMatch {
+    /// Missing when Lyssna can't tell which recording this is.
+    isrc: Option<String>,
+    page: Option<serde_json::Value>,
+    acting: bool,
+}
+#[tauri::command]
+async fn genius_match(
+    track: Track,
+    state: State<'_, Desktop>,
+) -> std::result::Result<GeniusMatch, String> {
+    let controls = state.0.controls.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = crate::auth::http_client()?;
+        let isrc = with_recording(&client, &controls, track)
+            .isrc
+            .as_deref()
+            .and_then(crate::local_isrc::normalize);
+        let page = match &isrc {
+            Some(isrc) => crate::lyssna_account::genius_match(&client, isrc)?,
+            None => None,
+        };
+        Ok::<_, anyhow::Error>(GeniusMatch {
+            isrc,
+            page,
+            acting: crate::lyssna_account::act_as().is_some(),
+        })
+    })
+    .await
+    .map_err(|_| "Genius lookup unavailable".to_owned())?
+    .map_err(error)
+}
+#[tauri::command]
+async fn set_genius_match(
+    isrc: String,
+    link: Option<crate::genius::Link>,
+    none: bool,
+) -> std::result::Result<(), String> {
+    if crate::lyssna_account::act_as().is_some() {
+        return Err("Stop uploading as another account to change Genius links".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let page = if none {
+            Some(serde_json::json!({ "none": true }))
+        } else {
+            link.map(serde_json::to_value).transpose()?
+        };
+        crate::lyssna_account::set_genius_match(&crate::auth::http_client()?, &isrc, page)
     })
     .await
     .map_err(|_| "Genius lookup unavailable".to_owned())?
@@ -8637,10 +8724,15 @@ async fn genius_romanized(track: Track) -> std::result::Result<String, String> {
 #[tauri::command]
 async fn translate_english(
     track: Option<Track>,
+    link: Option<crate::genius::Link>,
     lines: Vec<String>,
+    state: State<'_, Desktop>,
 ) -> std::result::Result<crate::translate::Translated, String> {
+    let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::translate::english(&crate::auth::http_client()?, track.as_ref(), &lines)
+        let client = crate::auth::http_client()?;
+        let track = track.map(|track| with_recording(&client, &controls, track));
+        crate::translate::english(&client, track.as_ref(), link.as_ref(), &lines)
     })
     .await
     .map_err(|_| "Translation unavailable".to_owned())?
@@ -13696,6 +13788,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             genius_lyrics,
             genius_align,
             genius_romanized,
+            genius_match,
+            set_genius_match,
             translate_english,
             translate_lyrics,
             lyssna_account,
