@@ -7922,6 +7922,7 @@ async fn lyssna_submit(
     let controls = state.0.controls.clone();
     let bridge = state.0.ytm_bridge.clone();
     let mut submitted = track.clone();
+    let acting = crate::lyssna_account::act_as();
     let (result, isrc) = tauri::async_runtime::spawn_blocking(move || {
         let client = crate::auth::http_client()?;
         if is_youtube_music(&track) {
@@ -7943,6 +7944,7 @@ async fn lyssna_submit(
             apple_original.as_ref(),
             &format.unwrap_or_default(),
             resend.as_ref(),
+            acting.as_ref(),
         )?;
         // A file not on Spotify has no cover the website can find, so the
         // one in its tags goes along.

@@ -21,7 +21,9 @@ import { rpc } from "./bridge";
 import { Cover } from "./components";
 import {
   acknowledgeNotifications,
+  acknowledgeEvery,
   cachedLyssnaAccountId,
+  loadOlderNotifications,
   onLyssnaAccountChange,
   peekLyssnaAccountId,
   refreshNotifications,
@@ -46,8 +48,10 @@ import {
   mergeNotifications,
   notificationLabel,
   notificationSection,
+  onFeedbackChanged,
   readFeedback,
   readReviewer,
+  takesEdits,
   type FeedbackItem,
   type FeedbackList,
   type FeedbackReviewer,
@@ -462,6 +466,8 @@ function FeedbackCover({
 function SyncFeedback({
   active,
   entries,
+  older,
+  failed,
   resetScroll,
   onPlay,
   onEdit,
@@ -474,6 +480,8 @@ function SyncFeedback({
   onOpen: (route: string) => void;
   onMenu: ReleaseMenu;
   entries: readonly LyssnaNotification[];
+  older: boolean;
+  failed: boolean;
   resetScroll: () => void;
   onPlay: (uri: string, ms?: number) => void;
   onEdit: (open: ReviewOpen) => void;
@@ -506,6 +514,11 @@ function SyncFeedback({
         feedbackCache.list = undefined;
         feedbackCache.loadedAt = 0;
         listRequest.current++;
+        detailRequest.current++;
+        setDetailId(undefined);
+        setDetail(undefined);
+        setTrack(undefined);
+        setDetailError("");
         setAccount(undefined);
         setList(undefined);
         setListError("");
@@ -569,13 +582,15 @@ function SyncFeedback({
   }, [active, refresh]);
 
   const openDetail = useCallback(
-    async (id: string) => {
+    async (id: string, quietly = false) => {
       const request = ++detailRequest.current;
-      setDetailId(id);
-      setDetail(undefined);
-      setTrack(undefined);
       setDetailError("");
-      resetScroll();
+      if (!quietly) {
+        setDetailId(id);
+        setDetail(undefined);
+        setTrack(undefined);
+        resetScroll();
+      }
       try {
         const owner = account ?? (await cachedLyssnaAccountId());
         if (!owner) throw new Error("Sign in to Lyssna in Settings first.");
@@ -595,17 +610,28 @@ function SyncFeedback({
     },
     [account, resetScroll],
   );
+  const changed = useRef(() => {});
+  changed.current = () => {
+    feedbackCache.loadedAt = 0;
+    if (active) void refresh(true);
+    if (detailId) void openDetail(detailId, true);
+  };
+  useEffect(() => onFeedbackChanged(() => changed.current()), []);
   const back = () => {
     detailRequest.current++;
     setDetailId(undefined);
     resetScroll();
   };
 
-  const acknowledge = async (ids: string[]) => {
-    if (acknowledging || !ids.length) return;
+  const acknowledge = async (
+    which: string[] | ((entry: LyssnaNotification) => boolean),
+  ) => {
+    if (acknowledging || !which.length) return;
     setAcknowledging(true);
     try {
-      await acknowledgeNotifications(ids);
+      await (typeof which === "function"
+        ? acknowledgeEvery(which)
+        : acknowledgeNotifications(which));
     } catch (error) {
       setListError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -628,6 +654,17 @@ function SyncFeedback({
       entry.kind !== "submission.changes_requested" &&
       submission?.status !== "changes_requested"
     );
+  };
+  const loadOlder = async () => {
+    if (acknowledging) return;
+    setAcknowledging(true);
+    try {
+      await loadOlderNotifications();
+    } catch (error) {
+      setListError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAcknowledging(false);
+    }
   };
   const unread = entries.filter((entry) => !entry.read);
   const detailUnread = detailId
@@ -796,7 +833,10 @@ function SyncFeedback({
 
   const submission = detail?.submission;
   const editable =
-    !!track?.uri && !!submission?.head_revision_id && !submission.instrumental;
+    !!track?.uri &&
+    !!submission?.head_revision_id &&
+    !submission.instrumental &&
+    takesEdits(submission);
   const inEditor = !!submission && editing?.id === submission.id;
   // Times in the feedback jump the TTML Creator there, opening the
   // submission in it first when it isn't already.
@@ -1036,7 +1076,7 @@ function SyncFeedback({
                       disabled={acknowledging || loading}
                       onClick={() =>
                         void acknowledge(
-                          unread.filter(isApproval).map((entry) => entry.id),
+                          (entry) => !entry.read && isApproval(entry),
                         )
                       }
                     >
@@ -1051,6 +1091,21 @@ function SyncFeedback({
               </section>
             );
           })}
+          {older && (
+            <button
+              type="button"
+              className="whats-new-mark-read"
+              disabled={acknowledging}
+              onClick={() => void loadOlder()}
+            >
+              Load older unread notifications
+            </button>
+          )}
+          {failed && !listError && (
+            <p className="review-empty" role="alert">
+              Couldn&rsquo;t load notifications. Refresh to try again.
+            </p>
+          )}
           {listError ? (
             <p className="review-empty" role="alert">
               {listError}
@@ -1118,11 +1173,10 @@ export function WhatsNewPanel({
       // Kept for this visit only.
     }
   };
-  const entries = useNotifications();
+  const { entries, unread, before, failed } = useNotifications();
   useEffect(() => {
     void refreshNotifications().catch(() => {});
   }, []);
-  const unread = entries.filter((entry) => !entry.read).length;
   const scroll = useRef<HTMLElement>(null);
   const resetScroll = useCallback(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -1187,6 +1241,8 @@ export function WhatsNewPanel({
       <SyncFeedback
         active={tab === "feedback"}
         entries={entries}
+        older={!!before}
+        failed={!!failed}
         resetScroll={resetScroll}
         onPlay={onPlaySong}
         onEdit={onEdit}

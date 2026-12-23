@@ -189,15 +189,18 @@ impl std::fmt::Display for Busy {
 }
 impl std::error::Error for Busy {}
 
-/// The seconds a `Retry-After` header asks for.
+/// The seconds a `Retry-After` value asks for, given as a number or a date.
+pub fn retry_seconds(text: &str) -> Option<u64> {
+    let text = text.trim();
+    text.parse().ok().or_else(|| {
+        let at = time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc2822)
+            .ok()?;
+        u64::try_from((at - time::OffsetDateTime::now_utc()).whole_seconds()).ok()
+    })
+}
+
 pub fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    let seconds = headers
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse::<u64>()
-        .ok()?;
+    let seconds = retry_seconds(headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?)?;
     Some(Duration::from_secs(seconds.min(86_400)))
 }
 
@@ -865,6 +868,15 @@ pub fn lrc_red(
 mod tests {
     use super::*;
     use crate::lyrics::Word;
+
+    #[test]
+    fn retry_after_reads_seconds_and_dates() {
+        assert_eq!(super::retry_seconds(" 12 "), Some(12));
+        assert_eq!(super::retry_seconds("soon"), None);
+        let later = super::retry_seconds("Wed, 21 Oct 2099 07:28:00 GMT");
+        assert!(later.is_some_and(|wait| wait > 86_400));
+        assert_eq!(super::retry_seconds("Wed, 21 Oct 2015 07:28:00 GMT"), None);
+    }
 
     #[test]
     fn only_a_refusal_that_passes_counts_as_unreachable() {

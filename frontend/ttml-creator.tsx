@@ -68,6 +68,7 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
+import { feedbackChanged } from "./submission-feedback";
 import { sectionsForUpload, youtubeMusicUploadBlock } from "./ttml-submission";
 import {
   matchingReviewLines,
@@ -5073,6 +5074,7 @@ export function TtmlCreator({
           dropReview(reviewEdit.id);
         else keepReview(result.id, result.head_revision_id);
       }
+      feedbackChanged();
       notify(
         result.status === "approved"
           ? `${result.song_title} is live on Lyssna.`

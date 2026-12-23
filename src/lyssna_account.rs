@@ -4,10 +4,11 @@
 //! verifier for an access and refresh token pair kept in the credential store.
 
 use std::{
+    collections::BTreeMap,
     io::{BufRead, BufReader},
     net::TcpListener,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -17,7 +18,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use reqwest::{
     StatusCode,
-    blocking::{Client, RequestBuilder},
+    blocking::{Client, RequestBuilder, Response},
 };
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -208,7 +209,7 @@ struct Rejection {
     message: Option<String>,
 }
 
-fn rejection(response: reqwest::blocking::Response) -> Rejection {
+fn rejection(response: Response) -> Rejection {
     let status = response.status();
     let retry_after = response
         .headers()
@@ -234,11 +235,8 @@ fn rejection(response: reqwest::blocking::Response) -> Rejection {
 /// Plain wording for the errors every route can answer with.
 fn friendly(status: StatusCode, code: Option<&str>, retry_after: Option<&str>) -> Option<String> {
     if status == StatusCode::TOO_MANY_REQUESTS {
-        let wait = retry_after
-            .and_then(|text| text.trim().parse::<u64>().ok())
-            .filter(|seconds| *seconds > 0);
-        return Some(match wait {
-            Some(seconds) => format!("Lyssna is busy. Try again in {seconds} seconds"),
+        return Some(match wait_text(retry_after) {
+            Some(wait) => format!("Lyssna is busy. Try again in {wait}"),
             None => "Lyssna is busy. Try again in a moment".to_owned(),
         });
     }
@@ -271,19 +269,16 @@ impl Rejection {
     }
 }
 
-fn failure(response: reqwest::blocking::Response) -> anyhow::Error {
-    rejection(response).into_error()
+fn accepted(answer: Answer) -> Result<Response> {
+    answer.map_err(Rejection::into_error)
 }
 
 fn request_tokens(client: &Client, body: &serde_json::Value) -> Result<Tokens> {
-    let response = keyed(client.post(format!("{API}/v1/auth/token")))
-        .json(body)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        return Err(failure(response));
-    }
-    response.json::<TokenPair>()?.try_into()
+    accepted(exchange(client, None, || {
+        client.post(format!("{API}/v1/auth/token")).json(body)
+    })?)?
+    .json::<TokenPair>()?
+    .try_into()
 }
 
 fn sign_in_url(client_id: &str, redirect_uri: &str, verifier: &str, state: &str) -> Result<Url> {
@@ -413,22 +408,22 @@ fn refresh(client: &Client, cache: &mut TokenCache, tokens: Tokens) -> Result<Op
         forget_cached(cache)?;
         return Ok(None);
     }
-    let response = keyed(client.post(format!("{API}/v1/auth/token")))
-        .json(&serde_json::json!({
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": tokens.refresh_token,
-        }))
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        if ends_sign_in(&rejected) {
+    let response = match exchange(client, None, || {
+        client
+            .post(format!("{API}/v1/auth/token"))
+            .json(&serde_json::json!({
+                "grant_type": "refresh_token",
+                "client_id": CLIENT_ID,
+                "refresh_token": tokens.refresh_token,
+            }))
+    })? {
+        Ok(response) => response,
+        Err(rejected) if ends_sign_in(&rejected) => {
             forget_cached(cache)?;
             return Ok(None);
         }
-        return Err(rejected.into_error());
-    }
+        Err(rejected) => return Err(rejected.into_error()),
+    };
     let fresh: Tokens = response.json::<TokenPair>()?.try_into()?;
     save_cached(cache, &fresh)?;
     Ok(Some(fresh.access_token))
@@ -452,36 +447,116 @@ fn wants_fresh_token(rejected: &Rejection) -> bool {
         )
 }
 
-/// Sends a request as the signed-in account, once more with a fresh token when
-/// the API no longer takes the saved one. The inner error is its refusal.
-fn send_signed_in(
+type Answer = std::result::Result<Response, Rejection>;
+
+struct Cooldown {
+    until: Instant,
+    pause: Duration,
+}
+
+const FIRST_PAUSE: Duration = Duration::from_secs(30);
+const LONGEST_PAUSE: Duration = Duration::from_secs(15 * 60);
+static COOLDOWNS: Mutex<BTreeMap<String, Cooldown>> = Mutex::new(BTreeMap::new());
+
+fn cooldowns() -> MutexGuard<'static, BTreeMap<String, Cooldown>> {
+    COOLDOWNS.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// What Lyssna limits together: a method and path, whichever item it names.
+fn route(method: &reqwest::Method, url: &Url) -> String {
+    let path = url
+        .path()
+        .split('/')
+        .enumerate()
+        .map(|(at, part)| {
+            let named = at > 1
+                && part
+                    .bytes()
+                    .any(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase());
+            if named { "*" } else { part }
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("{method} {path}")
+}
+
+/// How long to leave a route alone after a 429 that followed `last`.
+fn next_pause(last: Option<Duration>, asked: Option<u64>) -> Duration {
+    match asked {
+        Some(seconds) => Duration::from_secs(seconds.max(1)),
+        None => last.map_or(FIRST_PAUSE, |pause| pause * 2),
+    }
+    .min(LONGEST_PAUSE)
+}
+
+fn attempt(
     client: &Client,
-    token: &str,
-    build: impl Fn() -> RequestBuilder,
-) -> Result<std::result::Result<reqwest::blocking::Response, Rejection>> {
-    let send = |token: &str| {
-        keyed(build())
-            .bearer_auth(token)
-            .send()
-            .context("Cannot reach Lyssna")
-    };
-    let response = send(token)?;
+    token: Option<&str>,
+    build: &impl Fn() -> RequestBuilder,
+) -> Result<Answer> {
+    let mut request = keyed(build());
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let request = request.build()?;
+    let route = route(request.method(), request.url());
+    let paused = cooldowns()
+        .get(&route)
+        .and_then(|cooldown| cooldown.until.checked_duration_since(Instant::now()));
+    if let Some(left) = paused {
+        return Ok(Err(Rejection {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            retry_after: Some((left.as_secs() + 1).to_string()),
+            code: Some("rate_limited".to_owned()),
+            message: None,
+        }));
+    }
+    let response = client.execute(request).context("Cannot reach Lyssna")?;
     if response.status().is_success() {
+        cooldowns().remove(&route);
         return Ok(Ok(response));
     }
     let rejected = rejection(response);
-    if !wants_fresh_token(&rejected) {
-        return Ok(Err(rejected));
+    if rejected.status == StatusCode::TOO_MANY_REQUESTS
+        && rejected.code.as_deref() != Some("open_limit")
+    {
+        let mut cooldowns = cooldowns();
+        let pause = next_pause(
+            cooldowns.get(&route).map(|cooldown| cooldown.pause),
+            seconds(rejected.retry_after.as_deref()),
+        );
+        cooldowns.insert(
+            route,
+            Cooldown {
+                until: Instant::now() + pause,
+                pause,
+            },
+        );
     }
-    let Some(fresh) = renewed_token(client, token)? else {
-        return Ok(Err(rejected));
-    };
-    let response = send(&fresh)?;
-    Ok(if response.status().is_success() {
-        Ok(response)
-    } else {
-        Err(rejection(response))
-    })
+    Ok(Err(rejected))
+}
+
+/// Sends a request, again when the API wanted a new install or a fresh access
+/// token first. The inner error is its refusal.
+fn exchange(
+    client: &Client,
+    token: Option<&str>,
+    build: impl Fn() -> RequestBuilder,
+) -> Result<Answer> {
+    let mut answer = attempt(client, token, &build)?;
+    if answer
+        .as_ref()
+        .is_err_and(|rejected| rejected.code.as_deref() == Some("install_required"))
+    {
+        answer = attempt(client, token, &build)?;
+    }
+    if let (Err(rejected), Some(token)) = (&answer, token)
+        && wants_fresh_token(rejected)
+        && let Some(fresh) = renewed_token(client, token)?
+    {
+        return attempt(client, Some(&fresh), &build);
+    }
+    Ok(answer)
 }
 
 /// The signed-in account, or `None` when signed out.
@@ -489,7 +564,7 @@ pub fn account(client: &Client) -> Result<Option<Account>> {
     let Some(token) = access_token(client)? else {
         return Ok(None);
     };
-    let response = match send_signed_in(client, &token, || client.get(format!("{API}/v1/me")))? {
+    let response = match exchange(client, Some(&token), || client.get(format!("{API}/v1/me")))? {
         Ok(response) => response,
         // The refresh ended the sign-in.
         Err(_) if !signed_in() => return Ok(None),
@@ -623,6 +698,18 @@ fn open_limit_text(message: Option<&str>) -> String {
     )
 }
 
+const MISSING_SONGWRITERS: &str = "Songwriter credits are missing. Add the credited writers in the TTML Creator under Metadata, as Songwriter";
+const LARGEST_TTML: usize = 2_000_000;
+
+fn check_size(body: &serde_json::Value) -> Result<()> {
+    let size = body["ttml"].as_str().map_or(0, str::len);
+    ensure!(
+        size <= LARGEST_TTML,
+        "These lyrics are over Lyssna's 2 MB limit"
+    );
+    Ok(())
+}
+
 fn submit_failure(rejected: Rejection) -> anyhow::Error {
     match rejected.code.as_deref() {
         Some("open_limit") => {
@@ -631,9 +718,8 @@ fn submit_failure(rejected: Rejection) -> anyhow::Error {
         Some("rate_limited") => {
             return anyhow::anyhow!(
                 "{}",
-                match seconds(rejected.retry_after.as_deref()) {
-                    Some(wait) =>
-                        format!("You're submitting too quickly. Try again in {wait} seconds"),
+                match wait_text(rejected.retry_after.as_deref()) {
+                    Some(wait) => format!("You're submitting too quickly. Try again in {wait}"),
                     None => "You're submitting too quickly. Try again in a moment".to_owned(),
                 }
             );
@@ -641,6 +727,20 @@ fn submit_failure(rejected: Rejection) -> anyhow::Error {
         _ => {}
     }
     let known = match rejected.code.as_deref() {
+        Some("unauthorized") => Some("Sign in to Lyssna again in Settings to submit lyrics"),
+        Some("invalid_ttml") => {
+            Some("Lyssna couldn't read these lyrics. Your draft is still saved")
+        }
+        Some("missing_songwriters") => Some(MISSING_SONGWRITERS),
+        Some("apple_original_changed") => Some(
+            "Lyssna no longer has the Apple Music version these lyrics started from. Your draft is still saved",
+        ),
+        Some("invalid_apple_original") => Some(
+            "Lyssna couldn't verify the Apple Music sync these lyrics started from. Your draft is still saved",
+        ),
+        Some("isrc_not_linked") => Some(
+            "The Apple Music sync these lyrics started from isn't linked to this song on Lyssna. Your draft is still saved",
+        ),
         Some("unverified") => Some("Confirm your email on lyssna.org before submitting lyrics"),
         Some("pending_exists") => Some("This song already has lyrics waiting for review"),
         Some("own_open_edit") => Some("You already have an open submission for this song"),
@@ -668,15 +768,12 @@ pub fn upload_cover(client: &Client, song_id: &str, picture: Vec<u8>, mime: &str
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna first");
     };
-    let response = keyed(client.put(format!("{API}/v1/songs/{song_id}/cover")))
-        .bearer_auth(token)
-        .header(reqwest::header::CONTENT_TYPE, mime)
-        .body(picture)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        return Err(rejection(response).into_error());
-    }
+    accepted(exchange(client, Some(&token), || {
+        client
+            .put(format!("{API}/v1/songs/{song_id}/cover"))
+            .header(reqwest::header::CONTENT_TYPE, mime)
+            .body(picture.clone())
+    })?)?;
     Ok(())
 }
 
@@ -759,17 +856,14 @@ pub fn format_check(
         body["spotify_album_id"] = album.into();
     }
     choice.apply(&mut body);
-    let mut request = keyed(client.post(format!("{API}/v1/format-check"))).json(&body);
-    if let Some(token) = access_token(client)? {
-        request = request.bearer_auth(token);
-    }
-    let response = request.send().context("Cannot reach Lyssna")?;
-    if response.status() == StatusCode::SERVICE_UNAVAILABLE {
-        return Ok(None);
-    }
-    if !response.status().is_success() {
-        return Err(failure(response));
-    }
+    let token = access_token(client)?;
+    let response = match exchange(client, token.as_deref(), || {
+        client.post(format!("{API}/v1/format-check")).json(&body)
+    })? {
+        Ok(response) => response,
+        Err(rejected) if rejected.status == StatusCode::SERVICE_UNAVAILABLE => return Ok(None),
+        Err(rejected) => return Err(rejected.into_error()),
+    };
     let version = response
         .headers()
         .get("Lyssna-Syllables")
@@ -792,8 +886,10 @@ pub fn submit(
     apple: Option<&crate::lyrics::AppleOriginal>,
     choice: &FormatChoice,
     resend: Option<&Resend>,
+    acting: Option<&ActAs>,
 ) -> Result<Submission> {
     let mut body = submission_body(ttml, track, recording, authored)?;
+    check_size(&body)?;
     if ttml.is_some() {
         choice.apply(&mut body);
     }
@@ -806,16 +902,24 @@ pub fn submit(
         bail!("Sign in to Lyssna in Settings to submit lyrics");
     };
     if let (Some(resend), Some(_)) = (resend, ttml) {
-        match update_submission(client, &token, &resend.id, Some(&resend.revision), &body)? {
+        match update_submission(
+            client,
+            &token,
+            &resend.id,
+            Some(&resend.revision),
+            &body,
+            acting,
+        )? {
             Ok(updated) => return Ok(updated),
             // Decided meanwhile, so the changes go in as a new submission.
             Err(rejected) if rejected.code.as_deref() == Some("closed") => {}
             Err(rejected) => return Err(submit_failure(rejected)),
         }
     }
-    let path = submissions_path(act_as().as_ref());
+    let path = submissions_path(acting);
     let rejected = loop {
-        let rejected = match send_signed_in(client, &token, || {
+        still_acting_as(acting)?;
+        let rejected = match exchange(client, Some(&token), || {
             client.post(format!("{API}{path}")).json(&body)
         })? {
             Ok(response) => return Ok(response.json()?),
@@ -834,7 +938,7 @@ pub fn submit(
             rejected.code.as_deref(),
             Some("pending_exists" | "own_open_edit")
         )
-        && let Some(updated) = update_own_open(client, &token, &body, recording)?
+        && let Some(updated) = update_own_open(client, &token, &body, recording, acting)?
     {
         return Ok(updated);
     }
@@ -854,8 +958,18 @@ struct OpenSubmission {
     proposed_links: Option<Vec<SongLink>>,
 }
 
-fn with_act_as(path: &str) -> String {
-    match act_as() {
+/// Refuses when the chosen account changed since the upload began, so nothing
+/// is filed under the wrong one.
+fn still_acting_as(acting: Option<&ActAs>) -> Result<()> {
+    ensure!(
+        act_as().map(|act| act.id).as_ref() == acting.map(|act| &act.id),
+        "The account you upload as changed. Your draft is still saved"
+    );
+    Ok(())
+}
+
+fn with_act_as(path: &str, acting: Option<&ActAs>) -> String {
+    match acting {
         Some(act) => format!(
             "{path}{}as={}",
             if path.contains('?') { '&' } else { '?' },
@@ -872,7 +986,9 @@ fn update_own_open(
     token: &str,
     body: &serde_json::Value,
     recording: &Recording,
+    acting: Option<&ActAs>,
 ) -> Result<Option<Submission>> {
+    still_acting_as(acting)?;
     let mut wanted: Vec<(String, String)> = body["extra_isrcs"]
         .as_array()
         .into_iter()
@@ -890,8 +1006,11 @@ fn update_own_open(
                 .any(|(platform, id)| *platform == link.platform && *id == link.external_id)
         })
     };
-    let open: Vec<OpenSubmission> =
-        get_page(client, token, &with_act_as("/v1/me/submissions?limit=200"))?;
+    let open: Vec<OpenSubmission> = get_page(
+        client,
+        token,
+        &with_act_as("/v1/me/submissions?limit=200", acting),
+    )?;
     let mut matches = Vec::new();
     for submission in open {
         if submission.instrumental
@@ -905,14 +1024,9 @@ fn update_own_open(
             .as_deref()
             .is_some_and(same_recording)
             || {
-                let song: Option<LinkedSong> =
-                    keyed(client.get(format!("{API}/v1/songs/{}", submission.song_id)))
-                        .bearer_auth(token)
-                        .send()
-                        .ok()
-                        .filter(|response| response.status().is_success())
-                        .and_then(|response| response.json().ok());
-                song.is_some_and(|song| same_recording(&song.links))
+                let song: Result<LinkedSong> =
+                    get_page(client, token, &format!("/v1/songs/{}", submission.song_id));
+                song.is_ok_and(|song| same_recording(&song.links))
             };
         if linked {
             matches.push(submission.id);
@@ -924,7 +1038,7 @@ fn update_own_open(
         }
         return Ok(None);
     };
-    update_submission(client, token, id, None, body)?
+    update_submission(client, token, id, None, body, acting)?
         .map(Some)
         .map_err(submit_failure)
 }
@@ -937,12 +1051,14 @@ fn update_submission(
     id: &str,
     revision: Option<&str>,
     body: &serde_json::Value,
+    acting: Option<&ActAs>,
 ) -> Result<std::result::Result<Submission, Rejection>> {
+    still_acting_as(acting)?;
     ensure!(is_id(id), "Invalid submission");
     let update = submission_update(body, revision);
-    let path = with_act_as(&format!("/v1/submissions/{id}/ttml"));
+    let path = with_act_as(&format!("/v1/submissions/{id}/ttml"), acting);
     Ok(
-        match send_signed_in(client, token, || {
+        match exchange(client, Some(token), || {
             client.put(format!("{API}{path}")).json(&update)
         })? {
             Ok(response) => Ok(response.json()?),
@@ -994,24 +1110,16 @@ pub fn request_lyrics(client: &Client, track: &Track) -> Result<i64> {
     let Some(id) = crate::lyssna_lyrics::spotify_id(track) else {
         bail!("Only Spotify songs can be requested");
     };
-    let mut request = keyed(client.post(format!("{API}/v1/tracks/spotify/{id}/request")));
-    if let Some(token) = access_token(client)? {
-        request = request.bearer_auth(token);
-    }
-    let response = request.send().context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        let known = match rejected.code.as_deref() {
-            Some("has_lyrics") => Some("This song already has lyrics on Lyssna"),
-            Some("instrumental") => Some("Lyssna has this song as instrumental"),
-            Some("no_isrc") => Some("Spotify has no ISRC for this song"),
-            _ => None,
-        };
-        return Err(match known {
-            Some(message) => anyhow!(message),
-            None => rejected.into_error(),
-        });
-    }
+    let token = access_token(client)?;
+    let response = exchange(client, token.as_deref(), || {
+        client.post(format!("{API}/v1/tracks/spotify/{id}/request"))
+    })?
+    .map_err(|rejected| match rejected.code.as_deref() {
+        Some("has_lyrics") => anyhow!("This song already has lyrics on Lyssna"),
+        Some("instrumental") => anyhow!("Lyssna has this song as instrumental"),
+        Some("no_isrc") => anyhow!("Spotify has no ISRC for this song"),
+        _ => rejected.into_error(),
+    })?;
     #[derive(Deserialize)]
     struct Requested {
         requests: i64,
@@ -1057,17 +1165,15 @@ struct SongLink {
 const PAGE: usize = 50;
 
 fn get_page<T: serde::de::DeserializeOwned>(client: &Client, token: &str, path: &str) -> Result<T> {
-    let response = keyed(client.get(format!("{API}{path}")))
-        .bearer_auth(token)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        if rejected.status == StatusCode::FORBIDDEN && rejected.friendly().is_none() {
-            bail!("Only Lyssna admins can add ISRC links to every song");
+    let response = match exchange(client, Some(token), || client.get(format!("{API}{path}")))? {
+        Ok(response) => response,
+        Err(rejected)
+            if rejected.status == StatusCode::FORBIDDEN && rejected.friendly().is_none() =>
+        {
+            bail!("Only Lyssna admins can add ISRC links to every song")
         }
-        return Err(rejected.into_error());
-    }
+        Err(rejected) => return Err(rejected.into_error()),
+    };
     Ok(response.json()?)
 }
 
@@ -1126,17 +1232,17 @@ pub fn link_youtube_music(client: &Client, song_id: &str, video_id: &str, offset
         {
             return Ok(());
         }
-        keyed(client.post(format!("{API}/v1/songs/{song_id}/link-proposals")))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({
-                "action": "add",
-                "platform": "youtube_music",
-                "external_id": video_id,
-                "offset_ms": offset_ms,
-                "note": "Linked by the desktop app from the song's ISRC",
-            }))
-            .send()
-            .context("Cannot reach Lyssna")?;
+        accepted(exchange(client, Some(&token), || {
+            client
+                .post(format!("{API}/v1/songs/{song_id}/link-proposals"))
+                .json(&serde_json::json!({
+                    "action": "add",
+                    "platform": "youtube_music",
+                    "external_id": video_id,
+                    "offset_ms": offset_ms,
+                    "note": "Linked by the desktop app from the song's ISRC",
+                }))
+        })?)?;
         Ok(())
     })();
 }
@@ -1186,15 +1292,11 @@ pub fn youtube_music_timing(client: &Client, song_id: &str, video_id: &str) -> R
 /// The YouTube Music videos linked to a song, with their offsets. Song pages
 /// are public, so this works signed out too.
 pub fn youtube_music_links(client: &Client, song_id: &str) -> Result<Vec<(String, i64)>> {
-    let mut request = keyed(client.get(format!("{API}/v1/songs/{song_id}")));
-    if let Ok(Some(token)) = access_token(client) {
-        request = request.bearer_auth(token);
-    }
-    let response = request.send().context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        return Err(failure(response));
-    }
-    let song: LinkedSong = response.json()?;
+    let token = access_token(client).ok().flatten();
+    let song: LinkedSong = accepted(exchange(client, token.as_deref(), || {
+        client.get(format!("{API}/v1/songs/{song_id}"))
+    })?)?
+    .json()?;
     Ok(song
         .links
         .into_iter()
@@ -1215,20 +1317,17 @@ pub fn set_youtube_music_offset(
         bail!("Sign in to Lyssna in Settings first");
     };
     let linked = youtube_music_link(client, &token, song_id, video_id)?.is_some();
-    let response = keyed(client.post(format!("{API}/v1/songs/{song_id}/link-proposals")))
-        .bearer_auth(&token)
-        .json(&serde_json::json!({
-            "action": if linked { "offset" } else { "add" },
-            "platform": "youtube_music",
-            "external_id": video_id,
-            "offset_ms": offset_ms,
-            "note": "Timed in the desktop app",
-        }))
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        return Err(failure(response));
-    }
+    accepted(exchange(client, Some(&token), || {
+        client
+            .post(format!("{API}/v1/songs/{song_id}/link-proposals"))
+            .json(&serde_json::json!({
+                "action": if linked { "offset" } else { "add" },
+                "platform": "youtube_music",
+                "external_id": video_id,
+                "offset_ms": offset_ms,
+                "note": "Timed in the desktop app",
+            }))
+    })?)?;
     Ok(applies_at_once(&me))
 }
 
@@ -1317,21 +1416,19 @@ pub fn backfill_isrc(
             report.no_isrc += 1;
             continue;
         };
-        let response = keyed(client.post(format!("{API}/v1/songs/{id}/links")))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({ "platform": "isrc", "external_id": isrc }))
-            .send()
-            .context("Cannot reach Lyssna")?;
-        match response.status() {
-            status if status.is_success() => report.added += 1,
-            StatusCode::CONFLICT => report.taken.push(format!("{} ({isrc})", song.title)),
-            _ => {
-                let message = response
-                    .json::<ApiError>()
-                    .ok()
-                    .and_then(|body| body.message.or(body.error))
-                    .unwrap_or_default();
-                report.failed.push(format!("{}: {message}", song.title));
+        match exchange(client, Some(&token), || {
+            client
+                .post(format!("{API}/v1/songs/{id}/links"))
+                .json(&serde_json::json!({ "platform": "isrc", "external_id": isrc }))
+        })? {
+            Ok(_) => report.added += 1,
+            Err(rejected) if rejected.status == StatusCode::CONFLICT => {
+                report.taken.push(format!("{} ({isrc})", song.title))
+            }
+            Err(rejected) => {
+                report
+                    .failed
+                    .push(format!("{}: {}", song.title, rejected.into_error()))
             }
         }
     }
@@ -1403,12 +1500,14 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
                     .and_then(|value| value.parse::<u32>().ok())
                     .is_some_and(|offset| offset <= 100_000)
         }
-        (ReviewMethod::Get, ["v1", "me", "submissions" | "notifications"]) => {
-            query.iter().all(|(key, value)| {
-                key == "limit"
-                    && value
-                        .parse::<u16>()
-                        .is_ok_and(|limit| (1..=200).contains(&limit))
+        (ReviewMethod::Get, ["v1", "me", list @ ("submissions" | "notifications")]) => {
+            query.iter().all(|(key, value)| match key.as_str() {
+                "limit" => value
+                    .parse::<u16>()
+                    .is_ok_and(|limit| (1..=200).contains(&limit)),
+                "unread" => *list == "notifications" && value == "true",
+                "before" => *list == "notifications" && is_id(value),
+                _ => false,
             })
         }
         (ReviewMethod::Post, ["v1", "me", "notifications", "read"]) => plain,
@@ -1465,8 +1564,10 @@ pub fn review(
         bail!("Sign in to Lyssna in Settings first");
     };
     let ttml = method == ReviewMethod::Get && url.path().ends_with("/ttml");
+    let notifications = method == ReviewMethod::Get && url.path() == "/v1/me/notifications";
     let body = body.unwrap_or_else(|| serde_json::json!({}));
-    let response = match send_signed_in(client, &token, || match method {
+    check_size(&body)?;
+    let response = match exchange(client, Some(&token), || match method {
         ReviewMethod::Get => client.get(url.clone()),
         ReviewMethod::Post => client.post(url.clone()).json(&body),
         ReviewMethod::Put => client.put(url.clone()).json(&body),
@@ -1478,9 +1579,28 @@ pub fn review(
             Some("head_changed") => {
                 bail!("This submission changed. Open it again from the queue")
             }
+            Some("takeover_banned") => {
+                bail!("An admin has barred your account from taking over reviews")
+            }
+            Some("format_check_failed") => bail!(
+                "Open this in the editor and fix or dispute what Check flags before approving"
+            ),
+            Some("missing_songwriters") => bail!(MISSING_SONGWRITERS),
+            Some("invalid_ttml") => bail!("Lyssna couldn't read these lyrics"),
             _ => return Err(rejected.into_error()),
         },
     };
+    if notifications {
+        let unread = response
+            .headers()
+            .get("Lyssna-Unread")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|text| text.parse::<u64>().ok());
+        return Ok(serde_json::json!({
+            "entries": response.json::<serde_json::Value>()?,
+            "unread": unread,
+        }));
+    }
     if ttml {
         return Ok(serde_json::Value::String(response.text()?));
     }
@@ -1510,6 +1630,8 @@ fn review_stream(path: &str) -> Result<Url> {
     Ok(url)
 }
 
+const STREAM_PAUSE: Duration = Duration::from_secs(3);
+const LONGEST_STREAM_PAUSE: Duration = Duration::from_secs(60);
 static REVIEW_WATCHES: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
 
 /// Follows a review event stream on a thread of its own, passing each event's
@@ -1547,13 +1669,21 @@ pub fn watch_review(
         else {
             return;
         };
+        let mut pause = STREAM_PAUSE;
         while !stop.load(Ordering::Relaxed) {
-            match read_review_stream(&stream_client, &url, &stop, &mut emit) {
-                Ok(false) => break,
-                Ok(true) => {}
-                Err(error) => log::debug!("review stream {url}: {error:#}"),
+            let mut answered = false;
+            if let Err(error) = read_review_stream(&stream_client, &url, &stop, |event, data| {
+                answered = true;
+                emit(event, data);
+            }) {
+                log::debug!("review stream {url}: {error:#}");
             }
-            for _ in 0..30 {
+            pause = if answered {
+                STREAM_PAUSE
+            } else {
+                (pause * 2).min(LONGEST_STREAM_PAUSE)
+            };
+            for _ in 0..pause.as_millis() / 100 {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
@@ -1578,35 +1708,26 @@ pub fn unwatch_review(name: &str) {
     });
 }
 
-/// Reads one connection of an event stream. `Ok(false)` means trying again
-/// would not help: signed out, or not a reviewer.
+/// Reads one connection of an event stream until it ends or is stopped.
 fn read_review_stream(
     client: &Client,
     url: &Url,
     stop: &AtomicBool,
-    emit: &mut impl FnMut(&str, serde_json::Value),
-) -> Result<bool> {
+    mut emit: impl FnMut(&str, serde_json::Value),
+) -> Result<()> {
     let Some(token) = access_token(&crate::auth::http_client()?)? else {
-        return Ok(false);
+        bail!("Signed out");
     };
-    let response = keyed(client.get(url.clone()))
-        .bearer_auth(token)
-        .header(reqwest::header::ACCEPT, "text/event-stream")
-        .send()
-        .context("Cannot reach Lyssna")?;
-    let status = response.status();
-    if matches!(
-        status,
-        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED
-    ) {
-        return Ok(false);
-    }
-    ensure!(status.is_success(), "Lyssna answered {status}");
+    let response = accepted(exchange(client, Some(&token), || {
+        client
+            .get(url.clone())
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+    })?)?;
     let mut event = String::new();
     let mut data = String::new();
     for line in BufReader::new(response).lines() {
         if stop.load(Ordering::Relaxed) {
-            return Ok(false);
+            return Ok(());
         }
         let line = line?;
         if line.is_empty() {
@@ -1627,7 +1748,7 @@ fn read_review_stream(
             data.push_str(text.trim_start());
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 /// A reviewer's decision that a song's recordings are instrumental (`true`),
@@ -1642,19 +1763,17 @@ pub fn set_instrumental(
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna in Settings to mark songs instrumental");
     };
-    let response = keyed(client.put(format!("{API}/v1/instrumental")))
-        .bearer_auth(token)
-        .json(&instrumental_body(isrcs, instrumental))
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        if rejected.code.as_deref() == Some("forbidden") {
-            bail!("Only Trusted Lyssna members and up can mark songs instrumental");
+    match exchange(client, Some(&token), || {
+        client
+            .put(format!("{API}/v1/instrumental"))
+            .json(&instrumental_body(isrcs, instrumental))
+    })? {
+        Ok(response) => Ok(response.json()?),
+        Err(rejected) if rejected.code.as_deref() == Some("forbidden") => {
+            bail!("Only Trusted Lyssna members and up can mark songs instrumental")
         }
-        return Err(rejected.into_error());
+        Err(rejected) => Err(rejected.into_error()),
     }
-    Ok(response.json()?)
 }
 
 fn instrumental_body(isrcs: &[String], instrumental: Option<bool>) -> serde_json::Value {
@@ -1671,19 +1790,15 @@ pub fn mark_winter(
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna in Settings to mark winter songs");
     };
-    let response = keyed(client.put(format!("{API}/v1/gimmicks/winter")))
-        .bearer_auth(token)
-        .json(&body)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        if rejected.code.as_deref() == Some("forbidden") {
-            bail!("Only Lyssna reviewers and admins can mark winter songs");
+    match exchange(client, Some(&token), || {
+        client.put(format!("{API}/v1/gimmicks/winter")).json(&body)
+    })? {
+        Ok(response) => Ok(response.json()?),
+        Err(rejected) if rejected.code.as_deref() == Some("forbidden") => {
+            bail!("Only Lyssna reviewers and admins can mark winter songs")
         }
-        return Err(rejected.into_error());
+        Err(rejected) => Err(rejected.into_error()),
     }
-    Ok(response.json()?)
 }
 
 fn winter_body(
@@ -1775,18 +1890,17 @@ pub fn find_act_as(client: &Client, query: &str) -> Result<Vec<ActAsMatch>> {
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna first");
     };
-    let response = keyed(client.get(format!("{API}/v1/users/act-as")))
-        .query(&[("limit", "8"), ("q", query.trim())])
-        .bearer_auth(token)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if response.status() == StatusCode::FORBIDDEN {
-        bail!("Only admins can upload as another account");
+    match exchange(client, Some(&token), || {
+        client
+            .get(format!("{API}/v1/users/act-as"))
+            .query(&[("limit", "8"), ("q", query.trim())])
+    })? {
+        Ok(response) => Ok(response.json()?),
+        Err(rejected) if rejected.status == StatusCode::FORBIDDEN => {
+            bail!("Only admins can upload as another account")
+        }
+        Err(rejected) => Err(rejected.into_error()),
     }
-    if !response.status().is_success() {
-        return Err(rejection(response).into_error());
-    }
-    Ok(response.json()?)
 }
 
 pub fn signed_in() -> bool {
@@ -1822,16 +1936,22 @@ impl std::error::Error for GeniusNotFound {}
 pub const GENIUS_SIGN_IN: &str = "Sign in to Lyssna in Settings to use Genius";
 
 fn seconds(retry_after: Option<&str>) -> Option<u64> {
-    retry_after
-        .and_then(|text| text.trim().parse::<u64>().ok())
-        .filter(|seconds| *seconds > 0)
+    crate::lyric_sources::retry_seconds(retry_after?).filter(|seconds| *seconds > 0)
+}
+
+fn wait_text(retry_after: Option<&str>) -> Option<String> {
+    Some(match seconds(retry_after)? {
+        1 => "1 second".to_owned(),
+        wait @ 2..=90 => format!("{wait} seconds"),
+        wait => format!("{} minutes", wait.div_ceil(60)),
+    })
 }
 
 /// Plain wording for the Genius routes' own errors; the rest fall back to
 /// what every route answers.
 fn genius_failure(rejected: Rejection) -> anyhow::Error {
-    let wait = |busy: &str| match seconds(rejected.retry_after.as_deref()) {
-        Some(seconds) => anyhow!("{busy}. Try again in {seconds} seconds"),
+    let wait = |busy: &str| match wait_text(rejected.retry_after.as_deref()) {
+        Some(wait) => anyhow!("{busy}. Try again in {wait}"),
         None => anyhow!("{busy}. Try again in a moment"),
     };
     match (rejected.status, rejected.code.as_deref()) {
@@ -1845,25 +1965,13 @@ fn genius_failure(rejected: Rejection) -> anyhow::Error {
 }
 
 /// One request to Lyssna's Genius routes as the signed-in user.
-fn genius_call(client: &Client, request: RequestBuilder) -> Result<serde_json::Value> {
+fn genius_call(client: &Client, build: impl Fn() -> RequestBuilder) -> Result<serde_json::Value> {
     let Some(token) = access_token(client)? else {
         bail!(GENIUS_SIGN_IN);
     };
-    let response = keyed(request)
-        .bearer_auth(token)
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        let rejected = rejection(response);
-        if rejected.status == StatusCode::UNAUTHORIZED
-            && rejected.code.as_deref() != Some("invalid_key")
-        {
-            let mut cache = TOKENS.lock().unwrap_or_else(|error| error.into_inner());
-            forget_cached(&mut cache)?;
-        }
-        return Err(genius_failure(rejected));
-    }
-    Ok(response.json()?)
+    Ok(exchange(client, Some(&token), build)?
+        .map_err(genius_failure)?
+        .json()?)
 }
 
 /// A song's lyrics from Genius, with italic and bold marked as U+E000…U+E003;
@@ -1878,42 +1986,36 @@ pub fn genius_lyrics(
     if romanized {
         query.push(("romanized", "1"));
     }
-    genius_call(
-        client,
-        client.get(format!("{API}/v1/genius/lyrics")).query(&query),
-    )
+    genius_call(client, || {
+        client.get(format!("{API}/v1/genius/lyrics")).query(&query)
+    })
 }
 
 /// A song's lyrics beside Genius's English translation, both plain; `original`
 /// and `english` are null when it has none or is already in English.
 pub fn genius_translation(client: &Client, title: &str, artist: &str) -> Result<serde_json::Value> {
-    genius_call(
-        client,
+    genius_call(client, || {
         client
             .get(format!("{API}/v1/genius/translation"))
-            .query(&[("title", title), ("artist", artist)]),
-    )
+            .query(&[("title", title), ("artist", artist)])
+    })
 }
 
 /// The colours stored for these artists, which anyone may read.
 pub fn voice_colors(client: &Client, names: &[String]) -> Result<serde_json::Value> {
     ensure!((1..=100).contains(&names.len()), "Invalid singer names");
     let query: Vec<(&str, &str)> = names.iter().map(|name| ("name", name.as_str())).collect();
-    let response = keyed(client.get(format!("{API}/v1/voice-colors")).query(&query))
-        .send()
-        .context("Cannot reach Lyssna")?;
-    if !response.status().is_success() {
-        return Err(rejection(response).into_error());
-    }
-    Ok(response.json()?)
+    Ok(accepted(exchange(client, None, || {
+        client.get(format!("{API}/v1/voice-colors")).query(&query)
+    })?)?
+    .json()?)
 }
 
 /// Genius's sections, lyrics fixes or a fresh draft for the creator's lines.
 pub fn genius_align(client: &Client, body: &serde_json::Value) -> Result<serde_json::Value> {
-    genius_call(
-        client,
-        client.post(format!("{API}/v1/genius/align")).json(body),
-    )
+    genius_call(client, || {
+        client.post(format!("{API}/v1/genius/align")).json(body)
+    })
 }
 
 #[cfg(test)]
@@ -2009,6 +2111,12 @@ mod tests {
         ));
         assert!(!ok(ReviewMethod::Get, "/v1/me/submissions?status=all"));
         assert!(!ok(ReviewMethod::Get, "/v1/me/notifications?limit=999"));
+        assert!(ok(
+            ReviewMethod::Get,
+            &format!("/v1/me/notifications?limit=50&unread=true&before={id}")
+        ));
+        assert!(!ok(ReviewMethod::Get, "/v1/me/submissions?unread=true"));
+        assert!(!ok(ReviewMethod::Get, "/v1/me/notifications?before=x"));
         assert!(!ok(ReviewMethod::Post, "/v1/me/notifications"));
         assert!(!ok(ReviewMethod::Get, "/v1/users/someone"));
         assert!(ok(ReviewMethod::Put, "/v1/admin/syllables/words/beautiful"));
@@ -2101,6 +2209,42 @@ mod tests {
         ] {
             assert!(!super::ends_sign_in(&refused(status, code)), "{code}");
         }
+    }
+
+    #[test]
+    fn a_limited_route_waits_alone_and_longer_each_time() {
+        let route = |method, path: &str| {
+            super::route(
+                &method,
+                &url::Url::parse(&format!("{}{path}", super::API)).unwrap(),
+            )
+        };
+        let get = reqwest::Method::GET;
+        let id = "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
+        assert_eq!(
+            route(get.clone(), &format!("/v1/submissions/{id}?x=1")),
+            "GET /v1/submissions/*"
+        );
+        assert_ne!(
+            route(get.clone(), "/v1/queue"),
+            route(reqwest::Method::POST, "/v1/queue")
+        );
+        let first = super::next_pause(None, None);
+        assert_eq!(first, super::FIRST_PAUSE);
+        assert_eq!(super::next_pause(Some(first), None), first * 2);
+        assert_eq!(super::next_pause(Some(first), Some(5)).as_secs(), 5);
+        assert_eq!(
+            super::next_pause(Some(super::LONGEST_PAUSE), None),
+            super::LONGEST_PAUSE
+        );
+    }
+
+    #[test]
+    fn oversized_lyrics_are_refused_before_sending() {
+        let body = |size: usize| serde_json::json!({ "ttml": "a".repeat(size) });
+        assert!(super::check_size(&body(super::LARGEST_TTML)).is_ok());
+        assert!(super::check_size(&body(super::LARGEST_TTML + 1)).is_err());
+        assert!(super::check_size(&serde_json::json!({ "instrumental": true })).is_ok());
     }
 
     #[test]

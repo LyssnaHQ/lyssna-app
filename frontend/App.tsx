@@ -888,9 +888,7 @@ function App() {
     ignoredReviews.all,
   );
   const reviewWaiting = waitingIds.filter((id) => !ignoredReview[id]).length;
-  const unreadNotices = useNotifications().filter(
-    (entry) => !entry.read,
-  ).length;
+  const unreadNotices = useNotifications().unread;
   const [reviewCheck, setReviewCheck] = useState(0);
   useEffect(() => {
     if (!reviewer && panel === "review") setPanel("now");

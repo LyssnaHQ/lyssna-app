@@ -33,6 +33,17 @@ interface FeedbackEvent {
   at: string;
 }
 
+const changedListeners = new Set<() => void>();
+export function onFeedbackChanged(listener: () => void) {
+  changedListeners.add(listener);
+  return () => {
+    changedListeners.delete(listener);
+  };
+}
+/** Lyrics were sent, so the submissions shown are out of date. */
+export const feedbackChanged = () =>
+  changedListeners.forEach((listener) => listener());
+
 const get = <T>(path: string) =>
   rpc<T>("lyssna_review", { method: "get", path });
 
@@ -45,6 +56,9 @@ const hasDecision = (submission: ReviewSubmission) =>
   submission.status === "approved" ||
   submission.status === "changes_requested" ||
   !!submission.decision_note?.trim();
+/** Only an open submission takes new lyrics from the editor. */
+export const takesEdits = (submission: ReviewSubmission) =>
+  submission.status === "changes_requested" || submission.status === "pending";
 const newestFirst = (a: FeedbackItem, b: FeedbackItem) =>
   Date.parse(b.date) - Date.parse(a.date);
 

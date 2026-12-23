@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { rpc, subscribe as subscribeEvents } from "./bridge";
 
 export interface LyssnaNotification {
@@ -15,8 +15,19 @@ export interface LyssnaNotification {
   created_at: string;
 }
 
-const EMPTY: readonly LyssnaNotification[] = [];
-let entries = EMPTY;
+interface Snapshot {
+  entries: readonly LyssnaNotification[];
+  /** Every unread one on the account, loaded or not. */
+  unread: number;
+  /** The last one loaded, while older unread ones are left. */
+  before?: string;
+  failed?: boolean;
+}
+
+const PAGE = 200;
+const OLDER_PAGE = 50;
+const EMPTY: Snapshot = { entries: [], unread: 0 };
+let snapshot = EMPTY;
 let account: string | undefined;
 let knownAccount: string | null | undefined;
 let accountInFlight: Promise<string | null> | undefined;
@@ -26,9 +37,12 @@ let inFlight: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 const accountListeners = new Set<() => void>();
 
-const publish = (next: readonly LyssnaNotification[]) => {
-  if (entries === next) return;
-  entries = next;
+const countUnread = (entries: readonly LyssnaNotification[]) =>
+  entries.filter((entry) => !entry.read).length;
+
+const publish = (next: Snapshot) => {
+  if (snapshot === next) return;
+  snapshot = next;
   listeners.forEach((listener) => listener());
 };
 
@@ -63,9 +77,7 @@ export function cachedLyssnaAccountId(force = false): Promise<string | null> {
 
 const signedIn = () => cachedLyssnaAccountId().then((id) => id ?? undefined);
 
-export async function refreshNotifications(force = false) {
-  if (inFlight) return inFlight;
-  if (!force && Date.now() - changedAt < 30_000) return;
+async function load(before?: string) {
   const current = generation;
   const request = (async () => {
     const id = await signedIn();
@@ -75,16 +87,43 @@ export async function refreshNotifications(force = false) {
       publish(EMPTY);
     }
     if (!id) return;
-    const next = await rpc<unknown>("lyssna_review", {
+    const limit = before ? OLDER_PAGE : PAGE;
+    const answer = await rpc<{
+      entries: LyssnaNotification[];
+      unread?: number | null;
+    } | null>("lyssna_review", {
       method: "get",
-      path: "/v1/me/notifications?limit=200",
+      path: before
+        ? `/v1/me/notifications?limit=${limit}&unread=true&before=${before}`
+        : `/v1/me/notifications?limit=${limit}`,
     });
     if (current !== generation || account !== id) return;
-    if (!Array.isArray(next))
+    if (!Array.isArray(answer?.entries))
       throw new Error("Lyssna returned an invalid notification list.");
-    changedAt = Date.now();
-    publish(next as LyssnaNotification[]);
-  })();
+    const page = answer.entries;
+    const entries = before
+      ? [
+          ...new Map(
+            [...snapshot.entries, ...page].map((entry) => [entry.id, entry]),
+          ).values(),
+        ]
+      : page;
+    const loaded = countUnread(entries);
+    const unread = Math.max(answer.unread ?? loaded, loaded);
+    const last = page.at(-1)?.id;
+    if (!before) changedAt = Date.now();
+    publish({
+      entries,
+      unread,
+      before:
+        page.length === limit && unread > loaded && last !== before
+          ? last
+          : undefined,
+    });
+  })().catch((error) => {
+    if (current === generation) publish({ ...snapshot, failed: true });
+    throw error;
+  });
   inFlight = request;
   try {
     await request;
@@ -93,10 +132,38 @@ export async function refreshNotifications(force = false) {
   }
 }
 
+export async function refreshNotifications(force = false) {
+  if (inFlight) return inFlight;
+  if (!force && Date.now() - changedAt < 30_000) return;
+  return load();
+}
+
+export async function loadOlderNotifications() {
+  const current = generation;
+  await inFlight;
+  if (current === generation && snapshot.before) await load(snapshot.before);
+}
+
+/** Marks every matching notification read, on pages not loaded yet too. */
+export async function acknowledgeEvery(
+  matches: (entry: LyssnaNotification) => boolean,
+) {
+  const current = generation;
+  while (current === generation && snapshot.before) {
+    const { before } = snapshot;
+    await loadOlderNotifications();
+    if (snapshot.before === before) break;
+  }
+  if (current === generation)
+    await acknowledgeNotifications(
+      snapshot.entries.filter(matches).map((entry) => entry.id),
+    );
+}
+
 export async function acknowledgeNotifications(ids: readonly string[]) {
   const owner = account;
   const selected = new Set(ids);
-  const unread = entries
+  const unread = snapshot.entries
     .filter((entry) => !entry.read && selected.has(entry.id))
     .map((entry) => entry.id);
   // The API reads an empty list as "mark everything read".
@@ -110,11 +177,16 @@ export async function acknowledgeNotifications(ids: readonly string[]) {
   generation++;
   inFlight = undefined;
   changedAt = Date.now();
-  publish(
-    entries.map((entry) =>
-      selected.has(entry.id) ? { ...entry, read: true } : entry,
-    ),
+  const entries = snapshot.entries.map((entry) =>
+    selected.has(entry.id) ? { ...entry, read: true } : entry,
   );
+  const left = countUnread(entries);
+  const total = Math.max(left, snapshot.unread - unread.length);
+  publish({
+    entries,
+    unread: total,
+    before: total > left ? snapshot.before : undefined,
+  });
 }
 
 /** Polls the signed-in Lyssna account's notifications while the app runs. */
@@ -134,10 +206,14 @@ export function startNotifications() {
   });
   const timer = window.setInterval(refresh, 5 * 60_000);
   window.addEventListener("focus", refresh);
+  window.addEventListener("online", refresh);
+  document.addEventListener("visibilitychange", refresh);
   refresh();
   return () => {
     window.clearInterval(timer);
     window.removeEventListener("focus", refresh);
+    window.removeEventListener("online", refresh);
+    document.removeEventListener("visibilitychange", refresh);
     void stop.then((unlisten) => unlisten());
   };
 }
@@ -148,6 +224,23 @@ export function useNotifications() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => entries,
+    () => snapshot,
   );
+}
+
+/** `undefined` until it is known, `null` when signed out. */
+export function useLyssnaAccountId() {
+  const [id, setId] = useState(knownAccount);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      void cachedLyssnaAccountId().then((next) => live && setId(next));
+    read();
+    const stop = onLyssnaAccountChange(read);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
+  return id;
 }
