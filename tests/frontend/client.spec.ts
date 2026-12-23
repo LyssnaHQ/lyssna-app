@@ -22539,6 +22539,37 @@ test("TTML Creator fixes house-style text by itself", async ({ page }) => {
   ).toHaveText("I am just a lyric line number 1".split(" "));
 });
 
+test("TTML Creator lays right-to-left lines out the way they read", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  const card = creator.locator(".ttml-card").first();
+  const units = card.locator(".ttml-unit");
+  await expect(card).toHaveAttribute("dir", "ltr");
+  await units.first().click();
+  await page.keyboard.press("ArrowRight");
+  await expect(units.nth(1)).toHaveClass(/selected/);
+  await card.locator(".ttml-card-number").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Right to left" }).click();
+  await expect(card).toHaveAttribute("dir", "rtl");
+  const [first, second] = await Promise.all([
+    units.first().boundingBox(),
+    units.nth(1).boundingBox(),
+  ]);
+  expect(first!.x).toBeGreaterThan(second!.x);
+  await units.first().click();
+  await page.keyboard.press("ArrowLeft");
+  await expect(units.nth(1)).toHaveClass(/selected/);
+  await page.keyboard.press("ArrowRight");
+  await expect(units.first()).toHaveClass(/selected/);
+  if (process.env.RTL_SHOT)
+    await creator.screenshot({ path: process.env.RTL_SHOT });
+  await page.keyboard.press("Control+z");
+  await expect(card).toHaveAttribute("dir", "ltr");
+});
+
 test("TTML Creator leaves out the automatic tasks that are off", async ({
   page,
 }) => {

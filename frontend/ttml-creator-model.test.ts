@@ -66,6 +66,7 @@ import {
   moveEdge,
   panUnit,
   appendWords,
+  creatorDirection,
   joinHyphenated,
   dropTrailingSpace,
   formatTime,
@@ -2442,5 +2443,30 @@ describe("group 3 creator fixes", () => {
     expect(
       canSeed({ source: "Unison", lines: [], synced: true, instrumental: false }),
     ).toBe(false);
+  });
+});
+
+describe("line direction", () => {
+  const line = (text: string, direction?: "ltr" | "rtl"): CreatorLine => ({
+    units: [{ text, joined: false, start: 0, end: 500 }],
+    background: false,
+    opposite: false,
+    ...(direction && { direction }),
+  });
+
+  it("follows the script until it is set by hand", () => {
+    expect(creatorDirection(line("سلام"))).toBe("rtl");
+    expect(creatorDirection(line("hello"))).toBe("ltr");
+    expect(creatorDirection(line("hello", "rtl"))).toBe("rtl");
+  });
+
+  it("writes a direction the script doesn't give, and keeps it through text edits", () => {
+    const meta = { name: "Song", artists: [] };
+    expect(toTtml([line("سلام", "ltr")], meta)).toContain('tts:direction="ltr"');
+    expect(toTtml([line("hello")], meta)).not.toContain("tts:direction=");
+    expect(toLyrics([line("hello", "rtl")]).lines[0].direction).toBe("rtl");
+    expect(
+      keepTimings([line("hello", "rtl")], parseText("hello"))[0].direction,
+    ).toBe("rtl");
   });
 });

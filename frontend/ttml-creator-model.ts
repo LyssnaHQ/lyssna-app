@@ -21,7 +21,7 @@ import {
   type SongSection,
 } from "./song-parts";
 import { voiceStyleFor, voiceStyleIndex } from "./voice-colors";
-import { textDirection } from "./text-direction";
+import { type TextDirection, textDirection } from "./text-direction";
 import { voiceKey, voicePalette, type VoiceColors } from "./voice-palette";
 
 export interface CreatorUnit {
@@ -56,6 +56,8 @@ export interface CreatorLine {
   romanization?: string;
   /** A space typed after the last word, waiting for the next one. */
   spaceAfter?: boolean;
+  /** Set by hand when the script gives the wrong reading direction. */
+  direction?: TextDirection;
   /** The song section starting at this line, like "Chorus". Optional. */
   part?: string;
   /** Who sings that section, when the song has more than one artist. */
@@ -376,6 +378,10 @@ export function alignmentFromApi(answer: GeniusAlignment): GeniusAlignment {
   };
 }
 
+/** The way a line reads: set by hand, or told from its script. */
+export const creatorDirection = (line: CreatorLine): TextDirection =>
+  line.direction ?? textDirection(textOf(line));
+
 /** Puts in each line Genius sings that the draft leaves out, untimed,
  *  after the line the review names. */
 export function addMissing(
@@ -545,6 +551,7 @@ export function keepTimings(
     return match
       ? {
           ...line,
+          direction: match.direction,
           translation: match.translation,
           romanization: match.romanization,
           ...(match.lineTiming && { lineTiming: match.lineTiming }),
@@ -682,6 +689,10 @@ export function fromLyrics(
             : units,
         background: line.background,
         opposite: line.opposite,
+        ...(line.direction &&
+          line.direction !== textDirection(line.text) && {
+            direction: line.direction,
+          }),
         ...(lineTiming && { lineTiming }),
         ...(line.translation && { translation: line.translation }),
         ...(line.romanization &&
@@ -748,6 +759,7 @@ export function splitBrackets(
       ...(lineTimingOnly(line) && { lineTiming: line.lineTiming }),
       background: true,
       opposite: line.opposite,
+      ...(line.direction && { direction: line.direction }),
     }),
   );
   if (!main.length) {
@@ -1733,6 +1745,7 @@ export function breakLine(
     { ...line, units: dropEndComma(fresh(stay)) },
     {
       units: dropEndComma(fresh(moved)),
+      ...(line.direction && { direction: line.direction }),
       background: line.background,
       opposite: line.opposite,
     },
@@ -1769,6 +1782,7 @@ function picksToNewLine(
           ...kept,
           {
             units: dropEndComma(fresh),
+            ...(line.direction && { direction: line.direction }),
             background: line.background,
             opposite: line.opposite,
           },
@@ -2591,6 +2605,7 @@ export function toLyrics(lines: CreatorLine[]): Lyrics {
       words,
       background: line.background,
       opposite: line.background ? leadOpposite : line.opposite,
+      ...(line.direction && { direction: line.direction }),
       ...(lineStyle && { sung_by: lineStyle }),
       ...(starts && { section: starts.part }),
       ...(starts?.singer && { section_singer: starts.singer }),
@@ -2813,15 +2828,17 @@ export function toTtml(
       (lineTimingOnly(first)
         ? escape(textOf(first))
         : spans(first, false, (unit) => own(unit.sungBy))) + extras(first);
-    // Readers that follow TTML styling get each line's direction; Lyssna's
-    // own players read the same from the script.
-    const direction = textDirection(textOf(first));
+    // Readers that follow TTML styling get each line's direction. Lyssna's
+    // own players tell it from the script unless it was set by hand.
+    const direction = creatorDirection(first);
+    const declared =
+      direction === "rtl" || direction !== textDirection(textOf(first));
     const backgrounds = paragraph.lead
       ? paragraph.backgrounds
           .map((line) => {
             const span = lineSpan(line, true)!;
             const voice = own(line.sungBy);
-            const ownDirection = textDirection(textOf(line));
+            const ownDirection = creatorDirection(line);
             const text = lineTimingOnly(line)
               ? escape(textOf(line))
               : spans(line, false, (unit) =>
@@ -2833,7 +2850,7 @@ export function toTtml(
           })
           .join("")
       : "";
-    const p = `<p begin="${formatTime(begin)}" end="${formatTime(finish)}" ttm:agent="${agent}"${lineVoice ? ` lyssna:voice="${escape(lineVoice)}"` : ""}${standaloneBackground ? ' lyssna:background="true"' : ""}${direction === "rtl" ? ' tts:direction="rtl"' : ""} itunes:key="L${index + 1}">${lead}${backgrounds}</p>`;
+    const p = `<p begin="${formatTime(begin)}" end="${formatTime(finish)}" ttm:agent="${agent}"${lineVoice ? ` lyssna:voice="${escape(lineVoice)}"` : ""}${standaloneBackground ? ' lyssna:background="true"' : ""}${declared ? ` tts:direction="${direction}"` : ""} itunes:key="L${index + 1}">${lead}${backgrounds}</p>`;
     const last = sections.at(-1);
     if (!last || paragraph.section)
       sections.push({

@@ -513,9 +513,10 @@
   grid-template-columns: 44px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  padding: 8px 10px 8px 0;
+  padding-block: 8px;
+  padding-inline: 0 10px;
   border: 1px solid #ffffff14;
-  border-left: 3px solid #ffffff2e;
+  border-inline-start: 3px solid #ffffff2e;
   border-radius: 8px;
   background: #ffffff08;
   contain: layout style;
@@ -525,18 +526,18 @@
   cursor: pointer;
 }
 .ttml-card.current {
-  border-left-color: #1ed760;
+  border-inline-start-color: #1ed760;
   background: #ffffff0d;
 }
 .ttml-card.background {
-  border-left-style: dashed;
+  border-inline-start-style: dashed;
 }
 .ttml-card-number {
   position: relative;
   align-self: stretch;
   display: grid;
   place-items: center;
-  border-right: 1px solid #ffffff12;
+  border-inline-end: 1px solid #ffffff12;
   color: var(--muted);
   cursor: grab;
   font-size: 12px;
@@ -572,17 +573,17 @@
   font-size: 15px;
 }
 .ttml-creator .ttml-chip.joined {
-  margin-left: -3px;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+  margin-inline-start: -3px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
 }
 .ttml-creator
   :is(.ttml-chip-plain, .ttml-chip-stack):has(
     + :is(.ttml-chip-plain, .ttml-chip-stack) > .ttml-chip.joined
   )
   > .ttml-chip {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 .ttml-creator .ttml-chip-add {
   field-sizing: content;
@@ -682,8 +683,10 @@
   transition: none;
 }
 .ttml-creator .ttml-unit + .ttml-unit:not(.joined) {
-  border-left: 1px solid #ffffff12;
-  border-radius: 0 6px 6px 0;
+  border-inline-start: 1px solid #ffffff12;
+  border-radius: 6px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
 }
 .ttml-creator .ttml-unit.selected {
   box-shadow: inset 0 0 0 1px #ffffffb3;
@@ -704,6 +707,7 @@
     inset 0 -4px #62e891;
 }
 .ttml-creator .ttml-unit.live .ttml-pill {
+  direction: ltr;
   background: #0000004d;
   color: #c9f7da;
 }
@@ -1139,6 +1143,9 @@
 .ttml-creator .dragging {
   opacity: 0.4;
 }
+.ttml-card[dir="rtl"] {
+  --ttml-flow: -1;
+}
 .ttml-card.drop-before,
 .ttml-part.drop-before {
   box-shadow: 0 -2px 0 #fff;
@@ -1154,10 +1161,10 @@
   background: #fff;
 }
 .ttml-creator .ttml-chip.drop-before {
-  box-shadow: -3px 0 0 #fff;
+  box-shadow: calc(var(--ttml-flow, 1) * -3px) 0 0 #fff;
 }
 .ttml-creator .ttml-chip.drop-after {
-  box-shadow: 3px 0 0 #fff;
+  box-shadow: calc(var(--ttml-flow, 1) * 3px) 0 0 #fff;
 }
 .ttml-creator .ttml-chip.drop-space,
 .ttml-creator .ttml-space.drop-word {
@@ -1172,10 +1179,10 @@
   gap: 2px;
 }
 .ttml-chip-stack:has(> .ttml-chip.joined) {
-  margin-left: -3px;
+  margin-inline-start: -3px;
 }
 .ttml-chip-stack > .ttml-chip.joined {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 .ttml-chips:has(.ttml-chip-stack) {
   align-items: flex-start;
@@ -2620,10 +2627,10 @@
   box-shadow: inset 0 0 0 1px #ffffff59;
 }
 .ttml-creator .ttml-unit.drop-before {
-  box-shadow: -3px 0 0 #fff;
+  box-shadow: calc(var(--ttml-flow, 1) * -3px) 0 0 #fff;
 }
 .ttml-creator .ttml-unit.drop-after {
-  box-shadow: 3px 0 0 #fff;
+  box-shadow: calc(var(--ttml-flow, 1) * 3px) 0 0 #fff;
 }
 .ttml-card.drop-end .ttml-cells::after {
   content: "";
@@ -2633,7 +2640,7 @@
 }
 .ttml-cells .ttml-chip-add {
   align-self: center;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   max-width: calc(100% - 6px);
 }
 .ttml-tour {

@@ -107,7 +107,27 @@ export const geniusAlign = (track: Track, request: AlignRequest) =>
     },
   }).then((answer) => {
     learnVoiceColors(answer.voice_colors);
-    return { ...alignmentFromApi(answer), genius_song: answer.genius_song };
+    const aligned = alignmentFromApi(answer);
+    // Lyssna's answer leaves out what only the editor knows about a line.
+    const directed = (line: CreatorLine, from?: number) => {
+      const direction = request.lines?.[from ?? -1]?.direction;
+      return direction ? { ...line, direction } : line;
+    };
+    return {
+      ...aligned,
+      lines: aligned.lines.map((line, at) =>
+        directed(line, aligned.sources?.[at]),
+      ),
+      changes: aligned.changes && {
+        ...aligned.changes,
+        differs: aligned.changes.differs?.map((each) =>
+          each.fixed
+            ? { ...each, fixed: directed(each.fixed, each.line) }
+            : each,
+        ),
+      },
+      genius_song: answer.genius_song,
+    };
   });
 
 /** Wording for a failed Genius request: a sign-in or wait on its own,

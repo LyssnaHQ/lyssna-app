@@ -67,6 +67,8 @@ import {
   Check,
   LoaderCircle,
   WandSparkles,
+  PilcrowLeft,
+  PilcrowRight,
 } from "lucide-react";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
 import { feedbackChanged } from "./submission-feedback";
@@ -162,6 +164,7 @@ import {
   splitJapanese,
   readingsFrom,
   insertBlankLine,
+  creatorDirection,
   joinHyphenated,
   cursorAt,
   keepTimings,
@@ -429,7 +432,8 @@ const firstHalf = (event: ReactDragEvent, vertical: boolean) => {
   const box = event.currentTarget.getBoundingClientRect();
   return vertical
     ? event.clientY < box.top + box.height / 2
-    : event.clientX < box.left + box.width / 2;
+    : event.clientX < box.left + box.width / 2 !==
+        event.currentTarget.matches(":dir(rtl)");
 };
 
 function readStorage(key: string): string | null {
@@ -3366,6 +3370,29 @@ export function TtmlCreator({
           run: () => setLines(clearLines(lines, new Set([index]))),
         },
       ],
+      (
+        [
+          [undefined, "Direction from the script", Languages],
+          ["ltr", "Left to right", PilcrowRight],
+          ["rtl", "Right to left", PilcrowLeft],
+        ] as const
+      ).map(([direction, label, icon]) => ({
+        label,
+        icon,
+        checked: line.direction === direction,
+        run: () => {
+          const { direction: _, ...rest } = line;
+          setLines(
+            lines.map((each, at) =>
+              at === index
+                ? direction
+                  ? { ...rest, direction }
+                  : rest
+                : each,
+            ),
+          );
+        },
+      })),
       [
         {
           label: "Delete line",
@@ -4316,9 +4343,11 @@ export function TtmlCreator({
         seek(read() + 3000);
       else if (!showSync && !event.key.startsWith("Arrow")) handled = false;
       else {
+        const line = lines[cursor.line];
+        const rtl = !!line && creatorDirection(line) === "rtl";
         const arrows: Record<string, KeyAction> = {
-          ArrowLeft: "previous",
-          ArrowRight: "following",
+          ArrowLeft: rtl ? "following" : "previous",
+          ArrowRight: rtl ? "previous" : "following",
           ArrowUp: "lineUp",
           ArrowDown: "lineDown",
           Backspace: "clear",
@@ -6446,6 +6475,7 @@ export function TtmlCreator({
                   <div
                     ref={windowed ? watchLine : undefined}
                     data-line={lineIndex}
+                    dir={creatorDirection(line)}
                     {...pickProps(lineIndex)}
                     onContextMenu={(event) => openLineMenu(event, lineIndex)}
                     className={`ttml-card ttml-line${voiceClass(VOICE_CLASS, lineVoices[lineIndex] ?? -1)}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${cursor.line === lineIndex ? " current" : ""}${line.units.length ? "" : " empty"}${playingLine === lineIndex || liveWords.singing.has(lineIndex) ? " playing" : ""}${picked.has(lineIndex) ? " picked" : ""}${drag?.kind === "line" && drag.selected.has(lineIndex) ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
