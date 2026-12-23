@@ -329,6 +329,7 @@ export interface Settings {
   update_channel?: "stable" | "nightly";
   keep_playing_on_close?: boolean;
   cinema_lyrics?: boolean;
+  lyrics_popout_button?: boolean;
   crossfade?: boolean;
   crossfade_seconds?: number;
   audio_quality?: AudioQuality;

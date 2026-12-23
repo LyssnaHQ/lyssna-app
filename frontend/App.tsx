@@ -8841,14 +8841,16 @@ function PlayerBar({
             <CinemaIcon />
           </button>
         )}
-        <button
-          className="icon-button"
-          title="Lyrics popout"
-          aria-label="Lyrics popout"
-          onClick={() => void rpc("open_lyrics_popout").catch(() => {})}
-        >
-          <PopoutIcon />
-        </button>
+        {state.settings.lyrics_popout_button !== false && (
+          <button
+            className="icon-button"
+            title="Lyrics popout"
+            aria-label="Lyrics popout"
+            onClick={() => void rpc("toggle_lyrics_popout").catch(() => {})}
+          >
+            <PopoutIcon />
+          </button>
+        )}
         {onTtml && (
           <button
             className={`icon-button ttml-button ${ttmlActive ? "active" : ""}`}

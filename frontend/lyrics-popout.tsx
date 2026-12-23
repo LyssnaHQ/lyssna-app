@@ -18,6 +18,7 @@ import {
 import { Ambience, useBackgroundBrightness } from "./ambience";
 import { useMotionCover } from "./motion-cover";
 import {
+  DJPresentation,
   LyricsDisplay,
   NO_LYRICS,
   useLyricClock,
@@ -57,6 +58,13 @@ export function LyricsPopout() {
     }, 2000);
   };
   useEffect(() => () => clearTimeout(sleep.current), []);
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") void getCurrentWindow().close();
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, []);
   const track = state.playback.item;
   useEffect(() => {
     document.title = track ? `${track.name} · Lyrics` : "Lyssna Lyrics";
@@ -135,19 +143,23 @@ export function LyricsPopout() {
       >
         <X size={18} />
       </button>
-      <header className="lyrics-popout-title" data-tauri-drag-region>
-        <strong>
-          <bdi>{track?.name ?? "Nothing playing"}</bdi>
-        </strong>
-        {track && (
-          <span>
-            {year && `${year} · `}
-            {track.artists.map((artist) => artist.name).join(", ")}
-          </span>
-        )}
-      </header>
+      {!state.narrating && (
+        <header className="lyrics-popout-title" data-tauri-drag-region>
+          <strong>
+            <bdi>{track?.name ?? "Nothing playing"}</bdi>
+          </strong>
+          {track && (
+            <span>
+              {year && `${year} · `}
+              {track.artists.map((artist) => artist.name).join(", ")}
+            </span>
+          )}
+        </header>
+      )}
       <main className="lyrics-popout-lyrics" data-tauri-drag-region>
-        {lyrics && !lyrics.instrumental ? (
+        {state.narrating ? (
+          <DJPresentation playing={state.playback.is_playing} />
+        ) : lyrics && !lyrics.instrumental ? (
           <PopoutLyrics
             state={state}
             lyrics={lyrics}
@@ -169,10 +181,12 @@ export function LyricsPopout() {
           </p>
         )}
       </main>
-      <PopoutSeek
-        state={state}
-        onSeek={(ms) => play({ command: "seek", positionMs: ms })}
-      />
+      {!state.narrating && (
+        <PopoutSeek
+          state={state}
+          onSeek={(ms) => play({ command: "seek", positionMs: ms })}
+        />
+      )}
       <div
         className="lyrics-popout-controls"
         onPointerEnter={() => (holding.current = true)}

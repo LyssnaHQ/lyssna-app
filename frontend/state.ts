@@ -259,6 +259,7 @@ export const emptyState: AppState = {
     fullscreen_remember_state: false,
     fullscreen_f_shortcut: false,
     settings_remember_place: true,
+    lyrics_popout_button: true,
     show_connection_status: false,
     ui_font: "",
     lyric_font: "",

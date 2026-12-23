@@ -440,6 +440,7 @@ pub struct Settings {
     /// in a window of their own, as the pixels-spicy-lyrics fork's Cinema
     /// Lyrics Window. Off by default, as there.
     pub cinema_lyrics: bool,
+    pub lyrics_popout_button: bool,
     /// Songs overlap when one runs into the next, as Spotify's Crossfade
     /// songs: off by default, 1 to 12 seconds, 5 unless chosen.
     pub crossfade: bool,
@@ -628,6 +629,7 @@ impl Default for Settings {
             update_channel: "stable".into(),
             keep_playing_on_close: false,
             cinema_lyrics: false,
+            lyrics_popout_button: true,
             crossfade: false,
             crossfade_seconds: 5,
             audio_quality: AudioQuality::VeryHigh,

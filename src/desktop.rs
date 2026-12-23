@@ -11339,14 +11339,18 @@ async fn toggle_cinema_lyrics(app: tauri::AppHandle) -> std::result::Result<(), 
 }
 /// Spicy Lyrics' popup lyrics: the lyrics in their own small window that
 /// stays above others, opened again from where it was last closed. The page
-/// is Lyssna's own, in its lyrics popout view.
+/// is Lyssna's own, in its lyrics popout view. Its button also closes it.
 #[tauri::command]
-async fn open_lyrics_popout(app: tauri::AppHandle) -> std::result::Result<(), String> {
+async fn toggle_lyrics_popout(app: tauri::AppHandle) -> std::result::Result<(), String> {
     const LABEL: &str = "lyrics-popout";
     let result = || -> Result<()> {
         if let Some(window) = app.get_webview_window(LABEL) {
-            window.unminimize()?;
-            window.set_focus()?;
+            if window.is_minimized()? {
+                window.unminimize()?;
+                window.set_focus()?;
+            } else {
+                window.close()?;
+            }
             return Ok(());
         }
         webview_window(
@@ -13576,7 +13580,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             resume_after_restart,
             take_link,
             window_fullscreen,
-            open_lyrics_popout,
+            toggle_lyrics_popout,
             toggle_cinema_lyrics,
             artist_discography,
             jam,

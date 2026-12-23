@@ -18669,7 +18669,7 @@ test("Space Gravity over a canvas uses the left side too", async ({ page }) => {
   expect(leftShare).toBeGreaterThan(0.3);
 });
 
-test("the Lyrics popout button opens the popout window", async ({ page }) => {
+test("the Lyrics popout button toggles the popout and can be hidden", async ({ page }) => {
   await startClient(page);
   await page
     .locator(".player-bar")
@@ -18679,7 +18679,44 @@ test("the Lyrics popout button opens the popout window", async ({ page }) => {
     .poll(() =>
       page.evaluate(() =>
         (window as any).__clientTest.commands.some(
-          (entry: any) => entry.command === "open_lyrics_popout",
+          (entry: any) => entry.command === "toggle_lyrics_popout",
+        ),
+      ),
+    )
+    .toBe(true);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({ type: "settings", settings }),
+    { ...emptyState.settings, lyrics_popout_button: false },
+  );
+  await expect(
+    page.getByRole("button", { name: "Lyrics popout", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("the lyrics popout shows the DJ speaking and closes on Escape", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.goto("/?view=lyrics-popout");
+  const popout = page.locator(".lyrics-popout");
+  await expect(popout.locator(".lyrics-popout-title")).toBeVisible();
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({ type: "narration", active: true }),
+  );
+  await expect(popout.getByRole("heading", { name: "DJ" })).toBeVisible();
+  await expect(popout.locator(".lyrics-popout-title")).toHaveCount(0);
+  await expect(popout.getByLabel("Seek position")).toHaveCount(0);
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({ type: "narration", active: false }),
+  );
+  await expect(popout.locator(".lyrics-popout-title")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__clientTest.commands.some(
+          (entry: any) => entry.command === "plugin:window|close",
         ),
       ),
     )

@@ -1483,6 +1483,12 @@ export function SettingsWindow({
       "cinema window external popup big",
     ),
     flag(
+      "lyrics_popout_button",
+      "Lyrics popout button",
+      "Show the button that opens lyrics in a small window on top.",
+      "popout pop-out popup window mini playbar button hide",
+    ),
+    flag(
       "lyrics_compact",
       "Compact lyrics",
       "Use the narrow lyrics layout at any window size.",
@@ -2983,7 +2989,7 @@ export function SettingsWindow({
         "glass_seek",
       ),
     ],
-    ["Views", "Separate windows", rowsFor("cinema_lyrics")],
+    ["Views", "Separate windows", rowsFor("cinema_lyrics", "lyrics_popout_button")],
     [
       "Views",
       "Now Playing sidebar",

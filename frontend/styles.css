@@ -9177,6 +9177,28 @@ button.contributor-avatar {
   font-weight: 700;
   color: light-dark(rgb(0 0 0 / 0.7), rgb(255 255 255 / 0.7));
 }
+.lyrics-popout-lyrics:has(> .dj-presentation) {
+  grid-row: 1 / -1;
+}
+.lyrics-popout-lyrics > .dj-presentation {
+  margin: auto;
+  gap: 20px;
+}
+.lyrics-popout-lyrics .dj-art {
+  width: 96px;
+  border-radius: 10px;
+}
+.lyrics-popout-lyrics .dj-presentation :is(h2, p) {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.lyrics-popout-lyrics .dj-presentation h2 {
+  font-size: 32px;
+}
+.lyrics-popout-lyrics .dj-presentation p {
+  margin-top: 14px;
+  font-size: 18px;
+}
 .lyrics-popout-seek {
   display: flex;
   flex-direction: column;
