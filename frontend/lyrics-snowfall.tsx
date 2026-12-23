@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { rpc } from "./bridge";
 import { cappedFps } from "./frame-cap";
 import type { SeasonalSettings } from "./new-year";
+import { intervalAt, useSongAnalysis } from "./song-analysis";
 import type { Line } from "./types";
 
 function snowflake() {
@@ -34,20 +35,25 @@ function lastStartBefore(starts: number[], ms: number) {
 }
 
 /** Snow drifting behind the lyrics. With React to music it brightens,
- *  drifts and falls faster with the bass, or with each sung line when
- *  this computer isn't the one playing. */
+ *  drifts and falls faster with the bass. When another device plays, it
+ *  follows the song's beats instead, or each sung line if those are
+ *  unknown. */
 export function LyricsSnowfall({
   settings,
   playing,
   lines,
   read,
+  uri,
 }: {
   settings: SeasonalSettings;
   playing: boolean;
   lines?: Line[];
   /** Song time in ms, as the lyrics see it. */
   read?: () => number;
+  /** The song, when another device plays it. */
+  uri?: string;
 }) {
+  const beats = useSongAnalysis(uri, settings.music)?.beats;
   const surface = useRef<HTMLCanvasElement>(null);
   const cues = useMemo(
     () =>
@@ -62,8 +68,8 @@ export function LyricsSnowfall({
         .sort((a, b) => a - b),
     [lines],
   );
-  const playback = useRef({ playing, cues, read, settings });
-  playback.current = { playing, cues, read, settings };
+  const playback = useRef({ playing, cues, read, settings, beats });
+  playback.current = { playing, cues, read, settings, beats };
   const redraw = useRef<() => void>(undefined);
   useEffect(() => {
     redraw.current?.();
@@ -103,7 +109,7 @@ export function LyricsSnowfall({
     let active = true;
 
     // The spectrum only exists while this computer plays; elsewhere the
-    // sung lines set the beat.
+    // song's analysis or sung lines set the beat.
     const poll = (now: number) => {
       if (polling || now - lastPoll < 66) return;
       polling = true;
@@ -128,8 +134,13 @@ export function LyricsSnowfall({
         });
     };
     const pulseAt = (now: number) => {
-      const { playing, cues, read } = playback.current;
+      const { playing, cues, read, beats } = playback.current;
       if (!playing) return 0;
+      if (beats && read) {
+        const second = read() / 1000;
+        const beat = intervalAt(beats, second);
+        return beat ? Math.max(0, 1 - (second - beat.start) / 0.25) ** 2 : 0;
+      }
       poll(now);
       if (bass !== undefined) return bass;
       if (!read || !cues.length) return 0;

@@ -286,6 +286,7 @@ export function SeasonalEffects({
       playing={playing}
       lines={lines}
       read={read}
+      uri={elsewhere ? trackKey : undefined}
     />
   ) : null;
   if (!midnight) return flakes;
