@@ -3148,9 +3148,9 @@ export function SettingsWindow({
                 <p>This cannot be undone.</p>
                 <p>
                   <strong>Reset all settings</strong> restores defaults for
-                  preferences and song offsets. Your accounts, sign-ins,
-                  downloads, playlist folders and saved animator presets
-                  stay.
+                  preferences, song offsets and the Lyrics Creator's options
+                  and shortcuts. Your accounts, sign-ins, downloads, playlist
+                  folders, saved animator presets and Creator drafts stay.
                 </p>
               </div>
               {resetError && (

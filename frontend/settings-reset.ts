@@ -27,6 +27,41 @@ const KEPT = [
   "webview_mixer_volume",
 ] as const;
 
+/** The Lyrics Creator's own preferences. Everything else it stores is work:
+ *  drafts, tapped tempos, learned splits, disputes and the author name. */
+export const CREATOR_PREFERENCES = [
+  "automate-new-drafts",
+  "timing-assistance",
+  "auto-detect-bpm",
+  "spectrogram",
+  "sync-roman",
+  "offset",
+  "classic-tabs",
+  "predict-after-pause",
+  "suggest-duet",
+  "duet-primary-share",
+  "auto-split-new-drafts",
+  "show-fix-ing-splits",
+  "replay-on-double-click",
+  "word-roman",
+  "beat-divide",
+  "keys",
+  "metronome",
+  "split-options",
+  "replace-options",
+  "show-preview",
+  "spectrum-palette",
+  "spectrum-color-stops",
+  "spectrum-height",
+  "spectrum-gain",
+  "spectrum-follow",
+  "spectrum-center",
+  "spectrum-every-line",
+  "spectrum-pitch-scale",
+  "spectrum-volume-scale",
+  "spectrum-zoom",
+].map((name) => `lyssna.ttml-${name}`);
+
 function keptSettings(current: Settings) {
   const source = current as unknown as Record<string, unknown>;
   const kept: Record<string, unknown> = {};
@@ -39,6 +74,7 @@ function keptSettings(current: Settings) {
 
 /** The native side fills every field left out with its default and sends
  *  the result back as a settings event. */
-export function resetSettings(current: Settings) {
-  return rpc("save_settings", { settings: keptSettings(current) });
+export async function resetSettings(current: Settings) {
+  await rpc("save_settings", { settings: keptSettings(current) });
+  for (const key of CREATOR_PREFERENCES) localStorage.removeItem(key);
 }
