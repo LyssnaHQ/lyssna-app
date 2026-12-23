@@ -5182,12 +5182,12 @@ test("lyrics wrap at narrow widths; countdown and unsung syllables follow song t
     track.uri,
   );
   // Unsung syllables carry no sung fill.
-  expect(["", "-20%"]).toContain(
+  expect(["", "-0.2"]).toContain(
     await page
       .locator(".lyric-syllable")
       .last()
       .evaluate((element) =>
-        element.style.getPropertyValue("--gradient-position"),
+        element.style.getPropertyValue("--gradient-ratio"),
       ),
   );
   expect(
@@ -5256,7 +5256,7 @@ test("simple lyrics mode fills words softly without scale or glow", async ({
       (element, name) => (element as HTMLElement).style.getPropertyValue(name),
       name,
     );
-  await expect.poll(() => style("--gradient-position")).toBe("10%");
+  await expect.poll(() => style("--gradient-ratio")).toBe("0.1");
   expect(await style("scale")).toBe("");
   expect(await style("--glow")).toBe("");
   await expect.poll(() => style("translate")).toMatch(/^0(px)? -0\.0\d+em$/);
@@ -7965,7 +7965,7 @@ test("Space Gravity shares normal syllable joins and held-letter timing", async 
   const fills = () =>
     letters.evaluateAll((nodes) =>
       nodes.map((node) =>
-        (node as HTMLElement).style.getPropertyValue("--gradient-position"),
+        (node as HTMLElement).style.getPropertyValue("--gradient-ratio"),
       ),
     );
   await expect.poll(async () => (await fills()).every(Boolean)).toBe(true);
@@ -8454,7 +8454,7 @@ test("Space Gravity words keep drifting while the song plays", async ({
             sum +
             (parseFloat(
               (element as HTMLElement).style.getPropertyValue(
-                "--gradient-position",
+                "--gradient-ratio",
               ),
             ) || 0),
           0,
@@ -8696,7 +8696,7 @@ test("romanization shows under each line by default and in place in the preview"
     .poll(() =>
       sung
         .first()
-        .evaluate((node) => node.style.getPropertyValue("--gradient-position")),
+        .evaluate((node) => node.style.getPropertyValue("--gradient-ratio")),
     )
     .not.toBe("");
   // A line already in Latin letters gets no second row.
@@ -8960,6 +8960,7 @@ test("flat paragraph lyrics gain estimated word timing and revert when disabled"
   const button = page
     .getByRole("toolbar", { name: "Lyrics" })
     .getByTitle("Experimental word sync", { exact: true });
+  await page.locator(".lyrics-page").dispatchEvent("mousemove");
   await button.click();
   await expect(page.locator(".lyrics-page .lyrics-display")).not.toHaveClass(
     /static-lyrics/,
@@ -29451,4 +29452,41 @@ test("undoing Clear brings back the credit, and uploads leave out a linked video
   });
   expect(sent.ttml).toMatch(/begin="(00:0?)?0?3\.000s?"/);
   expect(sent.ttml).not.toMatch(/begin="(00:0?)?0?4\.500s?"/);
+});
+
+test("settings with a list can be pinned to the lyrics toolbar", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "Lyrics");
+  await page
+    .getByRole("button", { name: "Pin Translations to the lyrics toolbar" })
+    .click();
+  await openSettings(page, "Effects");
+  await page
+    .getByRole("button", { name: "Pin Animator Presets to the lyrics toolbar" })
+    .click();
+  await page.screenshot({ path: "target/diagnostics/pins-settings.png" });
+  await page.keyboard.press("Escape");
+  await showLyrics(page);
+  const toolbar = page.getByRole("toolbar", { name: "Lyrics" });
+  await page.locator(".lyrics-page").dispatchEvent("mousemove");
+  const animator = toolbar.getByTitle("Animator Presets", { exact: true });
+  await animator.click();
+  const menu = page.getByRole("menu", { name: "Animator Presets" });
+  await expect(menu.getByRole("menuitemradio", { checked: true })).toBeFocused();
+  await page.screenshot({ path: "target/diagnostics/pins-menu.png" });
+  await menu.getByRole("menuitemradio", { name: "Bouncy Lyrics" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(animator).toHaveClass(/active/);
+  await expect(page.locator("[data-animator]").first()).toHaveAttribute(
+    "data-animator",
+    "Bouncy",
+  );
+  const translations = toolbar.getByTitle("Translations", { exact: true });
+  await translations.click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(translations).toHaveClass(/active/);
+  await expect(translations).toBeFocused();
 });

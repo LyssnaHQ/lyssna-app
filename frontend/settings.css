@@ -1772,6 +1772,9 @@
   display: inline-flex;
   align-items: center;
 }
+.setting-pin-group > .settings-select {
+  margin-left: 8px;
+}
 
 .settings-transfer {
   display: grid;

@@ -89,6 +89,41 @@ export const VisualiserIcon = () => (
   </Icon>
 );
 
+/** Three sliders; their knobs part on hover. */
+export const AnimatorIcon = () => (
+  <Icon name="animator" strokeWidth={1.8}>
+    <path d="M3 5h18M3 12h18M3 19h18" />
+    <path className="part-knob" d="M14 3v4" />
+    <path className="part-knob" d="M8 10v4" />
+    <path className="part-knob" d="M16 17v4" />
+  </Icon>
+);
+
+export const StylingIcon = () => (
+  <Icon name="styling" strokeWidth={1.8}>
+    <path d="m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16" />
+    <path d="M22 9v7" />
+    <path d="M3.304 13h6.392" />
+    <circle cx="18.5" cy="12.5" r="3.5" />
+  </Icon>
+);
+
+export const FontIcon = () => (
+  <Icon name="font" strokeWidth={1.8}>
+    <path d="M12 4v16" />
+    <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" />
+    <path d="M9 20h6" />
+  </Icon>
+);
+
+export const LanguageIcon = () => (
+  <Icon name="language" strokeWidth={1.8}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+    <path d="M2 12h20" />
+  </Icon>
+);
+
 /** Effects that can be pinned to the lyrics toolbar from Settings. */
 export const PINNABLE_EFFECTS = {
   space_gravity: { label: "Space Gravity", Icon: GravityIcon },

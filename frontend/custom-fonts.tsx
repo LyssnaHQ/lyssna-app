@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { PinButton } from "./quick-effects";
 import { RotateCcw } from "lucide-react";
 import type { Settings } from "./types";
 import { SettingRow } from "./setting-row";
-type StoredFont = { family: string; name: string; data: Blob };
+export type StoredFont = { family: string; name: string; data: Blob };
 /** Fonts imported before the rename to Lyssna live in this database. */
 const LEGACY_DATABASE = "spotiflex-fonts";
 /** Custom font families: `LyssnaFont_<sha256>`, or the pre-rename
@@ -65,7 +66,7 @@ async function importLegacyFonts(db: IDBDatabase) {
   }
   indexedDB.deleteDatabase(LEGACY_DATABASE);
 }
-async function storedFonts() {
+export async function storedFonts() {
   return allFonts(await openFonts());
 }
 const loaded = new Map<string, Promise<void>>();
@@ -141,7 +142,7 @@ export function useAppFonts(
     "--lyric-detail-font": lyrics,
   } as CSSProperties;
 }
-const systemFonts = [
+export const systemFonts = [
   "Segoe UI",
   "Arial",
   "Georgia",
@@ -291,6 +292,13 @@ export function FontSettings({
                 >
                   <RotateCcw size={15} aria-hidden="true" />
                 </button>
+              )}
+              {key === "lyric_font" && (
+                <PinButton
+                  id="lyric_font"
+                  settings={settings}
+                  onSettings={onSettings}
+                />
               )}
               <datalist id={`${key}-fonts`}>
                 <option value="Default" />

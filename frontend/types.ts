@@ -312,6 +312,7 @@ export interface Settings {
     | "space_gravity"
     | "lyrics_highlighter"
     | "lyrics_visualiser"
+    | import("./quick-effects").PickerId
   )[];
   ui_font?: string;
   ui_zoom_percent?: number;

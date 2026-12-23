@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { rpc } from "./bridge";
 import { SettingRow } from "./setting-row";
@@ -40,8 +40,10 @@ export function AnimatorPresetRow({
   animator = {},
   onChange,
   onManage,
+  children,
 }: {
   animator?: AnimatorSettings;
+  children?: ReactNode;
   onChange: (animator: AnimatorSettings) => void;
   onManage: () => void;
 }) {
@@ -53,6 +55,7 @@ export function AnimatorPresetRow({
       keywords="animator preset default apple music style bouncy bounce custom tuning spring"
     >
       <span className="animator-preset-control">
+        {children}
         <select
           className="settings-select"
           aria-label="Animator preset"

@@ -5,7 +5,14 @@ import { gibberishLine, gibberishSyllables } from "./gibberish";
 /** Unique word filters: lyrics in sentence case, every word in lower or
  *  upper case, or respelled as gibberish (see gibberish.ts).
  *  Translations and readings are left alone. */
-export type WordFilter = "off" | "sentence" | "gibberish" | "lower" | "upper";
+export const WORD_FILTERS = [
+  ["off", "Off"],
+  ["sentence", "Sentence case"],
+  ["gibberish", "Gibberish"],
+  ["lower", "all lowercase"],
+  ["upper", "ALL UPPERCASE"],
+] as const;
+export type WordFilter = (typeof WORD_FILTERS)[number][0];
 
 const filtered = {
   sentence: new WeakMap<Lyrics, Lyrics>(),

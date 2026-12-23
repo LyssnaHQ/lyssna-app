@@ -83,6 +83,12 @@ import { animateLayout, slideSidePanel } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
 import { controlSongVideo, useSongVideo } from "./song-video";
 import {
+  pickerActive,
+  PINNABLE_PICKERS,
+  QuickEffectMenu,
+  type PickerId,
+} from "./quick-effects";
+import {
   CinemaIcon,
   PopoutIcon,
   CompactIcon,
@@ -832,6 +838,10 @@ function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [ttmlOpen, setTtmlOpen] = useState<false | "load" | "database">(false);
   const [songSource, setSongSource] = useState<string | null>(null);
+  const [quickMenu, setQuickMenu] = useState<{
+    id: PickerId;
+    anchor: HTMLElement;
+  } | null>(null);
   const [sourceMenu, setSourceMenu] = useState<{
     x: number;
     y: number;
@@ -5134,9 +5144,30 @@ function App() {
                     );
                   })}
                   {(state.settings.pinned_lyric_effects ?? []).map((key) => {
-                    const effect = PINNABLE_EFFECTS[key];
-                    if (!effect) return null;
-                    const on = !!state.settings[key];
+                    if (key in PINNABLE_PICKERS) {
+                      const id = key as PickerId;
+                      const { label, Icon } = PINNABLE_PICKERS[id];
+                      const open = quickMenu?.id === id;
+                      return (
+                        <button
+                          key={id}
+                          className={`icon-button ${open || pickerActive(id, state.settings) ? "active" : ""}`}
+                          data-icon={id}
+                          title={label}
+                          aria-haspopup="menu"
+                          aria-expanded={open}
+                          onClick={(event) =>
+                            setQuickMenu({ id, anchor: event.currentTarget })
+                          }
+                        >
+                          <Icon />
+                        </button>
+                      );
+                    }
+                    if (!(key in PINNABLE_EFFECTS)) return null;
+                    const toggle = key as keyof typeof PINNABLE_EFFECTS;
+                    const effect = PINNABLE_EFFECTS[toggle];
+                    const on = !!state.settings[toggle];
                     return (
                       <button
                         key={key}
@@ -6885,6 +6916,15 @@ function App() {
           settings={state.settings}
           onSettings={updateSettings}
           onClose={() => setTimingMenu(null)}
+        />
+      )}
+      {quickMenu && (
+        <QuickEffectMenu
+          id={quickMenu.id}
+          anchor={quickMenu.anchor}
+          settings={state.settings}
+          onSettings={updateSettings}
+          onClose={() => setQuickMenu(null)}
         />
       )}
       {sourceMenu && (

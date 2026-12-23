@@ -4705,6 +4705,16 @@ small {
 .toolbar-icon-visualiser .part-level {
   transform-origin: center bottom;
 }
+.lyrics-toolbar:not(.reduce-motion *)
+  [data-icon="animator"]:is(:hover, :focus-visible)
+  .part-knob {
+  translate: 3px 0;
+}
+.lyrics-toolbar:not(.reduce-motion *)
+  [data-icon="animator"]:is(:hover, :focus-visible)
+  .part-knob:nth-child(odd) {
+  translate: -3px 0;
+}
 @media (prefers-reduced-motion: no-preference) {
   .lyrics-toolbar:not(.reduce-motion *)
     .icon-button

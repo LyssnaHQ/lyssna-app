@@ -112,7 +112,8 @@ import {
 import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
-import { popPin } from "./pin-pop";
+import { PinButton } from "./quick-effects";
+import { WORD_FILTERS } from "./word-filter";
 import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
 import { resetSettings } from "./settings-reset";
@@ -685,8 +686,6 @@ export function SettingsWindow({
     unavailable?: string,
   ) => {
     const { label } = PINNABLE_EFFECTS[key];
-    const pins = settings.pinned_lyric_effects ?? [];
-    const pinned = pins.includes(key);
     return (
       <SettingRow
         key={key}
@@ -696,23 +695,7 @@ export function SettingsWindow({
         unavailable={unavailable}
       >
         <span className="setting-pin-group">
-          <button
-            className={`icon-button setting-pin ${pinned ? "active" : ""}`}
-            type="button"
-            title={`${pinned ? "Unpin" : "Pin"} ${label} ${pinned ? "from" : "to"} the lyrics toolbar`}
-            aria-label={`Pin ${label} to the lyrics toolbar`}
-            aria-pressed={pinned}
-            onClick={(event) => {
-              popPin(event.currentTarget);
-              onSettings({
-                pinned_lyric_effects: pinned
-                  ? pins.filter((pin) => pin !== key)
-                  : [...pins, key],
-              });
-            }}
-          >
-            <Pin size={14} />
-          </button>
+          <PinButton id={key} settings={settings} onSettings={onSettings} />
           <Toggle
             label={label}
             checked={!!settings[key]}
@@ -1092,20 +1075,27 @@ export function SettingsWindow({
       help="Inline shows each line's translation under it. Replace shows only the translation."
       keywords="show translation translate language inline replace"
     >
-      <select
-        className="settings-select"
-        aria-label="Translations"
-        value={translationMode(settings)}
-        onChange={(event) =>
-          onSettings(translationPatch(event.target.value as TranslationMode))
-        }
-      >
-        {translationModes.map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
+      <span className="setting-pin-group">
+        <PinButton
+          id="lyrics_translations"
+          settings={settings}
+          onSettings={onSettings}
+        />
+        <select
+          className="settings-select"
+          aria-label="Translations"
+          value={translationMode(settings)}
+          onChange={(event) =>
+            onSettings(translationPatch(event.target.value as TranslationMode))
+          }
+        >
+          {translationModes.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </span>
     </SettingRow>,
     settings.lyrics_translations || searching
       ? flag(
@@ -1347,30 +1337,39 @@ export function SettingsWindow({
       animator={settings.lyrics_animator}
       onChange={(lyrics_animator) => onSettings({ lyrics_animator })}
       onManage={onManageAnimator}
-    />,
+    >
+      <PinButton id="animator" settings={settings} onSettings={onSettings} />
+    </AnimatorPresetRow>,
     <SettingRow
       key="word-filter"
       label="Unique word filters"
       help="Show lyrics in sentence case when a song is written without proper capitals, every word in lower case or upper case, or respell lyrics as gibberish the way they sound."
       keywords="word filter lyric styling sentence case capitals lowercase uppercase case meme gibberish wenomechainsama"
     >
-      <select
-        className="settings-select"
-        aria-label="Unique word filters"
-        value={settings.lyrics_word_filter ?? "off"}
-        onChange={(event) =>
-          onSettings({
-            lyrics_word_filter: event.target
-              .value as Settings["lyrics_word_filter"],
-          })
-        }
-      >
-        <option value="off">Off</option>
-        <option value="sentence">Sentence case</option>
-        <option value="gibberish">Gibberish</option>
-        <option value="lower">all lowercase</option>
-        <option value="upper">ALL UPPERCASE</option>
-      </select>
+      <span className="setting-pin-group">
+        <PinButton
+          id="word-filter"
+          settings={settings}
+          onSettings={onSettings}
+        />
+        <select
+          className="settings-select"
+          aria-label="Unique word filters"
+          value={settings.lyrics_word_filter ?? "off"}
+          onChange={(event) =>
+            onSettings({
+              lyrics_word_filter: event.target
+                .value as Settings["lyrics_word_filter"],
+            })
+          }
+        >
+          {WORD_FILTERS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </span>
     </SettingRow>,
     flag(
       "canvas_lyrics",
