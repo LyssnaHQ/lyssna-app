@@ -1156,6 +1156,9 @@ pub(crate) fn status_label(event: Option<&NativeEvent>) -> String {
 
 pub(crate) fn diagnostic(line: &str) {
     use std::io::Write;
+    if !crate::diagnostic_log::kept() {
+        return;
+    }
     let Ok(dir) = crate::config::data_dir().map(|dir| dir.join("diagnostics")) else {
         return;
     };

@@ -1301,6 +1301,8 @@ async function startClient(
             return (window as any).__lyssnaAccount ?? null;
           if (command === "lyssna_pulled_syncs")
             return (window as any).__pulledSyncs ?? null;
+          if (command === "export_diagnostics")
+            return (window as any).__diagnostics ?? "";
           if (command === "lyssna_review")
             return (window as any).__lyssnaReview?.(args);
           if (command === "track_restriction")
@@ -28983,6 +28985,24 @@ test("Advanced resets settings to their defaults after asking, keeping sign-ins"
     "remove_account",
   ])
     expect(await commandArgs(page, command), command).toHaveLength(0);
+});
+
+test("Tools turns the diagnostic log off and exports it", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).__diagnostics = "Lyssna 1 on windows\nevent playing";
+  });
+  await startClient(page);
+  await openSettings(page, "Tools");
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  const saved = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Export", exact: true }).last().click();
+  const file = await saved;
+  expect(file.suggestedFilename()).toMatch(/^lyssna-diagnostics-.*\.txt$/);
+  expect(readFileSync(await file.path(), "utf8")).toContain("event playing");
+  await dialog.getByRole("switch", { name: "Diagnostic logging" }).click();
+  expect((await commandArgs(page, "save_settings")).at(-1).settings).toMatchObject(
+    { diagnostic_logging: false },
+  );
 });
 
 test("Reset all Lyssna data clears drafts, fonts and caches and signs out", async ({

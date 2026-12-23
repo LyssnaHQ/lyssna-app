@@ -66,10 +66,21 @@ export function downloadTransfer(
 ): void {
   const text = JSON.stringify(file, null, 2);
   parseTransfer(text);
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  downloadText(text, `${prefix}-${fileTime()}.lyssna.json`, "application/json");
+}
+
+/** Now, as a file name can hold it. */
+export const fileTime = () => new Date().toISOString().replace(/[:.]/g, "-");
+
+export function downloadText(
+  text: string,
+  name: string,
+  type = "text/plain",
+): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${prefix}-${new Date().toISOString().replace(/[:.]/g, "-")}.lyssna.json`;
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();

@@ -415,6 +415,8 @@ pub struct Settings {
     /// button, and the hidden rows' IDs.
     pub settings_allow_hiding: bool,
     pub show_connection_status: bool,
+    /// Keep the local diagnostics log.
+    pub diagnostic_logging: bool,
     pub settings_hide_buttons: bool,
     pub hidden_settings: Vec<String>,
     /// Effects with a toggle on the lyrics toolbar, in the order pinned.
@@ -615,6 +617,7 @@ impl Default for Settings {
             developer_mode: false,
             settings_allow_hiding: false,
             show_connection_status: false,
+            diagnostic_logging: true,
             settings_hide_buttons: true,
             hidden_settings: Vec::new(),
             pinned_lyric_effects: Vec::new(),
@@ -897,6 +900,7 @@ impl Settings {
         }
         settings.repeat = crate::model::normalize_repeat_state(&settings.repeat).into();
         settings.lyrics_animator.clean();
+        crate::diagnostic_log::set_kept(settings.diagnostic_logging);
         Ok(settings)
     }
 
@@ -935,7 +939,9 @@ impl Settings {
         let temporary = directory.join("settings.json.tmp");
         fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
         fs::rename(temporary, directory.join("settings.json"))
-            .context("Cannot save Lyssna settings")
+            .context("Cannot save Lyssna settings")?;
+        crate::diagnostic_log::set_kept(self.diagnostic_logging);
+        Ok(())
     }
 }
 

@@ -261,6 +261,7 @@ export const emptyState: AppState = {
     settings_remember_place: true,
     lyrics_popout_button: true,
     show_connection_status: false,
+    diagnostic_logging: true,
     ui_font: "",
     lyric_font: "",
     audio_output: null,

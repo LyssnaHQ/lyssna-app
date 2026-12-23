@@ -311,6 +311,7 @@ export interface Settings {
   developer_mode?: boolean;
   settings_allow_hiding?: boolean;
   show_connection_status?: boolean;
+  diagnostic_logging?: boolean;
   settings_hide_buttons?: boolean;
   hidden_settings?: string[];
   pinned_lyric_effects?: (

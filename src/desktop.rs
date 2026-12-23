@@ -5099,6 +5099,9 @@ fn page_kind(route: &str) -> &'static str {
 /// Append one click-to-audio time to a small local diagnostics log.
 fn record_start_time(kind: &str, elapsed: Duration) {
     use std::io::Write;
+    if !crate::diagnostic_log::kept() {
+        return;
+    }
     let Ok(dir) = crate::config::data_dir().map(|dir| dir.join("diagnostics")) else {
         return;
     };
@@ -13210,6 +13213,15 @@ async fn clear_audio_cache() -> std::result::Result<u64, String> {
         .map_err(|_| "Cache cleanup was interrupted".to_owned())?
         .map_err(error)
 }
+/// The diagnostics log with private details taken out, to save and share.
+#[tauri::command]
+async fn export_diagnostics(state: State<'_, Desktop>) -> std::result::Result<String, String> {
+    let settings = lock(&state.0.snapshot).map_err(error)?.settings.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::diagnostic_log::export(&settings))
+        .await
+        .map_err(|_| "Diagnostics worker unavailable".to_owned())?
+        .map_err(error)
+}
 /// Reloads the main window, which finishes a data reset as it loads. The
 /// other app windows close first so they cannot save a draft again.
 #[tauri::command]
@@ -13637,6 +13649,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             clear_audio_cache,
             clear_saved_data,
             reload_for_reset,
+            export_diagnostics,
             prefetch_metadata,
             sign_out,
             connect_provider,

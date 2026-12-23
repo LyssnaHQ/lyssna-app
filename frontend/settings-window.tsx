@@ -116,6 +116,7 @@ import { PinButton } from "./quick-effects";
 import { WORD_FILTERS } from "./word-filter";
 import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
+import { downloadText, fileTime } from "./transfer-format";
 import { queueDataReset, resetSettings } from "./settings-reset";
 
 /** Default source order; LRCLIB starts off. */
@@ -1915,6 +1916,31 @@ export function SettingsWindow({
       "connection status ping server api network diagnostics troubleshoot",
     ),
     flag(
+      "diagnostic_logging",
+      "Diagnostic logging",
+      "Keep a small log of recent activity on this computer.",
+      "diagnostic log troubleshoot support events",
+    ),
+    <SettingRow
+      key="diagnostic-export"
+      label="Export diagnostic log"
+      help="Save the log for a bug report, with songs, names and links taken out."
+      keywords="diagnostic log export share support bug report"
+    >
+      <button
+        type="button"
+        className="pill outline"
+        onClick={() =>
+          void onCall<string>("export_diagnostics").then((text) => {
+            if (text)
+              downloadText(text, `lyssna-diagnostics-${fileTime()}.txt`);
+          })
+        }
+      >
+        Export
+      </button>
+    </SettingRow>,
+    flag(
       "settings_allow_hiding",
       "Allow hiding settings",
       "Hide settings you never change. Hidden ones are listed below, where they can be shown again.",
@@ -3016,7 +3042,12 @@ export function SettingsWindow({
         "ttml_discord_presence",
       ),
     ],
-    ["Tools", "Diagnostics", rowsFor("developer_mode", "devtools")],
+    ["Tools", "Diagnostics", rowsFor(
+        "diagnostic_logging",
+        "diagnostic-export",
+        "developer_mode",
+        "devtools",
+      )],
     ["Advanced", "Backups", rowsFor("settings-transfer")],
     ["Advanced", "Troubleshooting", rowsFor("show_connection_status")],
     [
