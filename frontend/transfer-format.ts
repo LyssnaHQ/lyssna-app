@@ -51,6 +51,11 @@ export function standalonePreferences(file: SettingsTransfer): SettingsRecord {
   return unwrap<SettingsRecord>(engine.standalonePreferences(JSON.stringify(file)));
 }
 
+/** Settings with Lyssna Lyrics' names added, so it reads them the same way. */
+export function sharedSettings(settings: SettingsRecord): SettingsRecord {
+  return unwrap<SettingsRecord>(engine.sharedSettings(JSON.stringify(settings)));
+}
+
 export function mergeLyrics(
   preserved: TransferLyrics[],
   current: TransferLyrics[],

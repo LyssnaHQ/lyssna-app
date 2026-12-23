@@ -462,21 +462,102 @@ fn mapped(input: &Map<String, Value>, to_standalone: bool) -> Result<Map<String,
 
     if to_standalone && let Some(enabled) = input.get("customFontEnabled").and_then(Value::as_bool)
     {
-        let font = if enabled {
-            input
-                .get("customFont")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-        } else {
-            ""
-        };
+        let font = input
+            .get("customFont")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        output.insert("lyrics_font_enabled".into(), Value::Bool(enabled));
         output.insert("lyric_font".into(), Value::String(font.into()));
     }
     if !to_standalone && let Some(font) = input.get("lyric_font").and_then(Value::as_str) {
         output.insert("customFont".into(), Value::String(font.into()));
-        output.insert("customFontEnabled".into(), Value::Bool(!font.is_empty()));
+        let enabled = input
+            .get("lyrics_font_enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        output.insert(
+            "customFontEnabled".into(),
+            Value::Bool(enabled && !font.is_empty()),
+        );
     }
     Ok(output)
+}
+
+/// Settings Lyssna Lyrics keeps as one choice and this app as two switches:
+/// its name, ours, and each choice's switches.
+type SplitChoice = (
+    &'static str,
+    [&'static str; 2],
+    [(&'static str, [bool; 2]); 3],
+);
+const SPLIT_CHOICES: [SplitChoice; 2] = [
+    (
+        "lyrics_section_display",
+        ["lyrics_sections", "lyrics_section_headings"],
+        [
+            ("off", [false, false]),
+            ("colors", [true, false]),
+            ("on", [true, true]),
+        ],
+    ),
+    (
+        "apple_animated_artwork",
+        ["animated_covers", "animated_covers_in_cover"],
+        [
+            ("off", [false, false]),
+            ("canvas", [true, false]),
+            ("cover", [true, true]),
+        ],
+    ),
+];
+
+/// Adds Lyssna Lyrics' names for settings the two apps store differently.
+/// `cinema_lyrics` is its pop-out button; this app's Cinema button is its
+/// `cinema_window`.
+pub fn shared_settings(settings: &Value) -> Result<Value, String> {
+    let mut shared = require_object(Some(settings), "settings")?.clone();
+    let on = |key: &str| settings.get(key).and_then(Value::as_bool);
+    for (name, [first, second], choices) in SPLIT_CHOICES {
+        let Some(shown) = on(first) else {
+            continue;
+        };
+        let switches = [shown, shown && on(second).unwrap_or(false)];
+        if let Some((choice, _)) = choices.iter().find(|(_, value)| *value == switches) {
+            shared.insert(name.into(), Value::String((*choice).into()));
+        }
+    }
+    if let (Some(cinema), Some(popout)) = (on("cinema_lyrics"), on("lyrics_popout_button")) {
+        shared.insert("cinema_window".into(), Value::Bool(cinema));
+        shared.insert("cinema_lyrics".into(), Value::Bool(popout));
+    }
+    Ok(Value::Object(shared))
+}
+
+/// Reads Lyssna Lyrics' names back. Files from before this app wrote them
+/// have no `cinema_window`, and their `cinema_lyrics` is the Cinema button.
+fn read_shared(own: &Map<String, Value>, result: &mut Map<String, Value>) {
+    for (name, keys, choices) in SPLIT_CHOICES {
+        let Some(chosen) = own.get(name).and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some((_, switches)) = choices.iter().find(|(choice, _)| *choice == chosen) {
+            for (key, on) in keys.into_iter().zip(switches) {
+                result.insert(key.into(), Value::Bool(*on));
+            }
+        }
+    }
+    if let Some(cinema) = own.get("cinema_window").filter(|value| value.is_boolean()) {
+        result.insert("cinema_lyrics".into(), cinema.clone());
+        if let Some(popout) = own.get("cinema_lyrics").filter(|value| value.is_boolean()) {
+            result.insert("lyrics_popout_button".into(), popout.clone());
+        }
+    }
+    for key in ["lyrics_font_enabled", "custom_fonts_enabled"] {
+        if let Some(on) = own.get(key).filter(|value| value.is_boolean()) {
+            result.insert("lyrics_font_enabled".into(), on.clone());
+            break;
+        }
+    }
 }
 
 pub fn plugin_preferences(file: &Value) -> Result<Value, String> {
@@ -563,14 +644,15 @@ pub fn standalone_preferences(file: &Value) -> Result<Value, String> {
         .cloned()
         .unwrap_or_default();
     let source = file.get("source").and_then(Value::as_str);
-    let Some(plugin) = file.get("plugin").and_then(Value::as_object) else {
-        return Ok(Value::Object(own));
+    let mut result = own.clone();
+    let plugin = file
+        .get("plugin")
+        .and_then(Value::as_object)
+        .filter(|_| source != Some("standalone"));
+    let Some(plugin) = plugin else {
+        read_shared(&own, &mut result);
+        return Ok(Value::Object(result));
     };
-    if source == Some("standalone") {
-        return Ok(Value::Object(own));
-    }
-
-    let mut result = own;
     if let Some(plugin_settings) = plugin.get("settings").and_then(Value::as_object) {
         for (k, v) in mapped(plugin_settings, true)? {
             result.insert(k, v);
@@ -601,6 +683,7 @@ pub fn standalone_preferences(file: &Value) -> Result<Value, String> {
             serde_json::json!({ "playlist_folders": folders }),
         );
     }
+    read_shared(&own, &mut result);
     Ok(Value::Object(result))
 }
 
@@ -643,6 +726,81 @@ mod tests {
         assert_eq!(standalone["lyric_font"], "Inter");
         assert_eq!(standalone["romanized"], true);
         assert_eq!(standalone["spotify_plus"]["playlist_folders"][0], "f1");
+    }
+
+    fn file(source: &str, settings: Value) -> Value {
+        serde_json::json!({
+            "source": source,
+            "plugin": {
+                "settings": { "externalCinemaLyricsAllowed": true, "motionArtwork": true },
+                "uiState": {}, "songOffsets": {}, "enhancements": {}, "playlistFolders": []
+            },
+            "standalone": { "settings": settings },
+        })
+    }
+
+    #[test]
+    fn reads_the_extensions_own_names() {
+        let read = standalone_preferences(&file(
+            "plugin",
+            serde_json::json!({
+                "lyrics_section_display": "colors",
+                "lyrics_sections": true,
+                "apple_animated_artwork": "off",
+                "cinema_lyrics": true,
+                "cinema_window": false,
+                "custom_fonts_enabled": false,
+                "something_newer": 3,
+            }),
+        ))
+        .unwrap();
+        assert_eq!(read["lyrics_sections"], true);
+        assert_eq!(read["lyrics_section_headings"], false);
+        assert_eq!(read["animated_covers"], false);
+        assert_eq!(read["cinema_lyrics"], false);
+        assert_eq!(read["lyrics_popout_button"], true);
+        assert_eq!(read["lyrics_font_enabled"], false);
+        assert_eq!(read["something_newer"], 3);
+    }
+
+    #[test]
+    fn shared_names_survive_a_round_trip_and_replace_stale_ones() {
+        let settings = serde_json::json!({
+            "lyrics_sections": true,
+            "lyrics_section_headings": true,
+            "lyrics_section_display": "off",
+            "animated_covers": true,
+            "animated_covers_in_cover": true,
+            "cinema_lyrics": true,
+            "lyrics_popout_button": false,
+        });
+        let shared = shared_settings(&settings).unwrap();
+        assert_eq!(shared["lyrics_section_display"], "on");
+        assert_eq!(shared["apple_animated_artwork"], "cover");
+        assert_eq!(shared["cinema_lyrics"], false);
+        assert_eq!(shared["cinema_window"], true);
+        let read = standalone_preferences(&file("standalone", shared)).unwrap();
+        for key in [
+            "lyrics_sections",
+            "lyrics_section_headings",
+            "animated_covers",
+            "animated_covers_in_cover",
+            "cinema_lyrics",
+            "lyrics_popout_button",
+        ] {
+            assert_eq!(read[key], settings[key], "{key}");
+        }
+    }
+
+    #[test]
+    fn older_files_keep_the_cinema_button() {
+        let read = standalone_preferences(&file(
+            "standalone",
+            serde_json::json!({ "cinema_lyrics": true }),
+        ))
+        .unwrap();
+        assert_eq!(read["cinema_lyrics"], true);
+        assert!(read.get("lyrics_popout_button").is_none());
     }
 
     #[test]

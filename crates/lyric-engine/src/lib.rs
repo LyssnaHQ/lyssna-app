@@ -1142,6 +1142,16 @@ pub fn standalone_preferences_wasm(file_json: &str) -> String {
     }
 }
 
+#[wasm_bindgen(js_name = sharedSettings)]
+pub fn shared_settings_wasm(settings_json: &str) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(settings_json).unwrap_or(serde_json::Value::Null);
+    match transfer::shared_settings(&parsed) {
+        Ok(value) => serde_json::json!({ "ok": value }).to_string(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = filterSortCollection)]
 pub fn filter_sort_collection_wasm(

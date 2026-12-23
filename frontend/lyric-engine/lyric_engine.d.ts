@@ -264,6 +264,8 @@ export function scrollTarget(line_top: number, line_height: number, centred: boo
 
 export function shareAnimatorCode(name: string, source_json: string): string;
 
+export function sharedSettings(settings_json: string): string;
+
 export function simpleGoal(start: number, end: number, time: number): Float64Array;
 
 export function singerList(voices: string[]): string;
@@ -433,6 +435,7 @@ export interface InitOutput {
     readonly scroller_tick: (a: number, b: number) => number;
     readonly scroller_velocity: (a: number) => number;
     readonly shareAnimatorCode: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly sharedSettings: (a: number, b: number, c: number) => void;
     readonly simpleGoal: (a: number, b: number, c: number, d: number) => void;
     readonly singerList: (a: number, b: number, c: number) => void;
     readonly songPart: (a: number, b: number, c: number) => void;

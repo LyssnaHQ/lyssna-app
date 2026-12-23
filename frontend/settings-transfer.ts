@@ -1,6 +1,8 @@
 import { rpc } from "./bridge";
+import { PINNABLE_PICKERS } from "./quick-effects";
+import { PINNABLE_EFFECTS } from "./toolbar-icons";
 import type { Settings } from "./types";
-import { isRecord, mergeLyrics, standalonePreferences, type SettingsRecord, type SettingsTransfer, type TransferLyrics } from "./transfer-format";
+import { isRecord, mergeLyrics, sharedSettings, standalonePreferences, type SettingsRecord, type SettingsTransfer, type TransferLyrics } from "./transfer-format";
 
 type NativeExport = { settings: Settings; lyrics: TransferLyrics[]; preserved: unknown };
 
@@ -13,12 +15,20 @@ function windowPreferences(): Record<string, string> {
   return preferences;
 }
 
+/** Pins this app has no button for, such as Romanization, stay in the file. */
+function foreignPins(preserved: Partial<SettingsTransfer>, settings: Settings): SettingsRecord {
+  const pins = preserved.standalone?.settings?.pinned_lyric_effects;
+  if (!Array.isArray(pins)) return {};
+  const foreign = pins.filter((id) => typeof id === "string" && !(id in PINNABLE_EFFECTS) && !(id in PINNABLE_PICKERS));
+  return { pinned_lyric_effects: [...(settings.pinned_lyric_effects ?? []), ...foreign] };
+}
+
 function fromNative(data: NativeExport, storage?: Record<string, string>): SettingsTransfer {
   const preserved = isRecord(data.preserved) ? data.preserved as Partial<SettingsTransfer> : {};
   return {
     format: "lyssna-settings", version: 1, source: "standalone", exportedAt: new Date().toISOString(),
     plugin: preserved.plugin,
-    standalone: { settings: { ...preserved.standalone?.settings, ...data.settings }, storage: storage ?? preserved.standalone?.storage },
+    standalone: { settings: sharedSettings({ ...preserved.standalone?.settings, ...data.settings, ...foreignPins(preserved, data.settings) }), storage: storage ?? preserved.standalone?.storage },
     lyrics: data.lyrics,
   };
 }
