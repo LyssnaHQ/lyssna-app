@@ -6692,6 +6692,33 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
 .immersive .center-panel {
   border-radius: 0;
 }
+/* Cinema mode fills Lyssna's window, so it can still be moved, resized and
+   closed: the top bar stays as an empty strip with the window's buttons,
+   shown along with the lyrics controls. */
+.immersive.windowed .topbar {
+  display: flex;
+  position: absolute;
+  inset: 0 0 auto;
+  height: 36px;
+  padding: 0;
+  background: none;
+}
+.immersive.windowed .topbar > :not(.window-controls) {
+  display: none;
+}
+.immersive.windowed .window-controls {
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.immersive.windowed:has(.lyrics-page[data-tools="awake"]) .window-controls,
+.immersive.windowed .topbar:hover .window-controls,
+.immersive.windowed .window-controls:focus-within {
+  opacity: 1;
+}
+.immersive.windowed .lyrics-page > .lyrics-toolbar {
+  margin-top: 28px;
+}
 .lyrics-fullscreen-controls {
   display: none;
 }

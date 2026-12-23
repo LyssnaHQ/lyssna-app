@@ -77,6 +77,7 @@ import { LevelBars } from "./level-bars";
 import { isJamLink } from "./jam-link";
 import { listen } from "@tauri-apps/api/event";
 import type { CinemaRequest } from "./cinema";
+import type { FullscreenMode } from "./view-session";
 import { startIdleTrim } from "./memory-trim";
 import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout, slideSidePanel } from "./layout-transition";
@@ -90,6 +91,7 @@ import {
 } from "./quick-effects";
 import {
   CinemaIcon,
+  CinemaModeIcon,
   PopoutIcon,
   CompactIcon,
   FullScreenIcon,
@@ -821,6 +823,8 @@ function App() {
     };
   }, [songMenu]);
   const [immersive, setImmersive] = useState(false);
+  // Cinema mode: the same view filling Lyssna's window, not the screen.
+  const [windowed, setWindowed] = useState(false);
   const fullscreenBusy = useRef(false);
   const [albumFilter, setAlbumFilter] = useState("all");
   const [allAlbums, setAllAlbums] = useState(false);
@@ -2441,6 +2445,12 @@ function App() {
           shortcut: "F11",
           onSelect: () => void fullscreen(),
         },
+        {
+          label: "Cinema mode",
+          shortcut: "Shift+F11",
+          disabled: !signedIn,
+          onSelect: () => void fullscreen(undefined, "cinema"),
+        },
       ],
     },
     {
@@ -2546,13 +2556,22 @@ function App() {
   const nativeMenuReady = useMacMenu(menuGroups, (message) =>
     notify(message, true),
   );
-  const fullscreen = async (force?: boolean) => {
+  const fullscreen = async (
+    force?: boolean,
+    mode: FullscreenMode = "display",
+  ) => {
     if (fullscreenBusy.current) return;
     fullscreenBusy.current = true;
     // Animate closing full screen: the lyrics slide down out of view first.
     let leaving: HTMLElement | null = null;
     try {
-      const next = force ?? !(await windowHandle().isFullscreen());
+      const current =
+        immersive && windowed
+          ? "cinema"
+          : (await windowHandle().isFullscreen())
+            ? "display"
+            : undefined;
+      const next = (force ?? current !== mode) ? mode : undefined;
       leaving =
         !next &&
         state.settings.fullscreen_animate_close &&
@@ -2565,8 +2584,10 @@ function App() {
       }
       // The backend leaves and restores maximized without the window
       // shrinking to its restore size on the way.
-      await rpc("window_fullscreen", { enabled: next });
-      setImmersive(next);
+      if (next === "display" || current !== "cinema")
+        await rpc("window_fullscreen", { enabled: next === "display" });
+      setImmersive(!!next);
+      setWindowed(next === "cinema");
       if (next) setCenter("lyrics");
     } catch (error) {
       notify(String(error), true);
@@ -2611,7 +2632,10 @@ function App() {
       }
       if (event.key === "F11" || (event.key === "Escape" && immersive)) {
         event.preventDefault();
-        void fullscreen(event.key === "Escape" ? false : undefined);
+        void fullscreen(
+          event.key === "Escape" ? false : undefined,
+          event.shiftKey && !__LYSSNA_WEB__ ? "cinema" : "display",
+        );
         if (event.key === "Escape" && exitFully) setCenter("browse");
       }
     };
@@ -2634,6 +2658,7 @@ function App() {
     };
   }, [
     immersive,
+    windowed,
     center,
     state.settings.lyrics_escape_exits,
     state.settings.developer_mode,
@@ -3558,6 +3583,12 @@ function App() {
       },
     },
     { keys: "F11", label: "Full screen", section: "Layout", listed: true },
+    {
+      keys: "Shift+F11",
+      label: "Cinema mode",
+      section: "Layout",
+      listed: true,
+    },
     { keys: keys("Ctrl+="), label: "Zoom in", section: "Layout", listed: true },
     {
       keys: keys("Ctrl+-"),
@@ -4143,7 +4174,7 @@ function App() {
   }, [anySelected]);
   return (
     <div
-      className={`application ${IS_MAC ? "macos" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${immersive ? "immersive" : ""} ${state.settings.liquid_glass ? "liquid-glass" : ""} ${state.settings.liquid_glass ? "glass-refraction" : ""}`}
+      className={`application ${IS_MAC ? "macos" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${immersive ? "immersive" : ""} ${immersive && windowed ? "windowed" : ""} ${state.settings.liquid_glass ? "liquid-glass" : ""} ${state.settings.liquid_glass ? "glass-refraction" : ""}`}
       style={fonts}
       onDragOver={(event) => event.preventDefault()}
       onContextMenu={(event) => {
@@ -5248,11 +5279,29 @@ function App() {
                       <RetryIcon />
                     </button>
                   )}
+                  {!__LYSSNA_WEB__ && (
+                    <button
+                      className={`icon-button ${windowed ? "active" : ""}`}
+                      title={windowed ? "Exit Cinema mode" : "Cinema mode"}
+                      data-icon="cinema-mode"
+                      aria-pressed={windowed}
+                      onClick={() => void fullscreen(undefined, "cinema")}
+                    >
+                      <CinemaModeIcon />
+                    </button>
+                  )}
                   <button
                     className="icon-button"
                     title="Full screen"
                     data-icon="fullscreen"
-                    onClick={() => void fullscreen()}
+                    onClick={(event) =>
+                      void fullscreen(
+                        undefined,
+                        event.shiftKey && !__LYSSNA_WEB__
+                          ? "cinema"
+                          : "display",
+                      )
+                    }
                   >
                     <FullScreenIcon />
                   </button>
@@ -6870,7 +6919,12 @@ function App() {
             sidebar && panel !== "now",
           )
         }
-        onFullscreen={() => void fullscreen()}
+        onFullscreen={(cinema) =>
+          void fullscreen(
+            undefined,
+            cinema && !__LYSSNA_WEB__ ? "cinema" : "display",
+          )
+        }
         lyricsActive={center === "lyrics"}
         queueActive={sidebar && panel === "queue"}
         devicesActive={deviceMenu}
@@ -8387,7 +8441,7 @@ function PlayerBar({
   onQueue: () => void;
   onDevices: () => void;
   onSidebar: () => void;
-  onFullscreen: () => void;
+  onFullscreen: (cinema: boolean) => void;
   lyricsActive: boolean;
   sidebarActive: boolean;
   queueActive: boolean;
@@ -8753,7 +8807,7 @@ function PlayerBar({
         <button
           className="icon-button"
           title="Full screen lyrics"
-          onClick={onFullscreen}
+          onClick={(event) => onFullscreen(event.shiftKey)}
         >
           <Maximize2 size={19} />
         </button>

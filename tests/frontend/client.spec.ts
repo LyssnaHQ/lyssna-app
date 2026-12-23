@@ -29860,6 +29860,29 @@ test("saved lyrics can be cleared for the playing song only", async ({
   });
 });
 
+test("Cinema mode fills the window, keeps its buttons and leaves on Escape", async ({
+  page,
+}) => {
+  await startClient(page);
+  await showLyrics(page);
+  const app = page.locator(".application");
+  await page.keyboard.press("Shift+F11");
+  await expect(app).toHaveClass(/immersive windowed/);
+  await expect(page.locator(".search-group")).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Close window" }),
+  ).toBeVisible();
+  const asked = await page.evaluate(() =>
+    (window as any).__clientTest.commands.filter(
+      (entry: any) =>
+        entry.command === "window_fullscreen" && entry.args.enabled,
+    ),
+  );
+  expect(asked).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(app).not.toHaveClass(/immersive|windowed/);
+});
+
 test("full screen without artwork hides the song title with the cover", async ({
   page,
 }) => {

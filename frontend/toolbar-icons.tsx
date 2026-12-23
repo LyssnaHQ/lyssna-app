@@ -225,6 +225,14 @@ export const FullScreenIcon = () => (
   </Icon>
 );
 
+export const CinemaModeIcon = () => (
+  <Icon name="cinema-mode">
+    <rect x="2.5" y="4.5" width="19" height="15" rx="2" />
+    <path d="M3 9h18M6.5 6.75h.01M9.5 6.75h.01" strokeWidth="1.5" />
+    <path d="M9 12H6.5v2.5m8.5 2h2.5V14" strokeWidth="1.5" />
+  </Icon>
+);
+
 /** A tray with an arrow rising out of it: lyrics in a window of their
  *  own. The pixels-spicy-lyrics fork's `ExternalCinema` icon, as written
  *  (`src/components/Styling/Icons.ts`, AGPL-3.0). */
