@@ -217,6 +217,7 @@ import { SetupAmbience } from "./setup-ambience";
 import { coverJpeg } from "./playlist-cover";
 import {
   embedCode,
+  cleanSongLink,
   inChosenFolders,
   songAndArtist,
   trackIds,
@@ -7046,15 +7047,15 @@ function App() {
                   if (artist) openArtist(artist);
                 },
               ],
-              [
-                "Copy clean link",
-                Copy,
-                () =>
-                  copyText(
-                    `https://open.spotify.com/track/${songMenu.track.id}`,
-                    "Song link copied.",
-                  ),
-              ],
+              ...(cleanSongLink(songMenu.track)
+                ? [
+                    [
+                      "Copy clean link",
+                      Copy,
+                      () => copyText(cleanSongLink(songMenu.track)!, "Song link copied."),
+                    ],
+                  ]
+                : []),
               [
                 "Copy song & artist name",
                 Copy,
@@ -7080,18 +7081,23 @@ function App() {
                         "Song ID copied.",
                       ),
                   ],
-              [
-                "Copy embed code",
-                Code,
-                () =>
-                  copyText(
-                    embedCode(
-                      "track",
-                      songMenu.track.id || entityIdFromUri(songMenu.track.uri),
-                    ),
-                    "Embed code copied.",
-                  ),
-              ],
+              ...(cleanSongLink(songMenu.track)?.startsWith("https://open.spotify.com/")
+                ? [
+                    [
+                      "Copy embed code",
+                      Code,
+                      () =>
+                        copyText(
+                          embedCode(
+                            "track",
+                            songMenu.track.id ||
+                              entityIdFromUri(songMenu.track.uri),
+                          ),
+                          "Embed code copied.",
+                        ),
+                    ],
+                  ]
+                : []),
             ].map(([label, Icon, action]) => {
               const ItemIcon = Icon as typeof Play;
               // Add to playlist opens a flyout beside the menu, like Spotify.
@@ -7350,6 +7356,7 @@ function App() {
               state.playlists.filter(
                 (playlist) =>
                   isOwnedPlaylist(playlist, state) || playlist.collaborative,
+              state.library_folders,
               ),
               plus.playlist_folders,
             )}

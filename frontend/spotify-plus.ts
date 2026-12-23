@@ -20,11 +20,26 @@ export function embedCode(
   return `<iframe style="border-radius:12px" src="https://open.spotify.com/embed/${kind}/${encodeURIComponent(id)}?utm_source=generator" width="100%" height="${height}" frameBorder="0" allowfullscreen="" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
 }
 
+/** A song's address on the service it plays from; local songs have none. */
+export function cleanSongLink(track: Track) {
+  const [service, kind, id] = track.uri.split(":");
+  if (kind !== "track" || !id) return;
+  if (service === "ytm") return `https://music.youtube.com/watch?v=${id}`;
+  if (service === "spotify") return `https://open.spotify.com/track/${id}`;
+}
+
 /** Add to playlist offers only playlists directly inside the chosen
- *  folders; no folders chosen offers them all. */
-export function inChosenFolders(playlists: Playlist[], folders: string[] = []) {
-  if (!folders.length) return playlists;
-  const chosen = new Set(folders);
+ *  folders; no folders chosen offers them all. Folders since deleted, or
+ *  from another account, do not count as chosen. */
+export function inChosenFolders(
+  playlists: Playlist[],
+  known: readonly { id: string }[] = [],
+  folders: string[] = [],
+) {
+  const chosen = new Set(
+    folders.filter((id) => known.some((folder) => folder.id === id)),
+  );
+  if (!chosen.size) return playlists;
   return playlists.filter((playlist) => {
     const inner = playlist.folders?.at(-1);
     return !!inner && chosen.has(inner.id);

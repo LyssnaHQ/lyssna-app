@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  cleanSongLink,
   embedCode,
   inChosenFolders,
   songAndArtist,
@@ -46,11 +47,24 @@ it("limits Add to playlist to playlists directly inside chosen folders", () => {
     playlist("mixes", ["music"]),
     playlist("nested", ["music", "old"]),
   ];
-  expect(inChosenFolders(all, [])).toHaveLength(3);
-  expect(inChosenFolders(all, ["music"]).map((item) => item.id)).toEqual([
+  const known = [{ id: "music" }, { id: "old" }];
+  expect(inChosenFolders(all, known, [])).toHaveLength(3);
+  expect(inChosenFolders(all, known, ["music"]).map((item) => item.id)).toEqual([
     "mixes",
   ]);
   expect(
-    inChosenFolders(all, ["music", "old"]).map((item) => item.id),
+    inChosenFolders(all, known, ["music", "old"]).map((item) => item.id),
   ).toEqual(["mixes", "nested"]);
+  expect(inChosenFolders(all, known, ["deleted"])).toHaveLength(3);
+  expect(inChosenFolders(all, undefined, ["music"])).toHaveLength(3);
+});
+it("links a song to the service it plays from", () => {
+  const song = (uri: string) => ({ ...track("x", "X", []), uri });
+  expect(cleanSongLink(song("spotify:track:abc"))).toBe(
+    "https://open.spotify.com/track/abc",
+  );
+  expect(cleanSongLink(song("ytm:track:a_b-c"))).toBe(
+    "https://music.youtube.com/watch?v=a_b-c",
+  );
+  expect(cleanSongLink(song("spotify:local:a:b:c:1"))).toBeUndefined();
 });
