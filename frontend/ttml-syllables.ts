@@ -181,6 +181,26 @@ export function recutSplit(parts: string[], cuts: number[]): string[] {
 }
 
 type Timing = { start?: number; end?: number };
+
+/** "mak|ing" as "ma|king", moving both edges the same small amount. */
+export function correctIng(
+  previous: Timing & { text: string },
+  suffix: Timing & { text: string },
+) {
+  if (!guide.ingSuffix.test(suffix.text)) return;
+  // Y at the end of an English stem usually carries the vowel sound.
+  const consonant = /[b-df-hj-np-tv-xz]$/i.exec(previous.text)?.[0];
+  const stem = previous.text.slice(0, -1);
+  if (!consonant || !/[\p{L}\p{N}]/u.test(stem)) return;
+  // The syllable before keeps some time of its own.
+  const earliest = Math.max(0, (previous.start ?? -1) + 1);
+  const firstEdge = Math.min(
+    previous.end ?? Infinity,
+    suffix.start ?? Infinity,
+  );
+  const shift = Math.max(0, Math.min(guide.ingShift, firstEdge - earliest));
+  return { stem, consonant, shift };
+}
 function pieceLimit(timing?: Timing) {
   if (timing?.start === undefined || timing.end === undefined) return Infinity;
   const duration = timing.end - timing.start;
@@ -237,6 +257,46 @@ export function suggestSplit(
       : syllableSplit(word);
   const offsets = inner.map((at) => at + start);
   return timing ? fitSplitToTiming(text, offsets, timing) : offsets;
+}
+
+/**
+ * Lines a word's syllables up with the beats it already has, then splits
+ * inside each beat. A letter may move over an edge; its timing stays.
+ * Undefined when the beats don't fit the syllables or nothing was added.
+ */
+export function refineBeats(
+  parts: string[],
+  cuts: number[],
+  timing: Timing[],
+): string[][] | undefined {
+  if (cuts.length < parts.length - 1) return;
+  const current = boundariesFromParts(parts);
+  if (cuts.length === current.length)
+    return current.every((edge, index) => edge === cuts[index])
+      ? parts.map((part) => [part])
+      : undefined;
+  // Each later beat keeps at least one syllable for itself.
+  const edges: number[] = [];
+  let next = 0;
+  for (const [index, edge] of current.entries()) {
+    const limit = cuts.length - (current.length - index);
+    while (
+      next < limit &&
+      Math.abs(cuts[next + 1] - edge) < Math.abs(cuts[next] - edge)
+    )
+      next++;
+    if (Math.abs(cuts[next] - edge) > guide.alignTolerance) return;
+    edges.push(cuts[next++]);
+  }
+  const result = cutAt(parts.join(""), edges).map((text, index) => {
+    const start = edges[index - 1] ?? 0;
+    const end = edges[index] ?? Infinity;
+    const inner = cuts
+      .filter((at) => at > start && at < end)
+      .map((at) => at - start);
+    return cutAt(text, fitSplitToTiming(text, inner, timing[index]));
+  });
+  return result.some((group) => group.length > 1) ? result : undefined;
 }
 
 const HYPHENATED = /^[\p{L}\d’']+(?:-[\p{L}\d’']+)+$/u;

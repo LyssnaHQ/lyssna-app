@@ -352,6 +352,24 @@ describe("playback syllable splits", () => {
     expect(words.map((w) => w.text).join("")).toBe("beautiful");
   });
 
+  it("splits inside a word's own beats and keeps their timing", () => {
+    const partly = {
+      ...lyrics({
+        ...line("everybody", 0, 2500),
+        words: [
+          { text: "ev", start_ms: 0, end_ms: 500 },
+          { text: "erybody", start_ms: 500, end_ms: 2500 },
+        ],
+      }),
+      source: "apple_music",
+    };
+    const { words } = displayLyrics(partly, true, false, 0, "all").lines[0];
+    expect(words.length).toBeGreaterThan(2);
+    expect(words.map((w) => w.text).join("")).toBe("everybody");
+    expect(words[1].start_ms).toBe(500);
+    expect(words.at(-1)!.end_ms).toBe(2500);
+  });
+
   it("marks provider syncs it splits as extra splits", () => {
     expect(
       displayLyrics(timed("apple_music"), true, false, 0, "all").split_words,

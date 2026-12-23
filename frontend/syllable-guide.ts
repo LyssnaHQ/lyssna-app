@@ -1,5 +1,5 @@
 import { rpc } from "./bridge";
-// Offline snapshot from Lyssna Lyrics (lyssna-lyrics-api guide d81d7b77fc6177da).
+// Offline snapshot from Lyssna Lyrics (lyssna-lyrics-api guide 8584aa1e64bbe160).
 // Dictionary derived from amll-dev/amll-editor via spicylyrics/ttml-tool (AGPL-3.0).
 import bootstrap from "./syllable-guide.en.json?raw";
 
@@ -21,7 +21,10 @@ interface GuideData {
     min_piece_ms: number;
     min_split_ms: number;
     hyphen_bonus: number;
+    ing_shift_ms?: number;
+    alignment_tolerance_chars?: number;
   };
+  count?: number;
 }
 
 // Before the first download, speech and personal splits still work.
@@ -37,6 +40,8 @@ export let guide = {
   minPiece: 120,
   minSplit: 240,
   hyphenBonus: 0,
+  ingShift: 50,
+  alignTolerance: 1,
 };
 
 function pattern({ source, flags }: Pattern) {
@@ -47,6 +52,8 @@ function pattern({ source, flags }: Pattern) {
 
 export function installGuide(data: GuideData) {
   const { rules, speech, version } = data;
+  // Guides from before these limits shipped use the old fixed ones.
+  const { ing_shift_ms = 50, alignment_tolerance_chars = 1 } = rules;
   if (
     data.format !== 1 ||
     data.language !== "en" ||
@@ -56,6 +63,9 @@ export function installGuide(data: GuideData) {
     ![rules.initials_max_letters, rules.min_piece_ms, rules.min_split_ms].every(
       (n) => Number.isInteger(n) && n > 0,
     ) ||
+    ![ing_shift_ms, alignment_tolerance_chars].every(
+      (n) => Number.isInteger(n) && n >= 0,
+    ) ||
     !Number.isFinite(rules.hyphen_bonus) ||
     !rules.fallbacks.every(
       (f) => typeof f.suffix === "string" && typeof f.replace === "string",
@@ -63,13 +73,18 @@ export function installGuide(data: GuideData) {
   )
     return false;
   const dictionary = new Map(Object.entries(data.dictionary));
-  if (!dictionary.size) return false;
-  for (const value of dictionary.values()) {
+  if (
+    !dictionary.size ||
+    (data.count !== undefined && data.count !== dictionary.size)
+  )
+    return false;
+  for (const [word, value] of dictionary) {
+    if (value === 0) continue;
+    const lengths = Array.isArray(value) ? value : [value];
     if (
-      value !== 0 &&
-      !(Array.isArray(value) ? value : [value]).every(
-        (n) => Number.isInteger(n) && n > 0,
-      )
+      !lengths.length ||
+      !lengths.every((n) => Number.isInteger(n) && n > 0) ||
+      lengths.reduce((sum, n) => sum + n, 0) >= word.length
     )
       return false;
   }
@@ -85,6 +100,8 @@ export function installGuide(data: GuideData) {
     minPiece: rules.min_piece_ms,
     minSplit: rules.min_split_ms,
     hyphenBonus: rules.hyphen_bonus,
+    ingShift: ing_shift_ms,
+    alignTolerance: alignment_tolerance_chars,
   };
   return true;
 }
