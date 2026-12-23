@@ -1617,6 +1617,12 @@ export function SettingsWindow({
       "fullscreen full screen restore reopen restart cinema remember",
     ),
     flag(
+      "fullscreen_f_shortcut",
+      "Press F for full screen",
+      "Shift+F opens Cinema mode.",
+      "fullscreen full screen keyboard shortcut key cinema",
+    ),
+    flag(
       "lyrics_hide_npv",
       "Hide lyrics in Now playing",
       "Never show the lyrics card in the Now playing panel.",
@@ -2973,6 +2979,7 @@ export function SettingsWindow({
         "fullscreen_animate_close",
         "fullscreen_video_background",
         "fullscreen_remember_state",
+        "fullscreen_f_shortcut",
         "glass_seek",
       ),
     ],

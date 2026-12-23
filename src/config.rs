@@ -253,6 +253,7 @@ pub struct Settings {
     /// In fullscreen, a music video fills the page behind the lyrics.
     pub fullscreen_video_background: bool,
     pub fullscreen_remember_state: bool,
+    pub fullscreen_f_shortcut: bool,
     /// lrc.red syncs a model timed count as lyrics.
     pub lrcred_allow_ai_syncs: bool,
     /// Show Lyssna syncs that are still waiting for review.
@@ -516,6 +517,7 @@ impl Default for Settings {
             unison_spotify: false,
             fullscreen_video_background: false,
             fullscreen_remember_state: false,
+            fullscreen_f_shortcut: false,
             cover_animation: true,
             liquid_glass: false,
             theme: "dark".into(),

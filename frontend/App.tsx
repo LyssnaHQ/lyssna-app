@@ -2661,7 +2661,19 @@ function App() {
         void call("open_devtools");
         return;
       }
-      if (event.key === "F11" || (event.key === "Escape" && immersive)) {
+      const pressedF =
+        !!state.settings.fullscreen_f_shortcut &&
+        event.key.toLowerCase() === "f" &&
+        !(event.ctrlKey || event.altKey || event.metaKey || event.repeat) &&
+        // The Creator has its own keys.
+        center !== "ttml" &&
+        !isTextInput(event.target) &&
+        !document.querySelector('dialog[open], [role="dialog"], [role="menu"]');
+      if (
+        pressedF ||
+        event.key === "F11" ||
+        (event.key === "Escape" && immersive)
+      ) {
         event.preventDefault();
         void fullscreen(
           event.key === "Escape" ? false : undefined,
@@ -2691,6 +2703,7 @@ function App() {
     immersive,
     windowed,
     center,
+    state.settings.fullscreen_f_shortcut,
     state.settings.lyrics_escape_exits,
     state.settings.developer_mode,
   ]);
@@ -3620,6 +3633,16 @@ function App() {
       section: "Layout",
       listed: true,
     },
+    ...(state.settings.fullscreen_f_shortcut
+      ? [
+          {
+            keys: "F",
+            label: "Full screen",
+            section: "Layout" as const,
+            listed: true,
+          },
+        ]
+      : []),
     { keys: keys("Ctrl+="), label: "Zoom in", section: "Layout", listed: true },
     {
       keys: keys("Ctrl+-"),

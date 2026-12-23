@@ -305,6 +305,7 @@ export interface Settings {
   unison_spotify?: boolean;
   fullscreen_video_background?: boolean;
   fullscreen_remember_state?: boolean;
+  fullscreen_f_shortcut?: boolean;
   lyrics_sources_disabled?: string[];
   settings_remember_place?: boolean;
   developer_mode?: boolean;

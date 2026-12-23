@@ -29890,6 +29890,30 @@ test("Cinema mode fills the window, keeps its buttons and leaves on Escape", asy
   await expect(app).not.toHaveClass(/immersive|windowed/);
 });
 
+test("F opens full screen only when asked to and never while typing", async ({
+  page,
+}) => {
+  await startClient(page);
+  const app = page.locator(".application");
+  await page.keyboard.press("f");
+  await expect(app).not.toHaveClass(/immersive/);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, fullscreen_f_shortcut: true },
+      }),
+    emptyState.settings,
+  );
+  const search = page.getByLabel("Search Spotify");
+  await search.press("f");
+  await expect(search).toHaveValue("f");
+  await expect(app).not.toHaveClass(/immersive/);
+  await search.blur();
+  await page.keyboard.press("f");
+  await expect(app).toHaveClass(/immersive/);
+});
+
 test("Lyssna reopens on the lyrics it was closed on", async ({ page }) => {
   await startClient(page);
   await showLyrics(page);
