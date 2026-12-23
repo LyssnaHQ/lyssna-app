@@ -28,6 +28,9 @@ pub struct Lyrics {
     /// The credit line a source asks to be shown with its lyrics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_credit: Option<SourceCredit>,
+    /// Who submitted these lyrics to Unison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unison: Option<crate::unison::Submitter>,
     /// Apple Music's own sync, named so an edit of it can be uploaded as one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apple_original: Option<AppleOriginal>,

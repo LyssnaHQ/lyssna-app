@@ -656,7 +656,7 @@ pub fn from_lrclib(value: &Value, duration_ms: u64) -> Result<Lyrics> {
 
 // ------------------------------------------------------------- Unison
 
-const UNISON: &str = "https://unison.betterlyrics.org";
+use crate::unison::SITE as UNISON;
 
 /// Whether Unison is asked for Spotify songs as well.
 pub fn unison_spotify_allowed() -> bool {
@@ -734,17 +734,14 @@ pub fn from_unison(value: &Value, duration_ms: u64) -> Result<Option<Lyrics>> {
         return Ok(None);
     }
     lyrics.source = "Unison".into();
-    let submitter = &data["submitter"];
-    let key = submitter["keyId"]
-        .as_str()
-        .filter(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    let name = submitter["displayName"].as_str().map(str::trim);
-    if let (Some(key), Some(name)) = (key, name.filter(|name| !name.is_empty())) {
-        lyrics.source_credit = Some(crate::lyrics::SourceCredit {
-            text: format!("Synced by {name} on Unison"),
-            url: format!("{UNISON}/curator/{key}"),
+    lyrics.unison = crate::unison::submitter(data);
+    lyrics.source_credit = lyrics
+        .unison
+        .as_ref()
+        .map(|submitter| crate::lyrics::SourceCredit {
+            text: format!("Synced by {} on Unison", submitter.name),
+            url: format!("{UNISON}/curator/{}", submitter.key),
         });
-    }
     Ok(Some(lyrics))
 }
 
@@ -996,7 +993,9 @@ mod tests {
             "data": {
                 "format": "lrc",
                 "lyrics": "[00:01.00]Hello\n[00:03.00]World",
-                "submitter": { "keyId": "a".repeat(64), "displayName": " Someone " }
+                "videoId": "xTvyyoF_LZY",
+                "submitter": { "keyId": "a".repeat(64), "displayName": " Someone ",
+                    "avatarUrl": "https://example.com/a.png" }
             }
         });
         let lyrics = from_unison(&answer, 10_000).unwrap().unwrap();
@@ -1005,6 +1004,12 @@ mod tests {
         let credit = lyrics.source_credit.unwrap();
         assert_eq!(credit.text, "Synced by Someone on Unison");
         assert!(credit.url.ends_with(&"a".repeat(64)));
+        let submitter = lyrics.unison.unwrap();
+        assert_eq!(
+            submitter.avatar.as_deref(),
+            Some("https://example.com/a.png")
+        );
+        assert_eq!(submitter.video.as_deref(), Some("xTvyyoF_LZY"));
         let missing = serde_json::json!({ "success": false });
         assert!(from_unison(&missing, 10_000).unwrap().is_none());
     }

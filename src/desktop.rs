@@ -6663,6 +6663,80 @@ fn audio_spectrum() -> Vec<u8> {
     crate::audio::spectrum().to_vec()
 }
 #[tauri::command]
+async fn unison_profile(key: String) -> std::result::Result<crate::unison::Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::unison::profile(&crate::auth::http_client()?, &key)
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)
+}
+#[tauri::command]
+async fn unison_submissions(
+    key: String,
+) -> std::result::Result<Vec<crate::unison::Submission>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::unison::submissions(&crate::auth::http_client()?, &key)
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)
+}
+/// Plays a Unison submission: its own video on YouTube Music, else Spotify's
+/// copy of the song.
+#[tauri::command]
+async fn unison_play(
+    app: tauri::AppHandle,
+    song: crate::unison::Submission,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let youtube = lock(&state.0.snapshot)
+        .map_err(error)?
+        .playback
+        .item
+        .as_ref()
+        .is_some_and(|track| track.uri.starts_with("ytm:"));
+    let uri = if youtube {
+        song.video_uri().map_err(error)?
+    } else {
+        let controls = signed_in_controls(&state)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            unison_song_on_spotify(&crate::auth::http_client()?, &controls, &song)
+        })
+        .await
+        .map_err(error)?
+        .map_err(error)?
+    };
+    app.emit("lyssna", json!({"type":"play_uri","uri":uri}))
+        .map_err(error)
+}
+fn unison_song_on_spotify(
+    client: &reqwest::blocking::Client,
+    controls: &native::NativeControls,
+    song: &crate::unison::Submission,
+) -> Result<String> {
+    if let Some(isrc) = crate::unison::submission_isrc(client, song)
+        && let Some(found) = spotify_by_isrc(controls, &[isrc], song.duration_ms)
+    {
+        return Ok(found.uri);
+    }
+    for recording in song.recordings() {
+        let query = counterpart_query(&recording);
+        let results =
+            controls.run(async move |session| crate::search::catalogue(session, &query).await)?;
+        if let Some(uri) = crate::local_isrc::match_recording(
+            &recording,
+            &[],
+            &results.tracks,
+            "spotify:track:",
+            |_| Vec::new(),
+        ) {
+            return Ok(uri);
+        }
+    }
+    anyhow::bail!("Couldn't find this song on Spotify")
+}
+#[tauri::command]
 async fn song_analysis(
     uri: String,
     state: State<'_, Desktop>,
@@ -12546,7 +12620,8 @@ fn allowed_link(url: &url::Url) -> bool {
                 | "spicylyrics.org"
                 | "lyrprep.spicylyrics.org"
                 | "lrc.red"
-                | "lyssna.org",
+                | "lyssna.org"
+                | "unison.betterlyrics.org",
             ) => true,
             Some("github.com") => {
                 CREDITED.contains(&url.path()) && url.query().is_none() && url.fragment().is_none()
@@ -13435,6 +13510,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             audio_levels,
             audio_spectrum,
             song_analysis,
+            unison_profile,
+            unison_submissions,
+            unison_play,
             bulk_lyrics,
             attach_lyrics,
             discord_username,

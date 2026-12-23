@@ -28,6 +28,7 @@ import { displayLyrics, syllableMode } from "./word-sync";
 import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
 import { useTimingAnalysis } from "./song-analysis";
+import { UnisonCredit } from "./unison-profile";
 import { rainbowMode, watchRainbowRows } from "./rainbow-text";
 import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
@@ -1998,6 +1999,8 @@ const LyricCredits = memo(function LyricCredits({
             Apple Music
           </button>
         </>
+      ) : lyrics.unison ? (
+        <UnisonCredit submitter={lyrics.unison} />
       ) : lyrics.source_credit ? (
         <button
           className="community-profile"

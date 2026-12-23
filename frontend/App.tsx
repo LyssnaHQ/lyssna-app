@@ -1318,7 +1318,10 @@ function App() {
         // On YouTube Music it plays that service's copy of the recording
         // rather than switching back to Spotify.
         if (event.type === "play_uri") {
-          if (shownService(stateRef.current) !== "youtube_music") {
+          if (
+            shownService(stateRef.current) !== "youtube_music" ||
+            event.uri.startsWith("ytm:")
+          ) {
             playRef.current?.({ command: "play", uri: event.uri });
             return;
           }

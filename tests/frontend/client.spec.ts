@@ -29677,3 +29677,119 @@ test("a site sheet shows its skeleton, then the page, or says it could not load"
   await page.screenshot({ path: "target/diagnostics/sheet-profile.png" });
   expect(page.url()).toContain("site-sheet.html");
 });
+
+test("a Unison credit opens its submitter's profile and plays their songs", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.route("https://unison.betterlyrics.org/**", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path fill="#486" d="M0 0h8v8H0z"/></svg>',
+    }),
+  );
+  await showLyrics(page);
+  const key = "a".repeat(64);
+  const picture =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23a65' d='M0 0h8v8H0z'/%3E%3C/svg%3E";
+  await page.evaluate(
+    ({ uri, key, picture }) => {
+      const host = (window as any).__clientTest;
+      host.answers = {
+        ...host.answers,
+        unison_profile: {
+          name: "Marlow",
+          handle: "marlow",
+          avatar: picture,
+          rank: 206,
+          tier: "elite",
+          level: { level: 2, progress: 0.95, remaining: 5 },
+          songs: 1197,
+          upvotes: 61,
+          badge_count: 5,
+          badges: [
+            {
+              name: "Prolific",
+              image: "https://unison.betterlyrics.org/badges/x",
+            },
+          ],
+        },
+        unison_submissions: [
+          {
+            id: 1,
+            video: "Gz8BXRmjiM4",
+            title: "Day in the Life",
+            artist: "Central Cee",
+            duration_ms: 189000,
+            sync: "Word synced",
+          },
+        ],
+      };
+      host.emit({
+        type: "lyrics",
+        uri,
+        lyrics: {
+          source: "Unison",
+          synced: true,
+          instrumental: false,
+          source_credit: { text: "Synced by Marlow on Unison", url: "" },
+          unison: { key, name: "Marlow", avatar: picture, video: "xTvyyoF_LZY" },
+          lines: [
+            {
+              text: "A line",
+              translation: "",
+              romanization: "",
+              start_ms: 1000,
+              end_ms: 4000,
+              background: false,
+              opposite: false,
+              words: [],
+            },
+          ],
+        },
+      });
+    },
+    { uri: track.uri, key, picture },
+  );
+  const credit = page.locator(".lyrics-page .unison-credit");
+  await expect(credit).toHaveText("Marlow");
+  await expect(credit.locator("img")).toHaveCount(1);
+  await page.screenshot({ path: "target/diagnostics/unison-credit.png" });
+  await credit.click();
+  const sheet = page.getByRole("dialog", { name: "Marlow" });
+  await expect(sheet.getByText("#206")).toBeVisible();
+  await expect(sheet.getByText("1,197")).toBeVisible();
+  await page.screenshot({ path: "target/diagnostics/unison-profile.png" });
+  // Capitals sit in the middle of the pills and buttons.
+  const off = await sheet.evaluate((dialog) =>
+    [
+      ...dialog.querySelectorAll<HTMLElement>(
+        ".unison-profile-labels span, .unison-profile-actions button:first-child",
+      ),
+    ].map((box) => {
+      const label = box.querySelector("span") ?? box;
+      const style = getComputedStyle(label);
+      const inner = label.getBoundingClientRect();
+      const outer = box.getBoundingClientRect();
+      const top = inner.top + parseFloat(style.paddingTop);
+      const bottom = inner.bottom - parseFloat(style.paddingBottom);
+      return Math.abs((top + bottom) / 2 - (outer.top + outer.bottom) / 2);
+    }),
+  );
+  expect(Math.max(...off)).toBeLessThan(0.6);
+  // Escape closes the sheet and nothing behind it.
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".lyrics-page")).toBeVisible();
+  await credit.click();
+  await sheet.getByRole("button", { name: /Day in the Life/ }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).__clientTest.commands.find(
+          (entry: any) => entry.command === "unison_play",
+        ).args.song.id,
+    ),
+  ).toBe(1);
+});

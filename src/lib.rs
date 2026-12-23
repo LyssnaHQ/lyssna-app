@@ -88,6 +88,7 @@ pub mod translate;
 pub mod ttml_presence;
 #[cfg(feature = "legacy-ui")]
 pub mod ui;
+pub mod unison;
 pub mod updater;
 pub mod user_profile;
 #[cfg(feature = "desktop")]

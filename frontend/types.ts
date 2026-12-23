@@ -405,6 +405,8 @@ export interface Lyrics {
   song_id?: string;
   /** The credit line a source asks to be shown with its lyrics. */
   source_credit?: { text: string; url: string };
+  /** Who submitted these lyrics to Unison, and the video they were for. */
+  unison?: UnisonSubmitter;
   /** Already added to every time, for a linked video that starts later or
    *  earlier than the song. */
   offset_ms?: number;
@@ -414,6 +416,12 @@ export interface Lyrics {
   winter?: Season;
   /** New Year: a countdown to midnight, then fireworks. */
   new_year?: Season;
+}
+export interface UnisonSubmitter {
+  key: string;
+  name: string;
+  avatar?: string;
+  video?: string;
 }
 /** Local wall-clock times, YYYY-MM-DDTHH:MM:SS with no zone. */
 export interface Season {

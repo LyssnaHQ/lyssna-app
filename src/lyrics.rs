@@ -573,7 +573,7 @@ fn fetch_sources(
                     is_ytm || (is_spotify && crate::lyric_sources::unison_spotify_allowed()),
                     "Unison is on for YouTube Music songs only"
                 );
-                cache.get("unison-2", &|| {
+                cache.get("unison-3", &|| {
                     let isrc = if is_spotify {
                         native.isrc(&track.uri).ok().flatten()
                     } else {
