@@ -260,6 +260,8 @@ export interface Settings {
   lyrics_word_filter?: import("./word-filter").WordFilter;
   lyrics_line_hover?: boolean;
   lyrics_sections?: boolean;
+  /** Off keeps singer colours without the section headings. */
+  lyrics_section_headings?: boolean;
   lyrics_skeleton?: boolean;
   lyrics_no_lyrics_notice?: boolean;
   lyrics_cache_button?: boolean;

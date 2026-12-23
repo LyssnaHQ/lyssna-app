@@ -1120,12 +1120,34 @@ export function SettingsWindow({
       "Credit community lyrics makers by their Discord username instead of their display name. Their Discord ID is looked up on an unofficial third-party service.",
       "discord username display name community credits maker uploader",
     ),
-    flag(
-      "lyrics_sections",
-      "Sections and singers",
-      "Show song section headings and colour each singer's glow. Off shows basic white lyrics without section labels.",
-      "sections singers artists chorus verse glow colours colors",
-    ),
+    <SettingRow
+      key="lyrics_sections"
+      label="Sections and singers"
+      help="Show song section headings and colour each singer's glow. Only colours leaves out the headings. Off shows basic white lyrics without section labels."
+      keywords="sections singers artists chorus verse glow colours colors only headings"
+    >
+      <select
+        className="settings-select"
+        aria-label="Sections and singers"
+        value={
+          settings.lyrics_sections === false
+            ? "off"
+            : settings.lyrics_section_headings === false
+              ? "colours"
+              : "on"
+        }
+        onChange={(event) =>
+          onSettings({
+            lyrics_sections: event.target.value !== "off",
+            lyrics_section_headings: event.target.value !== "colours",
+          })
+        }
+      >
+        <option value="off">Off</option>
+        <option value="colours">Only colours</option>
+        <option value="on">On</option>
+      </select>
+    </SettingRow>,
     flag(
       "lyrics_simple",
       "Simple lyrics mode",

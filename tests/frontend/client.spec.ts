@@ -5652,6 +5652,22 @@ test("sung words and section singer names glow in each singer's colour", async (
   await expect(page.locator(".lyrics-page .lyric-section")).toHaveCount(0);
   await expect(lines.nth(0)).not.toHaveClass(/has-voice/);
   await expect(lines.nth(1)).not.toHaveClass(/has-voice/);
+
+  // Only colours keeps the glow without the headings.
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: {
+          ...settings,
+          lyrics_sections: true,
+          lyrics_section_headings: false,
+        },
+      }),
+    emptyState.settings,
+  );
+  await expect(lines.nth(1)).toHaveClass(/has-voice/);
+  await expect(page.locator(".lyrics-page .lyric-section")).toHaveCount(0);
 });
 
 test("fullscreen moves lyrics right and Escape restores normal layout", async ({

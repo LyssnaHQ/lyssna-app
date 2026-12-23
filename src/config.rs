@@ -342,6 +342,8 @@ pub struct Settings {
     pub lyrics_word_filter: String,
     pub lyrics_line_hover: bool,
     pub lyrics_sections: bool,
+    /// Off keeps the singer colours without the section headings.
+    pub lyrics_section_headings: bool,
     /// Placeholder lines while lyrics load, instead of a message.
     pub lyrics_skeleton: bool,
     /// Songs without lyrics say so; off shows only the song. Failures to
@@ -553,6 +555,7 @@ impl Default for Settings {
             lyrics_word_filter: "off".into(),
             lyrics_line_hover: false,
             lyrics_sections: true,
+            lyrics_section_headings: true,
             lyrics_skeleton: true,
             lyrics_no_lyrics_notice: true,
             lyrics_cache_button: true,

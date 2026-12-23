@@ -15,6 +15,7 @@ const DEFAULT_KEYS = [
   "lyrics_keep_overlaps",
   "lyrics_line_hover",
   "lyrics_sections",
+  "lyrics_section_headings",
   "lyrics_wide_duet",
   "lyrics_credits_follow",
   "space_gravity",
