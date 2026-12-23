@@ -19,6 +19,7 @@ import type {
   Profile,
   SearchResults,
 } from "./types";
+import { isThisComputer } from "./local-device";
 /** A page as last loaded, shown instantly when revisited or prefetched. */
 export interface CachedPage {
   search_playlists?: Playlist[];
@@ -831,7 +832,7 @@ export function reducer(state: AppState, action: Action): AppState {
         playback: action.playback,
         settings:
           action.playback.device.volume_percent != null &&
-          (action.playback.device.name === state.local_device_name ||
+          (isThisComputer(state, action.playback.device) ||
             (state.settings.soloist &&
               action.playback.device.name === "Lyssna Player"))
             ? {

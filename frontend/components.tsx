@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { isThisComputer } from "./local-device";
 import { contextName } from "./playing-context";
 import { fillFromKnown, knownTracks } from "./queue-fill";
 import { IS_MAC } from "./platform";
@@ -557,7 +558,7 @@ export const TrackTitle = memo(function TrackTitle({
 
 export function usePosition(
   state: Pick<AppState, "playback" | "observed_at" | "clock_revision"> &
-    Partial<Pick<AppState, "local_device_name" | "playback_rate">>,
+    Partial<Pick<AppState, "local_device_id" | "local_device_name" | "playback_rate">>,
   stepMs = 0,
 ) {
   return usePlaybackClock(state, stepMs).position;
@@ -596,7 +597,7 @@ function AdFrame({ poster, alt }: { poster?: string; alt: string }) {
 
 export function usePlaybackClock(
   state: Pick<AppState, "playback" | "observed_at" | "clock_revision"> &
-    Partial<Pick<AppState, "local_device_name" | "playback_rate">>,
+    Partial<Pick<AppState, "local_device_id" | "local_device_name" | "playback_rate">>,
   stepMs = 0,
   /** Renders again only when this changes with song time, instead of on
    *  every frame. */
@@ -609,7 +610,7 @@ export function usePlaybackClock(
   const [time, setTime] = useState(performance.now());
   const native =
     (state.local_device_name
-      ? state.playback.device.name === state.local_device_name
+      ? isThisComputer(state, state.playback.device)
       : true) || state.playback.device.id === "ytm";
   const now = performance.now();
   clock.observe(
@@ -3247,7 +3248,7 @@ function SongLyricsPage({
               state.playback.device.is_active === true &&
               state.playback.device.id !== "ytm" &&
               !!state.playback.device.name &&
-              state.playback.device.name !== state.local_device_name
+              !isThisComputer(state, state.playback.device)
             }
           />
         )}

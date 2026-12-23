@@ -92,7 +92,7 @@ interface Row {
 
 export function DeviceMenu({
   devices,
-  localName,
+  isLocal,
   localDesktop,
   target,
   nativeStatus,
@@ -100,7 +100,7 @@ export function DeviceMenu({
   onPick,
 }: {
   devices: Device[];
-  localName: string;
+  isLocal: (device: Device) => boolean;
   localDesktop?: boolean;
   target: string;
   nativeStatus: string;
@@ -116,7 +116,7 @@ export function DeviceMenu({
     pick: () => onPick("native"),
   };
   const remote: Row[] = devices
-    .filter((device) => device.name !== localName)
+    .filter((device) => !isLocal(device))
     .map((device) => {
       const kind = deviceKind(device);
       return {

@@ -1,4 +1,5 @@
 import { useEffect, useReducer } from "react";
+import { isThisComputer } from "./local-device";
 import { rpc, subscribe } from "./bridge";
 import { setBackgroundFrameCap, setFrameCap } from "./frame-cap";
 import { emptyState, reducer, type Action, type AppState } from "./state";
@@ -71,7 +72,7 @@ export function useDesktopState() {
  *  Spotify reports active. */
 export function playerTarget(state: AppState) {
   const active = state.devices.find((device) => device.is_active);
-  return !active || active.name === state.local_device_name || !active.id
+  return !active || isThisComputer(state, active) || !active.id
     ? "native"
     : active.id;
 }

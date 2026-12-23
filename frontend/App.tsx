@@ -1,4 +1,7 @@
 import { volumeDuck } from "./volume-duck";
+import { dismissOnBackdrop } from "./backdrop";
+import { isThisComputer } from "./local-device";
+import { followPlaying, type PlayingRow } from "./playing-row";
 import { IS_MAC, MODIFIER } from "./platform";
 import { useBackgroundBrightness } from "./ambience";
 import { useMacMenu } from "./mac-menu";
@@ -676,7 +679,7 @@ function App() {
   // this computer wins, or seeks go to the phone that gave it up.
   const here =
     (!!state.local_device_name &&
-      state.playback.device.name === state.local_device_name) ||
+      isThisComputer(state, state.playback.device)) ||
     state.playback.device.id === "ytm";
   const playingHere = here && state.playback.is_playing;
   useEffect(() => {
@@ -686,11 +689,9 @@ function App() {
     const active = state.devices.find((device) => device.is_active);
     if (!active || playingHere) return;
     setTarget(
-      active.name === state.local_device_name || !active.id
-        ? "native"
-        : active.id,
+      isThisComputer(state, active) || !active.id ? "native" : active.id,
     );
-  }, [state.devices, state.local_device_name]);
+  }, [state.devices, state.local_device_name, state.local_device_id]);
   useEffect(() => {
     if (!deviceMenu) return;
     // Clicking anywhere outside the device popup closes it. The Devices
@@ -2998,6 +2999,25 @@ function App() {
     [offline, pageTracks, downloads.songs],
   );
   const playTrack = useCallback(
+  const playingRow = useRef<PlayingRow | undefined>(undefined);
+  const [pickedRow, setPickedRow] = useState(0);
+  const playingIndex = useMemo(() => {
+    const found = followPlaying(
+      playingRow.current,
+      state.route,
+      displayTracks,
+      playingUri,
+      !state.playback.shuffle_state,
+    );
+    playingRow.current = found.row;
+    return found.index;
+  }, [
+    pickedRow,
+    state.route,
+    displayTracks,
+    playingUri,
+    state.playback.shuffle_state,
+  ]);
     (track: Track, index?: number) => {
       if (!playable(track)) return;
       const current = stateRef.current;
@@ -3005,8 +3025,27 @@ function App() {
         ? { ...track, album: current.browse_info.album }
         : track;
       if (
+      const repeated =
+        collection &&
+        index !== undefined &&
+        displayTracks.some(
+          (item, row) => row !== index && item.uri === track.uri,
+        );
+      playingRow.current =
+        index === undefined
+          ? undefined
+          : { route: current.route, uri: track.uri, track, index };
+      setPickedRow((count) => count + 1);
+      // Random is already shuffled: playing it shuffled again would not
+      // follow the order shown.
+      if (
+        collection &&
+        songSort === "random" &&
+        current.playback.shuffle_state
+      )
+        play({ command: "shuffle", enabled: false });
         current.route.startsWith("album:") ||
-        (current.route.startsWith("playlist:") && !filtering)
+        (current.route.startsWith("playlist:") && !filtering && !repeated)
       )
         play({
           command: "play_context",
@@ -3033,7 +3072,7 @@ function App() {
         else play({ command: "play", uri: track.uri, track: complete });
       }
     },
-    [play, collection, likedRoute, displayTracks, filtering],
+    [play, collection, likedRoute, displayTracks, filtering, songSort],
   );
   // Title, Album, Date added and duration headers sort like Spotify's on
   // playlists and Liked Songs: ascending, descending, then the playlist's own order.
@@ -5794,7 +5833,8 @@ function App() {
                           .map((track, offset) => {
                             const index = rows.start + offset;
                             const current =
-                              track.uri === state.playback.item?.uri;
+                              track.uri === playingUri &&
+                              (playingIndex ?? index) === index;
                             return (
                               <div
                                 title={
@@ -6805,7 +6845,7 @@ function App() {
       {deviceMenu && (
         <DeviceMenu
           devices={state.devices}
-          localName={state.local_device_name}
+          isLocal={(device) => isThisComputer(state, device)}
           localDesktop={state.local_desktop}
           target={target}
           playing={state.playback.is_playing}
@@ -8311,6 +8351,11 @@ function PlayerBar({
     () =>
       new VolumeControl(
         (value) => volumeCallback.current({ command: "volume", volume: value }),
+  // The level Unmute brings back; a drag to zero passes through every level
+  // on the way down, so only where one ends counts.
+  const audible = useRef(volume || state.settings.volume_percent || 70);
+  const draggingVolume = useRef(false);
+  if (volume && !draggingVolume.current) audible.current = volume;
         setVolume,
       ),
     [],
@@ -8321,7 +8366,7 @@ function PlayerBar({
     !!state.playback.device.name &&
     state.playback.device.is_active &&
     state.playback.device.id !== "ytm" &&
-    state.playback.device.name !== state.local_device_name &&
+    !isThisComputer(state, state.playback.device) &&
     !(state.settings.soloist && state.playback.device.name === SOLOIST_DEVICE);
   // The playback state lacks the platform; the device list has it.
   const playingOn =
@@ -8586,8 +8631,7 @@ function PlayerBar({
           className="icon-button volume-button"
           title={volume ? "Mute" : "Unmute"}
           onClick={() => {
-            const next = volume ? 0 : 70;
-            volumeControl.edit(next);
+            volumeControl.edit(volume ? 0 : audible.current);
             volumeControl.finish();
           }}
         >
@@ -8600,9 +8644,19 @@ function PlayerBar({
           min="0"
           max="100"
           value={volume}
-          onPointerDown={() => volumeControl.begin()}
-          onPointerUp={() => volumeControl.finish()}
-          onPointerCancel={() => volumeControl.finish()}
+          onPointerDown={() => {
+            draggingVolume.current = true;
+            volumeControl.begin();
+          }}
+          onPointerUp={() => {
+            draggingVolume.current = false;
+            if (volume) audible.current = volume;
+            volumeControl.finish();
+          }}
+          onPointerCancel={() => {
+            draggingVolume.current = false;
+            volumeControl.finish();
+          }}
           onKeyUp={() => volumeControl.finish()}
           onBlur={() => volumeControl.finish()}
           style={{ "--range": `${volume}%` } as CSSProperties}

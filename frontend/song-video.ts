@@ -5,6 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { isThisComputer } from "./local-device";
 import { listen } from "@tauri-apps/api/event";
 import { rpc } from "./bridge";
 import type { AppState } from "./state";
@@ -234,7 +235,7 @@ export function useSongVideo(state: AppState) {
   const onLocalDevice =
     !state.local_device_name ||
     !state.playback.device.name ||
-    state.playback.device.name === state.local_device_name;
+    isThisComputer(state, state.playback.device);
 
   useEffect(() => {
     setEmbedFallback(false);

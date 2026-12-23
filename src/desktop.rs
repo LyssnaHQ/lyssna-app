@@ -53,6 +53,7 @@ pub struct Snapshot {
     settings: Settings,
     native_ready: bool,
     local_device_name: String,
+    local_device_id: String,
     local_desktop: bool,
     native_status: String,
     /// Spotify Soloist's state while it is switched on.
@@ -2070,6 +2071,7 @@ impl Desktop {
                 settings: settings.clone(),
                 native_ready: false,
                 local_device_name: native::device_name(),
+                local_device_id: native::session_config().device_id,
                 local_desktop: native::is_desktop(),
                 native_status: "Waiting for sign-in".into(),
                 soloist: None,

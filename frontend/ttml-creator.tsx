@@ -1,4 +1,5 @@
 import { clippedTitle } from "./clipped-title";
+import { isThisComputer } from "./local-device";
 import { voicesOf } from "./song-parts";
 import { resolveSongVoices, voiceStyleFor } from "./voice-colors";
 import {
@@ -777,7 +778,7 @@ export function TtmlCreator({
   );
   const clock = usePlaybackClock(state, 0, creatorClockKey);
   const native =
-    state.playback.device.name === state.local_device_name ||
+    isThisComputer(state, state.playback.device) ||
     state.playback.device.id === "ytm";
   const trackUri = track?.uri;
   const here = !!trackUri && playing?.uri === trackUri;
