@@ -1962,7 +1962,9 @@ const LyricCredits = memo(function LyricCredits({
         ? lyrics.estimated_lines
           ? " (+ estimated line and word timing)"
           : " (+ estimated word timing)"
-        : lyrics.split_words && " (+ extra splits)"}
+        : lyrics.syllable_splits
+          ? " (+ syllable splits)"
+          : lyrics.split_words && " (+ extra splits)"}
       {lyrics.source === "spicy_lyrics" &&
         (
           [

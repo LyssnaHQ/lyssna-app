@@ -194,7 +194,7 @@ function splitPlaybackWords(lyrics: Lyrics): Lyrics {
     ? {
         ...lyrics,
         lines,
-        split_words: lyrics.split_words || !lyrics.estimated_words,
+        syllable_splits: !lyrics.estimated_words,
       }
     : lyrics;
 }

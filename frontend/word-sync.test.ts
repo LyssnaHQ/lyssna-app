@@ -372,7 +372,8 @@ describe("playback syllable splits", () => {
 
   it("marks provider syncs it splits as extra splits", () => {
     expect(
-      displayLyrics(timed("apple_music"), true, false, 0, "all").split_words,
+      displayLyrics(timed("apple_music"), true, false, 0, "all")
+        .syllable_splits,
     ).toBe(true);
   });
 
@@ -390,6 +391,6 @@ describe("playback syllable splits", () => {
     const estimated = { ...timed("lyssna"), estimated_words: true };
     const shown = displayLyrics(estimated, true, false, 0, "estimated");
     expect(shown.lines[0].words.length).toBe(3);
-    expect(shown.split_words).toBeFalsy();
+    expect(shown.syllable_splits).toBeFalsy();
   });
 });

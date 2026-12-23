@@ -377,6 +377,8 @@ export interface Lyrics {
   estimated_words?: boolean;
   /** Merged Apple Music words were split by experimental word sync. */
   split_words?: boolean;
+  /** Lyssna cut or corrected these words' syllables for playback. */
+  syllable_splits?: boolean;
   /** Line boundaries were estimated from static text and track duration. */
   estimated_lines?: boolean;
   /** Lyssna community members credited, largest share first. */
