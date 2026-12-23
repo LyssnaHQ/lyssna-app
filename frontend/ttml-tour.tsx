@@ -19,6 +19,7 @@ interface Step {
   // Steps with a try-it check move on by themselves once it passes.
   tryIt?: ReactNode;
   passes?: (event: Event) => boolean;
+  spectrogram?: boolean;
 }
 
 const K = ({ children }: { children: ReactNode }) => <kbd>{children}</kbd>;
@@ -166,20 +167,21 @@ function steps(keys: KeyMap): Step[] {
       body: (
         <>
           <K>Enter</K> adds a line below. Type into <em>Type word here</em> to
-          add words. BG marks a background vocal, v2 the second singer, and{" "}
-          <K>{MODIFIER}</K> or <K>Shift</K> + click picks several lines or
+          add words. Background marks a backing vocal, Duet the other singer,
+          and <K>{MODIFIER}</K> or <K>Shift</K> + click picks several lines or
           words.
         </>
       ),
     },
     {
       title: "Waveform",
-      target: ".ttml-bar-wave, .ttml-spectrogram",
+      target: ".ttml-spectrogram, .ttml-bar-wave",
+      spectrogram: true,
       body: (
         <>
-          Click or drag to seek. The current line is shaded. The arrow on the
-          right opens the spectrogram, where right-clicking a word plays only
-          that word.
+          Click or drag to seek, here or on the waveform. In the spectrogram,
+          drag a word's edges to time it, or right-click it to play only that
+          word. The spectrogram button in the player bar opens and closes it.
         </>
       ),
     },
@@ -245,9 +247,14 @@ const GAP = 12;
 
 export function TtmlTour({
   keys,
+  spectrogram,
+  onSpectrogram,
   onClose,
 }: {
   keys: KeyMap;
+  spectrogram: boolean;
+  /** Opens or closes the spectrogram for the step about it. */
+  onSpectrogram: (open: boolean) => void;
   onClose: () => void;
 }) {
   const all = steps(keys);
@@ -258,6 +265,13 @@ export function TtmlTour({
   const card = useRef<HTMLDivElement>(null);
   const step = all[index];
   const last = index === all.length - 1;
+
+  const wasOpen = useRef(spectrogram);
+  useEffect(() => {
+    if (!step.spectrogram || wasOpen.current) return;
+    onSpectrogram(true);
+    return () => onSpectrogram(false);
+  }, [step.spectrogram, onSpectrogram]);
 
   useEffect(() => {
     setDone(false);

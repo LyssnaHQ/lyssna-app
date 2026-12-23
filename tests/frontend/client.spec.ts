@@ -20599,6 +20599,15 @@ test("TTML Creator draws only the lines near the view in a long draft", async ({
   await expect(
     creator.locator('.ttml-line-slot[data-line="10"]'),
   ).toBeAttached();
+  // Lines still draw as they come into view after another text edit.
+  await creator.getByRole("button", { name: "Edit as text" }).click();
+  await creator.getByRole("button", { name: "Done" }).click();
+  await creator.locator(".ttml-lines").evaluate((list) => {
+    list.scrollTop = list.scrollHeight / 2;
+  });
+  await expect(
+    creator.locator('.ttml-line[data-line="150"] .ttml-word'),
+  ).toHaveText(["line", "151", "goes", "here"]);
 });
 
 test("TTML Creator times words on the playing song, slows it and saves TTML", async ({
@@ -25015,6 +25024,71 @@ test("clicking away from Type word here leaves the box", async ({ page }) => {
   await expect(box).not.toBeFocused();
 });
 
+test("TTML Creator menus join picked words, take arrow keys and remove sections", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const offset = creator.getByLabel("Tap offset in milliseconds");
+  await offset.fill("");
+  await offset.pressSequentially("-120");
+  await expect(offset).toHaveValue("-120");
+  await offset.press("Enter");
+  await expect(offset).not.toBeFocused();
+  await expect(offset).toHaveValue("-120");
+
+  const card = creator.locator(".ttml-card").first();
+  const word = (name: string) =>
+    card.getByRole("button", { name, exact: true });
+  await word("just").click();
+  await word("a").click({ modifiers: ["Control"] });
+  await word("a").click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Word actions" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(menu.getByRole("menuitem").last()).toBeFocused();
+  await menu.getByRole("menuitem", { name: "Remove spaces" }).click();
+  await expect(word("a")).toHaveClass(/joined/);
+
+  // Seeking on the timeline lets go of the picked words.
+  await word("I").click();
+  await word("am").click({ modifiers: ["Control"] });
+  await expect(card.locator(".ttml-unit.chosen")).toHaveCount(2);
+  await page
+    .getByRole("slider", { name: "Song position" })
+    .click({ position: { x: 40, y: 8 } });
+  await expect(card.locator(".ttml-unit.chosen")).toHaveCount(0);
+
+  await creator.getByRole("button", { name: "Edit as text" }).click();
+  await creator.getByLabel("Lyrics text").fill("[Verse]\nHello there");
+  await creator.getByRole("button", { name: "Done" }).click();
+  const line = creator.locator(".ttml-line").first();
+  const heading = creator.locator(".ttml-lines").getByText("Verse");
+  await expect(heading).toHaveCount(1);
+  const box = (await line.boundingBox())!;
+  await page.mouse.click(box.x + box.width - 12, box.y + box.height - 8, {
+    button: "right",
+  });
+  await page
+    .getByRole("menu", { name: "Line actions" })
+    .getByRole("menuitem", { name: "Remove section" })
+    .click();
+  await expect(heading).toHaveCount(0);
+});
+
 test("right-clicking a TTML Creator line opens line actions", async ({
   page,
 }) => {
@@ -25551,7 +25625,7 @@ test("TTML Creator never starts from Spicy Lyrics or Apple Music lyrics", async 
     .getByRole("button", { name: /Current lyrics/ });
   await expect(current).toBeDisabled();
   await expect(current).toContainText(
-    "Spicy Lyrics lyrics, and Apple Music lyrics that don't come through Lyssna, can't be used as a starting point",
+    "Spicy Lyrics and Unison lyrics, and Apple Music lyrics that don't come through Lyssna, can't be used as a starting point",
   );
 });
 
@@ -27434,7 +27508,7 @@ test("TTML Creator resets a draft to source lyrics and labels its buttons when w
         source: "Apple Music",
         synced: true,
         instrumental: false,
-        lines: [line("One", 0), line("Two", 1000), line("Three", 2000)],
+        lines: [line("One", 0), line("beautiful", 1000), line("Three", 2000)],
       },
     };
   });
@@ -27449,6 +27523,15 @@ test("TTML Creator resets a draft to source lyrics and labels its buttons when w
   await creator.getByRole("button", { name: "Reset to source" }).click();
   await expect(creator.locator(".ttml-card")).toHaveCount(3);
   expect(await commandArgs(page, "source_lyrics")).toHaveLength(1);
+  // The source stays as it came, without the automatic splits.
+  await expect(
+    page.getByText("Auto fetch is paused for this draft"),
+  ).toBeVisible();
+  await expect(creator.locator(".ttml-word")).toHaveText([
+    "One",
+    "beautiful",
+    "Three",
+  ]);
   await page.setViewportSize({ width: 900, height: 900 });
   await expect(saves.locator(".ttml-label")).toBeHidden();
   await expect(saves).toBeVisible();

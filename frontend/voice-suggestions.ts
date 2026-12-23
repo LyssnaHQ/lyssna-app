@@ -24,6 +24,8 @@ let state = {
   >,
 };
 const asked = new Set<string>();
+// A late answer must not undo a reviewer's own change.
+const changedHere = new Set<string>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -36,7 +38,10 @@ const update = (next: Partial<typeof state>) => {
 
 export function learnVoiceColors(answer?: VoiceColorAnswer | null) {
   const found = Object.values(answer ?? {}).filter(
-    (each) => each?.name && validVoiceColor(each.color ?? ""),
+    (each) =>
+      each?.name &&
+      !changedHere.has(artistKey(each.name)) &&
+      validVoiceColor(each.color ?? ""),
   );
   if (!found.length) return;
   const stored = new Map(state.stored);
@@ -85,6 +90,8 @@ async function refreshVoiceColors(names: ReadonlyMap<string, string>) {
   const wanted = [...names].filter(([key, name]) => key && name.length <= 200);
   for (let at = 0; at < wanted.length; at += API_NAMES) {
     const batch = wanted.slice(at, at + API_NAMES);
+    // Asked after any change made here, so this answer includes it.
+    batch.forEach(([key]) => changedHere.delete(key));
     const answer = await rpc<{ colors?: VoiceColorAnswer } | null>(
       "lyssna_voice_colors",
       { names: batch.map(([, name]) => name) },
@@ -92,6 +99,7 @@ async function refreshVoiceColors(names: ReadonlyMap<string, string>) {
     const stored = new Map(state.stored);
     for (const [key] of batch) {
       asked.add(key);
+      if (changedHere.has(key)) continue;
       stored.delete(key);
     }
     update({ stored });
@@ -133,13 +141,17 @@ export async function saveVoiceColor(name: string, color: string) {
     path: voiceColorPath(name),
     body: { color },
   });
+  const key = artistKey(name);
+  changedHere.delete(key);
   learnVoiceColors({ [name]: { name, color, source: "reviewer" } });
+  changedHere.add(key);
 }
 
 export async function clearVoiceColor(name: string) {
   await rpc("lyssna_review", { method: "delete", path: voiceColorPath(name) });
   const stored = new Map(state.stored);
   stored.delete(artistKey(name));
+  changedHere.add(artistKey(name));
   asked.add(artistKey(name));
   update({ stored });
 }

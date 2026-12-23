@@ -47,6 +47,7 @@ function MenuItems({
   return actions.map((action) => (
     <button
       key={action.label}
+      data-label={action.label}
       role="menuitem"
       aria-haspopup={action.submenu ? "menu" : undefined}
       aria-expanded={action.submenu ? open === action.label : undefined}
@@ -72,6 +73,13 @@ function MenuItems({
   ));
 }
 
+const menuItems = (menu: Element | null | undefined) =>
+  Array.from(
+    menu?.querySelectorAll<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)',
+    ) ?? [],
+  );
+
 // The item's height, the whole menu's sides, so the side menu sits flush.
 const besideMenu = (item: HTMLElement) => {
   const row = item.getBoundingClientRect();
@@ -82,10 +90,13 @@ const besideMenu = (item: HTMLElement) => {
 function SubMenu({
   action,
   from,
+  focused,
   onClose,
 }: {
   action: MenuAction;
   from: DOMRect;
+  /** Opened from the keyboard, so its first item takes focus. */
+  focused?: boolean;
   onClose: () => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
@@ -103,6 +114,9 @@ function SubMenu({
       top: Math.max(8, Math.min(from.top - 6, innerHeight - box.height - 8)),
     });
   }, [from]);
+  useEffect(() => {
+    if (focused) menuItems(element.current)[0]?.focus();
+  }, [focused, action]);
   return (
     <div
       ref={element}
@@ -133,7 +147,16 @@ export function WordMenu({
 }) {
   const element = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: x, top: y });
-  const [open, setOpen] = useState<{ action: MenuAction; from: DOMRect }>();
+  const [open, setOpen] = useState<{
+    action: MenuAction;
+    from: DOMRect;
+    item: HTMLElement;
+    focused?: boolean;
+  }>();
+  const openRef = useRef(open);
+  openRef.current = open;
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
   useLayoutEffect(() => {
     const box = element.current?.getBoundingClientRect();
     if (!box) return;
@@ -144,9 +167,45 @@ export function WordMenu({
   }, [x, y]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key] ?? 0;
+      const sideways = event.key === "ArrowRight" || event.key === "ArrowLeft";
+      if (!step && !sideways) return;
+      event.preventDefault();
       event.stopPropagation();
-      onClose();
+      const focus = document.activeElement;
+      const inside = focus?.closest(".ttml-submenu");
+      if (step) {
+        const items = menuItems(inside ?? element.current);
+        const at = items.indexOf(focus as HTMLButtonElement);
+        items[
+          at < 0
+            ? step > 0
+              ? 0
+              : items.length - 1
+            : (at + step + items.length) % items.length
+        ]?.focus();
+        if (!inside) setOpen(undefined);
+      } else if (event.key === "ArrowLeft") {
+        const opener = openRef.current?.item;
+        setOpen(undefined);
+        if (inside) opener?.focus();
+      } else if (!inside && focus instanceof HTMLElement) {
+        const action = groupsRef.current
+          .flat()
+          .find((each) => each.label === focus.dataset.label);
+        if (action?.submenu)
+          setOpen({
+            action,
+            from: besideMenu(focus),
+            item: focus,
+            focused: true,
+          });
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -177,7 +236,7 @@ export function WordMenu({
               onEnter={(action, item) =>
                 setOpen(
                   action.submenu
-                    ? { action, from: besideMenu(item) }
+                    ? { action, from: besideMenu(item), item }
                     : undefined,
                 )
               }
@@ -186,7 +245,12 @@ export function WordMenu({
         ))}
       </div>
       {open && (
-        <SubMenu action={open.action} from={open.from} onClose={onClose} />
+        <SubMenu
+          action={open.action}
+          from={open.from}
+          focused={open.focused}
+          onClose={onClose}
+        />
       )}
     </>
   );

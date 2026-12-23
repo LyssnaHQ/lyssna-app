@@ -35,6 +35,8 @@ export interface Draft {
   /** How far the draft's times are ahead of the song's on Lyssna, for a
    *  linked video that starts later or earlier. */
   linkOffset?: number;
+  /** Reset to source turned Auto fetch off for this draft. */
+  automationPaused?: boolean;
   review?: DraftReview;
 }
 export interface SavedSong {

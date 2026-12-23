@@ -203,6 +203,9 @@ import {
   songArtists,
   togetherOf,
   setSection,
+  fillSectionSingers,
+  removeSpaces,
+  songwriterNames,
   setSectionSingers,
   DEFAULT_PRIMARY_SHARE,
   duetsFromSingers,
@@ -295,6 +298,8 @@ import {
   cutAt,
   fitSplitToTiming,
   suggestSplit,
+  readLearnedSplits,
+  SPLITS_KEY,
 } from "./ttml-syllables";
 import {
   type MenuAction,
@@ -333,7 +338,6 @@ const SOLOIST_END_LEAD_MS = 500;
 const OWN_END_LEAD_MS = 200;
 const clampSpeed = (value: number) =>
   Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(value * 20) / 20));
-const SPLITS_KEY = "lyssna.ttml-splits";
 const SPECTROGRAM_KEY = "lyssna.ttml-spectrogram";
 const SYNC_ROMAN_KEY = "lyssna.ttml-sync-roman";
 const GLIDE_MS = 550;
@@ -551,7 +555,10 @@ const SECTION_NAMES = [
   "Breakdown",
   "Interlude",
   "Instrumental",
+  "Pre-Drop",
   "Drop",
+  "Post-Drop",
+  "Non-Lyrical Vocals",
   "Outro",
 ];
 
@@ -719,6 +726,7 @@ export function TtmlCreator({
   const [offset, setOffset] = useState(
     () => Number(readStorage(OFFSET_KEY)) || 0,
   );
+  const [offsetText, setOffsetText] = useState(() => String(offset));
   // The Lyrics page shifts by the listener's timing offset to match what
   // they hear; the creator follows suit so taps and its preview agree.
   const heard = state.settings.lyric_offset_ms ?? 0;
@@ -731,8 +739,8 @@ export function TtmlCreator({
     const marks = new Set<number>();
     const duration = track?.duration_ms ?? 0;
     if (duration > 5000) {
-      marks.add(2000);
-      marks.add(duration - 2500);
+      marks.add(2000 + offset);
+      marks.add(duration - 2500 + offset);
     }
     for (const line of lines) {
       const span = lineSpan(line);
@@ -750,14 +758,19 @@ export function TtmlCreator({
       }
     }
     return Float64Array.from(marks).sort();
-  }, [lines, track?.duration_ms]);
+  }, [lines, track?.duration_ms, offset]);
+  // While the song plays, words light up where a tap would time them.
+  const tapShiftRef = useRef(0);
   const creatorMarksRef = useRef(creatorMarks);
   creatorMarksRef.current = creatorMarks;
   const creatorClockKey = useCallback(
     (rawPos: number) =>
       upperBound(
         creatorMarksRef.current,
-        rawPos + soloShiftRef.current + heardRef.current,
+        rawPos +
+          soloShiftRef.current +
+          heardRef.current +
+          tapShiftRef.current,
       ),
     [],
   );
@@ -983,6 +996,8 @@ export function TtmlCreator({
   );
   const rate = local ? own.rate : (state.playback_rate ?? 1);
   const isPlaying = local ? own.playing : state.playback.is_playing;
+  tapShiftRef.current = isPlaying ? offset : 0;
+  const litPosition = position + tapShiftRef.current;
   useEffect(() => {
     setLiveShift(undefined);
     if (recordingId === undefined || local || !isPlaying) return;
@@ -1069,6 +1084,7 @@ export function TtmlCreator({
     setSavedAt(draft?.savedAt);
     setAppleOriginal(draft?.appleOriginal);
     setLinkOffset(draft?.linkOffset);
+    setPaused(!!draft?.automationPaused);
     const review = draft?.review;
     setReviewEdit(review);
     draftNow.current = { ...draftNow.current, review };
@@ -1163,8 +1179,11 @@ export function TtmlCreator({
   const [allowed, setAllowed] = useState(() => automationAllowed(track?.uri));
   // The song the Auto fetch button turned the tasks on for.
   const [manualSong, setManualSong] = useState<string>();
+  // Reset to source keeps the lyrics as they came until Auto fetch is run.
+  const [paused, setPaused] = useState(false);
   const automate =
-    allowed === true || (!!manualSong && manualSong === track?.uri);
+    !paused &&
+    (allowed === true || (!!manualSong && manualSong === track?.uri));
   const [fetchedSong, setFetchedSong] = useState<string>();
   const [placingSections, setPlacingSections] = useState(false);
   const [findingBeat, setFindingBeat] = useState(false);
@@ -1265,6 +1284,32 @@ export function TtmlCreator({
           return;
         genius = found.genius_text;
         const now = linesNow.current;
+        // A timed draft keeps its own headings and only gains singers.
+        const authored = seed.some(
+          (line) =>
+            line.part &&
+            seed.some((each) =>
+              each.units.some((unit) => unit.start !== undefined),
+            ),
+        );
+        if (authored) {
+          if (!onlyTimingDiffers(sent, now)) continue;
+          const filled = fillSectionSingers(now, found.lines);
+          if (filled === now) return;
+          const credited = creditSingers(filled, song);
+          // Sides already chosen stay as they are.
+          const tagged = now.some((line) => line.opposite)
+            ? credited.map((line, index) =>
+                line.opposite === now[index].opposite
+                  ? line
+                  : { ...line, opposite: now[index].opposite },
+              )
+            : credited;
+          if (automatic && now === seed) setLinesRaw(tagged);
+          else setLines(tagged);
+          setText(toText(tagged));
+          return;
+        }
         const placed =
           now === sent
             ? found.lines
@@ -1371,6 +1416,7 @@ export function TtmlCreator({
     appleOriginal: AppleOriginal | undefined;
     linkOffset: number | undefined;
     reviewEdit: ReviewEdit | undefined;
+    paused: boolean;
   } | null>(null);
   const pendingDraft = useRef<{
     uri: string;
@@ -1407,6 +1453,7 @@ export function TtmlCreator({
         appleOriginal,
         linkOffset,
         reviewEdit,
+        paused,
       };
       return;
     }
@@ -1420,7 +1467,8 @@ export function TtmlCreator({
       prev.metadata === metadata &&
       prev.appleOriginal === appleOriginal &&
       prev.linkOffset === linkOffset &&
-      prev.reviewEdit === reviewEdit
+      prev.reviewEdit === reviewEdit &&
+      prev.paused === paused
     )
       return;
     lastDraftInputs.current = {
@@ -1431,6 +1479,7 @@ export function TtmlCreator({
       appleOriginal,
       linkOffset,
       reviewEdit,
+      paused,
     };
     versions.current.changed = true;
     if (!lines.length && !text.trim()) {
@@ -1454,6 +1503,7 @@ export function TtmlCreator({
       song: track,
       appleOriginal,
       linkOffset,
+      automationPaused: paused || undefined,
       review:
         reviewEdit?.uri === track.uri
           ? { ...reviewEdit, baseline: undefined }
@@ -1896,6 +1946,8 @@ export function TtmlCreator({
     else notify(GENIUS_SIGN_IN, true);
     return true;
   };
+  // The text being edited came from Genius, over a draft with its own singers.
+  const geniusText = useRef(false);
   const fromGenius = () => {
     if (!track || fetching || needsSignIn()) return;
     const asked = track.uri;
@@ -1917,6 +1969,7 @@ export function TtmlCreator({
         if (geniusFor.current !== asked) return;
         // Lands in the text editor, so nothing is replaced until Done.
         editedFor.current = asked;
+        geniusText.current = !fresh;
         setText(drafted);
         setTextMode(true);
       })
@@ -2114,9 +2167,6 @@ export function TtmlCreator({
     () => withSuggestions(lines),
     [lines, storedColors, dismissedColors],
   );
-  useEffect(() => {
-    if (track) showLive(track.uri, coloured);
-  }, [track, coloured]);
   const previewToggle = (
     <button
       aria-pressed={previewOn}
@@ -2362,7 +2412,8 @@ export function TtmlCreator({
         `Not a Genius section, so left out: ${[...new Set(unknown)].slice(0, 3).join(", ")}`,
         true,
       );
-    let parsed = keepTimings(lines, parseText(text));
+    let parsed = keepTimings(lines, parseText(text), geniusText.current);
+    geniusText.current = false;
     const fresh = !lines.length;
     if (fresh) {
       parsed = prepareDraft.current(parsed);
@@ -2397,6 +2448,7 @@ export function TtmlCreator({
     setTextMode(false);
   };
   const openText = () => {
+    geniusText.current = false;
     setText(toText(lines));
     setTextMode(true);
   };
@@ -2420,13 +2472,7 @@ export function TtmlCreator({
     setCursor((cursor) => clampCursor(next, cursor));
   };
 
-  const [learned, setLearned] = useState<LearnedSplits>(() => {
-    try {
-      return JSON.parse(readStorage(SPLITS_KEY) ?? "{}") as LearnedSplits;
-    } catch {
-      return {};
-    }
-  });
+  const [learned, setLearned] = useState<LearnedSplits>(readLearnedSplits);
   const [autoSplit, setAutoSplit] = useState(
     () => readStorage(AUTO_SPLIT_KEY) !== "0",
   );
@@ -2434,11 +2480,7 @@ export function TtmlCreator({
     () => readStorage(FIX_SPLITS_KEY) === "1",
   );
   const splitDraft = (draft: CreatorLine[]) =>
-    autoSplit
-      ? splitAllWords(draft, (unit) =>
-          cutAt(unit.text, suggestSplit(unit.text, learned, unit)),
-        )
-      : draft;
+    autoSplit ? splitAllWords(draft, learned) : draft;
   prepareDraft.current = (draft) => (automate ? splitDraft(draft) : draft);
   const [menu, setMenu] = useState<{
     x: number;
@@ -2540,7 +2582,8 @@ export function TtmlCreator({
         ? setLineFlag(lines, picked, key, !lines[index][key])
         : toggleLine(lines, index, key),
     );
-  const [shiftBy, setShiftBy] = useState(0);
+  const [shiftText, setShiftText] = useState("0");
+  const shiftBy = Number(shiftText) || 0;
   const allPicked = (key: "background" | "opposite") =>
     [...picked].every((index) => lines[index]?.[key]);
   const pickBar = picked.size > 0 && (
@@ -2568,16 +2611,20 @@ export function TtmlCreator({
           )
         }
       >
-        Second singer
+        Duet
       </button>
       <label className="ttml-offset">
         Shift
         <input
           type="number"
           step={10}
-          value={shiftBy}
+          value={shiftText}
           aria-label="Shift selected lines by milliseconds"
-          onChange={(event) => setShiftBy(Number(event.target.value) || 0)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") leaveField(event);
+          }}
+          onBlur={() => setShiftText(String(shiftBy))}
+          onChange={(event) => setShiftText(event.target.value)}
         />
         ms
       </label>
@@ -3101,7 +3148,7 @@ export function TtmlCreator({
           ? []
           : [
               {
-                label: "Second singer",
+                label: "Duet",
                 icon: Users,
                 checked: line.opposite,
                 run: () => flagLine(index, "opposite"),
@@ -3114,6 +3161,15 @@ export function TtmlCreator({
           icon: BookmarkPlus,
           run: () => editSection(index),
         },
+        ...(line.part
+          ? [
+              {
+                label: "Remove section",
+                icon: Eraser,
+                run: () => setLines(setSection(lines, index)),
+              },
+            ]
+          : []),
       ],
       [
         {
@@ -3149,6 +3205,17 @@ export function TtmlCreator({
     const firstChosen = Math.min(
       ...group.filter((each) => each.line === at.line).map((each) => each.unit),
     );
+    // Spaces between chosen words that sit next to each other.
+    const gaps = chosen
+      ? group.filter(
+          (each) =>
+            lines[each.line]?.units[each.unit]?.joined === false &&
+            group.some(
+              (other) =>
+                other.line === each.line && other.unit === each.unit - 1,
+            ),
+        )
+      : [];
     return [
       ...commentActions(at.line, at.unit),
       [
@@ -3173,6 +3240,15 @@ export function TtmlCreator({
           icon: Replace,
           run: () => setReplacing(at),
         },
+        ...(gaps.length
+          ? [
+              {
+                label: "Remove spaces",
+                icon: Link2,
+                run: () => setLines(removeSpaces(lines, gaps)),
+              },
+            ]
+          : []),
         ...(at.unit > 0
           ? [
               {
@@ -3313,7 +3389,7 @@ export function TtmlCreator({
   };
   const seedBlocked =
     state.lyrics && !canSeed(state.lyrics)
-      ? "Spicy Lyrics lyrics, and Apple Music lyrics that don't come through Lyssna, can't be used as a starting point"
+      ? "Spicy Lyrics and Unison lyrics, and Apple Music lyrics that don't come through Lyssna, can't be used as a starting point"
       : undefined;
   const seedable = here && !!state.lyrics?.lines.length && !seedBlocked;
   // A second click within a few seconds clears, so one stray click can't.
@@ -3329,6 +3405,7 @@ export function TtmlCreator({
       return;
     }
     setClearArmed(false);
+    setPaused(false);
     // An empty draft is otherwise filled from the song's lyrics again.
     if (track) editedFor.current = track.uri;
     replaceDraft([], {
@@ -3351,9 +3428,7 @@ export function TtmlCreator({
     );
   };
   const splitAll = () => {
-    const next = splitAllWords(lines, (unit) =>
-      cutAt(unit.text, suggestSplit(unit.text, learned, unit)),
-    );
+    const next = splitAllWords(lines, learned);
     if (next === lines) {
       notify("No words to split into syllables.");
       return;
@@ -3382,7 +3457,7 @@ export function TtmlCreator({
     <button
       onClick={splitAll}
       disabled={!lines.length}
-      title="Split every word into syllables using its timing. Very fast words and words you already split stay as they are."
+      title="Split every word into syllables using its timing. Words already partly split keep their beats; very fast words and splits you saved stay as they are."
     >
       <Wand2 size={15} />
       Split all syllables
@@ -3463,7 +3538,9 @@ export function TtmlCreator({
     try {
       const lyrics = await rpc<Lyrics>("source_lyrics", { track });
       if (current.current.uri !== uri) return;
-      const seeded = lyrics?.lines.length ? fromLyrics(lyrics) : [];
+      const seeded = lyrics?.lines.length
+        ? fromLyrics(lyrics, { preserveSpans: true })
+        : [];
       if (!seeded.length) {
         notify("No source lyrics found for this song.");
         return;
@@ -3473,15 +3550,17 @@ export function TtmlCreator({
         return;
       }
       editedFor.current = uri;
+      setPaused(true);
+      automateNow.current = false;
+      sectionSeed.current = undefined;
       replaceDraft(seeded, {
         metadata: undefined,
         appleOriginal: lyrics.apple_original,
       });
       keepLinkOffset(lyrics);
       setCursor(cursorAt(seeded, read()));
-      void sectionQuietly(track);
       notify(
-        `Reset to ${lyricSourceName(lyrics.source)}. ${MODIFIER}+Z brings your draft back.`,
+        `Reset to ${lyricSourceName(lyrics.source)}. ${automate ? "Auto fetch is paused for this draft. " : ""}${MODIFIER}+Z brings your draft back.`,
       );
     } catch {
       if (current.current.uri === uri)
@@ -3502,6 +3581,7 @@ export function TtmlCreator({
       notify("Add some lyrics first, then run Auto fetch.");
       return;
     }
+    setPaused(false);
     setManualSong(track.uri);
     setFetchedSong(track.uri);
     // The state above only lands after the section lookup below starts.
@@ -3542,6 +3622,17 @@ export function TtmlCreator({
         positionMs: Math.max(0, Math.round(ms - soloShiftRef.current)),
       }),
     [onPlayer],
+  );
+  // Seeking on the timeline moves on from what was selected, so Delete can't
+  // reach lines left behind.
+  const seekTimeline = useCallback(
+    (ms: number) => {
+      setGroup((old) => (old.length ? [] : old));
+      setSpaces((old) => (old.length ? [] : old));
+      setPicked((old) => (old.size ? new Set() : old));
+      seek(ms);
+    },
+    [seek],
   );
   // Right-clicking a word on the spectrogram plays only that word, as in
   // AMLL's tool. Seeking and pausing the player is late by its buffering,
@@ -4145,7 +4236,13 @@ export function TtmlCreator({
     audioDuration,
   ]);
 
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement | null>(null);
+  // Editing as text takes the list away and brings back a new one.
+  const [listed, setListed] = useState<HTMLDivElement | null>(null);
+  const attachList = useCallback((element: HTMLDivElement | null) => {
+    list.current = element;
+    setListed(element);
+  }, []);
   // The creator redraws every frame while the song plays. A long draft
   // draws only the lines near the view; the rest hold their last height.
   const windowed = lines.length >= WINDOW_FROM;
@@ -4153,7 +4250,7 @@ export function TtmlCreator({
   const heights = useRef(new Map<number, number>());
   const watcher = useRef<IntersectionObserver | null>(null);
   useEffect(() => {
-    if (!windowed || !list.current) return;
+    if (!windowed || !listed) return;
     const seen = new Set<number>();
     const observer = new IntersectionObserver(
       (entries) => {
@@ -4174,17 +4271,17 @@ export function TtmlCreator({
         }
         if (changed) setNear(new Set(seen));
       },
-      { root: list.current, rootMargin: "800px 0px" },
+      { root: listed, rootMargin: "800px 0px" },
     );
     watcher.current = observer;
-    list.current
+    listed
       .querySelectorAll<HTMLElement>("[data-line]")
       .forEach((element) => observer.observe(element));
     return () => {
       observer.disconnect();
       watcher.current = null;
     };
-  }, [windowed]);
+  }, [windowed, listed]);
   const watchLine = useCallback((element: HTMLElement | null) => {
     if (element) watcher.current?.observe(element);
   }, []);
@@ -4246,8 +4343,8 @@ export function TtmlCreator({
         if (
           unit.start !== undefined &&
           unit.end !== undefined &&
-          position >= unit.start &&
-          position < unit.end
+          litPosition >= unit.start &&
+          litPosition < unit.end
         )
           next = {
             line: lineIndex,
@@ -4266,18 +4363,18 @@ export function TtmlCreator({
       shown &&
       found &&
       found.start < shown.start &&
-      position > shown.start - 250 &&
-      position < shown.end
+      litPosition > shown.start - 250 &&
+      litPosition < shown.end
     )
       return shown;
     shownWord.current = found;
     return found;
-  }, [lines, position]);
+  }, [lines, litPosition]);
   // Overlapping lines, like a second singer or background vocals, sing
   // together, so every word under the playhead lights up.
   const liveWords = useMemo(
-    () => singingAt(lines, position),
-    [lines, position],
+    () => singingAt(lines, litPosition),
+    [lines, litPosition],
   );
   const [peaks, setPeaks] = useState<{
     key?: string;
@@ -4390,7 +4487,7 @@ export function TtmlCreator({
     let leadStart = -Infinity;
     lines.forEach((line, index) => {
       const span = lineSpan(line);
-      if (!span || span.start > position) return;
+      if (!span || span.start > litPosition) return;
       found = index;
       if (!line.background && span.start >= leadStart) {
         lead = index;
@@ -4400,7 +4497,7 @@ export function TtmlCreator({
     // Follow the newest lead line through gaps and overlaps, even while an
     // older or background line is still being sung.
     return { playingLine: found, followLine: lead >= 0 ? lead : found };
-  }, [lines, position]);
+  }, [lines, litPosition]);
   // Clicking a line in the preview seeks there, so coming back from it
   // picks up at the line and word the song is on.
   const selectPlaying = () => {
@@ -4499,6 +4596,9 @@ export function TtmlCreator({
         : (metadata ?? []),
     [metadata, track],
   );
+  useEffect(() => {
+    if (track) showLive(track.uri, coloured, songwriterNames(entries));
+  }, [track, coloured, entries]);
   const ttml = (draft = lines) =>
     track ? toTtml(withSuggestions(draft), meta(track), entries) : "";
   const uploadBlock = youtubeMusicUploadBlock(
@@ -4554,7 +4654,7 @@ export function TtmlCreator({
     }
     void onParse("review.ttml", open.ttml, track.duration_ms)
       .then(async (lyrics) => {
-        const canonical = fromLyrics(lyrics);
+        const canonical = fromLyrics(lyrics, { preserveSpans: true });
         const loaded = open.offsetMs
           ? shiftLines(
               canonical,
@@ -4734,7 +4834,10 @@ export function TtmlCreator({
       const source = await file.text();
       let parsed = (WORD_FORMATS as readonly string[]).includes(format)
         ? parseWordFormat(format as WordFormat, source)
-        : fromLyrics(await onParse(file.name, source, track?.duration_ms ?? 0));
+        : fromLyrics(
+            await onParse(file.name, source, track?.duration_ms ?? 0),
+            { preserveSpans: /\.(ttml|xml)$/i.test(file.name) },
+          );
       if (!parsed.length)
         return notify(`No lyrics found in ${file.name}.`, true);
       if (!unchanged())
@@ -5530,9 +5633,14 @@ export function TtmlCreator({
                 <input
                   type="number"
                   step={10}
-                  value={offset}
+                  value={offsetText}
                   aria-label="Tap offset in milliseconds"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") leaveField(event);
+                  }}
+                  onBlur={() => setOffsetText(String(offset))}
                   onChange={(event) => {
+                    setOffsetText(event.target.value);
                     const value = Math.max(
                       -2000,
                       Math.min(2000, Number(event.target.value) || 0),
@@ -5804,7 +5912,7 @@ export function TtmlCreator({
           {pickBar}
           <div
             className="ttml-lines"
-            ref={list}
+            ref={attachList}
             onClick={(event) => {
               if (
                 (event.target as Element).closest(
@@ -6290,8 +6398,8 @@ export function TtmlCreator({
                             parts.length > 1
                               ? romanPieces(unit).findIndex(
                                   (piece) =>
-                                    position >= piece.start &&
-                                    position < piece.end,
+                                    litPosition >= piece.start &&
+                                    litPosition < piece.end,
                                 )
                               : -1;
                           const pieces = (
@@ -6542,7 +6650,7 @@ export function TtmlCreator({
           lines={lines}
           cursor={cursor}
           picked={picked}
-          onSeek={seek}
+          onSeek={seekTimeline}
           onLines={setLines}
           onCursor={setCursor}
           onPlayUnit={playUnit}
@@ -6775,7 +6883,14 @@ export function TtmlCreator({
           onChoose={chooseAutomation}
         />
       )}
-      {touring && editable && <TtmlTour keys={keys} onClose={endTour} />}
+      {touring && editable && (
+        <TtmlTour
+          keys={keys}
+          spectrogram={spectrogram}
+          onSpectrogram={setSpectrogram}
+          onClose={endTour}
+        />
+      )}
       {editingKeys && (
         <CreatorSettingsDialog
           onTour={() => {
@@ -6871,7 +6986,7 @@ export function TtmlCreator({
             duration={audioDuration}
             peaks={peaks && peaks.key === waveformKey ? peaks.values : null}
             spans={barSpans}
-            onSeek={seek}
+            onSeek={seekTimeline}
           />,
           playbar.wave,
         )}

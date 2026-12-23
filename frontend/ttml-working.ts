@@ -1,5 +1,9 @@
 import { loadDraft } from "./ttml-saves";
-import { type CreatorLine, toLyrics } from "./ttml-creator-model";
+import {
+  type CreatorLine,
+  songwriterNames,
+  toLyrics,
+} from "./ttml-creator-model";
 import type { Lyrics } from "./types";
 
 // Songs whose draft was edited in the TTML Creator this session. Their
@@ -54,18 +58,26 @@ let shown = showsPreview();
 
 // The lines open in the TTML Creator, saved or not, so a song with nothing
 // drafted yet still previews as a draft.
-const live = new Map<string, CreatorLine[]>();
+const live = new Map<string, { lines: CreatorLine[]; writers?: string[] }>();
 
-export function showLive(uri: string, lines: CreatorLine[]) {
-  if (lines.length) live.set(uri, lines);
+export function showLive(
+  uri: string,
+  lines: CreatorLine[],
+  writers?: string[],
+) {
+  if (lines.length) live.set(uri, { lines, writers });
   else live.delete(uri);
 }
 
 export function draftPreview(uri: string | undefined): Lyrics | null {
   if (!uri || !shown || dismissed.has(uri)) return null;
-  const lines =
-    live.get(uri) ?? (working.has(uri) ? loadDraft(uri)?.lines : undefined);
+  const saved = !live.has(uri) && working.has(uri) ? loadDraft(uri) : undefined;
+  const { lines, writers } = live.get(uri) ?? {
+    lines: saved?.lines,
+    writers: songwriterNames(saved?.metadata ?? []),
+  };
   if (!lines?.length) return null;
   const lyrics = toLyrics(lines);
-  return lyrics.lines.length ? lyrics : null;
+  if (!lyrics.lines.length) return null;
+  return writers ? { ...lyrics, songwriters: writers } : lyrics;
 }

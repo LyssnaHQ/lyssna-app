@@ -1,13 +1,18 @@
-import { guide } from "./syllable-guide";
 import type { Line, Lyrics, Word } from "./types";
 import {
   correctedSplit,
+  correctIng,
+  cutAt,
+  learnedKey,
+  refineBeats,
   repeatedPieces,
+  suggestSplit,
   symbolPieces,
   type LearnedSplits,
 } from "./ttml-syllables";
 import {
   artistNames,
+  normalizeSongPart,
   sectionLabel,
   singerList,
   songSection,
@@ -514,13 +519,20 @@ const shape = (line: CreatorLine) =>
 export function keepTimings(
   previous: CreatorLine[],
   next: CreatorLine[],
+  /** The new text names its own singers, so ones it left out are dropped. */
+  newSingers = false,
 ): CreatorLine[] {
   const pool = new Map<string, CreatorLine[]>();
   for (const line of previous) {
     const key = shape(line);
     pool.set(key, [...(pool.get(key) ?? []), line]);
   }
+  let voices: string[] | undefined;
+  const kept = (sungBy?: string) =>
+    sungBy && voices && !validSectionVoice(voices, sungBy) ? undefined : sungBy;
   return next.map((line) => {
+    if (newSingers && line.part)
+      voices = line.singer ? voicesOf(line.singer) : undefined;
     const match = pool.get(shape(line))?.shift();
     return match
       ? {
@@ -528,34 +540,46 @@ export function keepTimings(
           translation: match.translation,
           romanization: match.romanization,
           ...(match.lineTiming && { lineTiming: match.lineTiming }),
-          ...(match.sungBy && { sungBy: match.sungBy }),
+          ...(kept(match.sungBy) && { sungBy: match.sungBy }),
           // A unit holding a space or "|" reads back as several, so keep it whole.
           units:
             line.units.length !== match.units.length
-              ? match.units
-              : line.units.map((unit, index) => ({
-                  ...unit,
-                  start: match.units[index].start,
-                  end: match.units[index].end,
-                  ...(match.units[index].roman && {
-                    roman: match.units[index].roman,
-                  }),
-                  ...(match.units[index].sungBy && {
-                    sungBy: match.units[index].sungBy,
-                  }),
-                })),
+              ? match.units.map((unit) =>
+                  unit.sungBy === kept(unit.sungBy)
+                    ? unit
+                    : { ...unit, sungBy: undefined },
+                )
+              : line.units.map((unit, index) => {
+                  const before = match.units[index];
+                  return {
+                    ...unit,
+                    start: before.start,
+                    end: before.end,
+                    ...(before.roman && {
+                      roman: before.roman,
+                      ...(before.romanAuto && { romanAuto: true }),
+                      ...(before.romanSpaced !== undefined && {
+                        romanSpaced: before.romanSpaced,
+                      }),
+                      ...(before.romanStarts && {
+                        romanStarts: before.romanStarts,
+                      }),
+                    }),
+                    ...(kept(before.sungBy) && { sungBy: before.sungBy }),
+                  };
+                }),
         }
       : line;
   });
 }
 
-/** Spicy Lyrics and Apple Music lyrics never seed a draft, so the creator
- * is not a way to copy them out. */
+/** Spicy Lyrics, Unison and Apple Music lyrics never seed a draft, so the
+ * creator is not a way to copy them out. */
 export function canSeed(lyrics: Lyrics) {
   // Only Lyssna's API sends a source credit, so Apple Music with one came
   // through Lyssna; Apple Music from any other provider stays blocked.
   if (lyrics.source === "apple_music" && lyrics.source_credit) return true;
-  return !["spicy_lyrics", "apple_music", "aml"].includes(lyrics.source);
+  return !["spicy_lyrics", "apple_music", "aml", "Unison"].includes(lyrics.source);
 }
 
 /** A TTML file's lines in the file's order rather than by time. */
@@ -567,7 +591,31 @@ export function inSourceOrder<T extends { ttml_index?: number }>(lines: T[]) {
   );
 }
 
-export function fromLyrics(lyrics: Lyrics): CreatorLine[] {
+const TRAILING_PUNCTUATION =
+  /^[\p{Pe}\p{Pf},.!?:;…、。，．？！；：؟،؛।॥]+$/u;
+/** Punctuation the source timed on its own belongs to the word before it. */
+function attachPunctuation(line: CreatorLine): CreatorLine {
+  if (!line.units.some((unit, index) => index && TRAILING_PUNCTUATION.test(unit.text)))
+    return line;
+  const units: CreatorUnit[] = [];
+  for (const unit of line.units) {
+    const previous = units.at(-1);
+    if (previous && TRAILING_PUNCTUATION.test(unit.text))
+      units[units.length - 1] = {
+        ...previous,
+        text: previous.text + unit.text,
+        ...(previous.roman && { roman: previous.roman + unit.text }),
+      };
+    else units.push(unit);
+  }
+  return { ...line, units };
+}
+
+export function fromLyrics(
+  lyrics: Lyrics,
+  /** Keep word-timed lines exactly as the file wrote them. */
+  { preserveSpans = false } = {},
+): CreatorLine[] {
   let voices: string[] = [];
   const source = inSourceOrder(lyrics.lines);
   const firstLine = source.findIndex((line) => line.text.trim());
@@ -636,7 +684,9 @@ export function fromLyrics(lyrics: Lyrics): CreatorLine[] {
           line.voice_colors && { voiceColors: line.voice_colors }),
         ...(voiceFor(line.sung_by) && { sungBy: voiceFor(line.sung_by) }),
       };
-      return splitBrackets(lead, lineIndex === firstLine);
+      return preserveSpans && authored
+        ? [lead]
+        : splitBrackets(lead, lineIndex === firstLine).map(attachPunctuation);
     })
     .filter((line) => line.units.length > 0);
 }
@@ -1223,7 +1273,12 @@ export function editUnit(
   if (separateNext)
     after[0] = { ...after[0], joined: false, explicitSpace: true };
   // Deleting a word's first syllable makes the next syllable start the word.
-  else if (!replaced.length && !unit.joined && after[0]?.joined)
+  // A hyphen turned into a comma no longer runs on into the next one.
+  else if (
+    after[0]?.joined &&
+    ((!replaced.length && !unit.joined) ||
+      (unit.text.endsWith("-") && replaced.at(-1)?.text.endsWith(",")))
+  )
     after[0] = { ...after[0], joined: false };
   const units = [...line.units.slice(0, at.unit), ...replaced, ...after];
   if (units[0]?.joined) units[0] = { ...units[0], joined: false };
@@ -1450,23 +1505,53 @@ export function splitMatching(
 }
 
 /**
- * Cuts every whole word with `cut`. Words already split into syllables keep
- * the split they have. Returns `lines` itself when nothing changed.
+ * Splits every word into syllables. A word already partly split keeps its
+ * beats and only gains cuts inside them; one with a remembered split or a
+ * reading stays as it is. Returns `lines` itself when nothing changed.
  */
 export function splitAllWords(
   lines: CreatorLine[],
-  cut: (unit: CreatorUnit) => string[],
+  learned: LearnedSplits,
 ): CreatorLine[] {
   let changed = false;
   const next = lines.map((line) => {
     let lineChanged = false;
-    const units = line.units.flatMap((unit, index) => {
-      if (unit.joined || line.units[index + 1]?.joined) return [unit];
-      const parts = cut(unit).filter(Boolean);
-      if (parts.length < 2) return [unit];
-      lineChanged = true;
-      return divided(unit, parts);
-    });
+    const units: CreatorUnit[] = [];
+    for (let first = 0, end; first < line.units.length; first = end) {
+      end = wordBounds(line.units, first).end;
+      const word = line.units.slice(first, end);
+      const text = word.map((unit) => unit.text).join("");
+      const partial = word.length > 1;
+      const saved = partial && Array.isArray(learned[learnedKey(text)]);
+      const beats =
+        partial &&
+        word.every(
+          (unit) => unit.text && !unit.roman && unit.sungBy === word[0].sungBy,
+        )
+          ? refineBeats(
+              word.map((unit) => unit.text),
+              suggestSplit(text, learned),
+              word,
+            )
+          : undefined;
+      word.forEach((unit, index) => {
+        const parts =
+          beats?.[index] ??
+          (partial && (unit.roman || saved)
+            ? [unit.text]
+            : cutAt(unit.text, suggestSplit(unit.text, learned, unit)).filter(
+                Boolean,
+              ));
+        if (parts.length > 1) units.push(...divided(unit, parts));
+        else if (parts.length && parts[0] !== unit.text)
+          units.push({ ...unit, text: parts[0] });
+        else {
+          units.push(unit);
+          return;
+        }
+        lineChanged = true;
+      });
+    }
     if (!lineChanged) return line;
     changed = true;
     return { ...line, units };
@@ -1532,21 +1617,10 @@ export function fixSplits(lines: CreatorLine[], learned: LearnedSplits) {
 
       const index = end - 1;
       const suffix = line.units[index];
-      if (!guide.ingSuffix.test(suffix.text)) continue;
-
       const previous = line.units[index - 1];
-      // Y at the end of an English stem usually carries the vowel sound.
-      const consonant = /[b-df-hj-np-tv-xz]$/i.exec(previous.text)?.[0];
-      const stem = previous.text.slice(0, -1);
-      if (!consonant || !/[\p{L}\p{N}]/u.test(stem)) continue;
-
-      // Move both existing edges by the same amount, keeping the preceding syllable timed.
-      const earliest = Math.max(0, (previous.start ?? -1) + 1);
-      const firstEdge = Math.min(
-        previous.end ?? Infinity,
-        suffix.start ?? Infinity,
-      );
-      const shift = Math.max(0, Math.min(50, firstEdge - earliest));
+      const fix = correctIng(previous, suffix);
+      if (!fix) continue;
+      const { stem, consonant, shift } = fix;
       units ??= [...line.units];
       units[index - 1] = {
         ...previous,
@@ -1598,12 +1672,15 @@ export function splitJapanese(lines: CreatorLine[]): CreatorLine[] {
   return changed ? next : lines;
 }
 
-/** A line split in two ends where a comma stood; the comma goes. */
+/** Commas stranded at a line's end go, on the last word or on their own. */
 function dropEndComma(units: CreatorUnit[]): CreatorUnit[] {
-  const last = units[units.length - 1];
-  const text = last?.text.replace(/[,，、]+$/u, "");
-  if (!last || !text || text === last.text) return units;
-  return [...units.slice(0, -1), { ...last, text }];
+  let end = units.length;
+  while (end > 0 && /^[,，、]+$/u.test(units[end - 1].text)) end--;
+  if (!end) return units;
+  const last = units[end - 1];
+  const text = last.text.replace(/[,，、]+$/u, "");
+  if (text !== last.text) return [...units.slice(0, end - 1), { ...last, text }];
+  return end === units.length ? units : units.slice(0, end);
 }
 
 export function breakLine(
@@ -1721,11 +1798,21 @@ export function mergeNext(lines: CreatorLine[], at: Cursor): CreatorLine[] {
   const first = line?.units[at.unit];
   const second = line?.units[at.unit + 1];
   if (!first || !second) return lines;
-  const roman = [first.roman, second.roman].filter(Boolean).join("|");
+  const firstParts = romanParts(first);
+  const secondParts = romanParts(second);
+  const roman = [...firstParts, ...secondParts].join("|");
+  const romanStarts = [
+    ...firstParts.slice(1).map((_, index) => first.romanStarts?.[index] ?? null),
+    ...(firstParts.length && secondParts.length ? [second.start ?? null] : []),
+    ...secondParts
+      .slice(1)
+      .map((_, index) => second.romanStarts?.[index] ?? null),
+  ];
   const merged: CreatorUnit = {
     text: first.text + (second.joined ? "" : " ") + second.text,
     joined: first.joined,
     ...(roman && { roman }),
+    ...(romanStarts.some((start) => start !== null) && { romanStarts }),
     ...(roman && first.romanAuto && second.romanAuto && { romanAuto: true }),
     ...(first.romanSpaced !== undefined && { romanSpaced: first.romanSpaced }),
     ...((first.start ?? second.start) !== undefined && {
@@ -2093,13 +2180,13 @@ export function moveWord(
       index === to.line
         ? {
             ...line,
-            units: placed,
+            units: same ? placed : dropEndComma(placed),
             ...(!target.units.length && source.background
               ? { background: true }
               : {}),
           }
         : index === from.line
-          ? { ...line, units: kept }
+          ? { ...line, units: dropEndComma(kept) }
           : line,
     )
     .filter((line) => line.units.length || line.part);
@@ -2148,6 +2235,9 @@ export function moveWords(
   const { taken, words, moved } = gather(lines, from);
   const anchor = lines[to.line].units[to.unit];
   if (!words.length || (anchor && taken.has(anchor))) return lines;
+  const crossLine = from.some(
+    (each) => each.line !== to.line && lines[each.line]?.units[each.unit],
+  );
   const at = lines[to.line].units
     .slice(0, to.unit)
     .filter((unit) => !taken.has(unit)).length;
@@ -2157,7 +2247,7 @@ export function moveWords(
     from.every((each) => lines[each.line]?.background);
   return lines
     .map((line, index) => {
-      const units = without(line.units, taken);
+      let units = without(line.units, taken);
       if (index === to.line)
         units.splice(
           at,
@@ -2169,6 +2259,8 @@ export function moveWords(
       if (units[0]?.joined) units[0] = { ...units[0], joined: false };
       if (index === to.line) recase(line.units, units, at, moved);
       else recase(line.units, units, -1, moved);
+      if (index === to.line ? crossLine : units.length < line.units.length)
+        units = dropEndComma(units);
       if (index === to.line && background)
         return { ...line, units, background: true };
       return units.length === line.units.length &&
@@ -2316,17 +2408,27 @@ export function setLineText(
 }
 
 export function cursorAt(lines: CreatorLine[], ms: number): Cursor {
-  let line = -1;
-  lines.forEach((each, index) => {
-    const span = lineSpan(each);
-    if (span && span.start <= ms) line = index;
+  // Overlapping lines sing together; the word that started last wins, one
+  // still being sung before one already over.
+  let best: Cursor = { line: 0, unit: 0 };
+  let bestStart = -Infinity;
+  let bestLive = false;
+  const offer = (at: Cursor, start: number, live: boolean) => {
+    if (live === bestLive ? start < bestStart : bestLive) return;
+    best = at;
+    bestStart = start;
+    bestLive = live;
+  };
+  lines.forEach((each, line) => {
+    const span = lineTimingOnly(each);
+    if (span && span.start <= ms)
+      offer({ line, unit: 0 }, span.start, ms < span.end);
+    each.units.forEach((unit, index) => {
+      if (unit.start !== undefined && unit.start <= ms)
+        offer({ line, unit: index }, unit.start, ms < (unit.end ?? unit.start));
+    });
   });
-  if (line < 0) return { line: 0, unit: 0 };
-  let unit = 0;
-  lines[line].units.forEach((each, index) => {
-    if (each.start !== undefined && each.start <= ms) unit = index;
-  });
-  return { line, unit };
+  return best;
 }
 
 export function lineSpan(line: CreatorLine, onlyTimed = false) {
@@ -3040,7 +3142,7 @@ export function setSection(
 ): CreatorLine[] {
   const line = lines[index];
   if (!line) return lines;
-  const name = part?.trim();
+  const name = normalizeSongPart(part?.trim() ?? "");
   if (!name) {
     if (!line.part) return lines;
     const { part: _part, singer: _singer, ...rest } = line;
@@ -3464,17 +3566,68 @@ export function assignUnitArtist(
 
 export const DEFAULT_PRIMARY_SHARE = 40;
 
+/** The draft's songwriters; undefined when its details name no such field. */
+export function songwriterNames(entries: MetaEntry[]) {
+  const writers = entries.filter((entry) => entry.key === "songwriters");
+  return writers.length
+    ? writers
+        .flatMap((entry) => entry.values)
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : undefined;
+}
+
 /** Whether a new draft still needs Genius's sections. Line-synced sources
  *  often name the sections but not who sings them. */
 export function wantsSections(lines: CreatorLine[], artists: number) {
   if (!lines.some((line) => line.part)) return true;
-  return (
-    artists > 1 &&
-    !lines.some(
-      (line) =>
-        line.singer || line.units.some((unit) => unit.start !== undefined),
-    )
-  );
+  return artists > 1 && !lines.some((line) => line.singer);
+}
+
+/**
+ * Who sings each section of a draft that already has its headings and
+ * timings, taken from `aligned`, the same lines with Genius's sections. The
+ * draft's own headings stay; one Genius doesn't confirm gets no singer.
+ */
+export function fillSectionSingers(
+  lines: CreatorLine[],
+  aligned: CreatorLine[],
+): CreatorLine[] {
+  if (aligned.length !== lines.length) return lines;
+  const next = [...lines];
+  let changed = false;
+  for (let start = 0, end; start < lines.length; start = end) {
+    end = sectionEnd(lines, start);
+    if (!lines[start].part || lines[start].singer || !aligned[start].part)
+      continue;
+    const names = new Set<string>();
+    for (let line = start; line < end; line++)
+      aligned[line].units.forEach((_, unit) => {
+        const name = unitSinger(aligned, { line, unit });
+        if (name) names.add(name);
+      });
+    if (!names.size) continue;
+    changed = true;
+    const [first] = names;
+    for (let at = start; at < end; at++) {
+      const line = lines[at];
+      if (line.sungBy || !line.units.length) continue;
+      const voice = lineSinger(aligned, at);
+      if (!voice) continue;
+      next[at] = {
+        ...line,
+        ...(voice !== first && { sungBy: voice }),
+        units: line.units.map((unit, index) => {
+          const own = unitSinger(aligned, { line: at, unit: index });
+          return own && own !== voice && !unit.sungBy
+            ? { ...unit, sungBy: own }
+            : unit;
+        }),
+      };
+    }
+    next[start] = { ...next[start], singer: singerList([...names]) };
+  }
+  return changed ? next : lines;
 }
 
 const singerKey = (name: string) =>

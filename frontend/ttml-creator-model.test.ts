@@ -92,6 +92,9 @@ import {
   setUnitRoman,
   hasJapanese,
   splitAllWords,
+  fillSectionSingers,
+  cursorAt,
+  type CreatorUnit,
   splitJapanese,
   mergeNext,
   splitMatching,
@@ -1226,22 +1229,38 @@ describe("TTML Creator word menu", () => {
     ];
     const syllables = mergeNext(lines, { line: 0, unit: 0 });
     expect(syllables[0].units).toEqual([
-      { text: "baby", joined: false, start: 1000, end: 1500, roman: "ba|bi" },
+      {
+        text: "baby",
+        joined: false,
+        start: 1000,
+        end: 1500,
+        roman: "ba|bi",
+        romanStarts: [1200],
+      },
       { text: "go", joined: false, end: 1900 },
     ]);
     const words = mergeNext(syllables, { line: 0, unit: 0 });
     expect(words[0].units).toEqual([
-      { text: "baby go", joined: false, start: 1000, end: 1900, roman: "ba|bi" },
+      {
+        text: "baby go",
+        joined: false,
+        start: 1000,
+        end: 1900,
+        roman: "ba|bi",
+        romanStarts: [1200],
+      },
     ]);
     expect(mergeNext(words, { line: 0, unit: 0 })).toBe(words);
   });
 
   it("splits every whole word and leaves split words alone", () => {
     const lines = parseText("hello ba|by go\nwonder");
-    const cut = ({ text }: { text: string }) => [text.slice(0, 2), text.slice(2)];
-    expect(toText(splitAllWords(lines, cut))).toBe("he|llo ba|by go\nwo|nder");
+    const learned = { hello: [2], wonder: [2] };
+    expect(toText(splitAllWords(lines, learned))).toBe(
+      "he|llo ba|by go\nwo|nder",
+    );
     const whole = parseText("go to");
-    expect(splitAllWords(whole, cut)).toBe(whole);
+    expect(splitAllWords(whole, learned)).toBe(whole);
   });
 
   it("moves words to a new line and duplicates lines", () => {
@@ -2260,5 +2279,150 @@ it("a new draft wants sections until its headings can't be bettered", () => {
   expect(wantsSections([line({ part: "Verse" })], 2)).toBe(true);
   expect(wantsSections([line({ part: "Verse" })], 1)).toBe(false);
   expect(wantsSections([line({ part: "Verse", singer: "Miku" })], 2)).toBe(false);
-  expect(wantsSections([line({ part: "Verse" }, 0)], 2)).toBe(false);
+  // Timed headings without singers still get their singers from Genius.
+  expect(wantsSections([line({ part: "Verse" }, 0)], 2)).toBe(true);
+});
+
+describe("group 3 creator fixes", () => {
+  const unit = (text: string, start?: number, end?: number, extra = {}) => ({
+    text,
+    joined: false,
+    ...(start !== undefined && { start, end }),
+    ...extra,
+  });
+  const row = (units: CreatorUnit[], extra: Partial<CreatorLine> = {}) =>
+    ({ units, background: false, opposite: false, ...extra }) as CreatorLine;
+  const texts = (lines: CreatorLine[]) =>
+    lines.map((line) => line.units.map((each) => each.text));
+
+  it("gives timed headings their singers and keeps the headings", () => {
+    const own = [
+      row([unit("one", 0, 500)], { part: "Hook" }),
+      row([unit("two", 600, 900)]),
+      row([unit("three", 1000, 1500)], { part: "Verse" }),
+    ];
+    const aligned = [
+      row([unit("one")], { part: "Chorus", singer: "Ann & Bo" }),
+      row([unit("two")], { sungBy: "Bo" }),
+      row([unit("three")]),
+    ];
+    const filled = fillSectionSingers(own, aligned);
+    expect(filled[0].part).toBe("Hook");
+    expect(filled[0].singer).toContain("Bo");
+    expect(filled[1].units[0].start).toBe(600);
+    expect(filled[2]).toBe(own[2]);
+    expect(fillSectionSingers(own, aligned.slice(1))).toBe(own);
+  });
+
+  it("puts the cursor on the word sung now when lines overlap", () => {
+    const lines = [
+      row([unit("long", 0, 5000)]),
+      row([unit("ooh", 1000, 1500)], { background: true }),
+      row([unit("next", 6000, 7000)]),
+    ];
+    expect(cursorAt(lines, 1200)).toEqual({ line: 1, unit: 0 });
+    expect(cursorAt(lines, 3000)).toEqual({ line: 0, unit: 0 });
+    expect(cursorAt(lines, 5500)).toEqual({ line: 1, unit: 0 });
+    expect(cursorAt(lines, 6500)).toEqual({ line: 2, unit: 0 });
+  });
+
+  it("keeps how a reading was made when the text is edited", () => {
+    const before = [
+      row([
+        unit("baby", 0, 900, {
+          roman: "ba|bi",
+          romanAuto: true,
+          romanStarts: [400],
+        }),
+      ]),
+    ];
+    expect(keepTimings(before, [row([unit("baby")])])[0].units[0]).toEqual(
+      before[0].units[0],
+    );
+  });
+
+  it("drops singers a new section list left out", () => {
+    const before = [
+      row([unit("la", 0, 500)], {
+        part: "Verse",
+        singer: "Ann, Bo",
+        sungBy: "Bo",
+      }),
+    ];
+    const next = [row([unit("la")], { part: "Verse", singer: "Ann, Cy" })];
+    expect(keepTimings(before, next)[0].sungBy).toBe("Bo");
+    expect(keepTimings(before, next, true)[0].sungBy).toBeUndefined();
+  });
+
+  it("drops a comma a moved word leaves at a line's end", () => {
+    const lines = [
+      row([unit("one,"), unit("two")]),
+      row([unit("three")]),
+    ];
+    expect(
+      texts(moveWord(lines, { line: 0, unit: 1 }, { line: 1, unit: 1 })),
+    ).toEqual([["one"], ["three", "two"]]);
+    expect(
+      texts(moveWords(lines, [{ line: 0, unit: 1 }], { line: 1, unit: 1 })),
+    ).toEqual([["one"], ["three", "two"]]);
+  });
+
+  it("starts a new word after a hyphen is changed to a comma", () => {
+    const lines = parseText("ooh-ooh");
+    expect(lines[0].units[1].joined).toBe(true);
+    const next = editUnit(lines, { line: 0, unit: 0 }, "ooh,");
+    expect(next[0].units[1].joined).toBe(false);
+  });
+
+  it("splits inside the beats a word already has", () => {
+    const timed = row([
+      unit("ev", 0, 500),
+      unit("erybody", 500, 2500, { joined: true }),
+    ]);
+    const [line] = splitAllWords([timed], {});
+    expect(line.units.length).toBeGreaterThan(2);
+    expect(line.units.map((each) => each.text).join("")).toBe("everybody");
+    expect(line.units[1].start).toBe(500);
+    expect(line.units.at(-1)!.end).toBe(2500);
+  });
+
+  it("names typed sections the way Genius does", () => {
+    const lines = parseText("la");
+    expect(setSection(lines, 0, "prechorus 2")[0].part).toBe("Pre-Chorus 2");
+    expect(setSection(lines, 0, "My Part")[0].part).toBe("My Part");
+  });
+
+  it("attaches loose punctuation, unless the file is kept as written", () => {
+    const words = [
+      { text: "hey", start_ms: 0, end_ms: 500 },
+      { text: " !", start_ms: 500, end_ms: 600 },
+    ];
+    const lyrics = {
+      source: "Lyssna",
+      synced: true,
+      instrumental: false,
+      lines: [
+        {
+          text: "hey !",
+          start_ms: 0,
+          end_ms: 600,
+          translation: "",
+          romanization: "",
+          background: false,
+          opposite: false,
+          words,
+        },
+      ],
+    } as Parameters<typeof fromLyrics>[0];
+    expect(texts(fromLyrics(lyrics))).toEqual([["hey!"]]);
+    expect(texts(fromLyrics(lyrics, { preserveSpans: true }))).toEqual([
+      ["hey", "!"],
+    ]);
+  });
+
+  it("never starts from Unison lyrics", () => {
+    expect(
+      canSeed({ source: "Unison", lines: [], synced: true, instrumental: false }),
+    ).toBe(false);
+  });
 });
