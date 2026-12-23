@@ -1065,7 +1065,7 @@ export function SettingsWindow({
     flag(
       "romanization_below",
       "Romanization under each line",
-      "Show the reading as a smaller row under the lyrics as written. Off puts it in place of the line. Space Gravity always shows it in place.",
+      "Show the reading as a smaller row under the lyrics as written. Off puts it in place of the line. Space Gravity shows it under the floating words.",
       "romanization under below line reading row in place replace",
       settings.romanized
         ? undefined
@@ -1238,8 +1238,44 @@ export function SettingsWindow({
       [50, 150, 5],
       100,
       "%",
+      !settings.space_gravity || settings.gravity_current_line,
+    ),
+    range(
+      "gravity_max_rotation",
+      "Maximum rotation",
+      "How far floating words may tilt. 180° lets them turn all the way round.",
+      "space gravity float words rotation tilt angle spin",
+      [0, 180, 1],
+      180,
+      "°",
       !settings.space_gravity,
     ),
+    range(
+      "gravity_rotation_speed",
+      "Rotation speed",
+      "How quickly floating words turn. Zero stops them turning.",
+      "space gravity float words rotation spin speed",
+      [0, 300, 5],
+      100,
+      "%",
+      !settings.space_gravity || settings.gravity_max_rotation === 0,
+    ),
+    settings.space_gravity ? (
+      flag(
+        "gravity_bounce",
+        "Bounce words apart",
+        "Words knock each other away when they touch instead of floating across one another.",
+        "space gravity float words bounce collide overlap",
+      )
+    ) : null,
+    settings.space_gravity ? (
+      flag(
+        "gravity_current_line",
+        "Current line only",
+        "Show only the words of the line being sung.",
+        "space gravity float words active line focus",
+      )
+    ) : null,
     pinnable(
       "lyrics_highlighter",
       "A marker pen sweeps behind each line as it's sung, row by row, and over each floating word in Space Gravity.",
@@ -2612,6 +2648,10 @@ export function SettingsWindow({
       rowsFor(
         "space_gravity",
         "gravity_word_density",
+        "gravity_max_rotation",
+        "gravity_rotation_speed",
+        "gravity_bounce",
+        "gravity_current_line",
         "lyrics_seek_compensation",
       ),
     ],

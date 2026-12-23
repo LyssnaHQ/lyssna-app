@@ -611,8 +611,58 @@ pub fn step(bodies: &mut [Body], dt: f64, field: &Field, window: (f64, f64), exi
     }
 }
 
+/// Scales the turn a step made and swings back at the largest tilt allowed.
+pub fn adjust_rotation(body: &mut Body, before: f64, limit: f64, speed: f64) {
+    if !before.is_finite() || !body.angle.is_finite() {
+        return;
+    }
+    let turned = (body.angle - before + 540.0).rem_euclid(360.0) - 180.0;
+    if limit >= 180.0 {
+        body.angle = (before + turned * speed + 180.0).rem_euclid(360.0) - 180.0;
+        return;
+    }
+    let next = before.clamp(-limit, limit) + turned * speed;
+    if next.abs() > limit {
+        body.angle = limit.copysign(next);
+        body.spin = -body.spin;
+    } else {
+        body.angle = next;
+    }
+}
+
+/// Knocks touching words away from each other instead of letting them cross.
+pub fn bounce_words_apart(bodies: &mut [Body], field: &Field) {
+    for index in 0..bodies.len() {
+        for other in 0..index {
+            let (a, b) = (bodies[index], bodies[other]);
+            let reach = a.radius + b.radius + SPAWN_CLEARANCE;
+            if (a.x - b.x).hypot(a.y - b.y) >= reach {
+                continue;
+            }
+            let Some((overlap, (x, y))) = overlap_axis(&a, &b) else {
+                continue;
+            };
+            let closing = (b.vx - a.vx) * x + (b.vy - a.vy) * y;
+            let impulse = closing.max(0.0) * (1.0 + RESTITUTION) / 2.0;
+            for (body, side) in [(index, 1.0), (other, -1.0)] {
+                let body = &mut bodies[body];
+                body.x += x * overlap / 2.0 * side;
+                body.y += y * overlap / 2.0 * side;
+                body.vx += x * impulse * side;
+                body.vy += y * impulse * side;
+                constrain(body, field);
+            }
+        }
+    }
+}
+
 /// How deep two rotated word boxes overlap, by separating axes.
 pub fn spawn_overlap(body: &Body, other: &Body) -> f64 {
+    overlap_axis(body, other).map_or(0.0, |(depth, _)| depth)
+}
+
+/// The shallowest overlap, and the direction that moves `body` out of `other`.
+fn overlap_axis(body: &Body, other: &Body) -> Option<(f64, (f64, f64))> {
     let a = body.angle * PI / 180.0;
     let b = other.angle * PI / 180.0;
     let (a_cos, a_sin, b_cos, b_sin) = (a.cos(), a.sin(), b.cos(), b.sin());
@@ -622,7 +672,7 @@ pub fn spawn_overlap(body: &Body, other: &Body) -> f64 {
     let bw = other.width * other.scale / 2.0 + clearance;
     let bh = other.height * other.scale / 2.0 + clearance;
     let (dx, dy) = (body.x - other.x, body.y - other.y);
-    let mut least = f64::INFINITY;
+    let mut least = (f64::INFINITY, (0.0, 0.0));
     for (x, y) in [
         (a_cos, a_sin),
         (-a_sin, a_cos),
@@ -631,13 +681,17 @@ pub fn spawn_overlap(body: &Body, other: &Body) -> f64 {
     ] {
         let reach_a = aw * (a_cos * x + a_sin * y).abs() + ah * (-a_sin * x + a_cos * y).abs();
         let reach_b = bw * (b_cos * x + b_sin * y).abs() + bh * (-b_sin * x + b_cos * y).abs();
-        let overlap = reach_a + reach_b - (dx * x + dy * y).abs();
+        let apart = dx * x + dy * y;
+        let overlap = reach_a + reach_b - apart.abs();
         if overlap <= 0.0 {
-            return 0.0;
+            return None;
         }
-        least = least.min(overlap);
+        if overlap < least.0 {
+            let side = if apart < 0.0 { -1.0 } else { 1.0 };
+            least = (overlap, (x * side, y * side));
+        }
     }
-    least
+    Some(least)
 }
 
 /// Places a new word near its spot in the line, searching a golden-angle

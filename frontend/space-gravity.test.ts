@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  adjustRotations,
+  bounceWordsApart,
   constrain,
   createBody,
   GRAVITY,
@@ -179,6 +181,28 @@ describe("Space Gravity spawning", () => {
     expect(spawnOverlap(second, first)).toBe(0);
   });
 
+  it("knocks touching words apart", () => {
+    const first = body(1),
+      second = body(2);
+    Object.assign(first, { x: 400, y: 300, vx: 40, vy: 0, angle: 0 });
+    Object.assign(second, { x: 430, y: 300, vx: -40, vy: 0, angle: 0 });
+    bounceWordsApart([first, second], field);
+    expect(spawnOverlap(first, second)).toBeLessThan(0.001);
+    const gap = Math.hypot(first.x - second.x, first.y - second.y);
+    expect(gap).toBeGreaterThan(30);
+  });
+
+  it("keeps words within the largest tilt and scales their turning", () => {
+    const word = body(1);
+    Object.assign(word, { angle: 12, spin: 5 });
+    adjustRotations([word], [8], 10, 1);
+    expect(word).toMatchObject({ angle: 10, spin: -5 });
+    Object.assign(word, { angle: 12, spin: 5 });
+    adjustRotations([word], [8], 180, 0.5);
+    expect(word.angle).toBeCloseTo(10);
+    expect(word.spin).toBe(5);
+  });
+
   it("spawns beside artwork only in the lyrics column", () => {
     const column = { left: 500, top: 0, right: 1000, bottom: 600 };
     const beside = {
@@ -264,6 +288,13 @@ describe("Space Gravity word selection", () => {
       expect.arrayContaining(["one", "two", "three", "echo"]),
     );
     expect(shown.some((entity) => entity.text === "five")).toBe(false);
+  });
+
+  it("shows only the line being sung when asked", () => {
+    const texts = (time: number) =>
+      visibleGravity(prepared, time, 50, true).map((entity) => entity.lead);
+    expect(new Set(texts(700))).toEqual(new Set([0]));
+    expect(texts(9000)).toEqual([]);
   });
 });
 

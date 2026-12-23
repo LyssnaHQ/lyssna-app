@@ -865,6 +865,22 @@ pub fn step_bodies(
     values
 }
 
+#[wasm_bindgen(js_name = adjustRotations)]
+pub fn adjust_rotations(bodies: &[f64], before: &[f64], limit: f64, speed: f64) -> Vec<f64> {
+    let mut bodies = bodies_from(bodies);
+    for (body, before) in bodies.iter_mut().zip(before) {
+        gravity::adjust_rotation(body, *before, limit, speed);
+    }
+    body_values(&bodies)
+}
+
+#[wasm_bindgen(js_name = bounceWordsApart)]
+pub fn bounce_words_apart(bodies: &[f64], field: &[f64]) -> Vec<f64> {
+    let mut bodies = bodies_from(bodies);
+    gravity::bounce_words_apart(&mut bodies, &field_from(field));
+    body_values(&bodies)
+}
+
 #[wasm_bindgen(js_name = spawnOverlap)]
 pub fn spawn_overlap(body: &[f64], other: &[f64]) -> f64 {
     gravity::spawn_overlap(

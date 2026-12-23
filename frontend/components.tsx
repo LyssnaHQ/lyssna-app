@@ -3059,7 +3059,7 @@ function SongLyricsPage({
     displayLyrics(
       state.lyrics,
       !!state.settings.experimental_word_sync || gravity,
-      romanizeFor(state.settings, !gravity),
+      romanizeFor(state.settings),
       track?.duration_ms,
       syllableMode(state.settings),
     ),
@@ -3444,6 +3444,12 @@ function SongLyricsPage({
                 playing={state.playback.is_playing}
                 reduceMotion={!motionAllowed}
                 wordDensity={state.settings.gravity_word_density ?? 100}
+                maxRotation={state.settings.gravity_max_rotation ?? 180}
+                rotationSpeed={
+                  (state.settings.gravity_rotation_speed ?? 100) / 100
+                }
+                bounceWords={state.settings.gravity_bounce}
+                currentLineOnly={state.settings.gravity_current_line}
                 visualiser={visualiserFrame}
                 tuning={state.settings.lyrics_animator}
                 highlighter={

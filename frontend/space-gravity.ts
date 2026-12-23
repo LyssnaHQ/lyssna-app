@@ -197,6 +197,28 @@ export function step(
   unpack(exiting, values, bodies.length * VALUES);
 }
 
+/** Scales the turn since `before` and keeps words within `limit` degrees. */
+export function adjustRotations(
+  bodies: Body[],
+  before: number[],
+  limit: number,
+  speed: number,
+) {
+  unpack(
+    bodies,
+    engine.adjustRotations(
+      pack(bodies),
+      Float64Array.from(before),
+      limit,
+      speed,
+    ),
+  );
+}
+
+export function bounceWordsApart(bodies: Body[], field: Field) {
+  unpack(bodies, engine.bounceWordsApart(pack(bodies), fieldValues(field)));
+}
+
 /** How deep two rotated word boxes overlap. */
 export const spawnOverlap = (body: Body, other: Body) =>
   engine.spawnOverlap(pack([body]), pack([other]));

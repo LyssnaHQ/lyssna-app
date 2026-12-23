@@ -536,6 +536,31 @@ export class Syllable {
 if (Symbol.dispose) Syllable.prototype[Symbol.dispose] = Syllable.prototype.free;
 
 /**
+ * @param {Float64Array} bodies
+ * @param {Float64Array} before
+ * @param {number} limit
+ * @param {number} speed
+ * @returns {Float64Array}
+ */
+export function adjustRotations(bodies, before, limit, speed) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(bodies, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(before, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.adjustRotations(retptr, ptr0, len0, ptr1, len1, limit, speed);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v3 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @returns {string}
  */
 export function animatorParameters() {
@@ -626,6 +651,29 @@ export function bodyIntersects(body, rect) {
     const len1 = WASM_VECTOR_LEN;
     const ret = wasm.bodyIntersects(ptr0, len0, ptr1, len1);
     return ret !== 0;
+}
+
+/**
+ * @param {Float64Array} bodies
+ * @param {Float64Array} field
+ * @returns {Float64Array}
+ */
+export function bounceWordsApart(bodies, field) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(bodies, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(field, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.bounceWordsApart(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v3 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
 }
 
 /**

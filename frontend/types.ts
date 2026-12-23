@@ -219,6 +219,10 @@ export interface Settings {
   gravity_link_width?: number;
   /** How many words float around the current line, 50 to 150 percent. */
   gravity_word_density?: number;
+  gravity_max_rotation?: number;
+  gravity_rotation_speed?: number;
+  gravity_bounce?: boolean;
+  gravity_current_line?: boolean;
   lyrics_translations?: boolean;
   lyrics_animator?: AnimatorSettings;
   experimental_word_sync?: boolean;

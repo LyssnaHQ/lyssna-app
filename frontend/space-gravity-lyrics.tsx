@@ -24,6 +24,8 @@ import { lineDirection, textDirection } from "./text-direction";
 import { LyricCountdown } from "./lyric-countdown";
 import { activeLines } from "./state";
 import {
+  adjustRotations,
+  bounceWordsApart,
   createBody,
   GRAVITY,
   gravityPieces,
@@ -229,7 +231,18 @@ export function visibleGravity(
   prepared: ReturnType<typeof prepareGravity>,
   time: number,
   count: number,
+  currentLineOnly = false,
 ) {
+  if (currentLineOnly)
+    return prepared.entities.filter((entity) => {
+      const lead = prepared.leads[entity.lead];
+      return (
+        (lead.start <= time + GRAVITY.presenceFadeMs && time < lead.end) ||
+        (entity.background &&
+          entity.phraseStart <= time &&
+          time < entity.phraseEnd)
+      );
+    });
   const anchor = gravityAnchor(prepared, time);
   const range = wordWindow(anchor.word, prepared.total, count);
   const lines = new Set<number>();
@@ -669,6 +682,24 @@ const GravityWord = memo(function GravityWord({
   );
 });
 
+/** A reading under the floating words, brightening as it is sung. */
+function GravityAnnotation({ line, time }: { line: Line; time: number }) {
+  return (
+    <div className="lyric-translation gravity-translation" dir="auto">
+      {line.words.length
+        ? line.words.map((word, index) => (
+            <span
+              key={index}
+              style={{ opacity: time >= word.start_ms ? 1 : 0.55 }}
+            >
+              {word.text}
+            </span>
+          ))
+        : line.text}
+    </div>
+  );
+}
+
 /** Space Gravity: sung words float in zero gravity around the artwork. */
 export function SpaceGravityLyrics({
   lyrics,
@@ -681,7 +712,10 @@ export function SpaceGravityLyrics({
   credits,
   highlighter,
   wordDensity,
-  showTranslations,
+  maxRotation = 180,
+  rotationSpeed = 1,
+  bounceWords = false,
+  currentLineOnly = false,
   linkWidth = 1,
   visualiser,
 }: {
@@ -691,7 +725,12 @@ export function SpaceGravityLyrics({
   playing?: boolean;
   reduceMotion: boolean;
   wordDensity: number;
-  showTranslations?: boolean;
+  /** Largest tilt in degrees; 180 lets words turn all the way round. */
+  maxRotation?: number;
+  /** 1 is the usual turning speed. */
+  rotationSpeed?: number;
+  bounceWords?: boolean;
+  currentLineOnly?: boolean;
   /** The Highlighter's ink colour: each word gets its pen instead of the
    *  usual sweep. */
   highlighter?: string;
@@ -712,6 +751,10 @@ export function SpaceGravityLyrics({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [signature],
   );
+  const annotated = useMemo(
+    () => lyrics.lines.some((line) => line.reading),
+    [lyrics.lines],
+  );
   const gap = vocalGap(lyrics.lines, time);
   const waitKey = gap ? `wait:${gap.start}:${gap.end}` : "";
   const stage = useRef<HTMLDivElement>(null);
@@ -720,7 +763,7 @@ export function SpaceGravityLyrics({
     GRAVITY.minVisibleWords,
   );
   const count = Math.round((baselineCount * wordDensity) / 100);
-  const visible = visibleGravity(prepared, time, count);
+  const visible = visibleGravity(prepared, time, count, currentLineOnly);
   const visibleKeys = visible.map((entity) => entity.key).join("|");
   // Each departing batch keeps its own fade, even when more words leave.
   const [leaving, setLeaving] = useState(() => new Map<Entity, number>());
@@ -769,10 +812,12 @@ export function SpaceGravityLyrics({
   const shown =
     previous.current?.prepared === prepared
       ? [
-          ...visible,
-          ...Array.from(leaving.keys()).filter(
-            (entity) => !visible.includes(entity),
-          ),
+          // Words that left this render have no fade timer yet.
+          ...new Set([
+            ...visible,
+            ...previous.current.visible,
+            ...leaving.keys(),
+          ]),
         ]
       : visible;
 
@@ -795,6 +840,9 @@ export function SpaceGravityLyrics({
     time,
     linkWidth,
     visualiser,
+    maxRotation,
+    rotationSpeed,
+    bounceWords,
   });
   live.current = {
     visible,
@@ -804,6 +852,9 @@ export function SpaceGravityLyrics({
     time,
     linkWidth,
     visualiser,
+    maxRotation,
+    rotationSpeed,
+    bounceWords,
   };
   const links = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
@@ -1004,13 +1055,18 @@ export function SpaceGravityLyrics({
           },
           dt,
         );
+        const { maxRotation, rotationSpeed, bounceWords } = live.current;
+        const angles = active.map((body) => body.angle);
         step(active, dt, field, motion, exiting);
+        if (maxRotation < 180 || rotationSpeed !== 1)
+          adjustRotations(active, angles, maxRotation, rotationSpeed);
         if (visualiser && field.bars) {
           for (const body of active) {
             if (body.entryFrame !== renderFrame)
               collideWithVisualiser(body, visualiser, field.bars);
           }
         }
+        if (bounceWords) bounceWordsApart(active, field);
       }
       // Words that left the screen start fresh when they return.
       for (const key of bodies.current.keys())
@@ -1120,7 +1176,7 @@ export function SpaceGravityLyrics({
               data-line={index}
               style={
                 {
-                  "--blur": `${reduceMotion ? 0 : lineBlur(distance)}px`,
+                  "--blur": `${reduceMotion || currentLineOnly ? 0 : lineBlur(distance)}px`,
                   ...(voices[index]?.lineRgb && {
                     "--gravity-voice-rgb": voices[index].lineRgb,
                   }),
@@ -1167,18 +1223,12 @@ export function SpaceGravityLyrics({
         )}
       </div>
       <div className="gravity-credits">
-        {showTranslations &&
+        {annotated &&
           activeLines(lyrics.lines, time).map((index) => {
-            const translation = lyrics.lines[index].translation;
+            const { reading } = lyrics.lines[index];
             return (
-              translation && (
-                <div
-                  key={index}
-                  className="lyric-translation gravity-translation"
-                  dir={textDirection(translation)}
-                >
-                  {translation}
-                </div>
+              reading && (
+                <GravityAnnotation key={index} line={reading} time={time} />
               )
             );
           })}
