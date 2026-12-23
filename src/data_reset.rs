@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::{fs, io::ErrorKind, path::Path};
 
 /// Names in the data folder that hold saved lyrics, caches and logs.
-const ENTRIES: [&str; 10] = [
+const ENTRIES: [&str; 12] = [
     "lyrics",
     "artists",
     "browse-cache",
@@ -16,6 +16,8 @@ const ENTRIES: [&str; 10] = [
     "motion-covers.json",
     "dj-recent-starts.json",
     "local-isrc.json",
+    "transfer-preserved.json",
+    "transfer-backup.json",
 ];
 
 /// Deletes everything it can, then reports the first thing it could not.
