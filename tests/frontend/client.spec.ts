@@ -22539,6 +22539,39 @@ test("TTML Creator fixes house-style text by itself", async ({ page }) => {
   ).toHaveText("I am just a lyric line number 1".split(" "));
 });
 
+test("TTML Creator leaves out the automatic tasks that are off", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("lyssna.ttml-auto-lyrics", "0");
+  });
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await page.waitForTimeout(1500);
+  await expect(creator.locator(".ttml-card")).toHaveCount(0);
+  await creator.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: /settings/i });
+  if (process.env.AUTOMATE_SHOT)
+    await settings.screenshot({ path: process.env.AUTOMATE_SHOT });
+  const lyrics = settings.getByRole("switch", {
+    name: "Start with the song's lyrics",
+  });
+  await expect(lyrics).not.toBeChecked();
+  await settings
+    .getByRole("combobox", { name: "When Creator opens" })
+    .selectOption("off");
+  await expect(
+    settings.getByRole("switch", { name: "Add Genius sections" }),
+  ).toBeDisabled();
+  await expect(
+    settings.getByRole("switch", { name: "Fix formatting" }),
+  ).toBeChecked();
+  await lyrics.check();
+  await page.keyboard.press("Escape");
+  await expect(creator.locator(".ttml-card").first()).toBeVisible();
+});
+
 test("TTML Creator waits to fix a line until its words are typed", async ({
   page,
 }) => {

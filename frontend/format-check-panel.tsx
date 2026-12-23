@@ -142,12 +142,14 @@ export function useFormatCheck({
   active,
   reviewIsrc,
   spotifyUri,
+  picksExplicit = true,
 }: {
   track?: Track;
   ttml: string;
   active: boolean;
   reviewIsrc?: string;
   spotifyUri?: string;
+  picksExplicit?: boolean;
 }): FormatCheckState {
   const uri = track?.uri;
   const [version, setVersion] = useState(() => savedVersion(uri));
@@ -248,6 +250,7 @@ export function useFormatCheck({
   const autoPicked = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (
+      !picksExplicit ||
       !uri ||
       autoPicked.current === uri ||
       !track?.explicit ||
@@ -258,7 +261,7 @@ export function useFormatCheck({
     autoPicked.current = uri;
     now.current = true;
     setVersion("explicit");
-  }, [uri, track?.explicit, check?.needs_version, version]);
+  }, [picksExplicit, uri, track?.explicit, check?.needs_version, version]);
   return {
     check,
     checking,

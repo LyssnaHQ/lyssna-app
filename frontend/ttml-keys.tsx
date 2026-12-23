@@ -1,4 +1,10 @@
 import {
+  CREATOR_AUTOMATIONS,
+  FETCHED_AUTOMATIONS,
+  type CreatorAutomation,
+  type CreatorAutomations,
+} from "./creator-automations";
+import {
   type CSSProperties,
   Fragment,
   type ReactNode,
@@ -260,6 +266,8 @@ export function CreatorSettingsDialog({
   onReplayOnDoubleClick,
   automationStart,
   onAutomationStart,
+  automations,
+  onAutomation,
   autoBpm,
   onAutoBpm,
   suggestDuet,
@@ -287,6 +295,8 @@ export function CreatorSettingsDialog({
   onReplayOnDoubleClick: (on: boolean) => void;
   automationStart: AutomationStart;
   onAutomationStart: (start: AutomationStart) => void;
+  automations: CreatorAutomations;
+  onAutomation: (name: CreatorAutomation, on: boolean) => void;
   autoBpm: boolean;
   onAutoBpm: (on: boolean) => void;
   suggestDuet: boolean;
@@ -408,6 +418,25 @@ export function CreatorSettingsDialog({
             onChange={onAutoSplit}
           />
         </SettingRow>,
+        ...CREATOR_AUTOMATIONS.map(([name, label, help, keywords]) => {
+          const idle =
+            automationStart === "off" && FETCHED_AUTOMATIONS.has(name);
+          return (
+            <SettingRow
+              key={`creator-auto-${name}`}
+              label={label}
+              help={help}
+              keywords={`automatic automation ${keywords}`}
+            >
+              <Toggle
+                label={label}
+                checked={!idle && automations[name]}
+                disabled={idle}
+                onChange={(on) => onAutomation(name, on)}
+              />
+            </SettingRow>
+          );
+        }),
       ],
     ],
     [

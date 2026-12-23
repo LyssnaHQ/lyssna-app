@@ -335,6 +335,7 @@ import {
 } from "./ttml-word-menu";
 import "./ttml-creator.css";
 import { dismissOnBackdrop } from "./backdrop";
+import { useCreatorAutomations } from "./creator-automations";
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
   dismissSuggestions,
@@ -370,6 +371,7 @@ const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
 const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
 const SUGGEST_DUET_KEY = "lyssna.ttml-suggest-duet";
 const PRIMARY_SHARE_KEY = "lyssna.ttml-duet-primary-share";
+const NO_COLORS: ReturnType<typeof useStoredVoiceColors>["stored"] = new Map();
 const AUTO_SPLIT_KEY = "lyssna.ttml-auto-split-new-drafts";
 const FIX_SPLITS_KEY = "lyssna.ttml-show-fix-ing-splits";
 const REPLAY_ON_DOUBLE_CLICK_KEY = "lyssna.ttml-replay-on-double-click";
@@ -1117,6 +1119,14 @@ export function TtmlCreator({
         step.draft = { ...step.draft, review: undefined };
   };
 
+  const [automations, changeAutomation] = useCreatorAutomations();
+  const joinsHyphens = useRef(automations.hyphens);
+  joinsHyphens.current = automations.hyphens;
+  const tidyHyphens = useCallback(
+    (draft: CreatorLine[]) =>
+      joinsHyphens.current ? joinHyphenated(draft) : draft,
+    [],
+  );
   const onScreen = useRef({ lines, text });
   onScreen.current = { lines, text };
   useEffect(() => {
@@ -1128,7 +1138,7 @@ export function TtmlCreator({
       (onScreen.current.lines.length > 0 || !!onScreen.current.text.trim());
     const loaded = carry
       ? onScreen.current.lines
-      : joinHyphenated(draft?.lines ?? []);
+      : tidyHyphens(draft?.lines ?? []);
     setLinesRaw(loaded);
     setText(carry ? onScreen.current.text : (draft?.text ?? ""));
     setMetadata(draft?.metadata);
@@ -1288,6 +1298,11 @@ export function TtmlCreator({
       !wantsSections(seed, song.artists.length)
     )
       return;
+    // A timed draft keeps its own headings and only gains singers.
+    const authored =
+      seed.some((line) => line.part) &&
+      seed.some((line) => line.units.some((unit) => unit.start !== undefined));
+    if (authored ? !automations.singers : !automations.sections) return;
     sectionSeed.current = seed;
     const waiting = () => {
       const now = linesNow.current;
@@ -1338,14 +1353,6 @@ export function TtmlCreator({
         genius = found.genius_text;
         page ??= found.genius_song;
         const now = linesNow.current;
-        // A timed draft keeps its own headings and only gains singers.
-        const authored = seed.some(
-          (line) =>
-            line.part &&
-            seed.some((each) =>
-              each.units.some((unit) => unit.start !== undefined),
-            ),
-        );
         if (authored) {
           if (!onlyTimingDiffers(sent, now)) continue;
           const filled = fillSectionSingers(now, found.lines);
@@ -1372,7 +1379,11 @@ export function TtmlCreator({
               ? withLatestTimings(found.lines, now)
               : undefined;
         if (!placed) continue;
-        const tagged = creditSingers(placed, song);
+        const tagged = automations.singers
+          ? creditSingers(placed, song)
+          : placed.length === now.length
+            ? now.map((line, index) => ({ ...line, part: placed[index].part }))
+            : now;
         if (automatic && now === seed) setLinesRaw(tagged);
         else setLines(tagged);
         setText(toText(tagged));
@@ -1407,7 +1418,8 @@ export function TtmlCreator({
       state.lyrics_uri !== track.uri ||
       !lyrics?.lines.length ||
       lyrics.instrumental ||
-      !canSeed(lyrics)
+      !canSeed(lyrics) ||
+      (!automations.lyrics && !lines.length)
     )
       return;
     const previewed = !!lines.length && previewSeed.current === lines;
@@ -1428,12 +1440,12 @@ export function TtmlCreator({
         return;
       checkedDraft.current = track.uri;
       const draft = loadDraft(track.uri);
-      const source = joinHyphenated(fromLyrics(lyrics));
+      const source = tidyHyphens(fromLyrics(lyrics));
       const now = JSON.stringify(lines);
       if (
         !draft ||
         draft.metadata ||
-        JSON.stringify(joinHyphenated(draft.lines)) !== now ||
+        JSON.stringify(tidyHyphens(draft.lines)) !== now ||
         ![source, prepareDraft.current(source)].some(
           (untouched) => JSON.stringify(untouched) === now,
         )
@@ -1441,7 +1453,7 @@ export function TtmlCreator({
         return;
     }
     if (allowed !== undefined) checkedDraft.current = track.uri;
-    const joined = joinHyphenated(fromLyrics(lyrics));
+    const joined = tidyHyphens(fromLyrics(lyrics));
     const seeded = prepareDraft.current(joined);
     if (!seeded.length) return;
     previewSeed.current = allowed === undefined ? seeded : undefined;
@@ -1466,6 +1478,7 @@ export function TtmlCreator({
     text,
     metadata,
     automate,
+    automations.lyrics,
   ]);
 
   const lastDraftInputs = useRef<{
@@ -1821,7 +1834,7 @@ export function TtmlCreator({
       position < 2000 &&
       performance.now() - restartedAt.current > 3000;
     lastPosition.current = position;
-    if (!wrapped) return;
+    if (!wrapped || !automations.pause) return;
     // A stop that came too late: back to the end, not the start.
     stopAtEnd(duration);
     onPlayer({ command: "seek", positionMs: Math.max(0, duration - endLead) });
@@ -1834,8 +1847,10 @@ export function TtmlCreator({
     onPlayer,
     stopAtEnd,
     endLead,
+    automations.pause,
   ]);
-  const ends = here && !local && !audioFile && isPlaying;
+  const ends =
+    automations.pause && here && !local && !audioFile && isPlaying;
   useEffect(() => {
     const duration = track?.duration_ms ?? 0;
     if (!ends || duration <= 5000) return;
@@ -1874,7 +1889,7 @@ export function TtmlCreator({
       timedAt?: Cursor,
     ) => {
       const previous = linesNow.current;
-      let value = joinHyphenated(
+      let value = tidyHyphens(
         typeof next === "function" ? next(previous) : next,
       );
       // Reattach colours when editing, dragging or Genius replaces a heading.
@@ -1911,7 +1926,7 @@ export function TtmlCreator({
    *  colours. One undo brings back everything it replaced. */
   const replaceDraft = useCallback(
     (next: CreatorLine[], changes: Partial<DraftState> = {}) => {
-      const lines = joinHyphenated(next);
+      const lines = tidyHyphens(next);
       const draft = {
         ...draftNow.current,
         text: toText(lines),
@@ -2294,8 +2309,10 @@ export function TtmlCreator({
   const askingAutomation = allowed === undefined && !!track && !reviewing;
   const songVoices = useMemo(() => headingVoices(lines), [lines]);
   useVoiceColorFetch(songVoices);
-  const { stored: storedColors, dismissed: dismissedColors } =
-    useStoredVoiceColors(track?.uri);
+  const { stored, dismissed: dismissedColors } = useStoredVoiceColors(
+    track?.uri,
+  );
+  const storedColors = automations.colors ? stored : NO_COLORS;
   // Suggestions stay out of `lines`, so an answer from Lyssna is never an
   // edit to undo or save.
   const withSuggestions = (draft: CreatorLine[]) =>
@@ -2571,7 +2588,8 @@ export function TtmlCreator({
       const split = prepareDraft.current(parsed);
       if (split !== parsed) imported.push("auto_split");
       parsed = split;
-      if (automate && track) parsed = creditSingers(parsed, track);
+      if (automate && automations.singers && track)
+        parsed = creditSingers(parsed, track);
     }
     const { done, lineTimed } = progress(parsed);
     // Apple Music gets no credit for lyrics that kept none of its timing.
@@ -3745,7 +3763,7 @@ export function TtmlCreator({
     if (!track || !here || reviewing) return;
     const lyrics =
       !lines.length && !text.trim() && seedable ? state.lyrics : undefined;
-    const input = lyrics ? joinHyphenated(fromLyrics(lyrics)) : lines;
+    const input = lyrics ? tidyHyphens(fromLyrics(lyrics)) : lines;
     if (!input.length) {
       notify("Add some lyrics first, then run Auto fetch.");
       return;
@@ -3772,7 +3790,12 @@ export function TtmlCreator({
         lyrics ? cursorAt(next, read()) : clampCursor(next, at),
       );
     }
-    if (signedOut && wantsSections(next, track.artists.length)) needsSignIn();
+    if (
+      signedOut &&
+      (automations.sections || automations.singers) &&
+      wantsSections(next, track.artists.length)
+    )
+      needsSignIn();
     else void sectionQuietly(track);
   };
   const startFromLyrics = () => {
@@ -4944,7 +4967,9 @@ export function TtmlCreator({
     if (!track || !reviewEdit || reviewTtml === undefined)
       throw new Error("Play the submission's song to save your corrections.");
     if (uploadBlock) throw new Error(uploadBlock);
-    const draft = await sectionsForUpload(lines, track);
+    const draft = automations.sections
+      ? await sectionsForUpload(lines, track)
+      : lines;
     const upload = renderReviewTtml(withSuggestions(draft)) ?? reviewTtml;
     const result = await saveReviewTtml(
       reviewEdit.id,
@@ -5146,6 +5171,7 @@ export function TtmlCreator({
     ttml: draftTtml,
     active:
       !!track && done > 0 && !reviewingOther && !askingAutomation,
+    picksExplicit: automations.explicit,
   });
   const checked = formatCheck.check;
   const songCase = useSongCase(
@@ -5235,7 +5261,12 @@ export function TtmlCreator({
   });
   const [typingLeft, setTypingLeft] = useState(0);
   useEffect(() => {
-    if (!checked || formatCheck.checking || autoFixed.current === checked)
+    if (
+      !automations.format ||
+      !checked ||
+      formatCheck.checking ||
+      autoFixed.current === checked
+    )
       return;
     const focused = document.activeElement?.getAttribute("aria-label");
     const adding = /^Add words to line (\d+)$/.exec(focused ?? "");
@@ -5272,7 +5303,13 @@ export function TtmlCreator({
     );
     // Runs once per check; the lines it reads are the ones checked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checked, formatCheck.checking, typingLeft, !!inline]);
+  }, [
+    automations.format,
+    checked,
+    formatCheck.checking,
+    typingLeft,
+    !!inline,
+  ]);
   useEffect(() => {
     const left = (event: FocusEvent) => {
       if (
@@ -5296,7 +5333,9 @@ export function TtmlCreator({
   };
   const prepareUpload = async (track: Track) => {
     const submitted = current.current;
-    const draft = await sectionsForUpload(lines, track);
+    const draft = automations.sections
+      ? await sectionsForUpload(lines, track)
+      : lines;
     const upload =
       renderReviewTtml(withSuggestions(draft)) ??
       ttml(
@@ -7232,6 +7271,8 @@ export function TtmlCreator({
         <AutoFetchPrompt
           splits={autoSplit}
           tempo={autoBpm}
+          sections={automations.sections}
+          singers={automations.singers}
           signedOut={signedOut}
           onChoose={chooseAutomation}
         />
@@ -7265,6 +7306,8 @@ export function TtmlCreator({
           }}
           automationStart={automationStart}
           onAutomationStart={changeAutomationStart}
+          automations={automations}
+          onAutomation={changeAutomation}
           autoBpm={autoBpm}
           onAutoBpm={(on) => {
             setAutoBpm(on);

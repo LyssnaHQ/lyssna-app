@@ -55,11 +55,15 @@ export function rememberAutomation(run: boolean, uri?: string) {
 export function AutoFetchPrompt({
   splits,
   tempo,
+  sections,
+  singers,
   signedOut,
   onChoose,
 }: {
   splits: boolean;
   tempo: boolean;
+  sections: boolean;
+  singers: boolean;
   signedOut?: boolean;
   onChoose: (run: boolean, remember: boolean) => void;
 }) {
@@ -83,12 +87,21 @@ export function AutoFetchPrompt({
       title: "Detect tempo",
       detail: "Finds the BPM from the song's audio",
     },
-    {
+    (sections || singers) && {
       icon: UsersRound,
-      title: "Add sections and singers",
+      title:
+        sections && singers
+          ? "Add sections and singers"
+          : sections
+            ? "Add sections"
+            : "Add singers",
       detail: signedOut
         ? "Needs you to sign in to Lyssna first"
-        : "Looks up verses, choruses and who sings them on Genius",
+        : sections && singers
+          ? "Looks up verses, choruses and who sings them on Genius"
+          : sections
+            ? "Looks up verses and choruses on Genius"
+            : "Looks up who sings each section on Genius",
     },
   ].filter((task) => !!task);
   return createPortal(

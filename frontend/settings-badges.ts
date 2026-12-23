@@ -45,6 +45,14 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   lyric_font: { revision: 2, label: "Updated" },
   ui_font: { revision: 2, label: "Updated" },
   automate: { revision: 1, label: "Updated" },
+  "creator-auto-lyrics": { revision: 1 },
+  "creator-auto-sections": { revision: 1 },
+  "creator-auto-singers": { revision: 1 },
+  "creator-auto-colors": { revision: 1 },
+  "creator-auto-hyphens": { revision: 1 },
+  "creator-auto-format": { revision: 1 },
+  "creator-auto-explicit": { revision: 1 },
+  "creator-auto-pause": { revision: 1 },
 };
 
 type Store = { read: Record<string, number>; expires: Record<string, number> };
