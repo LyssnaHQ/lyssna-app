@@ -320,6 +320,11 @@ export interface Settings {
     | "lyrics_visualiser"
     | import("./quick-effects").PickerId
   )[];
+  /** Off keeps the chosen font but shows the default. */
+  custom_fonts_enabled?: boolean;
+  lyrics_font_enabled?: boolean;
+  /** Installed fonts used before, newest first. */
+  font_history?: string[];
   ui_font?: string;
   ui_zoom_percent?: number;
   lyric_font?: string;

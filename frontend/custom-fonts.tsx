@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { PinButton } from "./quick-effects";
 import { RotateCcw } from "lucide-react";
 import type { Settings } from "./types";
-import { SettingRow } from "./setting-row";
+import { SettingRow, Toggle } from "./setting-row";
 export type StoredFont = { family: string; name: string; data: Blob };
 /** Fonts imported before the rename to Lyssna live in this database. */
 const LEGACY_DATABASE = "spotiflex-fonts";
@@ -122,19 +122,38 @@ function fontInstalled(name: string) {
     return context.measureText(sample).width !== without;
   });
 }
+type FontField = "ui_font" | "lyric_font";
+type FontSwitch = "custom_fonts_enabled" | "lyrics_font_enabled";
+const fontSwitch = {
+  ui_font: "custom_fonts_enabled",
+  lyric_font: "lyrics_font_enabled",
+} as const satisfies Record<FontField, FontSwitch>;
+/** The chosen font, unless its switch is off. */
+export const activeFont = (
+  settings: Pick<Settings, FontField | FontSwitch>,
+  field: FontField,
+) => (settings[fontSwitch[field]] === false ? "" : settings[field]);
+/** The fonts to offer: used before, then common ones. */
+export function suggestedFonts(settings: Pick<Settings, "font_history">) {
+  const seen = new Set<string>();
+  return [...(settings.font_history ?? []), ...systemFonts].filter((name) => {
+    const key = name.toLowerCase();
+    return !seen.has(key) && !!seen.add(key);
+  });
+}
 /** The interface and lyrics fonts a window's root uses, loading chosen
  *  custom fonts, so every window shows lyrics in the same typeface. */
 export function useAppFonts(
-  settings: Pick<Settings, "ui_font" | "lyric_font">,
+  settings: Pick<Settings, FontField | FontSwitch>,
 ): CSSProperties {
+  const app = activeFont(settings, "ui_font");
+  const lyric = activeFont(settings, "lyric_font");
   useEffect(() => {
-    void loadSelectedFonts([settings.ui_font, settings.lyric_font]).catch(
-      () => {},
-    );
-  }, [settings.ui_font, settings.lyric_font]);
-  const lyrics = fontFamily(settings.lyric_font, LYRIC_FALLBACK);
+    void loadSelectedFonts([app, lyric]).catch(() => {});
+  }, [app, lyric]);
+  const lyrics = fontFamily(lyric, LYRIC_FALLBACK);
   return {
-    fontFamily: fontFamily(settings.ui_font),
+    fontFamily: fontFamily(app),
     "--lyric-font": lyrics || LYRIC_FALLBACK,
     "--custom-lyric-weight": lyrics ? "400" : undefined,
     // Song details beside the lyrics follow a chosen lyrics font, and
@@ -180,6 +199,17 @@ export function FontSettings({
     setTyped(null);
     onNotice(`${typed.name.trim()} is not installed on this computer.`);
   };
+  const remember = (key: FontField) => {
+    const name = settings[key];
+    const history = settings.font_history ?? [];
+    if (!name || isCustomFont(name) || history[0] === name) return;
+    onSettings({
+      font_history: [
+        name,
+        ...history.filter((old) => old.toLowerCase() !== name.toLowerCase()),
+      ].slice(0, 20),
+    });
+  };
   const importFont = async (file: File) => {
     setImporting(true);
     try {
@@ -215,7 +245,7 @@ export function FontSettings({
         ...previous.filter((font) => font.family !== family),
         font,
       ]);
-      onSettings({ lyric_font: family });
+      onSettings({ lyric_font: family, lyrics_font_enabled: true });
       onNotice("Font imported and applied to lyrics.");
     } catch (error) {
       onNotice(
@@ -233,7 +263,9 @@ export function FontSettings({
           ["lyric_font", "Lyrics font", "Used for lyric lines only."],
           ["ui_font", "App font", "Used across menus, lists and the player."],
         ] as const
-      ).map(([key, label, help]) => (
+      ).map(([key, label, help]) => {
+        const enabled = settings[fontSwitch[key]] !== false;
+        return (
           <SettingRow
             key={key}
             label={label}
@@ -250,6 +282,7 @@ export function FontSettings({
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={100}
+                disabled={!enabled}
                 value={
                   typed?.key === key
                     ? typed.name
@@ -275,11 +308,16 @@ export function FontSettings({
                   } else setTyped({ key, name });
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") checkTyped();
+                  if (event.key !== "Enter") return;
+                  checkTyped();
+                  remember(key);
                 }}
-                onBlur={checkTyped}
+                onBlur={() => {
+                  checkTyped();
+                  remember(key);
+                }}
               />
-              {settings[key] && (
+              {enabled && settings[key] && (
                 <button
                   type="button"
                   className="icon-button font-reset"
@@ -302,16 +340,25 @@ export function FontSettings({
               )}
               <datalist id={`${key}-fonts`}>
                 <option value="Default" />
-                {systemFonts.map((name) => (
+                {suggestedFonts(settings).map((name) => (
                   <option key={name} value={name} />
                 ))}
                 {fonts.map((font) => (
                   <option key={font.family} value={font.name} />
                 ))}
               </datalist>
+              <Toggle
+                label={`Use custom ${label.toLowerCase()}`}
+                checked={enabled}
+                onChange={(checked) => {
+                  setTyped(null);
+                  onSettings({ [fontSwitch[key]]: checked });
+                }}
+              />
             </div>
           </SettingRow>
-        ))}
+        );
+      })}
       <SettingRow
         label="Custom fonts"
         help="Import a TTF, OTF, WOFF or WOFF2 file up to 5 MB. It applies to lyrics and can be picked as the app font too."

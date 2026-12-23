@@ -13,7 +13,12 @@ import {
   presetOf,
 } from "./animator-tuning";
 import { popPin } from "./pin-pop";
-import { storedFonts, systemFonts, type StoredFont } from "./custom-fonts";
+import {
+  activeFont,
+  storedFonts,
+  suggestedFonts,
+  type StoredFont,
+} from "./custom-fonts";
 import {
   AnimatorIcon,
   FontIcon,
@@ -81,7 +86,7 @@ export function pickerActive(id: PickerId, settings: Settings) {
     case "word-filter":
       return (settings.lyrics_word_filter ?? "off") !== "off";
     case "lyric_font":
-      return !!settings.lyric_font;
+      return !!activeFont(settings, "lyric_font");
     case "lyrics_translations":
       return !!settings.lyrics_translations;
   }
@@ -124,10 +129,10 @@ function choicesFor(
         patch: translationPatch(value),
       }));
     case "lyric_font": {
-      const chosen = settings.lyric_font ?? "";
+      const chosen = activeFont(settings, "lyric_font") ?? "";
       const listed = [
         { value: "", label: "Default" },
-        ...systemFonts.map((name) => ({ value: name, label: name })),
+        ...suggestedFonts(settings).map((name) => ({ value: name, label: name })),
         ...fonts.map((font) => ({ value: font.family, label: font.name })),
       ];
       if (!listed.some((font) => font.value === chosen))
@@ -140,7 +145,7 @@ function choicesFor(
       return listed.map((font) => ({
         ...font,
         selected: font.value === chosen,
-        patch: { lyric_font: font.value },
+        patch: { lyric_font: font.value, lyrics_font_enabled: true },
       }));
     }
   }

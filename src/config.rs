@@ -422,6 +422,11 @@ pub struct Settings {
     /// Effects with a toggle on the lyrics toolbar, in the order pinned.
     pub pinned_lyric_effects: Vec<String>,
     pub ui_font: String,
+    /// Off keeps the chosen font but shows the default.
+    pub custom_fonts_enabled: bool,
+    pub lyrics_font_enabled: bool,
+    /// Installed fonts used before, newest first.
+    pub font_history: Vec<String>,
     pub ui_zoom_percent: u16,
     pub lyric_font: String,
     pub volume_percent: u8,
@@ -622,6 +627,9 @@ impl Default for Settings {
             hidden_settings: Vec::new(),
             pinned_lyric_effects: Vec::new(),
             ui_font: String::new(),
+            custom_fonts_enabled: true,
+            lyrics_font_enabled: true,
+            font_history: Vec::new(),
             ui_zoom_percent: 110,
             lyric_font: String::new(),
             volume_percent: 100,
@@ -748,6 +756,14 @@ impl Settings {
         if !matches!(self.ttml_reviewer.as_str(), "off" | "temporary" | "always") {
             self.ttml_reviewer = "off".into();
         }
+        let mut fonts = std::collections::HashSet::new();
+        self.font_history.retain(|name| {
+            !name.trim().is_empty()
+                && name.chars().count() <= 100
+                && !name.chars().any(char::is_control)
+                && fonts.insert(name.to_lowercase())
+        });
+        self.font_history.truncate(20);
         self.animation_fps_cap = self.animation_fps_cap.clamp(15, 240);
         self.gravity_link_width = self.gravity_link_width.clamp(10, 100);
         self.gravity_max_rotation = self.gravity_max_rotation.min(180);

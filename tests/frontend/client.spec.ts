@@ -4337,6 +4337,45 @@ test("typed Windows font names apply immediately", async ({ page }) => {
   ).not.toContain("Times New Roman");
 });
 
+test("a font can be switched off without losing it, and used fonts are offered again", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "Appearance");
+  const font = page.getByLabel("Lyrics font", { exact: true });
+  const used = page.getByRole("switch", { name: "Use custom lyrics font" });
+  const shown = () =>
+    page
+      .locator(".application")
+      .evaluate((node) =>
+        getComputedStyle(node).getPropertyValue("--lyric-font"),
+      );
+  await font.fill("Times New Roman");
+  await font.press("Enter");
+  await font.fill("Bahnschrift");
+  await font.press("Enter");
+  expect(await shown()).toContain("Bahnschrift");
+  await used.click();
+  expect(await shown()).not.toContain("Bahnschrift");
+  await expect(font).toBeDisabled();
+  await expect(font).toHaveValue("Bahnschrift");
+  await used.click();
+  expect(await shown()).toContain("Bahnschrift");
+  expect(
+    await page
+      .locator("#lyric_font-fonts option")
+      .evaluateAll((options) =>
+        options.map((option) => (option as HTMLOptionElement).value),
+      ),
+  ).toEqual(expect.arrayContaining(["Bahnschrift", "Times New Roman"]));
+  expect(
+    (await commandArgs(page, "save_settings")).at(-1).settings,
+  ).toMatchObject({
+    lyrics_font_enabled: true,
+    font_history: ["Bahnschrift", "Times New Roman"],
+  });
+});
+
 test("playlist search spans unloaded pages and play counts drive sorting", async ({
   page,
 }) => {

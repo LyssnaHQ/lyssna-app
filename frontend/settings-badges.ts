@@ -42,8 +42,8 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   "lyrics-cache": { revision: 1, label: "Updated" },
   animated_covers: { revision: 1, label: "Updated" },
   "canvas-frame": { revision: 1 },
-  lyric_font: { revision: 1, label: "Updated" },
-  ui_font: { revision: 1, label: "Updated" },
+  lyric_font: { revision: 2, label: "Updated" },
+  ui_font: { revision: 2, label: "Updated" },
   automate: { revision: 1, label: "Updated" },
 };
 

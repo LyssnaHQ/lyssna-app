@@ -796,7 +796,8 @@
   background-color: light-dark(#0000001c, #ffffff1c);
 }
 .lyrics-settings .font-control {
-  width: 220px;
+  width: 310px;
+  max-width: 100%;
 }
 .lyrics-settings .settings-range input[type="range"] {
   width: 180px;
