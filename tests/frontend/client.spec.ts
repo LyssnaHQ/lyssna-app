@@ -17388,6 +17388,9 @@ test("settings can be hidden and shown again", async ({ page }) => {
     .locator(".setting-row")
     .filter({ hasText: "Show romanized lyrics" });
   await expect(hidden).toBeVisible();
+  // It still works from the hidden list.
+  await hidden.getByRole("switch").click();
+  await expect(row).toBeChecked();
   // Hide buttons can go while hidden settings stay hidden.
   await page.getByRole("switch", { name: "Show hide buttons" }).click();
   await openSettings(page, "Lyrics");
@@ -29824,4 +29827,35 @@ test("settings search matches separate words, sections and waiting settings", as
   await search.fill("");
   await openSettings(page, "Effects");
   await expect(density).toHaveCount(0);
+});
+
+test("Home and End reach the first and last settings tab", async ({ page }) => {
+  await startClient(page);
+  await openSettings(page, "Lyrics");
+  await page.keyboard.press("End");
+  const last = page.getByRole("tab", { name: "Advanced", exact: true });
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(
+    page.getByRole("tab", { name: "General", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
+test("saved lyrics can be cleared for the playing song only", async ({
+  page,
+}) => {
+  await startClient(page);
+  await openSettings(page, "Sources");
+  await page.getByRole("button", { name: "Clear this song" }).click();
+  const sent = await page.evaluate(() =>
+    (window as any).__clientTest.commands.filter((entry: any) =>
+      ["refresh_lyrics", "clear_lyrics_cache"].includes(entry.command),
+    ),
+  );
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    command: "refresh_lyrics",
+    args: { keepSaved: false },
+  });
 });

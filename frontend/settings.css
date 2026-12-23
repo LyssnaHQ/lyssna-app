@@ -1278,6 +1278,17 @@
   color: light-dark(#000, #fff);
   opacity: 1;
 }
+.setting-show {
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.setting-show > span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
 .marker-colour {
   display: flex;
   align-items: center;

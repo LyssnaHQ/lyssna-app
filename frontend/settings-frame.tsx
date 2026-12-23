@@ -83,15 +83,14 @@ export function SettingsTabs<T extends string>({
           onContextMenu={onMenu && ((event) => onMenu(event, label))}
           onClick={() => onSelect(label)}
           onKeyDown={(event) => {
-            const step =
-              event.key === "ArrowRight"
-                ? 1
-                : event.key === "ArrowLeft"
-                  ? -1
-                  : 0;
-            if (!step) return;
+            const next = {
+              ArrowRight: (index + 1) % tabs.length,
+              ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+              Home: 0,
+              End: tabs.length - 1,
+            }[event.key];
+            if (next === undefined) return;
             event.preventDefault();
-            const next = (index + step + tabs.length) % tabs.length;
             onSelect(tabs[next][0]);
             buttons.current[next]?.focus();
           }}

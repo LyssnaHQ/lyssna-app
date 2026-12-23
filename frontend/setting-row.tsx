@@ -5,7 +5,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { Clock, EyeOff } from "lucide-react";
+import { Clock, Eye, EyeOff } from "lucide-react";
 import {
   markSettingsRead,
   settingBadgeExpiry,
@@ -83,6 +83,7 @@ export function SettingRow({
   stacked = false,
   settingId,
   hideId,
+  onShow,
   unavailable,
   children,
 }: {
@@ -94,6 +95,8 @@ export function SettingRow({
   settingId?: string;
   /** Lets the row be hidden; set by the settings window. */
   hideId?: string;
+  /** Brings a hidden row back; set in the hidden list. */
+  onShow?: () => void;
   /** Greys the row out and says why it does nothing right now. */
   unavailable?: string;
   children?: ReactNode;
@@ -126,6 +129,16 @@ export function SettingRow({
               onClick={() => hiding.hide(hideId)}
             >
               <EyeOff size={13} />
+            </button>
+          )}
+          {onShow && (
+            <button
+              className="setting-hide setting-show"
+              title={`Show ${typeof label === "string" ? label : "this setting"} in its own place again`}
+              onClick={onShow}
+            >
+              <Eye size={13} aria-hidden="true" />
+              <span>Show</span>
             </button>
           )}
         </span>

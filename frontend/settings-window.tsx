@@ -849,7 +849,7 @@ export function SettingsWindow({
           )
         }
       >
-        Clear lyrics
+        Clear all
       </button>
     </SettingRow>,
     <SettingRow
@@ -3040,7 +3040,7 @@ export function SettingsWindow({
   ];
   // Rows built from SettingRow can be hidden, named by their React key.
   const hidden = new Set(settings.hidden_settings ?? []);
-  const named: { id: string; label: string }[] = [];
+  const hiddenRows: React.ReactNode[] = [];
   // Tools and Advanced rows stay, so hiding can always be turned off again.
   for (const section of sections.filter(
     ([tab]) => tab !== "Tools" && tab !== "Advanced",
@@ -3053,9 +3053,17 @@ export function SettingsWindow({
         row.key === "seasonal-preview"
       )
         return row;
-      const id = String(row.key),
-        label = (row as ReactElement<{ label: unknown }>).props.label;
-      named.push({ id, label: typeof label === "string" ? label : id });
+      const id = String(row.key);
+      if (hidden.has(id))
+        hiddenRows.push(
+          cloneElement(row as ReactElement<{ onShow?: () => void }>, {
+            key: `hidden-${id}`,
+            onShow: () =>
+              onSettings({
+                hidden_settings: [...hidden].filter((item) => item !== id),
+              }),
+          }),
+        );
       return cloneElement(row as ReactElement<{ hideId?: string }>, {
         hideId: id,
       });
@@ -3103,26 +3111,12 @@ export function SettingsWindow({
     hide: (id: string) =>
       onSettings({ hidden_settings: [...new Set([...hidden, id])] }),
   };
-  const hiddenRows = named.filter(({ id }) => hidden.has(id));
   if (hiding.allow)
     sections.push([
       "Advanced",
       "Hidden settings",
       hiddenRows.length
-        ? hiddenRows.map(({ id, label }) => (
-            <SettingRow key={`hidden-${id}`} label={label} keywords="hidden">
-              <button
-                className="pill outline"
-                onClick={() =>
-                  onSettings({
-                    hidden_settings: [...hidden].filter((item) => item !== id),
-                  })
-                }
-              >
-                Show
-              </button>
-            </SettingRow>
-          ))
+        ? hiddenRows
         : [
             <SettingRow
               key="hidden-none"
