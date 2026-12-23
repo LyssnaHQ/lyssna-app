@@ -554,13 +554,16 @@ export function applyIssueFix(
 }
 
 /** A check leaves out words without a time, so what looks like a line's
- *  opening word may not be. */
+ *  opening word may not be. A song all in one case has no opening capital
+ *  to misplace: any of its words may change. */
 function misplacedCapital(
+  check: FormatCheck,
   issue: FormatIssue,
   before: CreatorLine[],
   after: CreatorLine[],
 ) {
   if (issue.rule !== "line_capital" && issue.rule !== "all_caps") return false;
+  if ((check.capitalisation?.style ?? "normal") !== "normal") return false;
   return after.some((line, index) => {
     const was = before[index];
     if (line === was) return false;
@@ -595,7 +598,11 @@ export function autoFix(
     // Overlapping fixes on one line: the first applied wins.
     if (issue.line === lastLine && issue.end > lastStart) continue;
     const edited = applyIssueFix(next, check, issue, issue.suggestion!);
-    if (!edited || edited === next || misplacedCapital(issue, next, edited))
+    if (
+      !edited ||
+      edited === next ||
+      misplacedCapital(check, issue, next, edited)
+    )
       continue;
     next = edited;
     fixed++;

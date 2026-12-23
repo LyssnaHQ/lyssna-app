@@ -331,6 +331,60 @@ describe("problem kinds", () => {
       expect(fix({ ...split, units: [...split.units, untimed] })).toBe(0);
     });
 
+    it("puts every word of a lowercase song's line in lowercase", () => {
+      const sorry = {
+        units: [
+          word("Sor", 0),
+          word("ry", 100, true),
+          word("I", 200),
+          word("ain't", 300),
+        ],
+        background: false,
+        opposite: false,
+      };
+      const report: FormatCheck = {
+        ...check,
+        capitalisation: {
+          style: "lowercase",
+          source: "title",
+          title: "meant to be",
+        },
+        lines: [
+          {
+            index: 0,
+            begin_ms: 0,
+            text: "Sorry I ain't",
+            spans: [
+              { start: 0, end: 3 },
+              { start: 3, end: 5 },
+              { start: 6, end: 7 },
+              { start: 8, end: 13 },
+            ],
+            background: [],
+          },
+        ],
+        issues: [
+          at({
+            rule: "line_capital",
+            start: 0,
+            end: 13,
+            suggestion: "sorry i ain't",
+          }),
+        ],
+      };
+      const texts = (line: typeof sorry) =>
+        autoFix([line], report).lines[0].units.map((unit) => unit.text);
+      expect(texts(sorry)).toEqual(["sor", "ry", "i", "ain't"]);
+      const untimed = { text: "enough", joined: false };
+      expect(texts({ ...sorry, units: [...sorry.units, untimed] })).toEqual([
+        "sor",
+        "ry",
+        "i",
+        "ain't",
+        "enough",
+      ]);
+    });
+
     it("holds back fixes the caller is not ready for", () => {
       const issue = at({
         rule: "line_capital",
