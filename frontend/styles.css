@@ -3893,7 +3893,7 @@ small {
 .lyric-line:focus-visible {
   outline: none;
 }
-.lyric-line:hover {
+.lyric-line:not(:disabled):hover {
   opacity: 1 !important;
   --blur: 0px !important;
 }
@@ -5051,7 +5051,10 @@ small {
 .compact .lyric-romanization {
   display: none;
 }
+/* Lyrics without timing are read, not followed: smaller and all equally
+   bright. */
 .static-lyrics .lyric-line {
+  zoom: 0.75;
   --blur: 0px;
   --line-fill: 100%;
   --line-gradient: 1;
@@ -7817,7 +7820,7 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
     filter 0.5s cubic-bezier(0.61, 1, 0.88, 1),
     background-color 0.15s;
 }
-.lyrics-line-hover .lyric-line:hover {
+.lyrics-line-hover .lyric-line:not(:disabled):hover {
   background-color: light-dark(#0000000f, #ffffff0f);
 }
 /* "Cover colour" background: one colour from the artwork, fading down. */
