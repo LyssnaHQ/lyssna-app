@@ -15,14 +15,30 @@ export type ReviewDecisionDraft = {
   reason: RejectReason;
 };
 
-/** An unsent reply and decision, kept across restarts. The decision is
- *  kept per revision, so a resubmission starts fresh. */
-export function reviewDraftKeys(submission: ReviewSubmission) {
-  const key = `lyssna:review-draft.${submission.id}`;
-  return {
-    replyKey: `${key}.reply`,
-    decisionKey: `${key}.decision.${submission.head_revision_id ?? "instrumental"}`,
-  };
+/** An unsent reply and decision, kept across restarts for the account that
+ *  wrote them. The decision is kept per revision, so a resubmission starts
+ *  fresh. */
+export function reviewDraftKeys(
+  submission: ReviewSubmission,
+  account?: string | null,
+) {
+  const names = [
+    `${submission.id}.reply`,
+    `${submission.id}.decision.${submission.head_revision_id ?? "instrumental"}`,
+  ];
+  const [replyKey, decisionKey] = names.map((name) => {
+    const shared = `lyssna:review-draft.${name}`;
+    if (!account) return shared;
+    const own = `lyssna:review-draft.${account}.${name}`;
+    // Drafts from before accounts were told apart go to whoever opens them.
+    const before = readReviewDraftText(shared);
+    if (before) {
+      if (!readReviewDraftText(own)) saveReviewDraftText(own, before);
+      saveReviewDraftText(shared, "");
+    }
+    return own;
+  });
+  return { replyKey, decisionKey };
 }
 
 export function readReviewDraftText(key: string) {

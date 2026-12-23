@@ -6576,6 +6576,7 @@ function App() {
               <aside className="now-playing review-sidebar">
                 <ReviewPanel
                   playing={state.playback.item ?? undefined}
+                  audible={state.playback.is_playing}
                   provider={
                     ytmConnected &&
                     (!spotifyConnected ||

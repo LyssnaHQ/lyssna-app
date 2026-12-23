@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -33,6 +34,7 @@ import {
   diffLines,
   editKinds,
   isReviewDecision,
+  playbackLimit,
   reviewComments,
   reviewHistory,
   reviewPlayback,
@@ -46,6 +48,7 @@ import {
   timelineComments,
   type DiffRow,
   type EditKind,
+  type PlaybackLimit,
   type ReviewAction,
   type ReviewComment,
   type ReviewLane,
@@ -70,6 +73,7 @@ import {
   type ReviewDecisionDraft,
 } from "./review-draft-storage";
 import { ReviewThread } from "./review-thread";
+import { useLyssnaAccountId } from "./lyssna-notifications";
 import { ProfileName } from "./profile-name";
 import {
   holderName,
@@ -123,6 +127,13 @@ const ago = (iso: string) => {
 };
 const who = (submission: ReviewSubmission) =>
   submission.submitter_name ? `@${submission.submitter_name}` : "Deleted user";
+/** Coming back to the window fetches a queue older than this again. */
+const QUEUE_AGE_MS = 15_000;
+const PLAYBACK_LIMITS: Record<PlaybackLimit, string> = {
+  explicit: "Your Spotify account's explicit content filter blocks this song.",
+  region: "This recording isn't on Spotify in your region.",
+  account: "Spotify can't play this recording on your account.",
+};
 const QUOTE_TYPE = "application/x-lyssna-review-quote";
 
 function useReviewSong(
@@ -178,6 +189,7 @@ function ReviewQueue({
   const [opening, setOpening] = useState<string>();
   const [openError, setOpenError] = useState<string>();
   const request = useRef(0);
+  const loadedAt = useRef(Date.now());
   const history = tab === "history";
   const [offset, setOffset] = useState(0);
   const [nextOffset, setNextOffset] = useState<number>();
@@ -245,6 +257,8 @@ function ReviewQueue({
     load.then(
       ({ items, nextOffset }) => {
         if (!live) return;
+        loadedAt.current = Date.now();
+        setFailed(undefined);
         setItems((previous) => {
           if (!offset || !previous) return items ?? [];
           const ids = new Set(previous.map((item) => item.id));
@@ -258,6 +272,19 @@ function ReviewQueue({
       live = false;
     };
   }, [tab, refresh, offset]);
+  useEffect(() => {
+    if (history || !active) return;
+    const back = () => {
+      if (!document.hidden && Date.now() - loadedAt.current > QUEUE_AGE_MS)
+        setRefresh((count) => count + 1);
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [active, history]);
   useEffect(
     () => () => {
       request.current++;
@@ -624,6 +651,7 @@ function ReviewSongRow({
  *  comments and decision. */
 export function ReviewPanel({
   playing,
+  audible,
   provider,
   onPlay,
   onOpen,
@@ -633,6 +661,8 @@ export function ReviewPanel({
   onClose,
 }: {
   playing?: Track;
+  /** That song is playing, not paused. */
+  audible: boolean;
   provider: "spotify" | "youtube_music";
   onPlay: (uri: string, positionMs?: number) => void;
   /** Loads a submission into the TTML Creator. */
@@ -645,6 +675,7 @@ export function ReviewPanel({
 }) {
   const [picked, setPicked] = useState(remembered.picked);
   const pickedRef = useRef(picked);
+  const account = useLyssnaAccountId();
   const [tab, setTab] = useState(remembered.tab);
   const [notice, setNotice] = useState("");
   const editing = useSyncExternalStore(
@@ -721,11 +752,13 @@ export function ReviewPanel({
           />
         </div>
       )}
-      {picked && (
+      {picked && account !== undefined && (
         <ReviewDetail
-          key={picked.id}
+          key={`${account} ${picked.id}`}
+          account={account}
           submission={picked}
           playing={playing}
+          audible={audible}
           provider={provider}
           editing={editing?.id === picked.id ? editing : undefined}
           opening={opening?.submission.id === picked.id}
@@ -820,8 +853,10 @@ function ReviewLockBar({ view }: { view: ReviewLockView }) {
 }
 
 function ReviewDetail({
+  account,
   submission,
   playing,
+  audible,
   provider,
   editing,
   opening,
@@ -834,8 +869,10 @@ function ReviewDetail({
   onChanged,
   onDecided,
 }: {
+  account: string | null;
   submission: ReviewSubmission;
   playing?: Track;
+  audible: boolean;
   provider: "spotify" | "youtube_music";
   editing?: ReviewDraft;
   opening: boolean;
@@ -864,7 +901,10 @@ function ReviewDetail({
   const [commentError, setCommentError] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<ReviewTimelineEvent[]>([]);
   const [sentId, setSentId] = useState<string>();
-  const { replyKey, decisionKey } = reviewDraftKeys(submission);
+  const { replyKey, decisionKey } = useMemo(
+    () => reviewDraftKeys(submission, account),
+    [submission, account],
+  );
   const changesRequested = submission.status === "changes_requested";
   const [reply, setReply] = useState(() =>
     readReviewDraftText(replyKey).slice(0, NOTE_LIMIT),
@@ -906,16 +946,53 @@ function ReviewDetail({
   const instrumental = !!submission.instrumental;
   // Our own decision closes the submission too; only someone else's is news.
   const deciding = useRef(false);
+  const playingIt = !!uri && playing?.uri === uri;
+  const [limit, setLimit] = useState<{
+    uri: string;
+    limit?: PlaybackLimit | null;
+  }>();
+  useEffect(() => {
+    if (!uri) return;
+    if (!uri.startsWith("spotify:")) return setLimit({ uri, limit: null });
+    let live = true;
+    void playbackLimit(uri).then((limit) => live && setLimit({ uri, limit }));
+    return () => {
+      live = false;
+    };
+  }, [uri]);
+  // Hearing it settles the matter, whatever the lookup said.
+  useEffect(() => {
+    if (uri && playingIt && audible) setLimit({ uri, limit: null });
+  }, [uri, playingIt, audible]);
+  const checked = limit && limit.uri === uri ? limit : undefined;
+  const restriction = checked?.limit ? PLAYBACK_LIMITS[checked.limit] : undefined;
+  const unclaimed =
+    submission.status !== "pending"
+      ? undefined
+      : playback === null
+        ? provider === "youtube_music"
+          ? "No matching YouTube Music recording found, so this review isn't claimed."
+          : "Couldn't find this song on Spotify, so this review isn't claimed."
+        : checked && checked.limit === undefined
+          ? "Spotify couldn't confirm that this song plays. Play it to claim this review."
+          : restriction && `${restriction} This review isn't claimed.`;
   const lock = useReviewLock(
     id,
     submission.submitter_id,
     submission.status === "pending",
+    checked?.limit === null,
     () => {
       if (deciding.current) return;
       notify("Someone else decided this submission, or it was withdrawn.");
       onChanged();
       onBack();
     },
+    () =>
+      notify(
+        `Couldn't release your review of ${submission.song_title}. It frees up on its own soon.`,
+        true,
+      ),
+    () => remembered.picked?.id === id && reviewEditor.draft()?.id === id,
   );
   // Callers pass fresh callbacks each render; the fetches below run once.
   const parse = useRef(onParse);
@@ -1006,7 +1083,6 @@ function ReviewDetail({
     };
   }, [ttml, submission]);
 
-  const playingIt = !!uri && playing?.uri === uri;
   const seek = uri
     ? (positionMs: number) =>
         onPlay(uri, Math.max(0, positionMs + (playback?.offsetMs ?? 0)))
@@ -1089,7 +1165,7 @@ function ReviewDetail({
   const changed = diff?.filter((row) => row.kind !== "same" || row.retimed);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const canQuote =
-    submission.status === "pending" && !busy && !instrumental;
+    submission.status === "pending" && !busy && !instrumental && lock.free;
   // Right-clicking a line or word in the lyrics quotes it into the note.
   useLayoutEffect(() => {
     if (!canQuote || !uri || !ttml) return;
@@ -1192,6 +1268,7 @@ function ReviewDetail({
         <button
           disabled={
             !uri ||
+            !!restriction ||
             opening ||
             busy ||
             (!instrumental &&
@@ -1199,11 +1276,12 @@ function ReviewDetail({
               ttml === undefined)
           }
           title={
-            playback === null
+            restriction ??
+            (playback === null
               ? provider === "youtube_music"
                 ? "No matching YouTube Music recording found"
                 : "No Spotify link for this song"
-              : undefined
+              : undefined)
           }
           onClick={() => {
             if (!playback) return;
@@ -1238,8 +1316,17 @@ function ReviewDetail({
           </button>
         )}
       </div>
-      {provider === "youtube_music" && playback === null && (
-        <p className="review-empty">No matching YouTube Music recording found.</p>
+      {unclaimed && !lock.ours ? (
+        <p className="review-empty" role="status">
+          {unclaimed}
+        </p>
+      ) : (
+        (restriction ||
+          (provider === "youtube_music" && playback === null)) && (
+          <p className="review-empty">
+            {restriction ?? "No matching YouTube Music recording found."}
+          </p>
+        )
       )}
       {instrumental && (
         <p className="review-instrumental">
@@ -1396,6 +1483,7 @@ function ReviewDetail({
                 key={value}
                 role="radio"
                 aria-checked={outcome === value}
+                disabled={busy}
                 data-outcome={value}
                 onClick={() => updateDecision({ outcome: value })}
               >
@@ -1416,6 +1504,7 @@ function ReviewDetail({
                     key={value}
                     role="radio"
                     aria-checked={grade === value}
+                    disabled={busy}
                     className={grade === value ? "active" : ""}
                     onClick={() => updateDecision({ grade: value })}
                   >
@@ -1438,6 +1527,7 @@ function ReviewDetail({
                     key={value}
                     role="radio"
                     aria-checked={reason === value}
+                    disabled={busy}
                     className={reason === value ? "active" : ""}
                     onClick={() => updateDecision({ reason: value })}
                   >

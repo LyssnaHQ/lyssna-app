@@ -12209,6 +12209,20 @@ async fn resolve_track(
     .map_err(|_| "Song details unavailable. Try again shortly.".to_owned())
 }
 
+/// What keeps a Spotify song from playing on this account: `null` when nothing
+/// does. Fails when Spotify can't say.
+#[tauri::command]
+async fn track_restriction(
+    state: State<'_, Desktop>,
+    uri: String,
+) -> std::result::Result<Option<native::Restriction>, String> {
+    let controls = signed_in_controls(&state)?;
+    tauri::async_runtime::spawn_blocking(move || controls.restriction(&uri))
+        .await
+        .map_err(error)?
+        .map_err(error)
+}
+
 #[tauri::command]
 async fn resolve_review_youtube_music(
     track: Track,
@@ -13422,6 +13436,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             resolve_album,
             resolve_track,
             resolve_review_youtube_music,
+            track_restriction,
             user_profile,
             follow_user,
             playlist_privacy,

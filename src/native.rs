@@ -853,15 +853,21 @@ impl NativeControls {
     ) -> Result<Vec<u8>> {
         self.request_metadata(uri, kind, 0)
     }
-    pub fn track(&self, uri: &str) -> Result<crate::model::Track> {
+    fn track_metadata(&self, uri: &str) -> Result<librespot_metadata::Track> {
         use protobuf::Message;
         let bytes = self.metadata(
             uri,
             librespot_protocol::extension_kind::ExtensionKind::TRACK_V4,
         )?;
         let message = librespot_protocol::metadata::Track::parse_from_bytes(&bytes)?;
-        let track = librespot_metadata::Track::try_from(&message)?;
-        metadata_track(&track, None).context("Track metadata unavailable")
+        Ok(librespot_metadata::Track::try_from(&message)?)
+    }
+    pub fn track(&self, uri: &str) -> Result<crate::model::Track> {
+        metadata_track(&self.track_metadata(uri)?, None).context("Track metadata unavailable")
+    }
+    pub fn restriction(&self, uri: &str) -> Result<Option<Restriction>> {
+        let user = self.session()?.user_data();
+        Ok(restriction(&self.track_metadata(uri)?, &user))
     }
     pub fn isrc(&self, uri: &str) -> Result<Option<String>> {
         Ok(self.isrcs(uri)?.into_iter().next())
@@ -3387,6 +3393,33 @@ impl Drop for NativePlayer {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Restriction {
+    Explicit,
+    Region,
+    Account,
+}
+
+fn restriction(
+    item: &librespot_metadata::Track,
+    user: &librespot_core::session::UserData,
+) -> Option<Restriction> {
+    let filtered = user
+        .attributes
+        .get("filter-explicit-content")
+        .is_some_and(|value| value == "1");
+    if item.is_explicit && filtered {
+        Some(Restriction::Explicit)
+    } else if playable(item, Some(user)) {
+        None
+    } else if playable(item, None) {
+        Some(Restriction::Region)
+    } else {
+        Some(Restriction::Account)
     }
 }
 

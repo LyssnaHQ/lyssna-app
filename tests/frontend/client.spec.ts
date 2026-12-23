@@ -1294,6 +1294,8 @@ async function startClient(
             return (window as any).__pulledSyncs ?? null;
           if (command === "lyssna_review")
             return (window as any).__lyssnaReview?.(args);
+          if (command === "track_restriction")
+            return host.__trackRestriction ?? null;
           if (command === "resolve_track")
             return {
               id: args.uri.slice(14),
@@ -15224,15 +15226,17 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
     host.__lyssnaReview = ({ method, path, body }: any) => {
       if (path === "/v1/me/submissions?limit=200") return [submission];
       if (path === "/v1/me/notifications?limit=200")
-        return [
-          {
-            id: "n1",
-            kind: "submission.comment",
-            payload: { submission_id: "other", song: "Otonoke" },
-            read: host.__acknowledged.includes("n1"),
-            created_at: "2026-12-01T10:00:00Z",
-          },
-        ];
+        return {
+          entries: [
+            {
+              id: "n1",
+              kind: "submission.comment",
+              payload: { submission_id: "other", song: "Otonoke" },
+              read: host.__acknowledged.includes("n1"),
+              created_at: "2026-12-01T10:00:00Z",
+            },
+          ],
+        };
       if (method === "post" && path === "/v1/me/notifications/read") {
         host.__acknowledged.push(...body.ids);
         return null;
@@ -20043,6 +20047,202 @@ test("reviewers ignore submissions for good with a reason", async ({
   await page.getByRole("menuitem", { name: "Stop ignoring" }).click();
   await expect(button).toHaveAccessibleName("Review submissions, 2 waiting");
   await expect(panel).not.toContainText("Ignored");
+});
+
+const REVIEW_ID = "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
+async function openPendingReview(page: Page) {
+  await page.addInitScript((id) => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "reviewer" };
+    const submission = {
+      id,
+      song_id: "1b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      song_title: "Come & Go",
+      kind: "new",
+      head_revision_id: "2b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      submitter_id: "u2",
+      submitter_name: "newcomer",
+      submitter_tier: 1,
+      status: "pending",
+      proposed_links: [
+        { platform: "spotify", external_id: "0123456789abcdefghijkl" },
+      ],
+      major_rewrite: false,
+      light_review: false,
+      priority: true,
+      submitted_at: new Date().toISOString(),
+      head_score: 0,
+      head_votes: 0,
+    };
+    host.__reviewLock = {
+      submission_id: id,
+      user: { id: "me", username: "me" },
+      taken_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 600_000).toISOString(),
+    };
+    host.__lockCalls = [];
+    host.__lyssnaReview = async ({ method, path }: any) => {
+      if (path.startsWith("/v1/queue"))
+        return path.includes("priority") ? [submission] : [];
+      if (path.startsWith("/v1/me/notifications")) return { entries: [] };
+      if (path.endsWith("/review-lock")) {
+        host.__lockCalls.push(method);
+        await host.__lockAnswer;
+        return method === "delete"
+          ? null
+          : { lock: host.__reviewLock, ours: true, can_take_over: true };
+      }
+      if (path.endsWith("/timeline")) return { events: [] };
+      if (path.endsWith("/comments")) return [];
+      if (path.endsWith("/ttml")) return "<tt></tt>";
+      return submission;
+    };
+  }, REVIEW_ID);
+}
+const lockCalls = (page: Page) =>
+  page.evaluate(() => (window as any).__lockCalls);
+/** Sends the open review's lock stream its first event: nobody holds it. */
+async function sayUnlocked(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const host = window as any;
+        const stream = host.__clientTest.commands.findLast(
+          (entry: any) =>
+            entry.command === "lyssna_review_watch" &&
+            entry.args.path.endsWith("/review-lock/events"),
+        )?.args.stream;
+        if (stream)
+          host.__clientTest.emit({
+            type: "review_event",
+            stream,
+            event: "state",
+            data: { lock: null, ours: false, can_take_over: true },
+          });
+        return !!stream;
+      }),
+    )
+    .toBe(true);
+}
+async function pickReview(page: Page) {
+  await page.getByRole("button", { name: /Review submissions/ }).click();
+  const panel = page.getByRole("region", { name: "Review" });
+  await panel.getByRole("button", { name: /Come & Go/ }).click();
+  await expect(panel.locator(".review-detail")).toBeVisible();
+  return panel;
+}
+
+test("a review of a song that can't play here isn't claimed", async ({
+  page,
+}) => {
+  await openPendingReview(page);
+  await page.addInitScript(() => {
+    (window as any).__trackRestriction = "region";
+  });
+  await startClient(page);
+  const panel = await pickReview(page);
+  await sayUnlocked(page);
+  await expect(panel).toContainText(
+    "This recording isn't on Spotify in your region. This review isn't claimed.",
+  );
+  await expect(panel.getByRole("button", { name: "Play song" })).toBeDisabled();
+  expect(await lockCalls(page)).toEqual([]);
+  await panel.getByRole("button", { name: "Review this" }).click();
+  await expect.poll(() => lockCalls(page)).toEqual(["post"]);
+});
+
+test("a review lock that arrives after leaving is given back", async ({
+  page,
+}) => {
+  await openPendingReview(page);
+  await startClient(page);
+  const panel = await pickReview(page);
+  await page.evaluate(() => {
+    const host = window as any;
+    host.__lockAnswer = new Promise((done) => (host.__answerLock = done));
+  });
+  await sayUnlocked(page);
+  await expect.poll(() => lockCalls(page)).toEqual(["post"]);
+  await panel.getByRole("button", { name: "Back to the queue" }).click();
+  await page.evaluate(() => (window as any).__answerLock());
+  await expect.poll(() => lockCalls(page)).toEqual(["post", "delete"]);
+});
+
+test("a review open in the editor stays claimed when the sidebar switches", async ({
+  page,
+}) => {
+  await openPendingReview(page);
+  await startClient(page);
+  await playLyricTrack(page);
+  const panel = await pickReview(page);
+  await sayUnlocked(page);
+  await expect(panel).toContainText("You're reviewing this.");
+  await page.evaluate(async () => {
+    const { reviewEditor } = await import("/review-editor.ts" as string);
+    (window as any).__reviewEditor = reviewEditor;
+    reviewEditor.publish({
+      id: "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44",
+      changed: false,
+      edited: false,
+    });
+  });
+  await panel.getByRole("button", { name: "Close review" }).click();
+  await expect(panel).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  expect(await lockCalls(page)).toEqual(["post"]);
+  await page.evaluate(() => (window as any).__reviewEditor.publish());
+  await expect.poll(() => lockCalls(page)).toEqual(["post", "delete"]);
+});
+
+test("older unread notifications load and are counted", async ({ page }) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "user" };
+    const entry = (at: number) => ({
+      id: `n${at}`,
+      kind: "submission.approved",
+      payload: { submission_id: `s${at}`, song: `Song ${at}` },
+      read: false,
+      created_at: "2026-12-01T10:00:00Z",
+    });
+    host.__acknowledged = [];
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (method === "post") {
+        host.__acknowledged.push(...body.ids);
+        return null;
+      }
+      if (path === "/v1/me/notifications?limit=200")
+        return {
+          entries: Array.from({ length: 200 }, (_, at) => entry(at)),
+          unread: 203,
+        };
+      if (
+        path === "/v1/me/notifications?limit=50&unread=true&before=n199"
+      )
+        return { entries: [200, 201, 202].map(entry), unread: 203 };
+      if (path.startsWith("/v1/me/submissions")) return [];
+      return null;
+    };
+  });
+  await startClient(page);
+  await page.evaluate(() => {
+    (window as any).__clientTest.whatsNew = [];
+  });
+  await page.getByRole("button", { name: "What's New" }).click();
+  const panel = page.locator(".whats-new-panel");
+  await panel.getByRole("button", { name: /Sync feedback/ }).click();
+  await expect(
+    panel.getByRole("button", { name: "Load older unread notifications" }),
+  ).toBeVisible();
+  await panel
+    .getByRole("button", { name: "Mark all approval notifications as read" })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__acknowledged.length))
+    .toBe(203);
+  await expect(
+    panel.getByRole("button", { name: "Sync feedback", exact: true }),
+  ).toBeVisible();
 });
 
 test("reviewers see waiting submissions and decide them from the right sidebar", async ({
@@ -28473,7 +28673,8 @@ async function hostSubmission(page: Page, own = false) {
       if (path.startsWith("/v1/queue"))
         return path.includes("priority") ? [submission] : [];
       if (path.startsWith("/v1/me/submissions")) return own ? [submission] : [];
-      if (path.startsWith("/v1/me/notifications")) return [];
+      if (path.startsWith("/v1/me/notifications"))
+        return { entries: [] };
       if (path.endsWith("/review-lock")) return { lock: null };
       if (path.endsWith("/comments")) return [];
       if (method === "put" && path.endsWith("/ttml")) {

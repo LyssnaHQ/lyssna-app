@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { rpc, subscribe } from "./bridge";
+import {
+  cachedLyssnaAccountId,
+  peekLyssnaAccountId,
+} from "./lyssna-notifications";
+import { reviewEditor } from "./review-editor";
 
 // The review lock: the reviewer working on a submission. Opening a submission takes it, the open event stream
 // keeps it alive, and going back to the queue releases it. Only its holder can decide; another reviewer takes
@@ -65,16 +70,52 @@ function watch(path: string, on: (event: string, data: unknown) => void) {
   };
 }
 
-let me: Promise<string | undefined> | undefined;
-/** The signed-in Lyssna account's id. */
-const myId = () =>
-  (me ??= rpc<{ id: string } | null>("lyssna_account").then(
-    (account) => account?.id,
-    () => {
-      me = undefined;
-      return undefined;
+const RELEASE_RETRY_MS = 2_000;
+/** Gives a lock back after its review closed, trying twice. */
+async function letGo(id: string, holder: string, onFailed: () => void) {
+  // Another account can't release it; it runs out on its own.
+  const switched = () => {
+    const now = peekLyssnaAccountId();
+    return !!now && now !== holder;
+  };
+  if (switched()) return;
+  try {
+    await releaseReviewLock(id);
+  } catch {
+    await new Promise((wait) => window.setTimeout(wait, RELEASE_RETRY_MS));
+    if (switched() || peekLyssnaAccountId() === null) return;
+    await releaseReviewLock(id).catch(onFailed);
+  }
+}
+
+// The TTML Creator can keep a submission open after the sidebar moves on to
+// something else, and its lock lasts as long as one of them has it open.
+let kept: { id: string; stop: (release: boolean) => void } | undefined;
+function keepWhileEditing(id: string, mine: string, onFailed: () => void) {
+  let timer: number | undefined;
+  const stop = (release: boolean) => {
+    if (kept?.stop !== stop) return;
+    kept = undefined;
+    window.clearTimeout(timer);
+    unwatch();
+    unsubscribe();
+    if (release) void letGo(id, mine, onFailed);
+  };
+  const unwatch = watch(
+    `/v1/submissions/${id}/review-lock/events`,
+    (_, data) => {
+      const { lock } = data as { lock: ReviewLock | null };
+      if (lock?.user.id !== mine) stop(false);
     },
-  ));
+  );
+  const unsubscribe = reviewEditor.subscribe(() => {
+    window.clearTimeout(timer);
+    // The editor republishes its draft, so one gone for a moment isn't closed.
+    if (reviewEditor.draft()?.id !== id)
+      timer = window.setTimeout(() => stop(true), 1_000);
+  });
+  kept = { id, stop };
+}
 
 export const holderName = (holder: LockHolder) =>
   holder.username ? `@${holder.username}` : "A deleted account";
@@ -131,12 +172,17 @@ export interface ReviewLockView {
 
 /** One submission's lock while it is open. A pending submission's free lock is
  *  taken on opening, unless the reviewer sent it; the lock is released when
- *  the submission is closed. */
+ *  neither the panel nor the editor has it open. */
 export function useReviewLock(
   submissionId: string,
   submitterId: string,
   autoTake: boolean,
+  /** The song is known to play here, so opening the review takes it. */
+  playable: boolean,
   onClosed: () => void,
+  onReleaseFailed: () => void,
+  /** The review stays open, only its panel is going away. */
+  staysOpen: () => boolean,
 ): ReviewLockView {
   const [lock, setLock] = useState<ReviewLock | null>(null);
   const [mine, setMine] = useState<string>();
@@ -150,6 +196,13 @@ export function useReviewLock(
   const held = useRef(false);
   const closed = useRef(onClosed);
   closed.current = onClosed;
+  const releaseFailed = useRef(onReleaseFailed);
+  releaseFailed.current = onReleaseFailed;
+  const stays = useRef(staysOpen);
+  stays.current = staysOpen;
+  const open = useRef(true);
+  // Counts the times Lyssna said nobody holds it; 0 while someone does.
+  const [vacant, setVacant] = useState(0);
 
   const ours = !!lock && !!mine && lock.user.id === mine;
   held.current = ours;
@@ -159,6 +212,11 @@ export function useReviewLock(
     setError(undefined);
     try {
       const state = await takeReviewLock(submissionId, takeover);
+      if (!open.current) {
+        if (state.ours && state.lock)
+          void letGo(submissionId, state.lock.user.id, releaseFailed.current);
+        return;
+      }
       setLock(state.lock);
       setCanTakeOver(state.can_take_over);
       if (state.ours && state.lock) {
@@ -175,8 +233,9 @@ export function useReviewLock(
 
   useEffect(() => {
     let live = true;
-    const account = myId();
-    void account.then((id) => live && id && setMine(id));
+    open.current = true;
+    if (kept && kept.id !== submissionId) kept.stop(true);
+    void cachedLyssnaAccountId().then((id) => live && id && setMine(id));
     const stop = watch(
       `/v1/submissions/${submissionId}/review-lock/events`,
       (event, data) => {
@@ -185,11 +244,8 @@ export function useReviewLock(
           const state = data as LockState;
           setLock(state.lock);
           setCanTakeOver(state.can_take_over);
-          // a reviewer reading their own submission doesn't hold it up
-          if (!state.lock && !holdBack.current)
-            void account.then((id) => {
-              if (live && id && id !== submitterId) void take(false);
-            });
+          setVacant((times) => (state.lock ? 0 : times + 1));
+          kept?.stop(false);
           return;
         }
         if (event === "closed") {
@@ -206,14 +262,29 @@ export function useReviewLock(
             setLost("Your review lock ran out.");
         }
         setLock(change.lock);
+        setVacant(0);
       },
     );
     return () => {
       live = false;
+      open.current = false;
+      const holder = mineRef.current;
+      const failed = releaseFailed.current;
+      if (kept?.id === submissionId) {
+        if (!stays.current()) kept.stop(true);
+      } else if (held.current && holder) {
+        if (stays.current()) keepWhileEditing(submissionId, holder, failed);
+        else void letGo(submissionId, holder, failed);
+      }
       stop();
-      if (held.current) void releaseReviewLock(submissionId).catch(() => {});
     };
   }, [submissionId]);
+
+  // A reviewer reading their own submission doesn't hold it up.
+  const mayTake = playable && !!mine && mine !== submitterId;
+  useEffect(() => {
+    if (vacant && mayTake && !holdBack.current) void take(false);
+  }, [vacant, mayTake]);
 
   return {
     lock,

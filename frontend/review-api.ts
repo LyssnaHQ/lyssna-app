@@ -563,6 +563,14 @@ export function reviewSong(
   return song;
 }
 
+export type PlaybackLimit = "explicit" | "region" | "account";
+/** What stops a Spotify song from playing here: `null` when nothing does,
+ *  `undefined` when Spotify can't say. */
+export const playbackLimit = (uri: string) =>
+  rpc<PlaybackLimit | null>("track_restriction", { uri }).catch(
+    () => undefined,
+  );
+
 /** Approved lyrics go live, so the app drops its saved answers for the song. */
 export async function reviewPublished(submission: ReviewSubmission) {
   const track = await reviewSong(submission);
