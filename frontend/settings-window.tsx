@@ -1185,7 +1185,7 @@ export function SettingsWindow({
     ),
     pinnable(
       "lyrics_visualiser",
-      "Show moving bars behind the lyrics. Estimated while another device plays.",
+      "Show bars that move with the music behind the lyrics.",
       "visualiser visualizer bars spectrum equalizer audio",
       soloistPlays,
     ),

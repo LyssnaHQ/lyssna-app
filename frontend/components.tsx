@@ -3382,11 +3382,6 @@ function SongLyricsPage({
           playing={state.playback.is_playing}
           opacity={state.settings.lyrics_visualiser_opacity ?? 40}
           motion={visualiserFrame}
-          estimate={
-            playingElsewhere(state) && !state.settings.soloist
-              ? { uri: track?.uri, lyrics: state.lyrics, read: readTime }
-              : undefined
-          }
         />
       )}
       {track ? (
