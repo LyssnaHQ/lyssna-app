@@ -1,4 +1,5 @@
 import { clippedTitle } from "./clipped-title";
+import { dismissOnBackdrop } from "./backdrop";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BulkTtml, type BulkFile, type BulkLyric } from "./bulk-ttml";
 import type { Track } from "./types";
@@ -140,7 +141,7 @@ export function LoadTtml({
     }
   };
   return (
-    <div className="modal-backdrop load-ttml-backdrop" onClick={onClose}>
+    <div className="modal-backdrop load-ttml-backdrop" {...dismissOnBackdrop(onClose)}>
       <section
         className="dialog load-ttml"
         role="dialog"

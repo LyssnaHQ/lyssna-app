@@ -5,6 +5,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import { createPortal } from "react-dom";
 import {
   Gauge,
@@ -636,7 +637,7 @@ export function CreatorSettingsDialog({
   ];
   const root = document.querySelector(".application") ?? document.body;
   return createPortal(
-    <div className="modal-backdrop lyrics-settings-backdrop" onClick={onClose}>
+    <div className="modal-backdrop lyrics-settings-backdrop" {...dismissOnBackdrop(onClose)}>
       <section
         className="lyrics-settings ttml-creator-settings"
         role="dialog"

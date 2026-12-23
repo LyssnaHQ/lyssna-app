@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import { rpc, subscribe } from "./bridge";
 
 const REQUEST_FORM = "https://lyssna.org/spicy-email-request-generate";
@@ -45,7 +46,7 @@ export function PulledSyncsNotice() {
   const profile = `https://lyssna.org/${encodeURIComponent(account)}`;
   const open = (url: string) => void rpc("open_link", { url }).catch(() => {});
   return (
-    <div className="modal-backdrop pulled-syncs-backdrop" onClick={dismiss}>
+    <div className="modal-backdrop pulled-syncs-backdrop" {...dismissOnBackdrop(dismiss)}>
       <section
         className="dialog pulled-syncs-dialog"
         role="alertdialog"

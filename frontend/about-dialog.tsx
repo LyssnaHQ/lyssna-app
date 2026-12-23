@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import { ClipboardCopy, X } from "lucide-react";
 import { Logo } from "./brand";
 import { PLATFORM_LABEL } from "./platform";
@@ -28,7 +29,7 @@ export function AboutDialog({
   const details = `Lyssna for ${PLATFORM_LABEL}\n${__APP_VERSION__} (${build})`;
   const ready = updateStatus === "Ready to install";
   return (
-    <div className="modal-backdrop about-backdrop" onClick={onClose}>
+    <div className="modal-backdrop about-backdrop" {...dismissOnBackdrop(onClose)}>
       <section
         className="about-dialog"
         role="dialog"

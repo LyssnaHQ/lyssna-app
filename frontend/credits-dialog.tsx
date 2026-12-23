@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import { X } from "lucide-react";
 import { rpc } from "./bridge";
 import type { Artist, Track } from "./types";
@@ -63,7 +64,7 @@ export function CreditsDialog({
     );
   };
   return (
-    <div className="modal-backdrop credits-backdrop" onClick={onClose}>
+    <div className="modal-backdrop credits-backdrop" {...dismissOnBackdrop(onClose)}>
       <section
         className="credits-dialog"
         role="dialog"

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import { createPortal } from "react-dom";
 import { rpc, subscribe } from "./bridge";
 import type { DownloadStatus } from "./types";
@@ -168,7 +169,7 @@ export function DownloadButton({
       </button>
       {confirming &&
         createPortal(
-          <div className="modal-backdrop" onClick={() => setConfirming(false)}>
+          <div className="modal-backdrop" {...dismissOnBackdrop(() => setConfirming(false))}>
             <section
               className="dialog"
               role="alertdialog"

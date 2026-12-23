@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import { X } from "lucide-react";
 import type { Shortcut } from "./shortcuts";
 
@@ -25,7 +26,7 @@ export function ShortcutsDialog({
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...dismissOnBackdrop(onClose)}>
       <section
         className="dialog shortcuts-dialog"
         role="dialog"

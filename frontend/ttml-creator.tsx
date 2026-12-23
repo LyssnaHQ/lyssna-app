@@ -5141,7 +5141,7 @@ export function TtmlCreator({
     if (song.uri === track?.uri) setSavedAt(undefined);
   };
   const savesDialog = saves && (
-    <div className="ttml-dialog-backdrop" onClick={() => setSaves(null)}>
+    <div className="ttml-dialog-backdrop" {...dismissOnBackdrop(() => setSaves(null))}>
       <div
         className="ttml-dialog ttml-saves"
         role="dialog"

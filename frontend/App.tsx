@@ -6424,8 +6424,7 @@ function App() {
                         .map(shelf)}
                       {aboutOpen && (
                         <div
-                          className="modal-backdrop"
-                          onClick={() => setAboutOpen(false)}
+                          className="modal-backdrop" {...dismissOnBackdrop(() => setAboutOpen(false))}
                         >
                           <section
                             className="dialog artist-about-dialog"
@@ -7438,7 +7437,7 @@ function App() {
         </>
       )}
       {duplicate && (
-        <div className="modal-backdrop" onClick={() => setDuplicate(null)}>
+        <div className="modal-backdrop" {...dismissOnBackdrop(() => setDuplicate(null))}>
           <section
             className="dialog"
             role="alertdialog"
@@ -7499,7 +7498,7 @@ function App() {
         </div>
       )}
       {state.profile && deleteFolder && (
-        <div className="modal-backdrop" onClick={() => setDeleteFolder(null)}>
+        <div className="modal-backdrop" {...dismissOnBackdrop(() => setDeleteFolder(null))}>
           <section
             className="dialog"
             role="alertdialog"
@@ -7608,7 +7607,7 @@ function App() {
         </>
       )}
       {renameFolder && (
-        <div className="modal-backdrop" onClick={() => setRenameFolder(null)}>
+        <div className="modal-backdrop" {...dismissOnBackdrop(() => setRenameFolder(null))}>
           <form
             className="dialog edit-playlist"
             aria-labelledby="rename-folder-title"
@@ -7814,7 +7813,7 @@ function App() {
         />
       )}
       {editDialog && (
-        <div className="modal-backdrop" onClick={() => setEditDialog(null)}>
+        <div className="modal-backdrop" {...dismissOnBackdrop(() => setEditDialog(null))}>
           <form
             className="dialog edit-playlist"
             aria-labelledby="edit-playlist-title"
@@ -7930,7 +7929,7 @@ function App() {
         </div>
       )}
       {removeDialog && (
-        <div className="modal-backdrop" onClick={() => setRemoveDialog(null)}>
+        <div className="modal-backdrop" {...dismissOnBackdrop(() => setRemoveDialog(null))}>
           <section
             className="dialog"
             role="alertdialog"
@@ -7980,7 +7979,7 @@ function App() {
         </div>
       )}
       {folderDialog && (
-        <div className="modal-backdrop" onClick={() => setFolderDialog(false)}>
+        <div className="modal-backdrop" {...dismissOnBackdrop(() => setFolderDialog(false))}>
           <section
             className="dialog"
             onClick={(event) => event.stopPropagation()}

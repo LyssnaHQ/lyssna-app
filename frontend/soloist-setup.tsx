@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import type { Settings, SoloistStatus } from "./types";
 import { IS_MAC } from "./platform";
@@ -400,10 +401,9 @@ export function SoloistSetup({
   return (
     <div
       className="modal-backdrop soloist-setup-backdrop"
-      onClick={(event) => {
-        event.stopPropagation();
+      {...dismissOnBackdrop(() => {
         if (!required) onClose();
-      }}
+      })}
     >
       <section
         className="dialog soloist-setup-dialog"

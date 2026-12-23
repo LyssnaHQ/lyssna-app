@@ -1,4 +1,5 @@
 import { MAX_BACKGROUND_BRIGHTNESS } from "./ambience";
+import { dismissOnBackdrop } from "./backdrop";
 import { PINNABLE_EFFECTS } from "./toolbar-icons";
 import {
   useEffect,
@@ -2924,7 +2925,7 @@ export function SettingsWindow({
   const build = `${import.meta.env.DEV ? "Development" : commit ? "Nightly" : "Stable"} · v${__APP_VERSION__}${commit ? `-${commit.slice(0, 7)}` : ""}`;
   return (
     <>
-    <div className="modal-backdrop lyrics-settings-backdrop" onClick={onClose}>
+    <div className="modal-backdrop lyrics-settings-backdrop" {...dismissOnBackdrop(onClose)}>
       <section
         className="lyrics-settings"
         role="dialog"
@@ -3119,10 +3120,9 @@ export function SettingsWindow({
       {resetOpen && (
         <div
           className="modal-backdrop settings-reset-backdrop"
-          onClick={(event) => {
-            event.stopPropagation();
+          {...dismissOnBackdrop(() => {
             if (!resetting) setResetOpen(false);
-          }}
+          })}
         >
           <section
             className="dialog load-ttml settings-reset-dialog"

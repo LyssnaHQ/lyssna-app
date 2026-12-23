@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { dismissOnBackdrop } from "./backdrop";
 import {
   BookOpen,
   Check,
@@ -338,7 +339,7 @@ export function AddArtistDialog({
   };
 
   return (
-    <div className="ttml-dialog-backdrop" onClick={onClose}>
+    <div className="ttml-dialog-backdrop" {...dismissOnBackdrop(onClose)}>
       <form
         className="ttml-dialog"
         role="dialog"
@@ -428,7 +429,7 @@ export function ReplaceDialog({
   };
 
   return (
-    <div className="ttml-dialog-backdrop" onClick={onClose}>
+    <div className="ttml-dialog-backdrop" {...dismissOnBackdrop(onClose)}>
       <form
         className="ttml-dialog"
         role="dialog"
@@ -716,7 +717,7 @@ export function SplitDialog({
   }, [onClose]);
 
   return (
-    <div className="ttml-dialog-backdrop" onClick={onClose}>
+    <div className="ttml-dialog-backdrop" {...dismissOnBackdrop(onClose)}>
       <div
         className="ttml-dialog ttml-word-split"
         role="dialog"
@@ -897,7 +898,7 @@ export function ReadingSplitDialog({
   }, [onClose]);
 
   return (
-    <div className="ttml-dialog-backdrop" onClick={onClose}>
+    <div className="ttml-dialog-backdrop" {...dismissOnBackdrop(onClose)}>
       <div
         className="ttml-dialog"
         role="dialog"

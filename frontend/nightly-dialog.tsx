@@ -1,4 +1,5 @@
 import { Check, CircleDashed, LoaderCircle, Minus, X } from "lucide-react";
+import { dismissOnBackdrop } from "./backdrop";
 import { IS_LINUX, IS_MAC } from "./platform";
 import type { NightlyReport, NightlyStep } from "./types";
 
@@ -57,10 +58,9 @@ export function NightlyDialog({
   return (
     <div
       className="modal-backdrop nightly-backdrop"
-      onClick={(event) => {
-        event.stopPropagation();
+      {...dismissOnBackdrop(() => {
         if (!installed) onHide();
-      }}
+      })}
     >
       <section
         className="dialog nightly-dialog"
