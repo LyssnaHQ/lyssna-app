@@ -11462,9 +11462,7 @@ async fn open_creator_profile(
         let events = app.clone();
         let popup = window.clone();
         window.on_window_event(move |event| match event {
-            tauri::WindowEvent::Focused(false) => {
-                let _ = popup.close();
-            }
+            tauri::WindowEvent::Focused(false) => close_once_left(&popup),
             tauri::WindowEvent::Destroyed => {
                 let open = events
                     .webview_windows()
@@ -11731,6 +11729,38 @@ fn show_sheet_failure(window: &tauri::WebviewWindow, pages: &Arc<Mutex<SheetPage
         }
     });
 }
+/// Whether another window is in front, or `None` while none is.
+#[cfg(windows)]
+fn window_left(window: &tauri::WebviewWindow) -> Option<bool> {
+    let Ok(own) = window.hwnd() else {
+        return Some(false);
+    };
+    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    (!front.is_invalid()).then_some(front.0 != own.0)
+}
+#[cfg(not(windows))]
+fn window_left(window: &tauri::WebviewWindow) -> Option<bool> {
+    Some(!window.is_focused().unwrap_or(true))
+}
+/// Closes a sheet once another window is in front. The focus event alone
+/// comes from the page, which also loses focus while moving between the
+/// app's own page and the site.
+fn close_once_left(window: &tauri::WebviewWindow) {
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            match window_left(&window) {
+                Some(true) => {
+                    let _ = window.close();
+                    return;
+                }
+                Some(false) => return,
+                None => {}
+            }
+        }
+    });
+}
 fn open_site_sheet(
     app: tauri::AppHandle,
     caller: tauri::WebviewWindow,
@@ -11829,9 +11859,7 @@ fn open_site_sheet(
         let events = app.clone();
         let sheet = window.clone();
         window.on_window_event(move |event| match event {
-            tauri::WindowEvent::Focused(false) => {
-                let _ = sheet.close();
-            }
+            tauri::WindowEvent::Focused(false) => close_once_left(&sheet),
             tauri::WindowEvent::Destroyed => {
                 let _ = events.emit("lyssna", json!({"type":"creator_profile","open":false}));
             }
