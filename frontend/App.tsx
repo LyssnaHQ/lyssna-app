@@ -5157,33 +5157,36 @@ function App() {
                 }}
                 onSave={save}
                 queueOpen={sidebar && panel === "queue"}
-              >
-                {/* The website reaches the Lyrics page only from the
-                  creator, so the way back always shows there. */}
-                {(draftLyrics || __LYSSNA_WEB__) && playingUri && (
-                  <div className="ttml-draft-banner" role="status">
-                    <span>Showing your TTML draft</span>
-                    <button onClick={() => setCenter("ttml")}>
-                      Back to Creator
-                    </button>
-                    {!__LYSSNA_WEB__ && (
-                      <button
-                        onClick={() => {
-                          dismissDraft(playingUri);
-                        }}
-                      >
-                        Original lyrics
+                // The website reaches the Lyrics page only from the
+                // creator, so the way back always shows there.
+                banner={
+                  (draftLyrics || __LYSSNA_WEB__) &&
+                  playingUri && (
+                    <div className="ttml-draft-banner" role="status">
+                      <span>Showing your TTML draft</span>
+                      <button onClick={() => setCenter("ttml")}>
+                        Back to Creator
                       </button>
-                    )}
-                    <button
-                      aria-pressed={draftReviewer}
-                      title="Show the draft with the TTML Reviewer's settings"
-                      onClick={() => setReviewerOverride(!draftReviewer)}
-                    >
-                      Reviewer mode
-                    </button>
-                  </div>
-                )}
+                      {!__LYSSNA_WEB__ && (
+                        <button
+                          onClick={() => {
+                            dismissDraft(playingUri);
+                          }}
+                        >
+                          Original lyrics
+                        </button>
+                      )}
+                      <button
+                        aria-pressed={draftReviewer}
+                        title="Show the draft with the TTML Reviewer's settings"
+                        onClick={() => setReviewerOverride(!draftReviewer)}
+                      >
+                        Reviewer mode
+                      </button>
+                    </div>
+                  )
+                }
+              >
                 <div
                   className="lyrics-toolbar"
                   role="toolbar"

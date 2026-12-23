@@ -9819,8 +9819,12 @@ button.contributor-avatar {
   white-space: nowrap;
   translate: -50% 0;
 }
+.ttml-draft-banner > * {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
 .ttml-draft-banner button {
-  padding: 6px 12px;
+  padding: 8px 12px;
   border-radius: 20px;
   background: light-dark(#0000000f, #ffffff17);
   font-weight: 700;

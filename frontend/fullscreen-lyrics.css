@@ -62,6 +62,26 @@
     visibility 0s,
     background 0.2s;
 }
+/* The draft banner comes and goes with the controls, in the corner across
+   from the song's name. Where the controls sit in the middle at the bottom,
+   it stays above them. */
+.immersive .lyrics-page > .ttml-draft-banner {
+  opacity: var(--lyrics-controls-opacity);
+  pointer-events: var(--lyrics-controls-events);
+  transition: opacity 250ms ease;
+}
+.immersive .lyrics-page:not(.narrow, .no-artwork) > .ttml-draft-banner {
+  bottom: var(--fullscreen-gutter);
+  left: auto;
+  right: var(--fullscreen-gutter);
+  translate: none;
+}
+.immersive
+  .lyrics-page.artwork-right:not(.narrow, .no-artwork)
+  > .ttml-draft-banner {
+  left: var(--fullscreen-gutter);
+  right: auto;
+}
 /* Appearing, the song details rise at once, ahead of the fading-in
    controls; hiding, the controls fade before the details settle back, so the
    two never overlap mid-move. */

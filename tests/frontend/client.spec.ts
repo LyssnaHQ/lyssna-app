@@ -21754,6 +21754,23 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await expect(reviewer).toHaveAttribute("aria-pressed", "false");
   await reviewer.click();
   await expect(reviewer).toHaveAttribute("aria-pressed", "true");
+  // Full screen puts it in the corner beside the artwork, never on it.
+  await page.keyboard.press("F11");
+  await expect(page.locator(".application.immersive")).toHaveCount(1);
+  await expect(lyricsPage.locator(".lyrics-media .ttml-draft-banner")).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const [corner, whole] = await Promise.all([
+        banner.boundingBox(),
+        lyricsPage.boundingBox(),
+      ]);
+      const right = whole!.x + whole!.width - corner!.x - corner!.width;
+      const bottom = whole!.y + whole!.height - corner!.y - corner!.height;
+      return right < 40 && bottom < 40;
+    })
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".application.immersive")).toHaveCount(0);
   await banner.getByRole("button", { name: "Original lyrics" }).click();
   await expect(banner).toHaveCount(0);
 });

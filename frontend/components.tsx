@@ -2893,6 +2893,7 @@ function SongLyricsPage({
   onCanvasActive,
   immersive = false,
   queueOpen = false,
+  banner,
   children,
 }: {
   state: AppState;
@@ -2909,6 +2910,9 @@ function SongLyricsPage({
   immersive?: boolean;
   /** The open queue already lists the next song. */
   queueOpen?: boolean;
+  /** Stays on the page itself, where full screen moves the toolbar into the
+   *  artwork. */
+  banner?: ReactNode;
   children?: ReactNode;
 } & Links) {
   const offset = lyricOffset(state.settings, state.playback.item?.uri);
@@ -3384,6 +3388,7 @@ function SongLyricsPage({
           motion={visualiserFrame}
         />
       )}
+      {banner}
       {track ? (
         <>
           <div
