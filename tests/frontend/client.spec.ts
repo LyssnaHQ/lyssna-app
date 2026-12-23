@@ -900,9 +900,13 @@ test("failed saved sign-in stays locked, supports retry and cancellable fresh si
   await dialog
     .getByRole("button", { name: "Retry saved sign-in", exact: true })
     .click();
-  await expect(
-    page.getByRole("status", { name: "Restoring session" }),
-  ).toBeVisible();
+  const loading = page.getByRole("status", { name: "Restoring session" });
+  await expect(loading).toBeVisible();
+  const colour = (node: Element) => getComputedStyle(node).backgroundColor;
+  expect(await page.locator(".topbar").evaluate(colour)).toBe(
+    await loading.evaluate(colour),
+  );
+  await expect(page.locator(".topbar").getByRole("button")).toHaveCount(3);
   await page.evaluate(() =>
     (window as any).__clientTest.emit({
       type: "login_failed",

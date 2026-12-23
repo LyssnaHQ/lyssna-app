@@ -6150,8 +6150,23 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   align-content: center;
   justify-items: center;
   gap: 12px;
-  background: light-dark(#ededed, #121212);
+  background: var(--startup-colour);
   color: light-dark(#4c4c4c, #b3b3b3);
+}
+/* The top bar joins the startup screen, so the window is one colour. */
+.application:has(.startup-screen) {
+  --startup-colour: light-dark(#ededed, #121212);
+}
+.application:has(.startup-screen) .topbar {
+  background: var(--startup-colour);
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* Only the window's own buttons work while Lyssna starts. */
+.application:has(.startup-screen) .topbar > :not(.window-controls) {
+  visibility: hidden;
 }
 .mic-loader {
   overflow: visible;
