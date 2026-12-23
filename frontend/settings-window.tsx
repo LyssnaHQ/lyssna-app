@@ -900,7 +900,7 @@ export function SettingsWindow({
     <SettingRow
       key="background"
       label="Background"
-      help="Moving artwork, still artwork, the cover or the artist's header photo, one colour from the cover, or nothing behind the lyrics."
+      help="Choose what sits behind the lyrics."
       keywords="background ambience dynamic static colour color"
     >
       <select
@@ -995,7 +995,7 @@ export function SettingsWindow({
     flag(
       "lyrics_seek_compensation",
       "Space Gravity seek fade-in compensation",
-      "Clicking a floating word seeks 300 ms early, so a speaker that fades in after a seek is at full volume when the word begins.",
+      "Clicking a floating word seeks 300 ms early, for speakers that fade in after a seek.",
       "seek fade in compensation click lyric early volume",
     ),
     <SettingRow
@@ -1035,7 +1035,7 @@ export function SettingsWindow({
       ? flag(
           "split_existing_words",
           "Auto split syllables on existing word syncs",
-          "Split whole words and correct misplaced syllable breaks during playback for Apple Music, lrc.red, LRCLIB and estimated word timing. Lyssna and Unison syncs keep their original syllables.",
+          "Split words into syllables. Lyssna and Unison syncs stay as made.",
           "experimental word sync syllables",
         )
       : null,
@@ -1048,13 +1048,13 @@ export function SettingsWindow({
     flag(
       "romanized",
       "Show romanized lyrics",
-      "Display Latin-alphabet readings. Supplied readings are preferred; automatic transliteration is approximate.",
+      "Show lyrics in the Latin alphabet. Automatic readings are approximate.",
       "romanization transliteration",
     ),
     flag(
       "romanization_below",
       "Romanization under each line",
-      "Show the reading as a smaller row under the lyrics as written. Off puts it in place of the line. Space Gravity shows it under the floating words.",
+      "Show the reading under the original lyrics. Off replaces them.",
       "romanization under below line reading row in place replace",
       settings.romanized
         ? undefined
@@ -1063,7 +1063,7 @@ export function SettingsWindow({
     flag(
       "romaji_as_written",
       "Romaji as written",
-      "Spell Japanese the way romanized lyrics usually are: long vowels as written (kyou, koohii) and particles as said (wa, e, wo). Off uses kyō and tōkyō.",
+      "Spell long vowels as written, like kyou. Off uses kyō.",
       "romaji japanese long vowels macron particles wa wo hepburn",
       settings.romanized
         ? undefined
@@ -1072,7 +1072,7 @@ export function SettingsWindow({
     <SettingRow
       key="lyrics_translations"
       label="Translations"
-      help="Inline shows each line's translation under it. Replace shows only the translation."
+      help="Show translations under each line or in its place."
       keywords="show translation translate language inline replace"
     >
       <span className="setting-pin-group">
@@ -1101,7 +1101,7 @@ export function SettingsWindow({
       ? flag(
           "lyrics_translate",
           "Translate automatically",
-          "Lines without a translation are sent to Google Translate, which returns them in your system's language. Nothing else is sent, and lyrics you import or make yourself never are.",
+          "Sends untranslated lines to Google Translate, never lyrics you import or make.",
           "google automatic translate translation language privacy",
           settings.lyrics_translations
             ? undefined
@@ -1139,13 +1139,13 @@ export function SettingsWindow({
     flag(
       "lyrics_discord_usernames",
       "Discord usernames in credits",
-      "Credit community lyrics makers by their Discord username instead of their display name. Their Discord ID is looked up on an unofficial third-party service.",
+      "Credit makers by Discord username. Looks up their Discord ID on an unofficial third-party service.",
       "discord username display name community credits maker uploader",
     ),
     <SettingRow
       key="lyrics_sections"
       label="Sections and singers"
-      help="Show song section headings and colour each singer's glow. Only colours leaves out the headings. Off shows basic white lyrics without section labels."
+      help="Show section headings and each singer's colour."
       keywords="sections singers artists chorus verse glow colours colors only headings"
     >
       <select
@@ -1190,7 +1190,7 @@ export function SettingsWindow({
     ),
     pinnable(
       "lyrics_visualiser",
-      "Show bars that move with the music behind the lyrics, coloured by the album cover. They are estimated while another device plays.",
+      "Show moving bars behind the lyrics. Estimated while another device plays.",
       "visualiser visualizer bars spectrum equalizer audio",
       soloistPlays,
     ),
@@ -1349,7 +1349,7 @@ export function SettingsWindow({
     <SettingRow
       key="word-filter"
       label="Unique word filters"
-      help="Show lyrics in sentence case when a song is written without proper capitals, every word in lower case or upper case, or respell lyrics as gibberish the way they sound."
+      help="Change the capitals, or respell lyrics as gibberish."
       keywords="word filter lyric styling sentence case capitals lowercase uppercase case meme gibberish wenomechainsama"
     >
       <span className="setting-pin-group">
@@ -1386,7 +1386,7 @@ export function SettingsWindow({
     <SettingRow
       key="animated_covers"
       label="Animated covers"
-      help="Play Apple Music's animated album covers where an album has one. Canvas also plays them behind the lyrics when a song has no Canvas and Canvas in lyrics is on; Cover keeps them in the cover. Lyssna looks each album up on Apple Music, so Apple sees which albums you play."
+      help="Canvas also plays them behind the lyrics. Apple sees which albums you play."
       keywords="motion artwork animated album cover video apple music canvas"
     >
       <select
@@ -1433,7 +1433,7 @@ export function SettingsWindow({
     flag(
       "cinema_lyrics",
       "Enable Cinema Lyrics Window",
-      "Show or hide the Cinema Lyrics button in the playback bar. It opens the full screen lyrics in a window you can move and resize.",
+      "Add a playback bar button that opens full screen lyrics in their own window.",
       "cinema window external popup big",
     ),
     flag(

@@ -49,7 +49,6 @@
   align-items: center;
   gap: 4px;
   height: 17px;
-  margin-inline-start: 7px;
   padding: 0 7px;
   border-radius: 9px;
   background: light-dark(#d6f5e2, #173928);
@@ -694,6 +693,9 @@
 @container (min-width: 560px) {
   .lyrics-settings .settings-toggle-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lyrics-settings .settings-toggle-grid .settings-select {
+    width: 160px;
   }
   .lyrics-settings .settings-toggle-grid > .setting-row:nth-child(2) {
     border-top: 0;

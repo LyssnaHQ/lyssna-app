@@ -23,16 +23,20 @@ function SettingBadge({ id, name }: { id: string; name: string }) {
   const expiry = settingBadgeExpiry(id);
   const title = `Mark ${name} as read${expiry ? `. Clears by itself ${new Date(expiry).toLocaleString()}` : ""}`;
   return (
-    <button
-      type="button"
-      className="setting-badge"
-      title={title}
-      aria-label={`${badge}. ${title}`}
-      onClick={() => markSettingsRead([id])}
-    >
-      <span>{badge}</span>
-      {expiry && <Clock size={10} aria-hidden="true" />}
-    </button>
+    <>
+      {/* An en space vanishes when the tag wraps, where a margin would indent it. */}
+      {"\u2002"}
+      <button
+        type="button"
+        className="setting-badge"
+        title={title}
+        aria-label={`${badge}. ${title}`}
+        onClick={() => markSettingsRead([id])}
+      >
+        <span>{badge}</span>
+        {expiry && <Clock size={10} aria-hidden="true" />}
+      </button>
+    </>
   );
 }
 
