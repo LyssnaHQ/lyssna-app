@@ -793,16 +793,132 @@ fn resolve_for_track(client: &Client, track: &Track) -> Option<String> {
     isrc
 }
 
+fn local_details(track: &Track) -> Result<Details> {
+    if !track.is_local {
+        bail!("Only local files are matched by hand");
+    }
+    Details::of(track).context("The local file needs a title, artist and length to check a match")
+}
+
+fn keep_match(track: &Track, details: Details, isrc: &str) -> Result<()> {
+    save_match(
+        &track.uri,
+        Saved {
+            key: details.key,
+            isrc: isrc.to_owned(),
+        },
+    )
+}
+
+/// The recording a local file looks to be, for the listener to check.
+#[derive(Clone, Serialize, Debug, PartialEq)]
+pub struct Suggestion {
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub duration_ms: u64,
+    pub isrc: String,
+}
+
+pub fn suggest(client: &Client, track: &Track) -> Result<Option<Suggestion>> {
+    let details = local_details(track)?;
+    let artist = track.artists.first().map_or("", |artist| &artist.name);
+    let query = format!("{} {}", track.name.trim(), artist.trim());
+    Ok(suggested(&details, catalogue(client, &query)?))
+}
+
+fn suggested(details: &Details, found: Vec<CatalogueTrack>) -> Option<Suggestion> {
+    let mut fitting: Vec<CatalogueTrack> = found
+        .into_iter()
+        .filter(|item| {
+            let artists: Vec<&str> = item.artists.iter().map(String::as_str).collect();
+            details.fits(&item.title, &artists, item.duration_ms)
+        })
+        .collect();
+    let on_album = |item: &CatalogueTrack| {
+        !details.album.is_empty()
+            && item
+                .album
+                .as_deref()
+                .is_some_and(|name| album_name(name) == details.album)
+    };
+    if fitting.iter().any(on_album) {
+        fitting.retain(on_album);
+    }
+    let candidates = fitting
+        .iter()
+        .map(|item| Candidate {
+            albums: item.album.iter().cloned().collect(),
+            isrcs: item.isrcs.clone(),
+        })
+        .collect();
+    let isrc = agreed(details, candidates)?;
+    let first = fitting.into_iter().next()?;
+    Some(Suggestion {
+        title: first.title,
+        artists: first.artists,
+        album: first.album,
+        duration_ms: first.duration_ms?,
+        isrc,
+    })
+}
+
+/// Keeps an ISRC the listener vouches for, from a suggestion or one the
+/// catalogue could not check.
+pub fn confirm_by_hand(track: &Track, value: &str) -> Result<String> {
+    let details = local_details(track)?;
+    let isrc = normalize(value).context("That is not an ISRC")?;
+    keep_match(track, details, &isrc)?;
+    Ok(isrc)
+}
+
+/// The album a Spotify album link or URI names.
+pub fn spotify_album_id(value: &str) -> Option<String> {
+    let rest = value.trim();
+    let id = rest.strip_prefix("spotify:album:").or_else(|| {
+        let path = rest.split_once("open.spotify.com/")?.1;
+        path.strip_prefix("album/")
+            .or_else(|| path.split_once("/album/").map(|(_, id)| id))
+    })?;
+    let id: String = id.chars().take_while(char::is_ascii_alphanumeric).collect();
+    (id.len() == 22).then_some(id)
+}
+
+/// Matches a local file to the one recording among `songs` that fits it.
+pub fn match_among(
+    track: &Track,
+    songs: &[Track],
+    isrcs_of: impl Fn(&Track) -> Vec<String>,
+) -> Result<String> {
+    let details = local_details(track)?;
+    let fitting = songs
+        .iter()
+        .filter(|song| {
+            let artists: Vec<&str> = song
+                .artists
+                .iter()
+                .map(|artist| artist.name.as_str())
+                .collect();
+            details.fits(&song.name, &artists, Some(song.duration_ms))
+        })
+        .take(MOST_CANDIDATES + 1)
+        .map(|song| Candidate {
+            albums: vec![song.album.name.clone()],
+            // Spotify gives the recording's own code first.
+            isrcs: isrcs_of(song).into_iter().take(1).collect(),
+        })
+        .collect();
+    let isrc =
+        agreed(&details, fitting).context("Couldn't find a single matching recording there")?;
+    keep_match(track, details, &isrc)?;
+    Ok(isrc)
+}
+
 /// A match made by hand from an ISRC or a Spotify track link, kept only when
 /// Lyssna's catalogue has that recording with the file's title, artist and
 /// length.
 pub fn match_by_hand(client: &Client, track: &Track, value: &str) -> Result<String> {
-    if !track.is_local {
-        bail!("Only local files are matched by hand");
-    }
-    let Some(details) = Details::of(track) else {
-        bail!("The local file needs a title, artist and length to check a match");
-    };
+    let details = local_details(track)?;
     let value = value.trim();
     let isrc = normalize(value);
     let spotify = spotify_track_id(value);
@@ -830,13 +946,7 @@ pub fn match_by_hand(client: &Client, track: &Track, value: &str) -> Result<Stri
     let Some(matched) = matched else {
         bail!("Couldn't confirm one ISRC with this file's title, artist and length");
     };
-    save_match(
-        &track.uri,
-        Saved {
-            key: details.key,
-            isrc: matched.clone(),
-        },
-    )?;
+    keep_match(track, details, &matched)?;
     Ok(matched)
 }
 
@@ -944,6 +1054,40 @@ mod tests {
             is_local: true,
             ..Track::default()
         }
+    }
+
+    #[test]
+    fn a_suggestion_needs_one_recording_and_prefers_the_files_album() {
+        let details = Details::of(&track()).unwrap();
+        let item = |album: &str, isrc: &str| CatalogueTrack {
+            title: "The Greatest Show".into(),
+            artists: vec!["Panic! At The Disco".into()],
+            album: Some(album.into()),
+            duration_ms: Some(174_000),
+            isrcs: vec![isrc.into()],
+            ..CatalogueTrack::default()
+        };
+        let own = item("The Greatest Showman", "USAT21811534");
+        let other = item("Hits", "USAT21811547");
+        let found = suggested(&details, vec![other, own]).unwrap();
+        assert_eq!(found.isrc, "USAT21811534");
+        assert_eq!(found.album.as_deref(), Some("The Greatest Showman"));
+        let apart = vec![item("A", "USAT21811534"), item("B", "USAT21811547")];
+        assert!(suggested(&details, apart).is_none());
+    }
+
+    #[test]
+    fn album_links_are_told_from_song_links() {
+        let id = "4aawyAB9vmqN3uQ7FjRGTy";
+        for link in [
+            format!("spotify:album:{id}"),
+            format!("https://open.spotify.com/album/{id}?si=x"),
+            format!("https://open.spotify.com/intl-de/album/{id}"),
+        ] {
+            assert_eq!(spotify_album_id(&link).as_deref(), Some(id), "{link}");
+        }
+        assert!(spotify_album_id(&format!("https://open.spotify.com/track/{id}")).is_none());
+        assert!(spotify_album_id(id).is_none());
     }
 
     fn candidate(album: &str, isrcs: &[&str]) -> Candidate {

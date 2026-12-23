@@ -1918,6 +1918,46 @@ small {
 .load-ttml-actions {
   flex-wrap: wrap;
 }
+.load-ttml-match {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: light-dark(#0000000a, #ffffff08);
+  box-shadow: inset 0 0 0 1px light-dark(#0000001a, #ffffff1a);
+}
+.load-ttml-match-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.load-ttml-match-row > div:first-child {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.load-ttml-match strong {
+  font-size: 14px;
+  line-height: 1.3;
+}
+.load-ttml-match small {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: light-dark(#4c4c4c, #b3b3b3);
+}
+.load-ttml-match .load-ttml-match-problem {
+  color: light-dark(#b3261e, #ff8a80);
+}
+.load-ttml-match .load-ttml-actions button {
+  height: 34px;
+}
+.load-ttml-match .load-ttml-actions span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
 .load-ttml-modes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

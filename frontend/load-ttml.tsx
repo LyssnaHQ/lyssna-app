@@ -3,6 +3,7 @@ import { dismissOnBackdrop } from "./backdrop";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BulkTtml, type BulkFile, type BulkLyric } from "./bulk-ttml";
 import type { Track } from "./types";
+import { RecordingMatch, useLocalIsrc } from "./recording-match";
 import {
   BookOpen,
   Files,
@@ -75,7 +76,8 @@ export function LoadTtml({
   searchSongs,
   attachSong,
   onSubmit,
-  submitBlocked,
+  submitBlocked: accountBlocked,
+  localTrack,
   initialView = "load",
   reviewer,
   onReviewer,
@@ -85,6 +87,8 @@ export function LoadTtml({
   onSubmit: (file: File) => Promise<void>;
   /** Why "Submit to Lyssna" is greyed out, or null when it can be used. */
   submitBlocked: string | null;
+  /** The playing song, when it is a file of the listener's own. */
+  localTrack?: Track;
   onBulk: (files: BulkFile[]) => Promise<BulkLyric[]>;
   searchSongs: (query: string) => Promise<Track[]>;
   attachSong: (file: BulkFile, song: Track) => Promise<void>;
@@ -99,6 +103,12 @@ export function LoadTtml({
   onDownload: (item: SavedLyrics) => void;
   onClose: () => void;
 }) {
+  const [localIsrc, setLocalIsrc] = useLocalIsrc(localTrack);
+  const submitBlocked =
+    accountBlocked ??
+    (localTrack && !localIsrc
+      ? "Match this local file to its recording first"
+      : null);
   const [view, setView] = useState<"load" | "database" | "bulk">(initialView);
   const [bulkFiles, setBulkFiles] = useState<BulkFile[]>([]);
   const [bulkResults, setBulkResults] = useState<BulkLyric[] | null>(null);
@@ -186,6 +196,14 @@ export function LoadTtml({
                 </button>
               </div>
             </div>
+            {localTrack && (
+              <RecordingMatch
+                key={localTrack.uri}
+                track={localTrack}
+                isrc={localIsrc}
+                onMatch={setLocalIsrc}
+              />
+            )}
             <input
               ref={input}
               type="file"

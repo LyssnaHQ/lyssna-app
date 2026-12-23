@@ -7770,6 +7770,9 @@ function App() {
         <LoadTtml
           initialView={ttmlOpen}
           song={state.playback.item?.name ?? "No song playing"}
+          localTrack={
+            state.playback.item?.is_local ? state.playback.item : undefined
+          }
           onLoad={(file, mode) => importFile(file, mode)}
           reviewer={state.settings.ttml_reviewer ?? "off"}
           onReviewer={(ttml_reviewer) => updateSettings({ ttml_reviewer })}

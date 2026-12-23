@@ -73,6 +73,8 @@ export interface Track {
   explicit?: boolean;
   songwriters?: string[];
   id?: string;
+  /** A local file's own ISRC tag. */
+  isrc?: string;
   uri: string;
   name: string;
   artists: Artist[];

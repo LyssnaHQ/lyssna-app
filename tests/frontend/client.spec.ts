@@ -11277,6 +11277,7 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
 }) => {
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.locator(".lyrics-page").hover();
   await page.getByTitle("Load TTML", { exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Load TTML" });
   await expect(dialog).toContainText("For: Timing test");
@@ -11323,6 +11324,7 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
   await page.evaluate(
     () => ((window as any).__lyssnaAccount = { role: "user" }),
   );
+  await page.locator(".lyrics-page").hover();
   await page.getByTitle("Load TTML", { exact: true }).click();
   await expect(submit).toBeDisabled();
   await expect(submit).toContainText("Only Uploaders and above");
@@ -11344,6 +11346,7 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
       },
     });
   }, track.uri);
+  await page.locator(".lyrics-page").hover();
   await page.getByTitle("Load TTML", { exact: true }).click();
   await expect(submit).toBeEnabled();
   const submitChooser = page.waitForEvent("filechooser");
@@ -11360,6 +11363,7 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
   await expect(
     page.getByText("Timing test is waiting for review on Lyssna."),
   ).toBeVisible();
+  await page.locator(".lyrics-page").hover();
   await page.getByTitle("Load TTML", { exact: true }).click();
   const last = (command: string) =>
     page.evaluate(
@@ -11392,6 +11396,7 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
     });
   await expect(dialog).toHaveCount(0);
 
+  await page.locator(".lyrics-page").hover();
   await page.getByTitle("Load TTML", { exact: true }).click();
   await dialog.getByRole("button", { name: "TTML Database" }).click();
   const database = page.getByRole("dialog", { name: "TTML Database" });
@@ -11423,6 +11428,7 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
   await page.evaluate(() =>
     document.querySelector(".application")!.classList.add("liquid-glass"),
   );
+  await page.locator(".lyrics-page").hover();
   await page.getByTitle("Load TTML", { exact: true }).click();
   // Glass: a translucent sheet over a backdrop that dims without blurring,
   // so the ambience shows through.
@@ -29792,4 +29798,78 @@ test("a Unison credit opens its submitter's profile and plays their songs", asyn
         ).args.song.id,
     ),
   ).toBe(1);
+});
+
+test("Load TTML matches a local file to its recording before submitting", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(
+    ({ track, playback }) => {
+      const host = (window as any).__clientTest;
+      host.answers = {
+        ...host.answers,
+        local_track_isrc: null,
+        local_match_recording: { isrc: "USAT21811534", verified: false },
+        local_confirm_isrc: "USAT21811534",
+        local_suggest_isrc: {
+          title: "The Greatest Show",
+          artists: ["Panic! At The Disco"],
+          album: "The Greatest Showman: Reimagined",
+          duration_ms: 174000,
+          isrc: "USAT21811534",
+        },
+      };
+      host.emit({
+        type: "playback",
+        playback: {
+          ...playback,
+          item: {
+            ...track,
+            id: undefined,
+            uri: "spotify:local:Panic:Pray:The+Greatest+Show:174",
+            name: "The Greatest Show",
+            artists: [{ name: "Panic! At The Disco", uri: "" }],
+            is_local: true,
+            on_disk: true,
+          },
+          is_playing: true,
+        },
+        observed_at: Date.now(),
+        changed: true,
+      });
+    },
+    { track, playback: emptyState.playback },
+  );
+  await showLyrics(page);
+  await page.locator(".lyrics-page").hover();
+  await page.getByTitle("Load TTML", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Load TTML" });
+  const match = dialog.getByRole("region", { name: "Match local recording" });
+  await expect(match).toContainText("The Greatest Showman: Reimagined");
+  await match.getByRole("textbox").fill("us-at2-18-11534");
+  await match.getByRole("button", { name: "Find match" }).click();
+  await expect(
+    match.getByRole("button", { name: "Use entered ISRC" }),
+  ).toBeVisible();
+  await page.screenshot({ path: "target/diagnostics/load-ttml-match.png" });
+  const off = await match.evaluate((section) =>
+    [...section.querySelectorAll(".load-ttml-actions button")].map((button) => {
+      const box = button.getBoundingClientRect();
+      const label = button.querySelector("span")!.getBoundingClientRect();
+      return Math.abs(
+        label.top + label.height / 2 - (box.top + box.height / 2),
+      );
+    }),
+  );
+  expect(Math.max(...off)).toBeLessThan(0.6);
+  expect(await commandArgs(page, "local_confirm_isrc")).toHaveLength(0);
+  await match.getByRole("button", { name: "Use suggestion" }).click();
+  const done = dialog.getByRole("region", { name: "Local recording match" });
+  await expect(done).toContainText("USAT21811534");
+  const [confirmed] = await commandArgs(page, "local_confirm_isrc");
+  expect(confirmed.value).toBe("USAT21811534");
+  await done.getByRole("button", { name: "Change match" }).click();
+  await match.getByRole("button", { name: "Cancel" }).click();
+  await expect(done).toBeVisible();
 });

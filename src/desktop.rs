@@ -7958,6 +7958,85 @@ async fn local_match_isrc(
     Ok(isrc)
 }
 #[tauri::command]
+async fn local_suggest_isrc(
+    track: Track,
+) -> std::result::Result<Option<crate::local_isrc::Suggestion>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::local_isrc::suggest(&crate::auth::http_client()?, &track)
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)
+}
+#[derive(Serialize)]
+struct RecordingMatch {
+    isrc: String,
+    /// False when nothing confirmed the code, so nothing was saved.
+    verified: bool,
+}
+/// Matches a local file by an ISRC, a song link or an album link.
+#[tauri::command]
+async fn local_match_recording(
+    track: Track,
+    value: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<RecordingMatch, String> {
+    let controls = signed_in_controls(&state).ok();
+    let matched = track.clone();
+    let found = tauri::async_runtime::spawn_blocking(move || -> Result<RecordingMatch> {
+        let isrcs_of = |song: &Track| {
+            controls
+                .as_ref()
+                .and_then(|controls| controls.isrcs(&song.uri).ok())
+                .unwrap_or_default()
+        };
+        let known = |isrc| RecordingMatch {
+            isrc,
+            verified: true,
+        };
+        if let Some(album) = crate::local_isrc::spotify_album_id(&value) {
+            let controls = controls
+                .as_ref()
+                .context("Sign in to Spotify to use an album link")?;
+            let (songs, _) = release_songs(controls, &album)?;
+            return crate::local_isrc::match_among(&matched, &songs, isrcs_of).map(known);
+        }
+        crate::local_isrc::match_by_hand(&crate::auth::http_client()?, &matched, &value)
+            .map(known)
+            .or_else(|problem| {
+                crate::local_isrc::normalize(&value)
+                    .map(|isrc| RecordingMatch {
+                        isrc,
+                        verified: false,
+                    })
+                    .ok_or(problem)
+            })
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)?;
+    if found.verified {
+        lyssna_changed(&state, &track);
+    }
+    Ok(found)
+}
+#[tauri::command]
+async fn local_confirm_isrc(
+    track: Track,
+    value: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<String, String> {
+    let matched = track.clone();
+    let isrc = tauri::async_runtime::spawn_blocking(move || {
+        crate::local_isrc::confirm_by_hand(&matched, &value)
+    })
+    .await
+    .map_err(|_| "Lyssna account worker unavailable".to_owned())?
+    .map_err(error)?;
+    lyssna_changed(&state, &track);
+    Ok(isrc)
+}
+#[tauri::command]
 async fn lyssna_review(
     method: crate::lyssna_account::ReviewMethod,
     path: String,
@@ -9926,30 +10005,34 @@ async fn release_tracks(
 ) -> std::result::Result<(Vec<Track>, std::collections::HashMap<String, u64>), String> {
     let account = signed_in_account(&state).map_err(error)?;
     let controls = state.0.controls.scoped(&account).map_err(error)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<_> {
-        ensure!(
-            id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
-            "Invalid album ID"
-        );
-        // One request: the album's metadata carries its songs and plays.
-        let entity = controls.catalogue("album", &id, 0)?;
-        let streams = crate::album::parse(&entity).streams;
-        let tracks = album_songs(&entity, &id);
-        let total = entity["tracksV2"]["totalCount"]
-            .as_u64()
-            .unwrap_or_default() as usize;
-        // Longer albums page their songs; the song list has them all.
-        if tracks.is_empty() || tracks.len() < total {
-            return Ok((
-                controls.playlist_tracks(&format!("album:{id}"), 0)?,
-                streams,
-            ));
-        }
-        Ok((tracks, streams))
-    })
-    .await
-    .map_err(|_| "Library worker unavailable".to_owned())?
-    .map_err(error)
+    tauri::async_runtime::spawn_blocking(move || release_songs(&controls, &id))
+        .await
+        .map_err(|_| "Library worker unavailable".to_owned())?
+        .map_err(error)
+}
+fn release_songs(
+    controls: &native::NativeControls,
+    id: &str,
+) -> Result<(Vec<Track>, std::collections::HashMap<String, u64>)> {
+    ensure!(
+        id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+        "Invalid album ID"
+    );
+    // One request: the album's metadata carries its songs and plays.
+    let entity = controls.catalogue("album", id, 0)?;
+    let streams = crate::album::parse(&entity).streams;
+    let tracks = album_songs(&entity, id);
+    let total = entity["tracksV2"]["totalCount"]
+        .as_u64()
+        .unwrap_or_default() as usize;
+    // Longer albums page their songs; the song list has them all.
+    if tracks.is_empty() || tracks.len() < total {
+        return Ok((
+            controls.playlist_tracks(&format!("album:{id}"), 0)?,
+            streams,
+        ));
+    }
+    Ok((tracks, streams))
 }
 /// An album's songs from its metadata, each carrying the album.
 fn album_songs(entity: &Value, id: &str) -> Vec<Track> {
@@ -13550,6 +13633,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             set_lyrics_song_source,
             local_track_isrc,
             local_match_isrc,
+            local_suggest_isrc,
+            local_match_recording,
+            local_confirm_isrc,
             lyssna_act_as_find,
             lyssna_act_as_set,
             lyssna_act_as_clear,
