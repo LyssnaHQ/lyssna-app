@@ -31,6 +31,20 @@ describe("tap tempo", () => {
     expect(fit.anchorMs).toBe(2000);
   });
 
+  it("starts over when the song seeks between taps", () => {
+    const at = (at: number, wall: number, rate = 1): BeatTap => ({
+      at,
+      wall,
+      playing: true,
+      rate,
+    });
+    const two = addTap(addTap([], at(1000, 0)), at(1500, 500));
+    expect(two).toHaveLength(2);
+    expect(addTap(two, at(2500, 1000))).toHaveLength(1);
+    const slow = addTap(addTap([], at(1000, 0, 0.5)), at(1250, 500, 0.5));
+    expect(slow).toHaveLength(2);
+  });
+
   it("starts over after a long pause", () => {
     let taps: BeatTap[] = [];
     for (const at of [1000, 1500, 2000, 9000]) taps = addTap(taps, tap(at));

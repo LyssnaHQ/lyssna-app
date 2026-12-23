@@ -8,6 +8,15 @@ const RAW_PARTS: &str = include_str!("song_parts.tsv");
 struct PartsTable {
     ordered: Vec<&'static str>,
     lookup: HashMap<String, &'static str>,
+    /// Hyphenated names without their spaces and dashes: "prechorus".
+    compact: HashMap<String, &'static str>,
+}
+
+fn compact(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}'))
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn table() -> &'static PartsTable {
@@ -31,7 +40,16 @@ fn table() -> &'static PartsTable {
                 }
             }
         }
-        PartsTable { ordered, lookup }
+        let compact = ordered
+            .iter()
+            .filter(|part| part.contains('-'))
+            .map(|&part| (compact(part), part))
+            .collect();
+        PartsTable {
+            ordered,
+            lookup,
+            compact,
+        }
     })
 }
 
@@ -100,24 +118,43 @@ fn strip_trailing_number(text: &str) -> &str {
     }
 }
 
+fn named(head: &str) -> Option<&'static str> {
+    let no_parens = strip_parens(head);
+    let clean = collapse_spaces(strip_trailing_number(&no_parens));
+    let table = table();
+    table
+        .lookup
+        .get(&clean.to_lowercase())
+        .or_else(|| table.compact.get(&compact(&clean)))
+        .copied()
+}
+
+/// The section a header names and where its singers start.
+fn locate(header: &str) -> Option<(&'static str, Option<usize>)> {
+    let Some((at, after)) = find_singer_separator(header) else {
+        return named(header).map(|part| (part, None));
+    };
+    if let Some(part) = named(&header[..at]) {
+        return Some((part, Some(after)));
+    }
+    // The dash may belong to the name itself: "Pre - Chorus: Ana".
+    match find_singer_separator(&header[after..]) {
+        Some((next, end)) => named(&header[..after + next]).map(|part| (part, Some(after + end))),
+        None => named(header).map(|part| (part, None)),
+    }
+}
+
 /// The Genius section a header names, like "Verse" for "Verso 2: Ana".
 pub fn song_part(header: &str) -> Option<&'static str> {
-    let head = match find_singer_separator(header) {
-        Some((at, _)) => &header[..at],
-        None => header,
-    };
-    let no_parens = strip_parens(head);
-    let no_num = strip_trailing_number(&no_parens);
-    let clean = collapse_spaces(no_num);
-    table().lookup.get(&clean.to_lowercase()).copied()
+    locate(header).map(|(part, _)| part)
 }
 
 /// The section a header names, with who sings it when it says.
 pub fn song_section(header: &str) -> Option<SongSection> {
-    let part = song_part(header)?;
-    let singer = match find_singer_separator(header) {
+    let (part, singers) = locate(header)?;
+    let singer = match singers {
         None => None,
-        Some((_, after)) => {
+        Some(after) => {
             let cleaned = collapse_spaces(&header[after..]);
             let limited: String = cleaned.chars().take(2000).collect();
             (!limited.is_empty()).then_some(limited)
@@ -261,6 +298,20 @@ mod tests {
         assert_eq!(song_part("Non-Lyrical Vocals"), Some("Non-Lyrical Vocals"));
         assert_eq!(song_part("Pre-Drop"), Some("Pre-Drop"));
         assert_eq!(song_part("Post-Drop 2"), Some("Post-Drop"));
+        for header in [
+            "PreChorus",
+            "Pre Chorus 2",
+            "Pre\u{2013}Chorus",
+            "Pre - Chorus: Ana",
+        ] {
+            assert_eq!(song_part(header), Some("Pre-Chorus"), "{header}");
+        }
+        assert_eq!(song_part("Post - Drop"), Some("Post-Drop"));
+        assert_eq!(
+            song_section("Pre - Chorus: Ana"),
+            song_section("Pre-Chorus: Ana")
+        );
+        assert_eq!(song_part("Verse - Chorus: Ana"), Some("Verse"));
         assert_eq!(song_part(""), None);
         assert_eq!(song_part("Produced by someone"), None);
         assert_eq!(song_part("Banana Solo"), None);

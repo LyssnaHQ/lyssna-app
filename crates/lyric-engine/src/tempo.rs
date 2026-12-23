@@ -10,6 +10,7 @@ const MAXIMUM_ONSETS: usize = 4_096;
 const TEMPO_WINDOW_MS: f64 = 12_000.0;
 const COARSE_STEP: f64 = 0.1;
 const FINE_STEP: f64 = 0.01;
+const FASTEST_BEAT: f64 = 300.0;
 
 fn round(value: f64) -> f64 {
     (value + 0.5).floor()
@@ -334,25 +335,22 @@ pub fn find_tempos(onsets: &[Onset], hint: Option<TapFit>) -> Vec<Candidate> {
     // Short clips with few hits need a stronger signal to rule out chance.
     let minimum_strength = (if hint.is_some() { 0.1_f64 } else { 0.16 })
         .max(((if hint.is_some() { 2.0 } else { 3.0 }) * random_variation / max_power).sqrt());
-    let mut refined: Vec<Fit> = peaks
-        .iter()
-        .take(16)
-        .map(|&point| {
-            let mut best = point;
-            let mut delta = -COARSE_STEP;
-            while delta <= COARSE_STEP {
-                let bpm = round((point.bpm + delta) * 100.0) / 100.0;
-                if (minimum..=maximum).contains(&bpm) {
-                    let candidate = measure(bpm);
-                    if candidate.score > best.score {
-                        best = candidate;
-                    }
+    let refine = |point: Fit| -> Fit {
+        let mut best = point;
+        let mut delta = -COARSE_STEP;
+        while delta <= COARSE_STEP {
+            let bpm = round((point.bpm + delta) * 100.0) / 100.0;
+            if (minimum..=maximum).contains(&bpm) {
+                let candidate = measure(bpm);
+                if candidate.score > best.score {
+                    best = candidate;
                 }
-                delta += FINE_STEP;
             }
-            best
-        })
-        .collect();
+            delta += FINE_STEP;
+        }
+        best
+    };
+    let mut refined: Vec<Fit> = peaks.iter().take(16).map(|&point| refine(point)).collect();
     refined.sort_by(|a, b| b.score.total_cmp(&a.score));
 
     let Some(best) = refined
@@ -391,6 +389,32 @@ pub fn find_tempos(onsets: &[Onset], hint: Option<TapFit>) -> Vec<Candidate> {
             break;
         }
     }
+    // Hits this fast are nearly always parts of a beat, so count half as many.
+    if hint.is_none()
+        && let Some(fast) = result.first().cloned()
+        && fast.bpm > FASTEST_BEAT
+    {
+        let mut half = refine(measure(fast.bpm / 2.0));
+        if half.strength < minimum_strength {
+            half.bpm = fast.bpm / 2.0;
+            half.offset_ms = fast.offset_ms;
+        }
+        let subdivides = |bpm: f64| {
+            let ratio = bpm.max(half.bpm) / bpm.min(half.bpm);
+            [1.0, 2.0, 3.0, 4.0]
+                .iter()
+                .any(|part| (ratio / part - 1.0).abs() <= 0.02)
+        };
+        result.retain(|candidate| !subdivides(candidate.bpm));
+        result.insert(
+            0,
+            Candidate {
+                bpm: round(half.bpm * 100.0) / 100.0,
+                offset_ms: round(half.offset_ms),
+                fitness: 1.0,
+            },
+        );
+    }
     result
 }
 
@@ -410,6 +434,19 @@ mod tests {
         let fit = fit_taps(&taps).unwrap();
         assert_eq!(fit.bpm, 120.0);
         assert_eq!(fit.anchor_ms, Some(3_000.0));
+    }
+
+    #[test]
+    fn counts_very_fast_hits_as_half_beats() {
+        let onsets: Vec<Onset> = (0..200)
+            .map(|index| Onset {
+                at: 250.0 + index as f64 * 60_000.0 / 340.0,
+                strength: if index % 2 == 0 { 1.0 } else { 0.9 },
+            })
+            .collect();
+        let found = find_tempos(&onsets, None);
+        assert!((found[0].bpm - 170.0).abs() < 0.5, "{found:?}");
+        assert!(found.iter().all(|each| each.bpm <= 300.0), "{found:?}");
     }
 
     #[test]

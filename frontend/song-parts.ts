@@ -23,6 +23,23 @@ export const sectionLabel = (section: SongSection) =>
 
 export const SONG_PARTS: string[] = engine.songParts();
 
+const partKey = (text: string) =>
+  text.toLowerCase().replace(/[\s\p{Dash_Punctuation}]+/gu, "");
+const hyphenated = new Map(
+  SONG_PARTS.filter((part) => part.includes("-")).map((part) => [
+    partKey(part),
+    part,
+  ]),
+);
+
+/** "PreChorus 2" and "post – drop" as "Pre-Chorus 2" and "Post-Drop"; any
+ *  other name stays as typed. */
+export function normalizeSongPart(name: string): string {
+  const [, text, number] = /^(.*?)\s*(\d*)$/su.exec(name.trim()) ?? [];
+  const part = hyphenated.get(partKey(text ?? ""));
+  return part ? (number ? `${part} ${number}` : part) : name;
+}
+
 /** "Kanye West, Kanye West & JAY-Z" as each artist once, in order. */
 export const artistNames = (singer: string): string[] =>
   engine.artistNames(singer);

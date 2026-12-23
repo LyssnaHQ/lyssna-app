@@ -120,6 +120,25 @@ test("a line sung in another line's gap stays on the top row", () => {
   expect(lanes.map((each) => each.lane)).toEqual([0, 0, 1]);
 });
 
+test("background words sung over each other each get a row", () => {
+  const word = (start: number, end: number) => ({
+    text: "ooh",
+    joined: false,
+    start,
+    end,
+  });
+  const lines = [
+    {
+      background: true,
+      opposite: false,
+      units: [word(0, 1000), word(500, 1500), word(2000, 2500)],
+    },
+  ];
+  expect(vocalLanes(lines)).toEqual([
+    { lane: 1, kind: "background", unitLanes: [, 2] },
+  ]);
+});
+
 test("fillSpectrogramPixels matches colourIndex across linear and log scales", () => {
   const table = paletteTable("icy");
   const palette32 = paletteTable32(table);

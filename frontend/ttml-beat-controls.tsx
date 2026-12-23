@@ -120,6 +120,7 @@ export const BeatControls = memo(function BeatControls({
   onPreview,
   read,
   playing,
+  rate,
   snap,
   onSnap,
   divide,
@@ -133,8 +134,9 @@ export const BeatControls = memo(function BeatControls({
   onBeat: (beat: Beat | undefined) => void;
   onPreview: (beat: Beat | undefined) => void;
   /** The song's position, in the grid's own time. */
-  read: () => number;
+  read: (at?: number) => number;
   playing: boolean;
+  rate: number;
   snap: boolean;
   /** Missing while Timing assistance decides snapping. */
   onSnap?: (next: boolean) => void;
@@ -247,7 +249,9 @@ export const BeatControls = memo(function BeatControls({
         onClick={() => (open ? close() : setOpen(true))}
       >
         <Timer size={15} />
-        <span className="ttml-label">{beat ? `${beat.bpm} BPM` : "Tempo"}</span>
+        <span className="ttml-label">
+          {beat ? `${Math.round(beat.bpm)} BPM` : "Tempo"}
+        </span>
       </button>
       {open && (
         <div
@@ -375,15 +379,18 @@ export const BeatControls = memo(function BeatControls({
           </div>
           <div className="ttml-beat-actions">
             <button
-              onClick={(event) =>
+              onClick={(event) => {
+                const wall = event.timeStamp;
+                const at = read(wall);
                 setTaps((previous) =>
                   addTap(previous, {
-                    at: read(),
-                    wall: event.timeStamp,
+                    at,
+                    wall,
                     playing,
+                    rate,
                   }),
-                )
-              }
+                );
+              }}
             >
               Tap tempo
             </button>

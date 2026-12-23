@@ -5,7 +5,15 @@ export const MAX_BPM = 400;
 
 export type Beat = { bpm: number; offsetMs: number };
 export type TempoCandidate = Beat & { fitness: number };
-export type BeatTap = { at: number; wall: number; playing: boolean };
+export type BeatTap = {
+  at: number;
+  wall: number;
+  playing: boolean;
+  /** The playback speed, to tell a seek between taps from the song playing. */
+  rate?: number;
+};
+/** How far the song may stray from the clock between taps before it seeked. */
+const SEEK_MS = 250;
 export type TapFit = { bpm: number; anchorMs: number | null; errorBpm: number };
 
 export const gridStep = (beat: Beat, divide: number) =>
@@ -40,7 +48,14 @@ export function addTap(
   if (!Number.isFinite(tap.wall) || !Number.isFinite(tapTime(tap))) return taps;
   const last = taps.at(-1);
   const advance = last ? tapTime(tap) - tapTime(last) : 0;
+  const seeked =
+    !!last &&
+    tap.playing &&
+    tap.rate !== undefined &&
+    (tap.rate !== last.rate ||
+      Math.abs(advance - (tap.wall - last.wall) * tap.rate) > SEEK_MS);
   return last &&
+    !seeked &&
     tap.playing === last.playing &&
     tap.wall > last.wall &&
     tap.wall - last.wall <= pauseMs &&

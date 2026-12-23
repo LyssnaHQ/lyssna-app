@@ -19,6 +19,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { rpc } from "./bridge";
+import { IS_MAC } from "./platform";
 import { frameDue } from "./frame-cap";
 import { onWindowActivity, windowActivity } from "./window-activity";
 import {
@@ -202,16 +203,25 @@ export function noteName(hz: number) {
 }
 
 export type VocalKind = "main" | "overlap" | "background";
+export interface VocalLane {
+  lane: number;
+  kind: VocalKind;
+  /** Rows of a background line's words, when they aren't all on its own. */
+  unitLanes?: number[];
+}
 
 /**
  * Header rows for each line's words: lead vocals share the top row, a lead
  * line whose words are sung over another's drops to the next free row, and
  * background vocals sit in rows under the lead lines they overlap. Overlap
  * counts timed words only; a line's span can reach past its last word.
+ * Background words sung over each other each take the next free row, one of
+ * the first `rowCount` while there is one.
  */
 export function vocalLanes(
   lines: CreatorLine[],
-): { lane: number; kind: VocalKind }[] {
+  rowCount = Infinity,
+): VocalLane[] {
   const words: { start: number; end: number }[][] = new Array(lines.length);
   const minStart = new Float64Array(lines.length);
   const maxEnd = new Float64Array(lines.length);
@@ -257,7 +267,7 @@ export function vocalLanes(
     }
     return false;
   };
-  const lanes = lines.map(() => ({ lane: 0, kind: "main" as VocalKind }));
+  const lanes = lines.map((): VocalLane => ({ lane: 0, kind: "main" }));
   const order = (background: boolean) => {
     const indices: number[] = [];
     for (let i = 0; i < lines.length; i++) {
@@ -302,19 +312,45 @@ export function vocalLanes(
   }
   const backingRows: number[][] = [];
   const backingRowEnd: number[] = [];
-  for (const index of order(true)) {
-    let under = 0;
+  const backing = order(true);
+  const under = new Map<number, number>();
+  for (const index of backing) {
+    let below = 0;
     const end = maxEnd[index];
     for (let i = 0; i < leads.length; i++) {
       const other = leads[i];
       if (minStart[other] >= end) break;
-      if (clash(index, other) && lanes[other].lane > under)
-        under = lanes[other].lane;
+      if (clash(index, other) && lanes[other].lane > below)
+        below = lanes[other].lane;
     }
+    under.set(index, below + 1);
     lanes[index] = {
-      lane: place(backingRows, backingRowEnd, index, under + 1),
+      lane: place(backingRows, backingRowEnd, index, below + 1),
       kind: "background",
     };
+  }
+  const singing: { lane: number; end: number }[] = [];
+  for (const { line, unit, start, end } of backing
+    .flatMap((line) =>
+      lines[line].units.flatMap(({ start, end }, unit) =>
+        start !== undefined && end !== undefined && end > start
+          ? [{ line, unit, start, end }]
+          : [],
+      ),
+    )
+    .sort((a, b) => a.start - b.start || a.line - b.line || a.unit - b.unit)) {
+    for (let at = singing.length - 1; at >= 0; at--)
+      if (singing[at].end <= start) singing.splice(at, 1);
+    const free = (from: number) => {
+      let lane = from;
+      while (singing.some((word) => word.lane === lane)) lane++;
+      return lane;
+    };
+    const row = lanes[line];
+    let lane = free(row.lane);
+    if (lane >= rowCount) lane = Math.min(lane, free(under.get(line)!));
+    singing.push({ lane, end });
+    if (lane !== row.lane) (row.unitLanes ??= [])[unit] = lane;
   }
   return lanes;
 }
@@ -568,6 +604,7 @@ interface Drag {
   edge: "start" | "end" | "word";
   from: number;
   x: number;
+  pointer: number;
 }
 
 export const TtmlSpectrogram = memo(function TtmlSpectrogram({
@@ -618,7 +655,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   onSnap?: (on: boolean) => void;
   /** The listener's lyric offset; the beat grid sits in song time. */
   heard: number;
-  read: () => number;
+  read: (at?: number) => number;
   rate: number;
   volume: number;
 }) {
@@ -677,10 +714,13 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     isBoolean,
   );
   const snap = assistance.mode === "beat";
-  const readGrid = useCallback(() => read() - heard, [read, heard]);
+  const readGrid = useCallback(
+    (at?: number) => read(at) - heard,
+    [read, heard],
+  );
   useBeatMetronome({
     enabled: ticking,
-    beat,
+    beat: beatPreview ?? beat,
     read,
     playing,
     rate,
@@ -1150,11 +1190,19 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       // in the middle and scrolling does nothing.
       const x = locked ? box.width / 2 : event.clientX - box.left;
       const goal = target.current;
-      if (event.ctrlKey) {
+      if (event.ctrlKey || (IS_MAC && event.metaKey)) {
+        if (!event.deltaY) return;
         const at = (goal.scroll + x) / goal.zoom;
+        // A trackpad pinch sends many small steps.
+        const scale =
+          IS_MAC && event.deltaMode === 0
+            ? Math.min(1.15, Math.max(0.85, Math.exp(-event.deltaY / 100)))
+            : event.deltaY < 0
+              ? 1.15
+              : 0.85;
         const zoomTo = Math.min(
           MAX_ZOOM,
-          Math.max(MIN_ZOOM, goal.zoom * (event.deltaY < 0 ? 1.15 : 0.85)),
+          Math.max(MIN_ZOOM, goal.zoom * scale),
         );
         target.current = {
           zoom: zoomTo,
@@ -1495,7 +1543,9 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
     target.current = { zoom: live.current.zoom, scroll: scrollRef.current };
+    const pointer = event.pointerId;
     const follow = (moved: PointerEvent) => {
+      if (moved.pointerId !== pointer) return;
       const time = timeAt(moved.clientX);
       scrubMsRef.current = time;
       syncVisuals(scrollRef.current, live.current.zoom);
@@ -1505,10 +1555,11 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       }
     };
     const up = (done: PointerEvent) => {
+      if (done.pointerId !== pointer) return;
       window.removeEventListener("pointermove", follow);
       window.removeEventListener("pointerup", up);
-      const time = timeAt(done.clientX);
-      onSeek(time);
+      window.removeEventListener("pointercancel", up);
+      if (done.type === "pointerup") onSeek(timeAt(done.clientX));
       scrubMsRef.current = null;
       scrubbing.current = false;
       setIsScrubbing(false);
@@ -1518,6 +1569,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     syncVisuals(scrollRef.current, live.current.zoom);
     window.addEventListener("pointermove", follow);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
 
   // Playback moves the playhead every frame; reading it through refs keeps
@@ -1562,7 +1614,13 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           edge === "end" ? "end" : "start"
         ];
       if (from === undefined) return;
-      setDrag({ at, edge, from, x: event.clientX });
+      setDrag({
+        at,
+        edge,
+        from,
+        x: event.clientX,
+        pointer: event.pointerId,
+      });
     },
     [],
   );
@@ -1581,9 +1639,11 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     if (!drag) return;
     let latest: CreatorLine[] | null = null;
     let moved = false;
-    let pending: PointerEvent | null = null;
+    type Place = Pick<PointerEvent, "clientX" | "shiftKey" | "altKey">;
+    let pending: Place | null = null;
+    let lastX = drag.x;
     let dragFrame = 0;
-    const apply = (event: PointerEvent) => {
+    const apply = (event: Place) => {
       const {
         lines,
         zoom,
@@ -1623,8 +1683,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           : moveEdge(lines, drag.at, drag.edge, time, event.altKey);
       setPreview(latest);
     };
-    const move = (event: PointerEvent) => {
-      pending = event;
+    const show = (place: Place) => {
+      pending = place;
       if (dragFrame) return;
       dragFrame = requestAnimationFrame(() => {
         dragFrame = 0;
@@ -1633,33 +1693,62 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
         if (nextEvent) apply(nextEvent);
       });
     };
-    const up = () => {
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== drag.pointer) return;
+      lastX = event.clientX;
+      show(event);
+    };
+    // Shift or Alt pressed with the pointer still takes effect at once.
+    const modifier = (event: KeyboardEvent) => {
+      if ((event.key === "Shift" || event.key === "Alt") && !event.repeat)
+        show({
+          clientX: lastX,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+        });
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerId !== drag.pointer) return;
       if (dragFrame) {
         cancelAnimationFrame(dragFrame);
         dragFrame = 0;
       }
-      if (pending) {
-        apply(pending);
-        pending = null;
+      if (event.type === "pointerup") {
+        if (pending) apply(pending);
+        const { lines, onLines } = dragging.current;
+        if (latest && latest !== lines) onLines(latest);
       }
-      const { lines, onLines } = dragging.current;
-      if (latest && latest !== lines) onLines(latest);
+      pending = null;
       setDrag(null);
       setPreview(null);
     };
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up, { once: true });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("keydown", modifier, true);
+    window.addEventListener("keyup", modifier, true);
     return () => {
       if (dragFrame) cancelAnimationFrame(dragFrame);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("keydown", modifier, true);
+      window.removeEventListener("keyup", modifier, true);
     };
   }, [drag]);
 
   const shownLines = preview ?? lines;
   const fromMs = (windowLeft / zoom) * 1000;
   const toMs = ((windowLeft + windowSpan) / zoom) * 1000;
-  const lanes = useMemo(() => vocalLanes(shownLines), [shownLines]);
+  const lanes = useMemo(() => {
+    const roman = shownLines.some(
+      (line) => line.romanization || line.units.some((unit) => unit.roman),
+    );
+    return vocalLanes(
+      shownLines,
+      Math.floor((height - RULER) / (roman ? 38 : 26)),
+    );
+  }, [shownLines, height]);
   const bands = useMemo<BandItem[]>(
     () =>
       shownLines.flatMap((line, lineIndex) => {
@@ -1688,7 +1777,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
             ? [
                 {
                   key: `${lineIndex}:line`,
-                  ...lanes[lineIndex],
+                  lane: lanes[lineIndex].lane,
+                  kind: lanes[lineIndex].kind,
                   at: { line: lineIndex, unit: 0 },
                   text: line.units
                     .map((unit, index) =>
@@ -1713,7 +1803,10 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
             : [
                 {
                   key: `${lineIndex}:${unitIndex}`,
-                  ...lanes[lineIndex],
+                  lane:
+                    lanes[lineIndex].unitLanes?.[unitIndex] ??
+                    lanes[lineIndex].lane,
+                  kind: lanes[lineIndex].kind,
                   at: { line: lineIndex, unit: unitIndex },
                   text: unit.text,
                   start: unit.start,
@@ -1990,6 +2083,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           onPreview={setBeatPreview}
           read={readGrid}
           playing={playing}
+          rate={rate}
           snap={snap}
           onSnap={onSnap}
           divide={divide}

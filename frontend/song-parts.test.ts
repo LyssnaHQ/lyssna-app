@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { songPart } from "./song-parts";
+import { normalizeSongPart, songPart } from "./song-parts";
 import { unknownSections } from "./ttml-creator-model";
 
 it("names Genius sections in any language under the English name", () => {
@@ -33,4 +33,10 @@ it("lists the bracketed lines that name no Genius section", () => {
   expect(
     unknownSections("[Chorus]\nla la\n[Banana Solo]\n[]\n[Refrão]\n[Dance]"),
   ).toEqual(["[Banana Solo]", "[Dance]"]);
+});
+
+it("hyphenates typed section names as Genius does", () => {
+  expect(normalizeSongPart("PreChorus 2")).toBe("Pre-Chorus 2");
+  expect(normalizeSongPart("post drop")).toBe("Post-Drop");
+  expect(normalizeSongPart("Something else")).toBe("Something else");
 });
