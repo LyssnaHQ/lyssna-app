@@ -29859,3 +29859,22 @@ test("saved lyrics can be cleared for the playing song only", async ({
     args: { keepSaved: false },
   });
 });
+
+test("full screen without artwork hides the song title with the cover", async ({
+  page,
+}) => {
+  await startClient(page);
+  await showLyrics(page);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({ type: "settings", settings }),
+    { ...emptyState.settings, lyrics_hide_artwork: true },
+  );
+  await page.keyboard.press("F11");
+  await expect(page.locator(".application.immersive")).toHaveCount(1);
+  await page.mouse.move(700, 500);
+  await page.mouse.move(720, 520);
+  await expect(page.locator(".lyrics-fullscreen-controls")).toBeVisible();
+  await expect(page.locator(".lyrics-title")).toBeHidden();
+  await expect(page.locator(".lyrics-artists")).toBeHidden();
+});

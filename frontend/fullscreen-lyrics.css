@@ -403,7 +403,7 @@
 .immersive
   .lyrics-page.no-artwork
   .lyrics-album
-  > :is(.lyrics-media, .lyrics-title, .lyrics-artists, .cover) {
+  :is(.lyrics-media, .lyrics-title, .lyrics-artists, .cover) {
   display: none;
 }
 .immersive .lyrics-page.no-artwork .lyrics-fullscreen-controls {
