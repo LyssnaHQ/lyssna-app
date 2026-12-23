@@ -970,6 +970,15 @@ async function showLyrics(page: Page) {
     await settings.getByRole("button", { name: "Close settings" }).click();
   if (!(await page.locator(".lyrics-page").count()))
     await page.getByTitle("Lyrics", { exact: true }).click();
+  await wakeToolbar(page);
+}
+/** The lyrics toolbar shows only while the pointer moves over the lyrics. */
+async function wakeToolbar(page: Page) {
+  const box = await page.locator(".lyrics-page").boundingBox();
+  if (!box) return;
+  const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+  await page.mouse.move(at[0] - 5, at[1]);
+  await page.mouse.move(...at);
 }
 /** Opens the Lyssna settings window, unless it is open, on a tab. */
 async function openSettings(page: Page, tab = "General") {
@@ -12310,6 +12319,7 @@ test("lyrics toolbar icons animate their parts on hover", async ({ page }) => {
   await page.mouse.move(5, 5);
   await expect.poll(front).toBe("latin");
   const translate = toolbar.getByTitle("Romanization", { exact: true });
+  await wakeToolbar(page);
   await translate.hover();
   await expect.poll(front).toBe("symbol");
   await translate.click();
@@ -17182,6 +17192,7 @@ test("pinned lyric effects get a toggle on the lyrics toolbar", async ({
   await expect(toolbar.locator('[data-icon="lyrics_highlighter"]')).toHaveCount(
     1,
   );
+  await wakeToolbar(page);
   await gravity.click();
   await expect(gravity).toHaveAttribute("aria-pressed", "true");
   await openSettings(page, "Effects");
@@ -28306,10 +28317,12 @@ test("the lyrics toolbar chooses the lyrics source for the playing song", async 
   const button = page.getByTitle("Lyrics source", { exact: true });
   const menu = page.getByRole("menu", { name: "Lyrics source" });
   const choose = async (name: string) => {
-    await button.click();
+    await wakeToolbar(page);
+  await button.click();
     await menu.getByRole("menuitemradio", { name, exact: true }).click();
     await expect(menu).toHaveCount(0);
   };
+  await wakeToolbar(page);
   await button.click();
   await expect(
     menu.getByRole("menuitemradio", { name: "Apple Music", exact: true }),
