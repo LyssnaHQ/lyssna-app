@@ -2999,7 +2999,6 @@ function App() {
         : pageTracks,
     [offline, pageTracks, downloads.songs],
   );
-  const playTrack = useCallback(
   const playingRow = useRef<PlayingRow | undefined>(undefined);
   const [pickedRow, setPickedRow] = useState(0);
   const playingIndex = useMemo(() => {
@@ -3019,13 +3018,13 @@ function App() {
     playingUri,
     state.playback.shuffle_state,
   ]);
+  const playTrack = useCallback(
     (track: Track, index?: number) => {
       if (!playable(track)) return;
       const current = stateRef.current;
       const complete = current.browse_info?.album
         ? { ...track, album: current.browse_info.album }
         : track;
-      if (
       const repeated =
         collection &&
         index !== undefined &&
@@ -3045,6 +3044,7 @@ function App() {
         current.playback.shuffle_state
       )
         play({ command: "shuffle", enabled: false });
+      if (
         current.route.startsWith("album:") ||
         (current.route.startsWith("playlist:") && !filtering && !repeated)
       )
@@ -7355,8 +7355,8 @@ function App() {
               state.playlists.filter(
                 (playlist) =>
                   isOwnedPlaylist(playlist, state) || playlist.collaborative,
-              state.library_folders,
               ),
+              state.library_folders,
               plus.playlist_folders,
             )}
             holding={
@@ -8351,17 +8351,17 @@ function PlayerBar({
   const [volume, setVolume] = useState(
     state.playback.device.volume_percent ?? state.settings.volume_percent ?? 70,
   );
+  // The level Unmute brings back; a drag to zero passes through every level
+  // on the way down, so only where one ends counts.
+  const audible = useRef(volume || state.settings.volume_percent || 70);
+  const draggingVolume = useRef(false);
+  if (volume && !draggingVolume.current) audible.current = volume;
   const volumeCallback = useRef(onPlayer);
   volumeCallback.current = onPlayer;
   const volumeControl = useMemo(
     () =>
       new VolumeControl(
         (value) => volumeCallback.current({ command: "volume", volume: value }),
-  // The level Unmute brings back; a drag to zero passes through every level
-  // on the way down, so only where one ends counts.
-  const audible = useRef(volume || state.settings.volume_percent || 70);
-  const draggingVolume = useRef(false);
-  if (volume && !draggingVolume.current) audible.current = volume;
         setVolume,
       ),
     [],
