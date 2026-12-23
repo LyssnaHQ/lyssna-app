@@ -1294,6 +1294,8 @@ async function startClient(
                 },
               }
             );
+          if (command === "lyssna_credit_preview")
+            return (window as any).__creditPreview ?? null;
           if (command === "lyssna_submit")
             return {
               id: "s1",
@@ -21832,6 +21834,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
   await expect(metadata).toHaveCount(0);
 
   await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  await confirmSubmit(page);
   await expect(
     page.getByText(
       "Come & Go (with Marshmello) is waiting for review on Lyssna.",
@@ -22256,6 +22259,7 @@ test("TTML Creator lets a song through the check while it isn't enforced", async
   ]);
   await page.keyboard.press("Escape");
   await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  await confirmSubmit(page);
   await expect
     .poll(async () => (await last("lyssna_submit"))?.format.disputes)
     .toEqual(disputes);
@@ -22814,6 +22818,7 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
     page.getByRole("dialog", { name: "Sections from Genius" }),
   ).toHaveCount(0);
   await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  await confirmSubmit(page);
   await expect
     .poll(() =>
       page.evaluate(
@@ -22824,6 +22829,74 @@ test("TTML Creator uploads an edit of Apple Music's sync as one", async ({
       ),
     )
     .toEqual({ apple_id: "1440857781", sha256: "a".repeat(64) });
+});
+
+test("TTML Creator shows what changed and the credit before submitting", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await page.evaluate(() => {
+    const words = (text: string, start: number) =>
+      text.split(" ").map((word, at) => ({
+        text: at ? word : `${word} `,
+        start_ms: start + at * 400,
+        end_ms: start + at * 400 + 400,
+      }));
+    (window as any).__creditPreview = {
+      basis: "served",
+      current: { share: 22.4 },
+      estimated: { share: 41.7 },
+      change: { share: 19.3 },
+      summary: { syllables_manual: 31, syllables_auto_timed: 96 },
+      verification: { status: "nothing_to_compare" },
+    };
+    const lyrics = (late: number) => ({
+      source: "lyssna",
+      synced: true,
+      instrumental: false,
+      lines: ["Paper boats", "Paper moons", "Paper stars"].map((text, at) => {
+        const start = 1000 + at * 2000 + (at === 2 ? late : 0);
+        return {
+          text,
+          start_ms: start,
+          end_ms: start + 800,
+          translation: "",
+          romanization: "",
+          background: false,
+          opposite: false,
+          words: words(text, start),
+        };
+      }),
+    });
+    (window as any).__clientTest.answers = { parse_lyric_file: lyrics(150) };
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri: "spotify:track:0123456789abcdefghijkl",
+      lyrics: lyrics(0),
+    });
+  });
+  await openTtmlCreator(page);
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await creator
+    .getByRole("button", { name: "Start from current lyrics" })
+    .click();
+  await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  const check = page.getByRole("dialog", { name: "Review before submitting" });
+  await expect(
+    check.getByRole("region", { name: "Your estimated credit" }),
+  ).toContainText("41.7%");
+  await expect(
+    check.getByRole("region", { name: "Changes from the community sync" }),
+  ).toContainText("Timing 1");
+  await page.keyboard.press("Escape");
+  await expect(check).toHaveCount(0);
+  expect(await commandArgs(page, "lyssna_submit")).toEqual([]);
+  await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  await confirmSubmit(page);
+  const [sent] = await commandArgs(page, "lyssna_submit");
+  const estimates = await commandArgs(page, "lyssna_credit_preview");
+  expect(estimates.at(-1).ttml).toBe(sent.ttml);
 });
 
 test("TTML Creator closes to the lyrics after an upload goes live", async ({
@@ -22875,6 +22948,7 @@ test("TTML Creator closes to the lyrics after an upload goes live", async ({
     .getByRole("button", { name: "Start from current lyrics" })
     .click();
   await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  await confirmSubmit(page);
   await expect(page.getByText(/is live on Lyssna\./)).toBeVisible();
   await expect(creator).toHaveCount(0);
   await expect(page.locator(".lyrics-page")).toBeVisible();
@@ -29633,6 +29707,12 @@ test("Advanced settings turn the connection pill on, off by default", async ({
     .toBe(true);
 });
 
+async function confirmSubmit(page: Page) {
+  await page
+    .getByRole("dialog", { name: "Review before submitting" })
+    .getByRole("button", { name: /^Submit/ })
+    .click();
+}
 async function openTtmlCreator(page: Page) {
   await openSettings(page, "Tools");
   await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
@@ -29837,6 +29917,7 @@ test("requested changes go back to the submission they were asked for", async ({
     "line",
   ]);
   await creator.locator("button", { hasText: "Submit to Lyssna" }).click();
+  await confirmSubmit(page);
   await expect
     .poll(async () => (await commandArgs(page, "lyssna_submit"))[0]?.resend)
     .toEqual({
@@ -29898,6 +29979,7 @@ test("undoing Clear brings back the credit, and uploads leave out a linked video
   await page.keyboard.press("Control+z");
   await expect(words).toHaveText(["Test", "line"]);
   await creator.locator("button", { hasText: "Submit to Lyssna" }).click();
+  await confirmSubmit(page);
   await expect
     .poll(async () => (await commandArgs(page, "lyssna_submit")).length)
     .toBe(1);

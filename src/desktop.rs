@@ -8159,6 +8159,7 @@ async fn lyssna_submit(
 
 /// The credit these lyrics would earn, asked before they are submitted.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn lyssna_credit_preview(
     ttml: Option<String>,
     authored_at: Option<String>,

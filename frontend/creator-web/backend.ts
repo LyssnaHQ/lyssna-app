@@ -534,6 +534,7 @@ async function submit(
   authoredAt?: string,
   format?: FormatChoice,
   assist?: object,
+  preview = false,
 ) {
   if (matched?.uri !== asked.uri)
     throw new Error("Match this file to an ISRC before submitting lyrics");
@@ -552,17 +553,19 @@ async function submit(
       ? { instrumental: true }
       : { ttml, ...formatFields(format), ...(assist && { assist }) }),
   };
-  let sent = await lyssna("/v1/submissions", body);
+  const path = preview ? "/v1/credit-preview" : "/v1/submissions";
+  let sent = await lyssna(path, body);
   // Lyssna can hold the ISRC and the Spotify ID as two songs and refuses an
   // upload naming both; it reads the ID in the TTML too.
   if (sent?.failure?.error === "links_conflict" && matched.spotifyId)
-    sent = await lyssna("/v1/submissions", {
+    sent = await lyssna(path, {
       ...body,
       links: [isrcLink],
       ...(ttml !== undefined && { ttml: withoutSpotifyId(ttml) }),
     });
   if (!sent?.failed) return sent;
   const { failed, failure } = sent;
+  if (preview && failed === 404) return null;
   if (failed === 401 && failure?.error !== "invalid_key")
     throw new Error("Sign in to Lyssna to submit lyrics");
   if (failure?.error === "open_limit")
@@ -983,12 +986,14 @@ async function invoke(command: string, args: any = {}) {
     case "local_match_isrc":
       return matchFile(args.track, String(args.value ?? ""));
     case "lyssna_submit":
+    case "lyssna_credit_preview":
       return submit(
         args.track,
         args.ttml ?? undefined,
         args.authoredAt,
         args.format,
         args.assist,
+        command === "lyssna_credit_preview",
       );
     case "lyssna_syllables": {
       const response = await fetch(API + "/v1/syllables/en", {

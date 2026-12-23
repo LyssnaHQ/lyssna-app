@@ -308,7 +308,13 @@ import {
   savedLabel,
   writeDraft,
 } from "./ttml-saves";
-import { reviewSubmission, saveReviewTtml } from "./review-api";
+import { reviewSubmission, revisionTtml, saveReviewTtml } from "./review-api";
+import {
+  SubmitCheck,
+  type CreditEstimate,
+  type SubmitBaseline,
+} from "./submit-check";
+import { wordTimed } from "./sync-diff";
 import {
   type LearnedSplits,
   cutAt,
@@ -5288,21 +5294,24 @@ export function TtmlCreator({
     clickedLine.current = false;
     requestAnimationFrame(() => centre(at.line));
   };
-  const submit = async () => {
-    if (!track || !submittable || submitting || formatCheck.blocked) return;
-    if (__LYSSNA_WEB__ && signedOut) return askSignIn();
+  const prepareUpload = async (track: Track) => {
     const submitted = current.current;
-    setSubmitting(true);
-    try {
-      const draft = await sectionsForUpload(lines, track);
-      const upload =
-        renderReviewTtml(withSuggestions(draft)) ??
-        ttml(
-          linkOffset
-            ? shiftLines(draft, new Set(draft.keys()), -linkOffset)
-            : draft,
-        );
-      const result = await rpc<LyssnaSubmission>("lyssna_submit", {
+    const draft = await sectionsForUpload(lines, track);
+    const upload =
+      renderReviewTtml(withSuggestions(draft)) ??
+      ttml(
+        linkOffset
+          ? shiftLines(draft, new Set(draft.keys()), -linkOffset)
+          : draft,
+      );
+    return {
+      submitted,
+      reviewing: reviewing ? reviewEdit : undefined,
+      resend:
+        reviewing && reviewEdit.own && reviewEdit.revision
+          ? { id: reviewEdit.id, revision: reviewEdit.revision }
+          : undefined,
+      upload: {
         ttml: upload,
         assist: assistReport(
           draft === lines
@@ -5318,14 +5327,79 @@ export function TtmlCreator({
         authoredAt: savedAt ? new Date(savedAt).toISOString() : undefined,
         appleOriginal,
         format: formatCheck.choice,
-        resend:
-          reviewing && reviewEdit.own && reviewEdit.revision
-            ? { id: reviewEdit.id, revision: reviewEdit.revision }
-            : undefined,
+      },
+    };
+  };
+  const [checkingUpload, setCheckingUpload] =
+    useState<Awaited<ReturnType<typeof prepareUpload>>>();
+  const submit = async () => {
+    if (!track || !submittable || submitting || formatCheck.blocked) return;
+    if (__LYSSNA_WEB__ && signedOut) return askSignIn();
+    setSubmitting(true);
+    try {
+      const prepared = await prepareUpload(track);
+      if (current.current.uri === track.uri) setCheckingUpload(prepared);
+    } catch (error) {
+      notify(String(error), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  const submitBaseline = async ({
+    upload: { track, appleOriginal },
+    resend,
+  }: NonNullable<typeof checkingUpload>): Promise<
+    SubmitBaseline | undefined
+  > => {
+    if (resend) {
+      const kind = "previous submission";
+      try {
+        const sent = await revisionTtml(resend.revision);
+        const lyrics = await onParse("review.ttml", sent, track.duration_ms);
+        return { kind, lyrics };
+      } catch {
+        return { kind };
+      }
+    }
+    const shown = hasLyrics(state, track) ? state.lyrics : undefined;
+    const isApples = (lyrics?: Lyrics) =>
+      lyrics?.apple_original?.apple_id === appleOriginal?.apple_id &&
+      lyrics?.apple_original?.sha256 === appleOriginal?.sha256;
+    const found = async (wanted: (lyrics?: Lyrics) => boolean) => {
+      if (wanted(shown ?? undefined)) return shown ?? undefined;
+      const fetched = await rpc<Lyrics>("source_lyrics", { track }).catch(
+        () => undefined,
+      );
+      return wanted(fetched) ? fetched : undefined;
+    };
+    if (appleOriginal) {
+      const lyrics = await found(isApples);
+      return lyrics && !wordTimed(lyrics)
+        ? undefined
+        : { kind: "Apple Music", lyrics };
+    }
+    const lyrics = await found((each) => each?.source === "lyssna");
+    return lyrics && !lyrics.uncurated && wordTimed(lyrics)
+      ? { kind: "community sync", lyrics }
+      : undefined;
+  };
+  const send = async ({
+    submitted,
+    reviewing,
+    resend,
+    upload,
+  }: NonNullable<typeof checkingUpload>) => {
+    const { track } = upload;
+    setCheckingUpload(undefined);
+    setSubmitting(true);
+    try {
+      const result = await rpc<LyssnaSubmission>("lyssna_submit", {
+        ...upload,
+        resend,
       });
       if (reviewing) {
         if (result.status === "approved" || !result.head_revision_id)
-          dropReview(reviewEdit.id);
+          dropReview(reviewing.id);
         else keepReview(result.id, result.head_revision_id);
       }
       feedbackChanged();
@@ -7135,6 +7209,25 @@ export function TtmlCreator({
         />
       )}
       {savesDialog}
+      {checkingUpload && (
+        <SubmitCheck
+          title={`Submit ${checkingUpload.upload.track.name}`}
+          label={formatCheck.advisory ? "Submit anyway" : "Submit"}
+          xml={checkingUpload.upload.ttml}
+          baseline={() => submitBaseline(checkingUpload)}
+          parse={(xml) =>
+            onParse("review.ttml", xml, checkingUpload.upload.track.duration_ms)
+          }
+          estimate={() =>
+            rpc<CreditEstimate | null>(
+              "lyssna_credit_preview",
+              checkingUpload.upload,
+            )
+          }
+          onCancel={() => setCheckingUpload(undefined)}
+          onSubmit={() => void send(checkingUpload)}
+        />
+      )}
       {askingAutomation && (
         <AutoFetchPrompt
           splits={autoSplit}

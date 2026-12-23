@@ -1,0 +1,114 @@
+.submit-check {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(100vh - 64px);
+}
+.submit-check-body {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.submit-check-body section,
+.submit-check-body details {
+  display: grid;
+  gap: 8px;
+}
+.submit-check-body details[open] > summary {
+  margin-bottom: 8px;
+}
+.submit-check-body h4,
+.submit-check-body p {
+  margin: 0;
+}
+.submit-check-body h4 {
+  font-size: 14px;
+}
+.submit-check-body p,
+.submit-check-body summary {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.submit-check-body summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.submit-check-body details > p + p {
+  margin-top: 6px;
+}
+.submit-check-body p strong {
+  color: #f3f3f3;
+}
+.submit-check-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.submit-check-counts li {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: #ffffff12;
+}
+.submit-check-counts li span {
+  color: #ffffffb3;
+  font-size: 13px;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.submit-check-counts b {
+  margin-left: 4px;
+  color: #f3f3f3;
+}
+.submit-check-row {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ffffff08;
+}
+.submit-check-body .submit-check-same {
+  margin-bottom: 8px;
+  text-align: center;
+  font-size: 12px;
+}
+.submit-check-row small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.submit-check-side {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.submit-check-side > div {
+  overflow-wrap: anywhere;
+}
+.submit-check-side > div > strong,
+.submit-check-side > div > small {
+  display: block;
+}
+.submit-check-side mark {
+  border-radius: 4px;
+  color: inherit;
+  background: #1ed7603d;
+}
+.submit-check .ttml-dialog-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.submit-check .ttml-dialog-row button span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
