@@ -19349,6 +19349,74 @@ test("held letters glide back to rest once their word is sung", async ({
     for (const scale of scales) expect(scale).toBeGreaterThan(0.999);
 });
 
+test("Apple Music Style sweeps words and lifts a held word's letters in turn", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.evaluate(
+    ({ uri, settings }) => {
+      const host = (window as any).__clientTest;
+      host.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_animator: { preset: "AppleStyle" } },
+      });
+      const word = (text: string, start_ms: number, end_ms: number) => ({
+        text,
+        start_ms,
+        end_ms,
+      });
+      host.emit({
+        type: "lyrics",
+        uri,
+        lyrics: {
+          source: "Imported TTML",
+          synced: true,
+          lines: [
+            {
+              start_ms: 1000,
+              end_ms: 7000,
+              text: "Tell me forever now",
+              words: [
+                word("Tell ", 1000, 1500),
+                word("me ", 1500, 2000),
+                word("forever ", 2000, 5500),
+                word("now", 5500, 7000),
+              ],
+            },
+          ],
+        },
+      });
+      host.emit({
+        type: "native_position",
+        uri,
+        position_ms: 3750,
+        playing: false,
+        observed_at: Date.now(),
+      });
+    },
+    { uri: track.uri, settings: emptyState.settings },
+  );
+  const words = page.locator(".lyrics-page .lyric-syllable");
+  const held = words.nth(2).locator(".lyric-letter");
+  await expect(held).toHaveCount(7);
+  await expect(words.nth(0).locator(".lyric-letter")).toHaveCount(0);
+  const sweep = (item: Locator) =>
+    item.evaluate((node: HTMLElement) =>
+      Number(node.style.getPropertyValue("--gradient-ratio")),
+    );
+  await expect.poll(() => sweep(words.nth(0))).toBe(1);
+  await expect.poll(() => sweep(held.nth(0))).toBe(1);
+  expect(await sweep(held.nth(3))).toBeCloseTo(0.32, 1);
+  expect(await sweep(held.nth(6))).toBe(-0.36);
+  const lift = (item: Locator) =>
+    item.evaluate((node: HTMLElement) =>
+      parseFloat(node.style.translate.split(" ")[1] ?? "0"),
+    );
+  expect(await lift(held.nth(3))).toBeCloseTo(-0.016, 3);
+  expect(await lift(held.nth(0))).toBeCloseTo(0, 3);
+});
+
 test("About the artist shows the About section's photo, as Spotify does", async ({
   page,
 }) => {

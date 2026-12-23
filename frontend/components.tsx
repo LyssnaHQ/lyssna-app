@@ -106,7 +106,8 @@ import {
 import * as engine from "./lyric-engine";
 import { LyricAnimator } from "./lyric-animator";
 import { HighlighterWords, markerColour } from "./highlighter";
-import { LyricWord } from "./lyric-word";
+import { appleWordTiming, LyricWord } from "./lyric-word";
+import { presetOf } from "./animator-tuning";
 import { LyricCountdown } from "./lyric-countdown";
 import { DISCORD_INVITE, useDiscordUsername } from "./discord";
 import { lyricOffset } from "./lyric-offset";
@@ -1012,6 +1013,10 @@ export function LyricsDisplay({
   lastPosition.current = lyricTime;
   // New springs pick up the animator preset's curves and tuning.
   const tuning = JSON.stringify(settings.lyrics_animator ?? {});
+  const appleStyle =
+    presetOf(settings.lyrics_animator) === "AppleStyle" &&
+    lyrics.synced &&
+    !settings.lyrics_simple;
   useLayoutEffect(() => {
     tuneMotion(JSON.parse(tuning));
     const instance = new LyricAnimator(
@@ -1019,10 +1024,17 @@ export function LyricsDisplay({
       (index) => lines.current[index] ?? null,
       !!settings.reduce_motion,
       !!settings.lyrics_simple,
+      appleStyle,
     );
     animator.current = instance;
     return instance.attachClock(scroll.current);
-  }, [lyrics, settings.reduce_motion, settings.lyrics_simple, tuning]);
+  }, [
+    lyrics,
+    settings.reduce_motion,
+    settings.lyrics_simple,
+    tuning,
+    appleStyle,
+  ]);
   useLayoutEffect(() => {
     if (!lyrics.synced) return;
     if (positionJumped || cueLine) animator.current?.reset();
@@ -1440,6 +1452,7 @@ export function LyricsDisplay({
     <div
       className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${flipDuet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${lyrics.lines.some((line) => line.opposite) ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(flipDuet || !!settings.lyrics_right_align) ? "credits-right" : ""}`}
       data-following={following}
+      data-apple-style={appleStyle || undefined}
       style={
         {
           ...(compact ? {} : lyricSizeStyle),
@@ -1525,6 +1538,7 @@ export function LyricsDisplay({
                 blur={compact || playing ? 0 : lineBlur(distance)}
                 synced={lyrics.synced}
                 highlighter={highlighter}
+                appleStyle={appleStyle}
                 voiceRgb={voice?.lineRgb}
                 voiceRgbs={voice?.voiceRgbs}
                 // A line keeps following the song until its last word ends,
@@ -2090,6 +2104,7 @@ const LyricRow = memo(function LyricRow({
   blur,
   synced,
   highlighter,
+  appleStyle,
   voiceRgb,
   voiceRgbs,
   time,
@@ -2109,6 +2124,7 @@ const LyricRow = memo(function LyricRow({
   blur: number;
   synced: boolean;
   highlighter: boolean;
+  appleStyle: boolean;
   voiceRgb?: string;
   voiceRgbs?: readonly string[];
   time: number;
@@ -2139,7 +2155,11 @@ const LyricRow = memo(function LyricRow({
         {highlighter ? (
           <HighlighterWords line={line} time={time} readTime={readTime} />
         ) : (
-          <LyricWords line={line} voiceRgbs={voiceRgbs} />
+          <LyricWords
+            line={line}
+            voiceRgbs={voiceRgbs}
+            appleStyle={appleStyle}
+          />
         )}
       </span>
       {/* Lyrics can carry translations, such as Chinese under English; like
@@ -2150,7 +2170,7 @@ const LyricRow = memo(function LyricRow({
           className="lyric-romanization sung"
           dir={lineDirection(line.reading)}
         >
-          <LyricWords line={line.reading} />
+          <LyricWords line={line.reading} appleStyle={appleStyle} />
         </span>
       )}
       {translation && line.translation && (
@@ -2168,9 +2188,11 @@ const LyricRow = memo(function LyricRow({
 const LyricWords = memo(function LyricWords({
   line,
   voiceRgbs,
+  appleStyle,
 }: {
   line: Line;
   voiceRgbs?: readonly string[];
+  appleStyle: boolean;
 }) {
   const groups = useMemo(() => wordGroups(line.words), [line]);
   if (!line.words.length)
@@ -2187,6 +2209,7 @@ const LyricWords = memo(function LyricWords({
             runs.push([]);
         });
         let offset = 0;
+        const appleTiming = appleStyle ? appleWordTiming(group) : undefined;
         return runs.map((run, piece) => {
           const at = offset;
           offset += run.length;
@@ -2197,6 +2220,7 @@ const LyricWords = memo(function LyricWords({
               offset={at}
               total={group.length}
               voiceRgbs={voiceRgbs}
+              appleTiming={appleTiming}
             />
           );
         });

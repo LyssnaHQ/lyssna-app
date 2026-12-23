@@ -4338,7 +4338,10 @@ small {
      and unsung text shows no sung paint. */
   --sweep: var(--gradient-ratio, var(--line-gradient, -0.2));
   --sweep-overrun: calc(
-    (max(0, var(--sweep) - 0.95) - max(0, -0.15 - var(--sweep))) * 20 *
+    (
+        max(0, var(--sweep) - 0.95) -
+          max(0, 0 - var(--sweep-rest, 0.15) - var(--sweep))
+      ) * 20 *
       (var(--glyph-bleed) + (100% - 2 * var(--glyph-bleed)) * 0.2)
   );
   background-image: linear-gradient(
@@ -4356,6 +4359,24 @@ small {
   );
   background-clip: text;
   -webkit-background-clip: text;
+}
+/* Apple Music Style: a wide soft edge crosses each word, brighter than the
+   words still to come. */
+.lyrics-display[data-apple-style] .lyric-line:not(.background-vocal) {
+  --sung-alpha: 1;
+  --unsung-alpha: 0.42;
+}
+.lyrics-display[data-apple-style] .lyric-line:not(.past) {
+  --line-gradient: -0.36;
+}
+.lyrics-display[data-apple-style] .lyric-paint {
+  --sweep-soft: 0.36;
+  --sweep-rest: 0.31;
+}
+.lyrics-display[data-apple-style]
+  .lyric-line:not(.past)
+  .lyric-syllable.lyric-syllable {
+  translate: none;
 }
 .lyric-line:is(.active, .voice-tail).has-voice .lyric-main .lyric-paint {
   --sung-color: color-mix(

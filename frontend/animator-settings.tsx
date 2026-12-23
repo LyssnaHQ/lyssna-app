@@ -33,7 +33,7 @@ const readClipboard = () =>
   rpc<string>("read_clipboard").catch(() => navigator.clipboard.readText());
 
 const PRESET_HELP =
-  "Lyssna (Default) is the standard animation, Lyssna (Legacy) the earlier one. Bouncy Lyrics springs words up as they are sung. Custom stores live tuning.";
+  "Lyssna (Default) is the standard animation, Lyssna (Legacy) the earlier one. Apple Music Style sweeps a soft highlight through each word and lifts held letters in turn. Bouncy Lyrics springs words up as they are sung. Custom stores live tuning.";
 
 /** The Animator Presets row, with Manage for Custom tuning. */
 export function AnimatorPresetRow({
@@ -50,7 +50,7 @@ export function AnimatorPresetRow({
     <SettingRow
       label="Animator Presets"
       help={PRESET_HELP}
-      keywords="animator preset default bouncy bounce custom tuning spring"
+      keywords="animator preset default apple music style bouncy bounce custom tuning spring"
     >
       <span className="animator-preset-control">
         <select

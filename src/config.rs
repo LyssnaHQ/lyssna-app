@@ -176,7 +176,7 @@ impl LyricsAnimator {
     pub fn clean(&mut self) {
         // "Default" was the only built-in preset before Lyssna (Default)
         // replaced it, so it moves to the new default.
-        if !["Lyssna", "Legacy", "Bouncy", "Custom"].contains(&self.preset.as_str()) {
+        if !["Lyssna", "AppleStyle", "Legacy", "Bouncy", "Custom"].contains(&self.preset.as_str()) {
             self.preset = "Lyssna".into();
         }
         if !["Basic", "Advanced", "Full", "Full + Extras"].contains(&self.detail.as_str()) {
@@ -1023,6 +1023,7 @@ mod tests {
             ("Default", "Lyssna"),
             ("Legacy", "Legacy"),
             ("Bouncy", "Bouncy"),
+            ("AppleStyle", "AppleStyle"),
             ("Custom", "Custom"),
         ] {
             let mut animator = LyricsAnimator {

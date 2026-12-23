@@ -22,6 +22,10 @@ interface Syllable {
    * `pieces`, then the held word's letters. */
   motion: engine.Syllable;
   pieces: Piece[];
+  start: number;
+  end: number;
+  /** The whole word's time, when its letters ripple in Apple Music Style. */
+  ripple?: { start: number; end: number };
 }
 const LAYERED_LINES = 3;
 const ENTRY_LEAD_MS = 90;
@@ -57,6 +61,59 @@ function show(target: Piece, values: Float64Array, at: number) {
       "--glow",
       `0 0 ${Math.max(4, radius).toFixed(2)}px rgb(var(--voice-rgb, var(--lyric-glow-rgb, 255 255 255)) / ${opacity.toFixed(1)}%)`,
     );
+}
+
+const smoothRamp = (value: number) => {
+  const progress = Math.max(0, Math.min(1, value));
+  return progress * progress * (3 - 2 * progress);
+};
+
+function paintAppleHighlight(target: Piece, progress: number, glow: number) {
+  const sweep =
+    progress <= 0 ? -0.36 : progress >= 1 ? 1 : 1.36 * progress - 0.36;
+  write(target, "--gradient-ratio", sweep.toFixed(4));
+  const halo =
+    progress > 0 && progress < 1
+      ? glow * smoothRamp(progress * 3) * smoothRamp((1 - progress) * 3)
+      : 0;
+  write(
+    target,
+    "--glow",
+    `0 0 0.14em rgb(var(--voice-rgb, var(--lyric-glow-rgb, 255 255 255)) / ${(halo * 100).toFixed(1)}%)`,
+  );
+}
+
+/** Apple Music Style: a soft highlight crosses each word, and the letters of
+ *  a held one lift in turn. */
+function animateAppleStyle(
+  syllable: Syllable,
+  time: number,
+  reduceMotion: boolean,
+) {
+  const [word, ...letters] = syllable.pieces;
+  const elapsed = time - syllable.start;
+  const duration = Math.max(1, syllable.end - syllable.start);
+  const { ripple } = syllable;
+  if (!ripple || !letters.length) {
+    paintAppleHighlight(word, elapsed / duration, reduceMotion ? 0 : 0.18);
+    return;
+  }
+  const letterMs = duration / letters.length;
+  const envelope =
+    smoothRamp((time - ripple.start) / 120) *
+    smoothRamp((ripple.end - time) / 120);
+  letters.forEach((letter, index) => {
+    const progress = (elapsed - index * letterMs) / letterMs;
+    paintAppleHighlight(letter, progress, reduceMotion ? 0 : 0.24);
+    if (reduceMotion) return;
+    const distance = Math.abs(elapsed - (index + 0.5) * letterMs);
+    const wave = 1 - smoothRamp(distance / Math.max(110, letterMs * 0.8));
+    write(
+      letter,
+      "translate",
+      `0 ${(-wave * envelope * 0.016).toFixed(4)}em`,
+    );
+  });
 }
 
 const playbackClocks = new WeakMap<Element, LyricAnimator>();
@@ -172,6 +229,7 @@ export class LyricAnimator {
     private line: (index: number) => HTMLElement | null,
     private reduceMotion: boolean,
     private simple = false,
+    private appleStyle = false,
   ) {
     this.ends = lyrics.lines.map(vocalEnd);
     const wake = () => {
@@ -327,6 +385,8 @@ export class LyricAnimator {
     });
     // Joined syllables are inline, so their word's box carries the motion.
     const wordMotion = Array.from(joinedWords, ([element, [start, end]]) => ({
+      start,
+      end,
       pieces: [{ element, written: new Map<string, string>() }],
       motion: new engine.Syllable(
         start,
@@ -349,8 +409,15 @@ export class LyricAnimator {
         element,
         written: new Map<string, string>(),
       }));
+      const word = node.parentElement?.dataset;
       return {
         pieces,
+        start,
+        end,
+        ripple:
+          word?.wordStart === undefined
+            ? undefined
+            : { start: Number(word.wordStart), end: Number(word.wordEnd) },
         motion: new engine.Syllable(
           start,
           end,
@@ -364,7 +431,7 @@ export class LyricAnimator {
         ),
       };
     });
-    return [...wordMotion, ...syllables];
+    return this.appleStyle ? syllables : [...wordMotion, ...syllables];
   }
   private step(seconds: number): boolean {
     const time = this.time,
@@ -373,7 +440,9 @@ export class LyricAnimator {
       // opening frames are spent building them.
       entry =
         time +
-        (this.clock && !simple && !this.reduceMotion ? ENTRY_LEAD_MS : 0);
+        (this.clock && !simple && !this.appleStyle && !this.reduceMotion
+          ? ENTRY_LEAD_MS
+          : 0);
     let moving = false;
     this.lyrics.lines.forEach((line, index) => {
       if (line.words.length) return;
@@ -408,6 +477,13 @@ export class LyricAnimator {
           // otherwise redraws mid-spring and its words jump.
           this.line(index)?.setAttribute("data-settling", "");
         }
+      }
+      if (this.appleStyle) {
+        if (!active) this.release(index, syllables);
+        else
+          for (const syllable of syllables)
+            animateAppleStyle(syllable, time, this.reduceMotion);
+        return;
       }
       let awake = false;
       for (const syllable of syllables) {
