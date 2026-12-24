@@ -712,7 +712,7 @@ export function TtmlCreator({
     contents: string,
     durationMs: number,
   ) => Promise<Lyrics>;
-  notify: (message: string, error?: boolean) => void;
+  notify: (message: string, error?: boolean, lively?: boolean) => void;
   renderPreview?: (lyrics: Lyrics, live?: Partial<AppState>) => ReactNode;
   /** Slots in the app's player bar for the waveform, speed and spectrogram
    *  button. */
@@ -5642,6 +5642,8 @@ export function TtmlCreator({
         result.status === "approved"
           ? `${result.song_title} is live on Lyssna.`
           : `${result.kind === "edit" ? "Your edit to " : ""}${result.song_title} is waiting for review on Lyssna.`,
+        false,
+        result.status === "approved",
       );
       // Published lyrics replace the draft, so the lyrics view shows them.
       // A draft edited during the upload, or another song, stays open.
@@ -5658,7 +5660,7 @@ export function TtmlCreator({
         if (!__LYSSNA_WEB__) onClose?.();
       }
     } catch (error) {
-      notify(String(error), true);
+      notify(String(error), true, true);
     } finally {
       setSubmitting(false);
     }

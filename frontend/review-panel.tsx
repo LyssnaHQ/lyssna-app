@@ -171,7 +171,8 @@ export function ReviewPanel({
   onParse: (ttml: string, durationMs: number) => Promise<Lyrics>;
   /** A decision was made or the queue changed, so waiting counts refresh. */
   onDecided: () => void;
-  notify: (message: string, error?: boolean) => void;
+  /** `lively` celebrates good news and shakes bad news. */
+  notify: (message: string, error?: boolean, lively?: boolean) => void;
   onClose: () => void;
 }) {
   const [picked, setPicked] = useState(
@@ -511,7 +512,7 @@ function ReviewDetail({
   onNavigate: (route: string) => void;
   onMenu: ReleaseMenu;
   onParse: (ttml: string, durationMs: number) => Promise<Lyrics>;
-  notify: (message: string, error?: boolean) => void;
+  notify: (message: string, error?: boolean, lively?: boolean) => void;
   onBack: () => void;
   onClose: () => void;
   onChanged: () => void;

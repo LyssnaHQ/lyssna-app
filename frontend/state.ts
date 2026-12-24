@@ -111,7 +111,8 @@ export interface AppState extends Snapshot {
   booted: boolean;
   devices: Device[];
   saved: Record<string, boolean>;
-  toast?: { message: string; error: boolean; serial: number };
+  /** A lively one celebrates good news and shakes bad news. */
+  toast?: { message: string; error: boolean; serial: number; lively?: boolean };
   pending?: { uri: string; at: number };
   /** Prior playback snapshot before an optimistic `play_requested`, restored on `play_failed`. */
   previous_playback?: {
@@ -1015,6 +1016,7 @@ export function reducer(state: AppState, action: Action): AppState {
           message: action.message,
           error: action.error,
           serial: Date.now(),
+          ...(action.lively && { lively: true }),
         },
       };
     case "toast_clear":

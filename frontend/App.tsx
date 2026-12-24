@@ -204,6 +204,7 @@ import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
 import { ConnectionPill } from "./connection-pill";
 import { NightlyDialog } from "./nightly-dialog";
+import { Confetti } from "./confetti";
 import { PulledSyncsNotice } from "./pulled-syncs-notice";
 import { GlassBackdrop } from "./liquid-glass";
 import { BrowsePage } from "./BrowsePage";
@@ -1065,8 +1066,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   const fonts = useAppFonts(state.settings);
   routeRef.current = state.route;
   const notify = useCallback(
-    (message: string, error = false) =>
-      dispatch({ type: "notice", message, error }),
+    (message: string, error = false, lively = false) =>
+      dispatch({ type: "notice", message, error, lively }),
     [],
   );
   useEffect(() => {
@@ -8096,9 +8097,12 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       )}
       {state.toast && (
         <div
+          key={state.toast.lively ? state.toast.serial : undefined}
           className={`toast ${state.toast.error ? "error" : ""}`}
+          data-lively={state.toast.lively || undefined}
           role="status"
         >
+          {state.toast.lively && !state.toast.error && <Confetti />}
           <span>{state.toast.message}</span>
           <button
             className="icon-button"

@@ -1,0 +1,56 @@
+.confetti {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: -1;
+  pointer-events: none;
+}
+.confetti i {
+  position: absolute;
+  width: 7px;
+  height: 11px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: confetti 1.1s cubic-bezier(0.15, 0.7, 0.4, 1) both;
+}
+@keyframes confetti {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y)))
+      rotate(var(--spin));
+  }
+}
+.toast.error[data-lively] {
+  animation: toast-shake 0.4s ease-in-out;
+}
+@keyframes toast-shake {
+  20%,
+  60% {
+    translate: -6px;
+  }
+  40%,
+  80% {
+    translate: 6px;
+  }
+}
+.reduce-motion .confetti {
+  display: none;
+}
+.reduce-motion .toast.error[data-lively] {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .confetti {
+    display: none;
+  }
+  .toast.error[data-lively] {
+    animation: none;
+  }
+}
