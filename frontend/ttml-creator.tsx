@@ -348,6 +348,7 @@ import {
   ROMAN_VIEWS,
   useReadings,
 } from "./creator-readings";
+import { useEmDash } from "./em-dash";
 import { usePinnedButtons, type CreatorButton } from "./creator-buttons";
 import { OffsetCalibration } from "./offset-calibration";
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
@@ -846,6 +847,7 @@ export function TtmlCreator({
   const audioDuration = audioFile?.durationMs ?? track?.duration_ms ?? 0;
   const audioInput = useRef<HTMLInputElement>(null);
   const audioRequest = useRef(0);
+  useEmDash();
   const [loadingAudio, setLoadingAudio] = useState(false);
   useLayoutEffect(() => {
     setLoadingAudio(false);

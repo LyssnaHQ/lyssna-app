@@ -208,6 +208,10 @@ const editTips = (replayOnDoubleClick: boolean): [string, ReactNode][] => [
     "Edit the selected word",
     [...caps("F2"), or, ...caps(MODIFIER), plus, ...caps("E")],
   ],
+  [
+    "Type an em dash (—)",
+    [...caps(IS_MAC ? "Option" : "Alt"), plus, ...caps("-")],
+  ],
   ["Keep or undo the edit", [...caps("Enter"), or, ...caps("Esc")]],
   ["Add a line below", caps("Enter")],
   [
