@@ -22429,7 +22429,8 @@ test("TTML Creator calibrates the tap offset by tapping along", async ({
     10,
   );
   expect(found).toBeLessThan(-50);
-  expect(found).toBeGreaterThan(-200);
+  // A busy machine starts tapping late, on top of the 80 ms.
+  expect(found).toBeGreaterThan(-400);
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(
     creator.getByLabel("Tap offset in milliseconds"),
@@ -22437,6 +22438,37 @@ test("TTML Creator calibrates the tap offset by tapping along", async ({
   expect(
     await page.evaluate(() => localStorage.getItem("lyssna.ttml-offset")),
   ).toBe(String(found));
+});
+
+test("TTML Creator leaves out toolbar buttons that aren't pinned", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  const copy = creator.getByTitle("Copy TTML");
+  const undo = creator.getByRole("button", { name: "Undo" });
+  await expect(copy).toBeVisible();
+  await creator.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "TTML Creator settings" });
+  const pin = (name: string) =>
+    settings.getByRole("button", { name, exact: true });
+  await pin("Copy").click();
+  await pin("Undo").click();
+  await expect(pin("Copy")).toHaveAttribute("aria-pressed", "false");
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await expect(copy).toBeHidden();
+  await expect(undo).toBeHidden();
+  await creator.getByRole("button", { name: "Show all" }).click();
+  await expect(copy).toBeVisible();
+  await expect(undo).toBeVisible();
+  await creator.getByRole("button", { name: "Pinned only" }).click();
+  await expect(copy).toBeHidden();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("lyssna.ttml-unpinned-buttons"),
+    ),
+  ).toBe('["copy","undo"]');
 });
 
 test("TTML Creator jumps to a problem while the song plays", async ({

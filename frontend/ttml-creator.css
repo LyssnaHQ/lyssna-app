@@ -147,6 +147,44 @@
 .ttml-isrc-match input:focus-visible {
   border-color: #f5b400;
 }
+.ttml-creator [hidden],
+.ttml-spectrum [hidden] {
+  display: none !important;
+}
+.ttml-pin {
+  display: contents;
+}
+.ttml-pins {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 420px;
+}
+.ttml-pins button {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid #ffffff1f;
+  border-radius: 999px;
+  background: transparent;
+  color: #ffffff80;
+  font-size: 12px;
+}
+.ttml-pins button span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.ttml-pins button:hover {
+  border-color: #ffffff4d;
+  color: #fff;
+}
+.ttml-pins button[aria-pressed="true"] {
+  border-color: transparent;
+  background: #ffffff24;
+  color: #fff;
+}
 .ttml-hint,
 .ttml-issues {
   margin: 0;

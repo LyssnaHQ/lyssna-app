@@ -73,6 +73,7 @@ export const CREATOR_PREFERENCES = [
   "spectrum-volume-scale",
   "spectrum-voice",
   "spectrum-zoom",
+  "unpinned-buttons",
 ].map((name) => `lyssna.ttml-${name}`);
 
 function keptSettings(current: Settings, allData: boolean) {

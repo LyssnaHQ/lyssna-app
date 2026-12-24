@@ -1,3 +1,4 @@
+import type { CreatorButton } from "./creator-buttons";
 import {
   memo,
   useCallback,
@@ -659,6 +660,7 @@ interface Drag {
 }
 
 export const TtmlSpectrogram = memo(function TtmlSpectrogram({
+  off,
   uri,
   audioId,
   covered,
@@ -683,6 +685,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   rate,
   volume,
 }: {
+  /** Buttons the listener left out of the toolbar. */
+  off: (id: CreatorButton) => boolean;
   uri: string;
   audioId?: number;
   /** A recording's heard stretches; its tiles reload as these grow. */
@@ -2081,6 +2085,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       </div>
       <div className="ttml-spectrum-tools">
         <button
+          hidden={off("everyLine")}
           className={`ttml-spectrum-tool${everyLine ? " on" : ""}`}
           aria-pressed={everyLine}
           aria-label="Show every line"
@@ -2091,6 +2096,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           <span className="ttml-label">Show every line</span>
         </button>
         <button
+          hidden={off("follow")}
           className={`ttml-spectrum-tool${follow ? " on" : ""}`}
           aria-pressed={follow}
           aria-label="Follow playback"
@@ -2101,6 +2107,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           <span className="ttml-label">Follow playback</span>
         </button>
         <button
+          hidden={off("center")}
           className={`ttml-spectrum-tool${center ? " on" : ""}`}
           aria-pressed={center}
           aria-label="Center playhead"
@@ -2111,6 +2118,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           <span className="ttml-label">Center playhead</span>
         </button>
         <button
+          hidden={off("voice")}
           className={`ttml-spectrum-tool${voiceView ? " on" : ""}`}
           aria-pressed={voiceView}
           aria-label="Voice view"
@@ -2121,6 +2129,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           <span className="ttml-label">Voice view</span>
         </button>
         <button
+          hidden={off("logPitch")}
           className={`ttml-spectrum-tool${pitchScale === "log" ? " on" : ""}`}
           aria-pressed={pitchScale === "log"}
           disabled={voiceView}
@@ -2136,6 +2145,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           <span className="ttml-label">Log pitch</span>
         </button>
         <button
+          hidden={off("logVolume")}
           className={`ttml-spectrum-tool${volumeScale === "log" ? " on" : ""}`}
           aria-pressed={volumeScale === "log"}
           aria-label="Logarithmic volume"
@@ -2147,6 +2157,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           <SlidersHorizontal size={15} />
           <span className="ttml-label">Log volume</span>
         </button>
+        <span className="ttml-pin" hidden={off("beat")}>
         <BeatControls
           uri={uri}
           audioId={audioId}
@@ -2163,7 +2174,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           ticking={ticking}
           onTick={setTicking}
         />
-        <div className="ttml-spectrum-settings">
+        </span>
+        <div className="ttml-spectrum-settings" hidden={off("colors")}>
           <button
             ref={settingsButton}
             className={`ttml-spectrum-tool${settings ? " on" : ""}`}

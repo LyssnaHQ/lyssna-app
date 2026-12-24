@@ -4,6 +4,7 @@ import {
   type CreatorAutomation,
   type CreatorAutomations,
 } from "./creator-automations";
+import { CREATOR_BUTTONS, type CreatorButton } from "./creator-buttons";
 import {
   type CSSProperties,
   Fragment,
@@ -18,6 +19,7 @@ import {
   GraduationCap,
   Keyboard,
   LayoutTemplate,
+  Pin,
   FlaskConical,
   Move,
   RotateCcw,
@@ -249,6 +251,7 @@ const ICONS = {
   Timing: Timer,
   Experimental: FlaskConical,
   Layout: LayoutTemplate,
+  Toolbar: Pin,
   Help: GraduationCap,
   Always: Keyboard,
   Moving: Move,
@@ -280,6 +283,8 @@ export function CreatorSettingsDialog({
   onForgetSplits,
   showFixSplits,
   onShowFixSplits,
+  unpinned,
+  onPin,
   assistance,
   onAssistance,
   keys,
@@ -309,6 +314,8 @@ export function CreatorSettingsDialog({
   onForgetSplits: () => void;
   showFixSplits: boolean;
   onShowFixSplits: (on: boolean) => void;
+  unpinned: ReadonlySet<CreatorButton>;
+  onPin: (ids: readonly CreatorButton[], on: boolean) => void;
   assistance: TimingAssistance;
   onAssistance: (next: TimingAssistance) => void;
   keys: KeyMap;
@@ -636,6 +643,35 @@ export function CreatorSettingsDialog({
           />
         </SettingRow>,
       ],
+    ],
+    [
+      "Settings",
+      "Toolbar",
+      CREATOR_BUTTONS.map(([group, title, buttons]) => (
+        <SettingRow
+          key={`creator-buttons-${group}`}
+          label={title}
+          help={
+            group === "files"
+              ? "Turn off buttons you don't use; Show all brings them back."
+              : undefined
+          }
+          keywords={`pin unpin hide toolbar ${buttons.map(([, label]) => label).join(" ")}`}
+        >
+          <span className="ttml-pins" role="group" aria-label={title}>
+            {buttons.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={!unpinned.has(id)}
+                onClick={() => onPin([id], unpinned.has(id))}
+              >
+                <span>{label}</span>
+              </button>
+            ))}
+          </span>
+        </SettingRow>
+      )),
     ],
     [
       "Settings",

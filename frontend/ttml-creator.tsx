@@ -23,6 +23,7 @@ import {
   ChevronDown,
   Copy,
   Download,
+  Ellipsis,
   Eye,
   FileInput,
   EyeOff,
@@ -340,6 +341,7 @@ import {
 import "./ttml-creator.css";
 import { dismissOnBackdrop } from "./backdrop";
 import { useCreatorAutomations } from "./creator-automations";
+import { usePinnedButtons, type CreatorButton } from "./creator-buttons";
 import { OffsetCalibration } from "./offset-calibration";
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
@@ -760,6 +762,13 @@ export function TtmlCreator({
   );
   const [offsetText, setOffsetText] = useState(() => String(offset));
   const [calibrating, setCalibrating] = useState(false);
+  const [touring, setTouring] = useState(false);
+  const [unpinned, pinButtons] = usePinnedButtons();
+  const [showsAll, setShowsAll] = useState(false);
+  const off = useCallback(
+    (id: CreatorButton) => unpinned.has(id) && !showsAll && !touring,
+    [unpinned, showsAll, touring],
+  );
   // The Lyrics page shifts by the listener's timing offset to match what
   // they hear; the creator follows suit so taps and its preview agree.
   const heard = state.settings.lyric_offset_ms ?? 0;
@@ -2215,7 +2224,7 @@ export function TtmlCreator({
   const [geniusOpen, setGeniusOpen] = useState(false);
   const [linkingGenius, setLinkingGenius] = useState(false);
   const geniusMenu = (
-    <span className="ttml-export ttml-genius">
+    <span className="ttml-export ttml-genius" hidden={off("genius")}>
       <button
         onClick={() => {
           if (needsSignIn()) return;
@@ -2357,6 +2366,7 @@ export function TtmlCreator({
   );
   const previewToggle = (
     <button
+      hidden={off("preview")}
       aria-pressed={previewOn}
       className={previewOn ? "active" : ""}
       title="Show this draft on the Lyrics page, even before anything is saved"
@@ -2976,6 +2986,7 @@ export function TtmlCreator({
   };
   const translateButton = (
     <button
+      hidden={off("translate")}
       onClick={() => void autoTranslate()}
       disabled={translateNote === "Translating…"}
       title="Fill empty line translations in English. Uses Genius's English translation when it has one, which sends the title and artist to Genius; Google Translate does the rest, which sends it the lyrics."
@@ -3690,6 +3701,7 @@ export function TtmlCreator({
   const splitAllButton = (
     <>
     <button
+      hidden={off("split")}
       onClick={splitAll}
       disabled={!lines.length}
       title="Split every word into syllables using its timing. Words already partly split keep their beats; very fast words and splits you saved stay as they are."
@@ -3726,6 +3738,7 @@ export function TtmlCreator({
   );
   const splitJapaneseButton = containsJapanese && (
     <button
+      hidden={off("japanese")}
       onClick={splitSymbols}
       title="Split every Japanese word into one piece per symbol. Small kana stay with the sound before them; words with a reading stay whole."
     >
@@ -3735,6 +3748,7 @@ export function TtmlCreator({
   );
   const bracketsButton = (
     <button
+      hidden={off("brackets")}
       onClick={splitBackingVocals}
       disabled={!lines.length}
       title="Move words in brackets to background vocal lines. Brackets that open a line stay."
@@ -3745,6 +3759,7 @@ export function TtmlCreator({
   );
   const clearButton = (
     <button
+      hidden={off("clearDraft")}
       className={clearArmed ? "danger" : ""}
       onClick={clearDraft}
       disabled={!lines.length && !text.trim() && !metadata}
@@ -4084,7 +4099,6 @@ export function TtmlCreator({
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const [editingKeys, setEditingKeys] = useState(false);
-  const [touring, setTouring] = useState(false);
   // The list holds still during the walkthrough so its highlights stay put.
   const touringRef = useRef(touring);
   touringRef.current = touring;
@@ -5730,7 +5744,7 @@ export function TtmlCreator({
         )}
         <div className="ttml-actions">
           <span className="ttml-saved">{savedAtText}</span>
-          <button onClick={openSaves} title="Saves and earlier versions">
+          <button hidden={off("saves")} onClick={openSaves} title="Saves and earlier versions">
             <History size={15} />
             <span className="ttml-label">Saves</span>
           </button>
@@ -5739,16 +5753,33 @@ export function TtmlCreator({
             <Settings size={15} />
             <span className="ttml-label">Settings</span>
           </button>
-          <button onClick={() => setEditingMeta(true)} title="Metadata">
+          {unpinned.size > 0 && (
+            <button
+              aria-pressed={showsAll}
+              title={
+                showsAll
+                  ? "Show only the buttons you pinned"
+                  : "Show every button for now"
+              }
+              onClick={() => setShowsAll(!showsAll)}
+            >
+              <Ellipsis size={15} />
+              <span className="ttml-label">
+                {showsAll ? "Pinned only" : "Show all"}
+              </span>
+            </button>
+          )}
+          <button hidden={off("metadata")} onClick={() => setEditingMeta(true)} title="Metadata">
             <Tags size={15} />
             <span className="ttml-label">Metadata</span>
           </button>
-          <button onClick={copy} disabled={!done} title="Copy TTML">
+          <button hidden={off("copy")} onClick={copy} disabled={!done} title="Copy TTML">
             <Copy size={15} />
             <span className="ttml-label">Copy</span>
           </button>
           {geniusMenu}
           <button
+            hidden={off("import")}
             onClick={pickImport}
             title="Import lyrics file (TTML, LRC, QRC, YRC, Lyricify Syllable or ESLyric)"
           >
@@ -5756,7 +5787,7 @@ export function TtmlCreator({
             <span className="ttml-label">Import</span>
           </button>
           {importInput}
-          <span className="ttml-export">
+          <span className="ttml-export" hidden={off("export")}>
             <button
               onClick={() => setExporting(!exporting)}
               disabled={!done}
@@ -5792,6 +5823,7 @@ export function TtmlCreator({
           {marksInstrumental &&
             here &&
             (unmarksInstrumental || !lyssnaHasLyrics) && (
+              <span className="ttml-pin" hidden={off("instrumental")}>
               <MarkInstrumental
                 track={track}
                 marked={markedInstrumental(state, track)}
@@ -5800,9 +5832,11 @@ export function TtmlCreator({
                 confirm={hasLyrics(state, track)}
                 notify={notify}
               />
+              </span>
             )}
           {!reviewingOther && (
             <>
+              <span className="ttml-pin" hidden={off("check")}>
               <FormatCheckButton
                 state={formatCheck}
                 disabled={!done}
@@ -5825,6 +5859,7 @@ export function TtmlCreator({
                 onFix={fixIssue}
                 onJump={jumpToIssue}
               />
+              </span>
               <button
                 onClick={() => void submit()}
                 disabled={
@@ -5973,6 +6008,7 @@ export function TtmlCreator({
             {(lines.length > 0 || !!text.trim()) && (
               <>
                 <button
+                  hidden={off("seed")}
                   onClick={startFromLyrics}
                   disabled={!seedable}
                   title={
@@ -6074,12 +6110,14 @@ export function TtmlCreator({
                 ms
               </label>
               <button
+                hidden={off("calibrate")}
                 onClick={() => setCalibrating(true)}
                 title="Tap along to a beat to find your offset"
               >
                 Calibrate
               </button>
               <button
+                hidden={off("romanization")}
                 className={`ttml-roman-toggle${syncRoman ? " active" : ""}`}
                 aria-pressed={syncRoman}
                 disabled={!hasAnyWordRoman}
@@ -6101,6 +6139,7 @@ export function TtmlCreator({
                 {lineTimed > 0 && lineTimed === total ? "lines timed" : "timed"}
               </span>
               <button
+                hidden={off("undo")}
                 onClick={undo}
                 title={`Undo (${MODIFIER}+Z)`}
                 aria-label="Undo"
@@ -6109,6 +6148,7 @@ export function TtmlCreator({
                 <span className="ttml-label">Undo</span>
               </button>
               <button
+                hidden={off("redo")}
                 onClick={redo}
                 title={IS_MAC ? "Redo (Cmd+Shift+Z)" : "Redo (Ctrl+Y)"}
                 aria-label="Redo"
@@ -6117,6 +6157,7 @@ export function TtmlCreator({
                 <span className="ttml-label">Redo</span>
               </button>
               <button
+                hidden={off("clearTiming")}
                 onClick={() => setLines(clearAll(lines))}
                 disabled={!done}
                 title="Clear every timing"
@@ -6127,6 +6168,7 @@ export function TtmlCreator({
               </button>
               {!reviewing && (
                 <button
+                  hidden={off("autoFetch")}
                   onClick={autoFetch}
                   disabled={!here || resettingSource || fetching || autoFetching}
                   aria-busy={autoFetching}
@@ -6150,6 +6192,7 @@ export function TtmlCreator({
                 </button>
               )}
               <button
+                hidden={off("source")}
                 onClick={() => void resetToSource()}
                 disabled={(!here && !reviewing) || resettingSource}
                 aria-busy={resettingSource}
@@ -6174,6 +6217,7 @@ export function TtmlCreator({
             <div className="ttml-write-actions">
               <div className="ttml-row">
                 <button
+                  hidden={off("seed")}
                   onClick={startFromLyrics}
                   disabled={!seedable}
                   title={
@@ -6185,7 +6229,7 @@ export function TtmlCreator({
                   Start from current lyrics
                 </button>
                 {clearButton}
-                <button onClick={openText}>
+                <button hidden={off("text")} onClick={openText}>
                   <Type size={15} />
                   Edit as text
                 </button>
@@ -6204,6 +6248,7 @@ export function TtmlCreator({
                   Word romanization
                 </button>
                 <button
+                  hidden={off("romanize")}
                   onClick={() => void autoRomanize()}
                   disabled={romanNote === "Romanizing…"}
                   title="Fill empty word readings for lyrics in any non-Latin script. Uses Genius's romanized lyrics when it has them and you are signed in to Lyssna, which sends the title and artist to Lyssna and Genius."
@@ -6302,6 +6347,7 @@ export function TtmlCreator({
               <span className="ttml-edit-tools">
                 {previewToggle}
                 <button
+                  hidden={off("seed")}
                   onClick={startFromLyrics}
                   disabled={!seedable}
                   title={
@@ -6313,7 +6359,7 @@ export function TtmlCreator({
                   Start from current lyrics
                 </button>
                 {clearButton}
-                <button onClick={openText}>
+                <button hidden={off("text")} onClick={openText}>
                   <Type size={15} />
                   Edit as text
                 </button>
@@ -6321,6 +6367,7 @@ export function TtmlCreator({
                 {splitAllButton}
                 {splitJapaneseButton}
                 <button
+                  hidden={off("romanize")}
                   onClick={() => void autoRomanize()}
                   disabled={romanNote === "Romanizing…"}
                   title="Fill empty word readings for lyrics in any non-Latin script. Uses Genius's romanized lyrics when it has them and you are signed in to Lyssna, which sends the title and artist to Lyssna and Genius."
@@ -7064,6 +7111,7 @@ export function TtmlCreator({
       )}
       {spectral && (
         <TtmlSpectrogram
+          off={off}
           key={shownAudioId}
           uri={track.uri}
           audioId={shownAudioId}
@@ -7420,6 +7468,8 @@ export function TtmlCreator({
           }}
           assistance={assistance}
           onAssistance={setAssistance}
+          unpinned={unpinned}
+          onPin={pinButtons}
           keys={keys}
           onChange={changeKeys}
           onClose={() => setEditingKeys(false)}

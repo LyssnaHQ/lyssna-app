@@ -53,6 +53,10 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   "creator-auto-format": { revision: 1 },
   "creator-auto-explicit": { revision: 1 },
   "creator-auto-pause": { revision: 1 },
+  "creator-buttons-files": { revision: 1 },
+  "creator-buttons-timing": { revision: 1 },
+  "creator-buttons-editing": { revision: 1 },
+  "creator-buttons-spectrogram": { revision: 1 },
 };
 
 type Store = { read: Record<string, number>; expires: Record<string, number> };
