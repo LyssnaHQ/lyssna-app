@@ -42,6 +42,9 @@ pub struct Story {
     /// The song the story plays; stories sharing a group keep it playing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<Song>,
+    /// The story's sound when it is no song of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_group: Option<String>,
     pub lines: Vec<Line>,
@@ -94,6 +97,9 @@ pub struct Quiz {
     pub reveal: Vec<Line>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<u64>,
+    /// Plays once the listener has answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reveal_song: Option<Song>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<u64>,
 }
@@ -177,6 +183,38 @@ pub fn is_preview(url: &str) -> bool {
     url.strip_prefix(PREVIEWS).is_some_and(|id| {
         !id.is_empty() && id.len() <= 80 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
     })
+}
+
+/// A story's own sound: a preview, or one made for the campaign.
+pub fn is_story_sound(url: &str) -> bool {
+    is_preview(url)
+        || url
+            .strip_prefix("https://campaigns-service.spotifycdn.com/wrapped-")
+            .and_then(|rest| rest.split_once("/tracks/"))
+            .is_some_and(|(year, name)| {
+                year.len() == 4
+                    && year.bytes().all(|byte| byte.is_ascii_digit())
+                    && name.strip_suffix(".mp3").is_some_and(|name| {
+                        !name.is_empty()
+                            && name
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+                    })
+            })
+}
+
+pub fn story_sound(url: &str) -> Result<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Read;
+    anyhow::ensure!(is_story_sound(url), "Not a Wrapped sound");
+    let mut bytes = Vec::new();
+    crate::auth::http_client()?
+        .get(url)
+        .send()?
+        .error_for_status()?
+        .take(PREVIEW_LIMIT)
+        .read_to_end(&mut bytes)?;
+    Ok(format!("data:audio/mpeg;base64,{}", STANDARD.encode(bytes)))
 }
 
 /// Where the clip a story plays starts in its song, so Lyssna can play the
@@ -665,6 +703,18 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
             song.preview = field_text(audio, 1).map(str::to_owned);
             Some(song)
         }),
+        audio_url: audio
+            .as_deref()
+            .filter(|audio| {
+                field(audio, 7)
+                    .and_then(message)
+                    .as_deref()
+                    .and_then(song)
+                    .is_none()
+            })
+            .and_then(|audio| field_text(audio, 1))
+            .filter(|url| is_story_sound(url))
+            .map(str::to_owned),
         audio_group: audio
             .as_deref()
             .and_then(|audio| field_text(audio, 2))
@@ -746,6 +796,7 @@ fn story(layout: &[(u64, Value)]) -> Option<Story> {
     story.facts = facts;
     let empty = story.lines.is_empty()
         && story.audio.is_none()
+        && story.audio_url.is_none()
         && story.songs.is_empty()
         && story.pictures.is_empty()
         && story.number.is_none()
@@ -972,6 +1023,7 @@ fn choice_quiz(fields: &[(u64, Value)], story: &mut Story) -> Option<Quiz> {
         reveal,
         before: None,
         after: None,
+        reveal_song: None,
     })
 }
 
@@ -1023,6 +1075,11 @@ fn age_quiz(fields: &[(u64, Value)], story: &mut Story) -> Option<Quiz> {
         reveal,
         before: Some(*before),
         after: Some(*after),
+        reveal_song: field(fields, 7).and_then(message).and_then(|audio| {
+            let mut song = song(&field(&audio, 7).and_then(message)?)?;
+            song.preview = field_text(&audio, 1).map(str::to_owned);
+            Some(song)
+        }),
     })
 }
 
@@ -1350,6 +1407,23 @@ mod tests {
     }
 
     #[test]
+    fn only_spotifys_story_sounds_are_fetched() {
+        let cdn = "https://campaigns-service.spotifycdn.com";
+        assert!(is_story_sound(&format!(
+            "{cdn}/wrapped-2026/tracks/time-machine-intro-eaa8.mp3"
+        )));
+        assert!(is_story_sound("https://p.scdn.co/mp3-preview/abc"));
+        for url in [
+            format!("{cdn}/wrapped-2026/tracks/../secret.mp3"),
+            format!("{cdn}/wrapped-26/tracks/a.mp3"),
+            format!("{cdn}.example.com/wrapped-2026/tracks/a.mp3"),
+            "http://p.scdn.co/mp3-preview/abc".into(),
+        ] {
+            assert!(!is_story_sound(&url), "{url}");
+        }
+    }
+
+    #[test]
     fn a_listening_age_quiz_knows_its_answer() {
         let button = |words: &str| {
             [
@@ -1374,6 +1448,22 @@ mod tests {
             bytes(1, &flow),
             bytes(2, &single("You took decades off", 5)),
             number(3, 35),
+            bytes(
+                7,
+                &[
+                    bytes(1, b"https://p.scdn.co/mp3-preview/age"),
+                    bytes(
+                        7,
+                        &[
+                            bytes(1, b"Midnight City"),
+                            bytes(2, b"M83"),
+                            bytes(3, b"spotify:track:0j2T0R9dR9qdJYsB7ciXhf"),
+                        ]
+                        .concat(),
+                    ),
+                ]
+                .concat(),
+            ),
         ]
         .concat();
         let wrapped = parse_feed(&layout("listening-age-2", template));
@@ -1394,6 +1484,12 @@ mod tests {
         );
         assert_eq!(quiz.answer, Some(0));
         assert_eq!((quiz.before, quiz.after), (Some(51), Some(35)));
+        let song = quiz.reveal_song.as_ref().unwrap();
+        assert_eq!(song.title, "Midnight City");
+        assert_eq!(
+            song.preview.as_deref(),
+            Some("https://p.scdn.co/mp3-preview/age")
+        );
         assert_eq!(texts(&quiz.right), ["You got it"]);
         assert_eq!(texts(&quiz.wrong), ["Not quite"]);
         assert_eq!(texts(&quiz.reveal), ["You took decades off"]);
