@@ -15676,8 +15676,7 @@ test("Your Library lists saved albums and followed artists", async ({
 test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   page,
 }) => {
-  await startClient(page);
-  await page.evaluate(() => {
+  await page.addInitScript(() => {
     const host = window as any;
     host.__lyssnaAccount = { id: "me", role: "user" };
     host.__acknowledged = [];
@@ -15722,14 +15721,26 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
         return null;
       }
       if (path === `/v1/submissions/${submission.id}`) return submission;
-      if (path === `/v1/submissions/${submission.id}/comments`) return [];
+      if (path === `/v1/submissions/${submission.id}/comments`)
+        return method === "post"
+          ? {
+              id: "c1",
+              author_id: "me",
+              author_name: "Me",
+              body: body.body,
+              created_at: "2026-12-02T10:00:00Z",
+            }
+          : [];
       if (path === "/v1/revisions/rev1/ttml")
         return '<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="0:01.000" end="0:02.000">Line</p></div></body></tt>';
       if (path === "/v1/users/rev")
         return { username: "Reviewer", avatar_url: null };
       return null;
     };
-    host.__clientTest.whatsNew = [];
+  });
+  await startClient(page);
+  await page.evaluate(() => {
+    (window as any).__clientTest.whatsNew = [];
   });
   await page.getByRole("button", { name: "What's New" }).click();
   const panel = page.locator(".whats-new-panel");
@@ -15740,7 +15751,7 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
     panel.getByRole("region", { name: "Changes requested" }),
   ).toContainText("Bling-Bang-Bang-Born");
   await panel
-    .getByRole("button", { name: /Acknowledge reviewer comment/ })
+    .getByRole("button", { name: "Mark Otonoke as read" })
     .click();
   await expect(tab).toHaveText("Sync feedback");
   expect(await page.evaluate(() => (window as any).__acknowledged)).toEqual([
@@ -15749,6 +15760,11 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   await panel.getByRole("button", { name: /Bling-Bang-Bang-Born/ }).click();
   await expect(panel).toContainText("Line two starts early at");
   await expect(panel.getByRole("button", { name: "Reviewer" })).toBeVisible();
+  const reply = panel.getByRole("textbox", { name: "Reply to the reviewer" });
+  await reply.fill("Fixed it, thanks!");
+  await reply.press("Enter");
+  await expect(panel.locator("article")).toContainText("Fixed it, thanks!");
+  await expect(reply).toHaveValue("");
   await page.screenshot({
     path: "target/diagnostics/sync-feedback.png",
   });

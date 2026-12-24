@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -31,6 +32,13 @@ import {
   type LyssnaNotification,
 } from "./lyssna-notifications";
 import {
+  NOTE_LIMIT,
+  readReviewDraftText,
+  reviewDraftKeys,
+  saveReviewDraftText,
+} from "./review-draft-storage";
+import {
+  addReviewComment,
   decisionLabel,
   peekReviewCover,
   rememberSubmissionSong,
@@ -38,6 +46,7 @@ import {
   reviewSubmission,
   revisionTtml,
   reviewSong,
+  type ReviewComment,
   type ReviewSubmission,
 } from "./review-api";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
@@ -460,6 +469,82 @@ function FeedbackCover({
         <Cover images={shown ?? []} className="review-cover" />
       )}
     </span>
+  );
+}
+
+function FeedbackReply({
+  submission,
+  account,
+  onSent,
+}: {
+  submission: ReviewSubmission;
+  account: string;
+  onSent: (comment: ReviewComment) => void;
+}) {
+  const { replyKey } = useMemo(
+    () => reviewDraftKeys(submission, account),
+    [submission, account],
+  );
+  const [text, setText] = useState(() => readReviewDraftText(replyKey));
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const send = async () => {
+    const body = text.trim();
+    if (!body || sending) return;
+    setSending(true);
+    setError("");
+    try {
+      const comment = await addReviewComment(submission.id, body);
+      saveReviewDraftText(replyKey, "", text);
+      setText("");
+      onSent(comment);
+    } catch (why) {
+      setError(why instanceof Error ? why.message : String(why));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <>
+      <form
+        className="whats-new-reply"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        <textarea
+          aria-label="Reply to the reviewer"
+          placeholder="Reply to the reviewer"
+          rows={1}
+          maxLength={NOTE_LIMIT}
+          value={text}
+          readOnly={sending}
+          onChange={(event) => {
+            setText(event.target.value);
+            saveReviewDraftText(replyKey, event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "Enter" ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing
+            )
+              return;
+            event.preventDefault();
+            void send();
+          }}
+        />
+        <button type="submit" disabled={sending || !text.trim()}>
+          <span>{sending ? "Sending…" : "Send"}</span>
+        </button>
+      </form>
+      {error && (
+        <p className="review-notice" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -1028,6 +1113,24 @@ function SyncFeedback({
                     </p>
                   )}
               </section>
+              <FeedbackReply
+                key={submission.id}
+                submission={submission}
+                account={submission.submitter_id}
+                onSent={(comment) =>
+                  setDetail(
+                    (open) =>
+                      open && {
+                        ...open,
+                        comments: open.comments.some(
+                          (each) => each.id === comment.id,
+                        )
+                          ? open.comments
+                          : [...open.comments, comment],
+                      },
+                  )
+                }
+              />
             </>
           )}
           {detailError && (
