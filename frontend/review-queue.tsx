@@ -7,7 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { Ellipsis, Eye, EyeOff, MessageCircle } from "lucide-react";
+import { Ellipsis, MessageCircle } from "lucide-react";
 import { Cover } from "./components";
 import {
   isReviewerNotification,
@@ -301,7 +301,6 @@ export function ReviewQueue({
     ignoredReviews.subscribe,
     ignoredReviews.all,
   );
-  const [showIgnored, setShowIgnored] = useState(false);
   const [menu, setMenu] = useState<{
     id: string;
     right: number;
@@ -337,16 +336,16 @@ export function ReviewQueue({
     return activity(item.id)?.mine || notices.about.has(item.id);
   };
   const all = [...(data?.pending ?? []), ...(data?.changes ?? [])];
-  const hidden = all.filter((item) => ignored[item.id]).length;
+  const hidden = all.filter((item) => ignored[item.id]);
   const shown = (items: ReviewSubmission[]) =>
-    items.filter((item) => showIgnored || !ignored[item.id]);
+    items.filter((item) => !ignored[item.id]);
   const pending = shown(data?.pending ?? []);
-  const isMine = (item: ReviewSubmission) => !ignored[item.id] && started(item);
   const groups: [string, ReviewSubmission[], boolean?][] = [
-    ["Reviews to check", pending.filter(isMine)],
-    ["Priority", pending.filter((item) => item.priority && !isMine(item))],
-    ["Backlog", pending.filter((item) => !item.priority && !isMine(item))],
+    ["Reviews to check", pending.filter(started)],
+    ["Priority", pending.filter((item) => item.priority && !started(item))],
+    ["Backlog", pending.filter((item) => !item.priority && !started(item))],
     ["Changes requested", shown(data?.changes ?? []), true],
+    ["Ignored", hidden, true],
   ];
   return (
     <div className="sidebar-tab" hidden={!active}>
@@ -356,9 +355,9 @@ export function ReviewQueue({
         </p>
       )}
       {!data && !error && <SongSkeleton rows={6} />}
-      {data && !groups.some(([, items]) => items.length) && (
+      {data && all.length === hidden.length && (
         <p className="review-empty">
-          {hidden
+          {hidden.length
             ? "Nothing here you haven't ignored."
             : "Nothing waiting here."}
         </p>
@@ -421,16 +420,6 @@ export function ReviewQueue({
               </ul>
             </SidebarGroup>
           ),
-      )}
-      {hidden > 0 && (
-        <button
-          type="button"
-          className="sidebar-text-button"
-          onClick={() => setShowIgnored(!showIgnored)}
-        >
-          {showIgnored ? <EyeOff size={15} /> : <Eye size={15} />}
-          <span>{showIgnored ? "Hide ignored" : `Show ${hidden} ignored`}</span>
-        </button>
       )}
       {menu &&
         createPortal(

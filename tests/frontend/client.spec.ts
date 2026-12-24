@@ -20820,7 +20820,7 @@ test("reviewers ignore submissions for good with a reason", async ({
   await page.reload();
   await expect(button).toHaveAccessibleName("Lyssna, 1 waiting for review");
   await button.click();
-  await panel.getByRole("button", { name: "Show 1 ignored" }).click();
+  await panel.getByRole("button", { name: "Ignored 1" }).click();
   await expect(panel).toContainText("Ignored: Don't know the language");
   await panel
     .getByRole("listitem")
