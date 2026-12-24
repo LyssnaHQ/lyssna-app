@@ -1546,6 +1546,16 @@ fn is_id(text: &str) -> bool {
         })
 }
 
+fn page_parameter(key: &str, value: &str) -> bool {
+    match key {
+        "limit" => value
+            .parse::<u16>()
+            .is_ok_and(|limit| (1..=200).contains(&limit)),
+        "offset" => value.parse::<u32>().is_ok_and(|offset| offset <= 100_000),
+        _ => false,
+    }
+}
+
 /// Checks a request against the few the Review tab and What's New's Sync
 /// feedback need, so the command can't be steered at the rest of the API.
 fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
@@ -1573,18 +1583,37 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
                 _ => false,
             })
         }
+        (ReviewMethod::Get, ["v1", "submissions", "pending"]) => {
+            query.iter().all(|(key, value)| page_parameter(key, value))
+        }
         (ReviewMethod::Get, ["v1", "submissions" | "songs" | "revisions", id]) => {
             plain && is_id(id)
         }
         (ReviewMethod::Get, ["v1", "submissions"]) => {
             query.len() == 3
-                && parameter("status") == Some("all")
+                && matches!(parameter("status"), Some("all" | "open"))
                 && parameter("limit")
                     .and_then(|value| value.parse::<u16>().ok())
                     .is_some_and(|limit| (1..=200).contains(&limit))
                 && parameter("offset")
                     .and_then(|value| value.parse::<u32>().ok())
                     .is_some_and(|offset| offset <= 100_000)
+        }
+        (ReviewMethod::Get, ["v1", "sync-queue"]) => {
+            query.iter().all(|(key, value)| match key.as_str() {
+                "pool" => matches!(value.as_str(), "0" | "1" | "2" | "3"),
+                "hidden" => value == "true",
+                _ => page_parameter(key, value),
+            })
+        }
+        (ReviewMethod::Post, ["v1", "sync-queue", "claims"]) => plain,
+        (ReviewMethod::Delete, ["v1", "sync-queue", "claims", id]) => plain && is_id(id),
+        (ReviewMethod::Put | ReviewMethod::Delete, ["v1", "sync-queue", "high-quality", isrc]) => {
+            plain
+                && isrc.len() == 12
+                && isrc
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
         }
         (ReviewMethod::Get, ["v1", "me", list @ ("submissions" | "notifications")]) => {
             query.iter().all(|(key, value)| match key.as_str() {
@@ -1710,8 +1739,9 @@ pub fn review(
     Ok(response.json()?)
 }
 
-/// Checks a review event stream against the two the Review tab follows: every
-/// review lock for the queue, and one submission's lock while it is open.
+/// Checks an event stream against those the Lyssna sidebar follows: every
+/// review lock for the queue, one submission's lock while it is open, and
+/// changes to the wanted songs.
 fn review_stream(path: &str) -> Result<Url> {
     let url = Url::parse(&format!("{API}{path}")).context("Invalid review stream")?;
     ensure!(
@@ -1722,7 +1752,7 @@ fn review_stream(path: &str) -> Result<Url> {
     );
     let parts: Vec<&str> = url.path().trim_start_matches('/').split('/').collect();
     let allowed = match parts.as_slice() {
-        ["v1", "queue", "events"] => true,
+        ["v1", "queue" | "sync-queue", "events"] => true,
         ["v1", "submissions", id, "review-lock", "events"] => is_id(id),
         _ => false,
     };
@@ -2283,6 +2313,38 @@ mod tests {
             &format!("/v1/submissions/{id}/comments")
         ));
         assert!(!ok(ReviewMethod::Get, "/v1/queue?lane=links"));
+        assert!(ok(
+            ReviewMethod::Get,
+            "/v1/submissions?status=open&limit=200&offset=0"
+        ));
+        assert!(!ok(
+            ReviewMethod::Get,
+            "/v1/submissions?status=rejected&limit=200&offset=0"
+        ));
+        assert!(ok(
+            ReviewMethod::Get,
+            "/v1/submissions/pending?limit=100&offset=100"
+        ));
+        assert!(!ok(ReviewMethod::Get, "/v1/submissions/pending?user=me"));
+        assert!(ok(
+            ReviewMethod::Get,
+            "/v1/sync-queue?pool=3&offset=30&limit=30&hidden=true"
+        ));
+        assert!(!ok(ReviewMethod::Get, "/v1/sync-queue?pool=4"));
+        assert!(ok(ReviewMethod::Post, "/v1/sync-queue/claims"));
+        assert!(ok(
+            ReviewMethod::Delete,
+            &format!("/v1/sync-queue/claims/{id}")
+        ));
+        assert!(!ok(ReviewMethod::Delete, "/v1/sync-queue/claims/all"));
+        assert!(ok(
+            ReviewMethod::Put,
+            "/v1/sync-queue/high-quality/USUM72012345"
+        ));
+        assert!(!ok(
+            ReviewMethod::Put,
+            "/v1/sync-queue/high-quality/usum72012345"
+        ));
         assert!(!ok(ReviewMethod::Get, "/v1/queue?limit=5000"));
         assert!(!ok(ReviewMethod::Get, "/v1/me"));
         assert!(ok(ReviewMethod::Get, "/v1/me/submissions?limit=200"));
@@ -2360,9 +2422,10 @@ mod tests {
     }
 
     #[test]
-    fn review_streams_are_the_lock_streams_only() {
+    fn only_the_sidebar_event_streams_are_followed() {
         let id = "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
         assert!(review_stream("/v1/queue/events").is_ok());
+        assert!(review_stream("/v1/sync-queue/events").is_ok());
         assert!(review_stream(&format!("/v1/submissions/{id}/review-lock/events")).is_ok());
         assert!(review_stream("/v1/queue/events?x=1").is_err());
         assert!(review_stream("/v1/imports/x/events").is_err());
