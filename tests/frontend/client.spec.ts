@@ -26246,9 +26246,10 @@ test("TTML Creator word menu splits words and moves them to new lines", async ({
   await expect(creator.getByRole("status")).toContainText(
     "Nothing to romanize",
   );
-  await creator
-    .getByRole("button", { name: "Romanization", exact: true })
-    .click();
+  const view = creator.getByRole("combobox", { name: "Romanization" });
+  await view.selectOption("inline");
+  await expect(creator.locator(".ttml-piece.plain")).toHaveText(["jasuto"]);
+  await view.selectOption("replace");
   await expect(
     creator.locator(".ttml-word", { hasText: "jasuto" }),
   ).toHaveCount(1);
@@ -30797,4 +30798,64 @@ test("TTML Creator spectrogram picks, merges and opens options for words", async
       ),
     )
     .toEqual(expect.arrayContaining(["seek", "play"]));
+});
+
+test("TTML Creator shows worked-out readings under words or in their place", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await page.evaluate(() => {
+    const client = (window as any).__clientTest;
+    client.answers = {
+      ...client.answers,
+      romanize_lyrics: [
+        {
+          text: "yoru ni yeah",
+          words: ["yoru", " ni", " yeah"].map((text, from) => ({
+            text,
+            start_ms: 0,
+            end_ms: 0,
+            from,
+            estimated: false,
+          })),
+        },
+      ],
+    };
+  });
+  const creator = await openTtmlCreator(page);
+  await creator.getByLabel("Lyric file to import").setInputFiles({
+    name: "song.qrc",
+    mimeType: "text/plain",
+    buffer: Buffer.from("[300,2200]夜 (300,500)に (800,700)yeah (1500,1000)"),
+  });
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  await panel.getByRole("button", { name: "Follow playback" }).click();
+  await panel.locator(".ttml-spectrum-plot").hover();
+  for (let turn = 0; turn < 6; turn++) await page.mouse.wheel(0, -2000);
+  const view = creator.getByRole("combobox", { name: "Romanization" });
+  const words = creator.locator(".ttml-word");
+  await view.selectOption("inline");
+  await expect(words).toHaveText(["夜", "に", "yeah"]);
+  await expect(creator.locator(".ttml-piece.plain")).toHaveText(["yoru", "ni"]);
+  await expect(panel.locator(".ttml-spectrum-word small")).toHaveText([
+    "yoru",
+    "ni",
+  ]);
+  await view.selectOption("replace");
+  await expect(words).toHaveText(["yoru", "ni", "yeah"]);
+  await expect(panel.locator(".ttml-spectrum-word span")).toHaveText([
+    "yoru",
+    "ni",
+    "yeah",
+  ]);
+  await words.first().dblclick();
+  const edit = creator.getByLabel("Edit the reading of 夜");
+  await edit.fill("yo");
+  await edit.press("Enter");
+  await expect(words.first()).toHaveText("yo");
+  await expect(words.first()).toHaveAttribute("title", "夜");
+  await view.selectOption("off");
+  await expect(words).toHaveText(["夜", "に", "yeah"]);
 });

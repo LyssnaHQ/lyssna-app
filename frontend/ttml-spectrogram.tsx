@@ -1,4 +1,5 @@
 import type { CreatorButton } from "./creator-buttons";
+import type { RomanView } from "./creator-readings";
 import { readSpectrumView, saveSpectrumView } from "./spectrum-view";
 import {
   memo,
@@ -692,6 +693,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   cursor,
   picked,
   group,
+  romanView,
+  readings,
   onSeek,
   onLines,
   onCursor,
@@ -722,6 +725,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   picked: ReadonlySet<number>;
   /** Words picked with Ctrl or Shift. */
   group: Cursor[];
+  romanView: RomanView;
+  readings?: string[][];
   onSeek: (ms: number) => void;
   onLines: (lines: CreatorLine[]) => void;
   onCursor: (at: Cursor) => void;
@@ -1970,13 +1975,18 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
                   kind: lanes[lineIndex].kind,
                   at: { line: lineIndex, unit: 0 },
                   text: line.units
-                    .map((unit, index) =>
-                      index && !unit.joined ? ` ${unit.text}` : unit.text,
-                    )
+                    .map((unit, index) => {
+                      const text =
+                        (romanView === "replace" &&
+                          readings?.[lineIndex]?.[index]) ||
+                        unit.text;
+                      return index && !unit.joined ? ` ${text}` : text;
+                    })
                     .join(""),
                   start: span.start,
                   end: span.end,
-                  roman: line.romanization,
+                  roman:
+                    romanView === "replace" ? undefined : line.romanization,
                   chosen,
                   current: false,
                   whole: true,
@@ -1997,10 +2007,18 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
                     lanes[lineIndex].lane,
                   kind: lanes[lineIndex].kind,
                   at: { line: lineIndex, unit: unitIndex },
-                  text: unit.text,
+                  text:
+                    (romanView === "replace" &&
+                      readings?.[lineIndex]?.[unitIndex]) ||
+                    unit.text,
                   start: unit.start,
                   end: unit.end,
-                  roman: unit.roman,
+                  roman:
+                    romanView === "off"
+                      ? unit.roman
+                      : romanView === "inline"
+                        ? readings?.[lineIndex]?.[unitIndex]
+                        : undefined,
                   chosen,
                   current:
                     lineIndex === cursor.line && unitIndex === cursor.unit,
@@ -2016,6 +2034,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       cursor.line,
       cursor.unit,
       picked,
+      romanView,
+      readings,
       fromMs,
       toMs,
     ],

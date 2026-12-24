@@ -871,6 +871,10 @@
      words beside it and the chip keeps clear of the time pills. */
   height: 1.2em;
 }
+.ttml-piece.plain {
+  padding: 0 2px;
+  background: none;
+}
 .ttml-piece.live {
   background: #1ed76066;
   color: #fff;
@@ -1294,9 +1298,27 @@
   color: #000;
   background: #ffffffd9;
 }
-.ttml-creator .ttml-roman-toggle.active {
-  color: #000;
-  background: #ffffffd9;
+.ttml-roman-view {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ttml-roman-view select {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #ffffff1a;
+  border-radius: 7px;
+  color: #f3f3f3;
+  background: #1d1d1d;
+  font: inherit;
+}
+.ttml-roman-view select:disabled {
+  opacity: 0.5;
+}
+.ttml-roman-view[hidden] {
+  display: none;
 }
 .ttml-saved {
   align-self: center;

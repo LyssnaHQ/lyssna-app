@@ -188,7 +188,6 @@ import {
   splitReadings,
   romanParts,
   romanPieces,
-  hasWordRoman,
   parseText,
   unknownSections,
   previousCursor,
@@ -341,6 +340,12 @@ import {
 import "./ttml-creator.css";
 import { dismissOnBackdrop } from "./backdrop";
 import { useCreatorAutomations } from "./creator-automations";
+import {
+  canShowReadings,
+  parseRomanView,
+  ROMAN_VIEWS,
+  useReadings,
+} from "./creator-readings";
 import { usePinnedButtons, type CreatorButton } from "./creator-buttons";
 import { OffsetCalibration } from "./offset-calibration";
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
@@ -2884,9 +2889,11 @@ export function TtmlCreator({
     setCursor((cursor) => clampCursor(next, cursor));
   };
   const [romanNote, setRomanNote] = useState("");
-  const [syncRoman, setSyncRoman] = useState(
-    () => readStorage(SYNC_ROMAN_KEY) === "1",
+  const [romanView, setRomanView] = useState(() =>
+    parseRomanView(readStorage(SYNC_ROMAN_KEY)),
   );
+  const syncRoman = romanView === "replace";
+  const readings = useReadings(lines, romanView !== "off");
   const romanJob = useRef(0);
   const autoRomanize = async () => {
     const job = ++romanJob.current;
@@ -3731,7 +3738,7 @@ export function TtmlCreator({
     notify(`Split Japanese words per symbol. ${MODIFIER}+Z undoes it.`);
   };
   const containsJapanese = useMemo(() => hasJapanese(lines), [lines]);
-  const hasAnyWordRoman = useMemo(() => lines.some(hasWordRoman), [lines]);
+  const hasReadings = useMemo(() => canShowReadings(lines), [lines]);
   const savedAtText = useMemo(
     () => (savedAt ? `Saved ${savedLabel(savedAt)}` : "Not saved yet"),
     [savedAt],
@@ -6158,24 +6165,35 @@ export function TtmlCreator({
               >
                 Calibrate
               </button>
-              <button
+              <label
                 hidden={off("romanization")}
-                className={`ttml-roman-toggle${syncRoman ? " active" : ""}`}
-                aria-pressed={syncRoman}
-                disabled={!hasAnyWordRoman}
-                onClick={() => {
-                  setSyncRoman(!syncRoman);
-                  writeStorage(SYNC_ROMAN_KEY, syncRoman ? null : "1");
-                }}
+                className="ttml-roman-view"
                 title={
-                  hasAnyWordRoman
-                    ? "Show each word's romanization instead of its text"
-                    : "Fill in word readings or use Auto romanize first"
+                  hasReadings
+                    ? "Show readings under the words or in their place"
+                    : "These lyrics are already in Latin letters"
                 }
               >
-                <Languages size={15} />
-                Romanization
-              </button>
+                <Languages size={15} aria-hidden="true" />
+                <span>Romanization</span>
+                <select
+                  aria-label="Romanization"
+                  value={romanView}
+                  disabled={!hasReadings}
+                  onChange={(event) => {
+                    const view = parseRomanView(event.target.value);
+                    setRomanView(view);
+                    writeStorage(SYNC_ROMAN_KEY, view === "off" ? null : view);
+                    setInline(null);
+                  }}
+                >
+                  {ROMAN_VIEWS.map(([view, label]) => (
+                    <option key={view} value={view}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <span className="ttml-progress">
                 {done}/{total}{" "}
                 {lineTimed > 0 && lineTimed === total ? "lines timed" : "timed"}
@@ -6944,9 +6962,12 @@ export function TtmlCreator({
                                 (unit.end ?? 0) > liveWord.start));
                           // In the romanization view the reading is what's
                           // on screen, so that's what gets edited.
-                          const editsReading = syncRoman && !!unit.roman;
+                          const lineReadings = readings?.[lineIndex];
+                          const reading = lineReadings?.[unitIndex];
+                          const editsReading =
+                            syncRoman && !!(unit.roman || reading);
                           const shownText = editsReading
-                            ? unit.roman!
+                            ? unit.roman || reading!
                             : unit.text;
                           if (
                             inline?.line === lineIndex &&
@@ -7059,22 +7080,28 @@ export function TtmlCreator({
                                 className={`ttml-word${voiceClass(WORD_VOICE_CLASS, unitVoices[lineIndex]?.[unitIndex] ?? -1)}${wordRgb(at) ? " voiced" : ""}`}
                                 style={voiceStyle(wordRgb(at))}
                                 title={
-                                  syncRoman && unit.roman
-                                    ? unit.text
-                                    : undefined
+                                  syncRoman && reading ? unit.text : undefined
                                 }
                               >
                                 {syncRoman && parts.length > 1
                                   ? pieces
-                                  : syncRoman && unit.roman
-                                    ? unit.roman
-                                    : unit.text}
+                                  : (syncRoman && reading) || unit.text}
                               </span>
                               {!syncRoman &&
                                 (parts.length > 1 ||
-                                  lineHasSplitReading[lineIndex]) &&
+                                  lineHasSplitReading[lineIndex] ||
+                                  lineReadings?.some(Boolean)) &&
                                 (parts.length > 1 ? (
                                   pieces
+                                ) : reading ? (
+                                  <span className="ttml-pieces">
+                                    <span
+                                      className="ttml-piece plain"
+                                      dir="auto"
+                                    >
+                                      {reading}
+                                    </span>
+                                  </span>
                                 ) : (
                                   <span
                                     className="ttml-pieces"
@@ -7169,6 +7196,8 @@ export function TtmlCreator({
           cursor={cursor}
           picked={picked}
           group={group}
+          romanView={romanView}
+          readings={readings}
           onSeek={seekTimeline}
           onLines={setLines}
           onCursor={setCursor}
