@@ -4102,21 +4102,21 @@ small {
   transform-origin: center 75%;
 }
 .lyric-line:not(.opposite, [dir="rtl"])
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:first-child
   > .lyric-word[data-joined-script],
 .lyric-line[dir="rtl"]:not(.opposite)
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:last-child
   > .lyric-word[data-joined-script] {
   transform-origin: left 75%;
 }
 .lyric-line.opposite:not([dir="rtl"])
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:last-child
   > .lyric-word[data-joined-script],
 .lyric-line[dir="rtl"].opposite
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:first-child
   > .lyric-word[data-joined-script] {
   transform-origin: right 75%;
@@ -4128,21 +4128,21 @@ small {
   .lyric-word
   > .lyric-syllable:not(
     :only-child,
-    .lyric-main > .lyric-word-group:last-child .lyric-syllable:last-child,
+    :is(.lyric-main, .lyric-romanization, .lyric-translation) > .lyric-word-group:last-child .lyric-syllable:last-child,
     .space-gravity *
   ),
 :root:not([data-animator="Legacy"])
   .lyric-word
   > .lyric-syllable:not(
     :only-child,
-    .lyric-main > .lyric-word-group:last-child .lyric-syllable:last-child,
+    :is(.lyric-main, .lyric-romanization, .lyric-translation) > .lyric-word-group:last-child .lyric-syllable:last-child,
     .space-gravity *
   )
   .lyric-letter {
   scale: none !important;
 }
 .lyric-line:not(.opposite)
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:first-child
   :is(
     .lyric-syllable:first-child:not(.joined-start),
@@ -4151,7 +4151,7 @@ small {
   transform-origin: left 75%;
 }
 .lyric-line.opposite
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:last-child
   :is(
     .lyric-syllable:last-child:not(.joined-end),
@@ -4185,7 +4185,7 @@ small {
   transform-origin: left 75%;
 }
 .lyric-line[dir="rtl"]:not(.opposite)
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:first-child
   :is(
     .lyric-syllable:first-child:not(.joined-start),
@@ -4194,7 +4194,7 @@ small {
   transform-origin: center 75%;
 }
 .lyric-line[dir="rtl"]:not(.opposite)
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:last-child
   :is(
     .lyric-syllable:last-child:not(.joined-end),
@@ -4203,7 +4203,7 @@ small {
   transform-origin: left 75%;
 }
 .lyric-line[dir="rtl"].opposite
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:last-child
   :is(
     .lyric-syllable:last-child:not(.joined-end),
@@ -4212,7 +4212,7 @@ small {
   transform-origin: center 75%;
 }
 .lyric-line[dir="rtl"].opposite
-  .lyric-main
+  :is(.lyric-main, .lyric-romanization, .lyric-translation)
   > .lyric-word-group:first-child
   :is(
     .lyric-syllable:first-child:not(.joined-start),

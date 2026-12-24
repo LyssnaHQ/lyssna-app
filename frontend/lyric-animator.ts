@@ -397,7 +397,7 @@ export class LyricAnimator {
         0,
         0,
         0,
-        element.closest(".lyric-romanization, .lyric-translation") ? 0.35 : 1,
+        1,
         this.simple,
       ),
     }));
@@ -427,8 +427,7 @@ export class LyricAnimator {
           letters.length,
           Number(node.dataset.letterOffset ?? 0),
           Number(node.dataset.letterCount ?? letters.length),
-          // The rows under a line move less.
-          node.closest(".lyric-romanization, .lyric-translation") ? 0.35 : 1,
+          1,
           this.simple,
         ),
       };
