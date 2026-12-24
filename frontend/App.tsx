@@ -652,6 +652,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     leftDrag ?? (savedLeft ? Math.max(250, Math.min(480, savedLeft)) : null);
   const [target, setTarget] = useState("native");
   const [deviceMenu, setDeviceMenu] = useState(false);
+  /** A move to another device that Spotify has yet to confirm. */
+  const [moving, setMoving] = useState<{ from: string; to: string } | null>(
+    null,
+  );
   // At launch, the client waits for Soloist so the first Play has a player
   // to go to. Only once: a later Soloist restart leaves the client usable.
   const [soloistBooted, setSoloistBooted] = useState(false);
@@ -690,6 +694,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       isThisComputer(state, active) || !active.id ? "native" : active.id,
     );
   }, [state.devices, state.local_device_name, state.local_device_id]);
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setTimeout(() => setMoving(null), 8000);
+    return () => clearTimeout(timer);
+  }, [moving]);
+  const activeDevice =
+    playingHere || (here && moving?.to === "native")
+      ? "native"
+      : state.devices.find((device) => device.is_active)?.id;
+  useEffect(() => {
+    if (!moving) return;
+    if (activeDevice === moving.to) setDeviceMenu(false);
+    setMoving(null);
+  }, [state.devices, activeDevice]);
   useEffect(() => {
     if (!deviceMenu) return;
     // Clicking anywhere outside the device popup closes it. The Devices
@@ -6885,7 +6903,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           devices={state.devices}
           isLocal={(device) => isThisComputer(state, device)}
           localDesktop={state.local_desktop}
-          target={target}
+          target={moving?.from ?? target}
+          moving={moving?.to}
           playing={state.playback.is_playing}
           nativeStatus={
             state.native_ready && !offline
@@ -6893,8 +6912,9 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               : state.native_status
           }
           onPick={(next) => {
-            setDeviceMenu(false);
-            if (next === target) return;
+            if (moving) return;
+            if (next === target) return setDeviceMenu(false);
+            setMoving({ from: target, to: next });
             setTarget(next);
             void call("player", {
               request: { command: "transfer", uri: next },

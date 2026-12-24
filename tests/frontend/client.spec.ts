@@ -401,6 +401,25 @@ test("Connect retains registered speakers and transfers back to this computer", 
   );
   await page.getByTitle("Devices", { exact: true }).click();
   await page.getByRole("button", { name: /Test Echo/ }).click();
+  // The menu waits, busy, until Spotify says the speaker is playing.
+  const menu = page.getByRole("dialog", { name: "Connect to a device" });
+  await expect(menu).toHaveAttribute("aria-busy", "true");
+  await expect(menu.getByRole("button", { name: /Test Echo/ })).toContainText(
+    "Connecting…",
+  );
+  await expect(
+    menu.getByRole("button", { name: /This computer/ }),
+  ).toBeDisabled();
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "devices",
+      devices: [
+        { id: "registered-speaker", name: "Test Echo", is_active: true },
+      ],
+    }),
+  );
+  await expect(menu).toHaveCount(0);
   await page.getByTitle("Devices", { exact: true }).click();
   await page.getByRole("button", { name: /^This computer/ }).click();
   const transfers = await page.evaluate(() =>
@@ -469,6 +488,15 @@ test("device menu shows each device with an icon for its kind", async ({
       .locator('path[d^="M0 0h11.4"]'),
   ).toHaveCount(1);
   await menu.getByRole("button", { name: /Pixel/ }).click();
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "devices",
+      devices: [
+        { id: "phone", name: "Pixel 9", is_active: true, kind: "smartphone" },
+      ],
+    }),
+  );
+  await expect(menu).toHaveCount(0);
   await page.getByTitle("Devices", { exact: true }).click();
   await expect(menu.locator(".device-row.current")).toContainText("Pixel");
 });

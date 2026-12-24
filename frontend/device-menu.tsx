@@ -1,10 +1,11 @@
-import { Check } from "lucide-react";
+import { Check, LoaderCircle } from "lucide-react";
 import { useLayoutEffect, useState, type CSSProperties } from "react";
 import {
   DeviceIcon,
   type DeviceKind as Kind,
   type Platform,
 } from "./device-icons";
+import { rpc } from "./bridge";
 import { LevelBars } from "./level-bars";
 import { IS_MAC } from "./platform";
 import type { Device } from "./types";
@@ -80,6 +81,14 @@ const LABELS: Record<Kind, string> = {
   speaker: "Speaker",
 };
 
+const HELP = [
+  [
+    "Don't see your device?",
+    "https://support.spotify.com/article/spotify-connect/",
+  ],
+  ["What can I connect to?", "https://www.spotify.com/connect"],
+] as const;
+
 interface Row {
   key: string;
   name: string;
@@ -95,6 +104,7 @@ export function DeviceMenu({
   isLocal,
   localDesktop,
   target,
+  moving,
   nativeStatus,
   playing,
   onPick,
@@ -103,6 +113,8 @@ export function DeviceMenu({
   isLocal: (device: Device) => boolean;
   localDesktop?: boolean;
   target: string;
+  /** The device playback is moving to, until Spotify confirms it. */
+  moving?: string;
   nativeStatus: string;
   playing: boolean;
   onPick: (target: string) => void;
@@ -140,9 +152,19 @@ export function DeviceMenu({
 
   return (
     <>
-      <div className="device-menu popover" style={anchor?.menu}>
-        <h3>Connect to a device</h3>
-        <button className="device-row current selected" onClick={current.pick}>
+      <div
+        className="device-menu popover"
+        role="dialog"
+        aria-labelledby="device-menu-title"
+        aria-busy={!!moving}
+        style={anchor?.menu}
+      >
+        <h3 id="device-menu-title">Connect to a device</h3>
+        <button
+          className="device-row current selected"
+          disabled={!!moving}
+          onClick={current.pick}
+        >
           <DeviceIcon
             kind={current.kind}
             platform={current.platform}
@@ -169,13 +191,17 @@ export function DeviceMenu({
             title={
               row.standby ? "Start Spotify on the speaker first" : undefined
             }
+            disabled={!!moving}
             onClick={row.pick}
           >
             <DeviceIcon kind={row.kind} platform={row.platform} size={22} />
             <div>
               <strong>{row.name}</strong>
-              <small>{row.status}</small>
+              <small>{moving === row.key ? "Connecting…" : row.status}</small>
             </div>
+            {moving === row.key && (
+              <LoaderCircle size={18} className="spin" aria-hidden="true" />
+            )}
           </button>
         ))}
         {others.length === 0 && (
@@ -184,6 +210,18 @@ export function DeviceMenu({
             it will show up here.
           </p>
         )}
+        <div className="device-help">
+          {HELP.map(([label, url]) => (
+            <button
+              key={url}
+              type="button"
+              className="text-link"
+              onClick={() => void rpc("open_link", { url }).catch(() => {})}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
       {anchor && (
         <span className="device-menu-arrow" style={anchor.arrow} aria-hidden />

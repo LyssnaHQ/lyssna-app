@@ -5666,6 +5666,21 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
     transform: scaleY(0.6);
   }
 }
+.device-help {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin: 8px 10px 4px;
+  padding-top: 14px;
+  border-top: 1px solid light-dark(#00000014, #ffffff14);
+}
+.device-help .text-link {
+  color: var(--muted);
+  font-size: 12px;
+}
+.device-help .text-link:hover {
+  color: inherit;
+}
 .device-empty {
   margin: 4px 10px 8px;
   color: var(--muted);

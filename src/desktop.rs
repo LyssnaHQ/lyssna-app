@@ -13052,6 +13052,7 @@ fn allowed_link(url: &url::Url) -> bool {
                 | "lyssna.org"
                 | "unison.betterlyrics.org",
             ) => true,
+            Some("support.spotify.com") => url.path() == "/article/spotify-connect/",
             Some("github.com") => {
                 CREDITED.contains(&url.path()) && url.query().is_none() && url.fragment().is_none()
             }
