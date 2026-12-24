@@ -638,6 +638,9 @@
   height: 100%;
   object-fit: cover;
 }
+.avatar > span,
+.profile-account-avatar > span,
+.jam-member-initial > span,
 .profile-acting span {
   line-height: 1;
   text-box: trim-both cap alphabetic;

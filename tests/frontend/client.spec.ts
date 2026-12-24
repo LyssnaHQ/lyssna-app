@@ -3231,6 +3231,48 @@ test("a Wrapped card that can't be drawn offers another try", async ({
   await expect(view.getByRole("button", { name: "Share" })).toBeEnabled();
 });
 
+test("the account button's letter sits in its middle", async ({
+  browser,
+  baseURL,
+}) => {
+  const page = await browser.newPage({ baseURL, deviceScaleFactor: 4 });
+  await startClient(page, "home");
+  const button = page.getByRole("button", { name: "Account menu" });
+  const png = (await button.screenshot()).toString("base64");
+  const offset = await page.evaluate(async (png) => {
+    const picture = new Image();
+    picture.src = `data:image/png;base64,${png}`;
+    await picture.decode();
+    const canvas = document.createElement("canvas");
+    const { width, height } = picture;
+    Object.assign(canvas, { width, height });
+    const context = canvas.getContext("2d")!;
+    context.drawImage(picture, 0, 0);
+    const { data } = context.getImageData(0, 0, width, height);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    // Inside the pale disc only the letter is dark.
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++)
+        if (
+          Math.hypot(x - width / 2, y - height / 2) < width / 4 &&
+          data[(y * width + x) * 4] < 110
+        ) {
+          xs.push(x);
+          ys.push(y);
+        }
+    const middle = (values: number[]) =>
+      (Math.min(...values) + Math.max(...values) + 1) / 2;
+    return {
+      x: (middle(xs) - width / 2) / 4,
+      y: (middle(ys) - height / 2) / 4,
+    };
+  }, png);
+  expect(Math.abs(offset.x)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(offset.y)).toBeLessThanOrEqual(0.5);
+  await page.close();
+});
+
 test("Wrapped jumps between stories, mutes them and ends on its own page", async ({
   page,
 }) => {

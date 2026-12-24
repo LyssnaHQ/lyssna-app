@@ -92,7 +92,7 @@ export function ProfileMenu({
         {image ? (
           <img src={image} alt="Your Spotify profile" />
         ) : (
-          name.slice(0, 1).toUpperCase()
+          <span>{name.slice(0, 1).toUpperCase()}</span>
         )}
       </button>
       {acting && (
@@ -140,7 +140,7 @@ export function ProfileMenu({
                     {picture ? (
                       <img src={picture} alt="" />
                     ) : (
-                      label.slice(0, 1).toUpperCase()
+                      <span>{label.slice(0, 1).toUpperCase()}</span>
                     )}
                   </span>
                   <span className="profile-account-name">{label}</span>

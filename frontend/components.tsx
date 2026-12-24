@@ -4325,7 +4325,9 @@ function JamCard({
               <img key={member.id} src={member.image_url} alt="" />
             ) : (
               <span key={member.id} className="jam-member-initial">
-                {(member.display_name || member.username).slice(0, 1)}
+                <span>
+                  {(member.display_name || member.username).slice(0, 1)}
+                </span>
               </span>
             ),
           )}
