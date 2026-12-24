@@ -75,6 +75,17 @@ describe("connection rows", () => {
     ).toMatchObject({ health: "down", detail: "Cookies expired" });
   });
 
+  it("doesn't count a song without lyrics as an issue", () => {
+    const fine = report({ lyssna_api: "ok" });
+    const song = (lyricError: string) => ({ ...app([]), lyricError });
+    expect(overall(fine, song("No lyrics found for this song"), true)).toBe(
+      "ok",
+    );
+    expect(overall(fine, song("Could not reach the sources"), true)).toBe(
+      "degraded",
+    );
+  });
+
   it("names operating systems properly", () => {
     expect(osName("macos")).toBe("macOS");
     expect(osName("windows")).toBe("Windows");

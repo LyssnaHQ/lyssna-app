@@ -1,6 +1,7 @@
 import { Copy, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "./bridge";
+import { NO_LYRICS } from "./components";
 import type { ProviderStatus } from "./types";
 
 export type Health = "ok" | "degraded" | "down" | "skipped";
@@ -81,6 +82,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   spotify: "Spotify session",
   youtube_music: "YouTube Music session",
 };
+const wrong = (health: Health) => health === "down" || health === "degraded";
 // A probe that fails here breaks the whole app, not just one feature.
 const CRITICAL = new Set(["lyssna_api", "spotify"]);
 
@@ -129,7 +131,12 @@ export function appRows(app: AppSide): Row[] {
       : app.nativeStatus || (app.nativeReady ? "Ready" : "Starting"),
   });
   if (app.lyricError)
-    rows.push({ label: "Lyrics", health: "degraded", detail: app.lyricError });
+    rows.push({
+      label: "Lyrics",
+      // Nobody has synced the song; nothing is wrong.
+      health: app.lyricError === NO_LYRICS ? "skipped" : "degraded",
+      detail: app.lyricError,
+    });
   return rows;
 }
 
@@ -148,10 +155,8 @@ export function overall(
   )
     return "down";
   if (
-    rows.some((row) => row.health !== "ok") ||
-    probes.some(
-      (probe) => probe.health === "down" || probe.health === "degraded",
-    )
+    rows.some((row) => wrong(row.health)) ||
+    probes.some((probe) => wrong(probe.health))
   )
     return "degraded";
   return report ? "ok" : "checking";
@@ -337,9 +342,8 @@ export function ConnectionPill({ app }: { app: AppSide }) {
           : LABEL[state];
 
   const issues =
-    (report?.probes ?? []).filter(
-      (probe) => probe.health === "down" || probe.health === "degraded",
-    ).length + rows.filter((row) => row.health !== "ok").length;
+    (report?.probes ?? []).filter((probe) => wrong(probe.health)).length +
+    rows.filter((row) => wrong(row.health)).length;
   const headline = !online
     ? "You're offline"
     : lyssnaDown
