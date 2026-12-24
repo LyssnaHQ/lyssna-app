@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { appRows, osName, popName, type AppSide } from "./connection-pill";
+import {
+  appRows,
+  osName,
+  overall,
+  popName,
+  serversDown,
+  type AppSide,
+  type ConnectionReport,
+  type Health,
+} from "./connection-pill";
 
 const app = (providers: AppSide["providers"]): AppSide => ({
   providers,
@@ -7,6 +16,45 @@ const app = (providers: AppSide["providers"]): AppSide => ({
   nativeStatus: "Lyssna ready",
   lyricError: "",
   keysRefused: false,
+});
+
+const report = (health: Record<string, Health>): ConnectionReport => ({
+  checked_at: 0,
+  version: "1",
+  os: "windows",
+  arch: "x86_64",
+  probes: Object.entries(health).map(([id, value]) => ({
+    id,
+    label: id,
+    health: value,
+    status: null,
+    latency_ms: null,
+    detail: "",
+  })),
+});
+
+describe("Lyssna's servers", () => {
+  it("are down when anything of Lyssna's hangs, even if the API's health check passes", () => {
+    const hanging = report({
+      lyssna_api: "ok",
+      lyssna_key: "down",
+      lyssna_account: "down",
+      website: "ok",
+    });
+    expect(serversDown(hanging)).toBe(true);
+    expect(overall(hanging, app([]), true)).toBe("down");
+  });
+
+  it("aren't blamed for this connection, an old session or another service", () => {
+    expect(serversDown(report({ lyssna_api: "down", website: "down" }))).toBe(
+      false,
+    );
+    expect(
+      serversDown(report({ lyssna_account: "degraded", website: "ok" })),
+    ).toBe(false);
+    expect(serversDown(report({ spotify: "down", website: "ok" }))).toBe(false);
+    expect(serversDown(null)).toBe(false);
+  });
 });
 
 describe("connection rows", () => {

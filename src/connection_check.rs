@@ -248,7 +248,10 @@ fn lyssna_account(client: &Client, mut probe: Probe) -> Probe {
         }
         Err(error) => {
             probe.health = Health::Down;
-            probe.detail = format!("{error:#}");
+            probe.detail = error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<reqwest::Error>())
+                .map_or_else(|| format!("{error:#}"), describe);
         }
     }
     probe

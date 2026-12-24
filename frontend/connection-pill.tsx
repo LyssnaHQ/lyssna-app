@@ -56,6 +56,7 @@ function Dot({ size = 10 }: { size?: number }) {
 }
 
 const RECHECK_MS = 10 * 60 * 1000;
+const DOWN_RECHECK_MS = 60 * 1000;
 // The API's owner allows one ping per client every 30 seconds.
 const PING_MS = 30 * 1000;
 const OS_NAME: Record<string, string> = {
@@ -82,6 +83,19 @@ const PROVIDER_LABEL: Record<string, string> = {
 };
 // A probe that fails here breaks the whole app, not just one feature.
 const CRITICAL = new Set(["lyssna_api", "spotify"]);
+
+const LYSSNA = new Set(["lyssna_api", "lyssna_key", "lyssna_account"]);
+
+// The API's health check can pass while everything that needs its database
+// hangs, so any Lyssna service failing counts. The website is hosted apart:
+// when it fails too, the trouble is this connection.
+export function serversDown(report: ConnectionReport | null): boolean {
+  const probes = report?.probes ?? [];
+  return (
+    probes.some((probe) => LYSSNA.has(probe.id) && probe.health === "down") &&
+    probes.some((probe) => probe.id === "website" && probe.health === "ok")
+  );
+}
 
 export function appRows(app: AppSide): Row[] {
   const rows: Row[] = app.providers
@@ -128,6 +142,7 @@ export function overall(
   const rows = appRows(app);
   const probes = report?.probes ?? [];
   if (
+    serversDown(report) ||
     rows.some((row) => row.health === "down" && row.label !== "Lyrics") ||
     probes.some((probe) => probe.health === "down" && CRITICAL.has(probe.id))
   )
@@ -294,6 +309,16 @@ export function ConnectionPill({ app }: { app: AppSide }) {
   }, [open]);
 
   const state = overall(report, app, online);
+  const lyssnaDown = online && serversDown(report);
+
+  useEffect(() => {
+    if (!lyssnaDown) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void check();
+    }, DOWN_RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [lyssnaDown, check]);
+
   const rows = appRows(app);
   const api = report?.probes.find((probe) => probe.id === "lyssna_api");
   const latency = api?.latency_ms;
@@ -303,11 +328,13 @@ export function ConnectionPill({ app }: { app: AppSide }) {
   );
   const label = !online
     ? "Offline"
-    : state === "degraded" && rateLimited
-      ? "Rate limited"
-      : state === "ok" && latency != null
-        ? `${latency} ms`
-        : LABEL[state];
+    : lyssnaDown
+      ? "Down"
+      : state === "degraded" && rateLimited
+        ? "Rate limited"
+        : state === "ok" && latency != null
+          ? `${latency} ms`
+          : LABEL[state];
 
   const issues =
     (report?.probes ?? []).filter(
@@ -315,15 +342,17 @@ export function ConnectionPill({ app }: { app: AppSide }) {
     ).length + rows.filter((row) => row.health !== "ok").length;
   const headline = !online
     ? "You're offline"
-    : state === "checking"
-      ? "Checking connection…"
-      : state === "ok"
-        ? "Everything's working"
-        : rateLimited && issues === 1
-          ? "Rate limited"
-          : state === "down"
-            ? "Connection problem"
-            : `${issues} ${issues === 1 ? "issue" : "issues"} found`;
+    : lyssnaDown
+      ? "Lyssna's servers are down"
+      : state === "checking"
+        ? "Checking connection…"
+        : state === "ok"
+          ? "Everything's working"
+          : rateLimited && issues === 1
+            ? "Rate limited"
+            : state === "down"
+              ? "Connection problem"
+              : `${issues} ${issues === 1 ? "issue" : "issues"} found`;
 
   return (
     <div className="connection-root" ref={root}>
@@ -356,8 +385,12 @@ export function ConnectionPill({ app }: { app: AppSide }) {
             <div className="connection-summary">
               <strong>{headline}</strong>
               <span>
-                {latency != null && `Lyssna API ${latency} ms · `}
-                {server && <span title={api?.pop}>{server} · </span>}
+                {!lyssnaDown &&
+                  latency != null &&
+                  `Lyssna API ${latency} ms · `}
+                {!lyssnaDown && server && (
+                  <span title={api?.pop}>{server} · </span>
+                )}
                 {report
                   ? `Checked ${time(report.checked_at)}`
                   : "Not checked yet"}
