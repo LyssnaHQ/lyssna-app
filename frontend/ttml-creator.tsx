@@ -3385,6 +3385,32 @@ export function TtmlCreator({
     }
     return [actions];
   };
+  // Selected lines can sit in other sections, which may lack this singer.
+  const lineVoiceActions = (index: number): MenuAction[] => {
+    const start = sectionStart(lines, index);
+    const voices = voicesOf((start >= 0 && lines[start]?.singer) || "");
+    if (voices.length < 2) return [];
+    const targets = picked.has(index) ? [...picked] : [index];
+    const singing = (voice: string) =>
+      targets.filter((at) => {
+        const from = sectionStart(lines, at);
+        return voicesOf((from >= 0 && lines[from]?.singer) || "").includes(
+          voice,
+        );
+      });
+    const own = lineVoice(lines, index);
+    return [
+      {
+        label: targets.length > 1 ? "Lines sung by" : "Line sung by",
+        icon: Users,
+        submenu: voices.map((voice, at) => ({
+          label: voice,
+          checked: at === own,
+          run: () => setLines(setLineVoice(lines, singing(voice), voice)),
+        })),
+      },
+    ];
+  };
   const lineMenuGroups = (index: number): MenuAction[][] => {
     const line = lines[index];
     if (!line) return [];
@@ -3431,6 +3457,7 @@ export function TtmlCreator({
                 run: () => flagLine(index, "opposite"),
               },
             ]),
+        ...lineVoiceActions(index),
       ],
       [
         {

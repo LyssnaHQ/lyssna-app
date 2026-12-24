@@ -25019,7 +25019,7 @@ test("TTML Creator names sections from Genius without touching timings", async (
     await creator.locator(".ttml-part").nth(part).click();
     await saveSection(name, singers);
   };
-  // Singers belong to sections, so the line menu stays short.
+  // Singers belong to sections, so a section without them offers none.
   await startSection(0, "Verse");
   await creator.locator(".ttml-line").first().click({ button: "right" });
   const lineMenu = page.getByRole("menu", { name: "Line actions" });
@@ -25134,6 +25134,22 @@ test("TTML Creator names sections from Genius without touching timings", async (
     .getByRole("menu", { name: "Line sung by" })
     .getByRole("menuitem", { name: "Aiko" })
     .click();
+  for (const [singer, sung] of [
+    ["Ren", true],
+    ["Aiko", false],
+  ] as const) {
+    await creator
+      .locator(".ttml-line")
+      .nth(2)
+      .click({ button: "right", position: { x: 3, y: 3 } });
+    await lineMenu.getByRole("menuitem", { name: "Line sung by" }).hover();
+    await page
+      .getByRole("menu", { name: "Line sung by" })
+      .getByRole("menuitem", { name: singer })
+      .click();
+    const second = expect(creator.locator(".ttml-line").nth(2));
+    await (sung ? second : second.not).toHaveClass(/sung-second/);
+  }
   await creator.locator(".ttml-part").nth(2).click();
   await sectionDialog.getByRole("button", { name: "Color for Ren" }).click();
   const picker = sectionDialog.getByRole("group", { name: "Color for Ren" });
