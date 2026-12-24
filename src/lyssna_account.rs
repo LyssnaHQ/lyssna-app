@@ -293,6 +293,14 @@ fn sign_in_url(client_id: &str, redirect_uri: &str, verifier: &str, state: &str)
     Ok(url)
 }
 
+fn register_url(sign_in: &Url) -> Result<Url> {
+    let back = &sign_in[url::Position::BeforePath..];
+    Ok(Url::parse_with_params(
+        &format!("{WEB}/register"),
+        [("return", back)],
+    )?)
+}
+
 /// The code from a loopback callback, after checking its path and state.
 fn callback_code(target: &str, state: &str) -> Result<String> {
     let url = Url::parse(&format!("http://127.0.0.1{target}"))?;
@@ -345,7 +353,9 @@ fn wait_for_code(listener: &TcpListener, state: &str, cancelled: &AtomicBool) ->
     bail!("Lyssna sign-in timed out after five minutes. Start it again from Settings.")
 }
 
-pub fn sign_in(client: &Client, cancelled: &AtomicBool) -> Result<Account> {
+/// With `register`, the browser opens on creating an account and carries on to
+/// signing the app in.
+pub fn sign_in(client: &Client, cancelled: &AtomicBool, register: bool) -> Result<Account> {
     ensure!(
         !CLIENT_ID.is_empty(),
         "This build of Lyssna cannot sign in yet. Update the app"
@@ -357,7 +367,10 @@ pub fn sign_in(client: &Client, cancelled: &AtomicBool) -> Result<Account> {
         "http://127.0.0.1:{}{CALLBACK_PATH}",
         listener.local_addr()?.port()
     );
-    let url = sign_in_url(CLIENT_ID, &redirect_uri, &verifier, &state)?;
+    let mut url = sign_in_url(CLIENT_ID, &redirect_uri, &verifier, &state)?;
+    if register {
+        url = register_url(&url)?;
+    }
     webbrowser::open(url.as_str()).context("Cannot open the browser to sign in to Lyssna")?;
     let code = wait_for_code(&listener, &state, cancelled)?;
     let tokens = request_tokens(
@@ -1459,11 +1472,16 @@ pub fn pulled_syncs(client: &Client) -> Result<Option<String>> {
     Ok(affected.then_some(me.id))
 }
 
+pub fn link_policy(client: &Client) -> Result<crate::link_policy::LinkPolicy> {
+    crate::link_policy::refresh(client, API)
+}
+
 /// Adds an `isrc` link to every song that only has a Spotify one. There is no
 /// endpoint listing all songs, so they are gathered from every account's credits.
 pub fn backfill_isrc(
     client: &Client,
     isrc_for: impl Fn(&str) -> Option<String>,
+    progress: impl Fn(usize, usize),
 ) -> Result<IsrcBackfill> {
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna in Settings first");
@@ -1472,10 +1490,6 @@ pub fn backfill_isrc(
     for user in every::<Listed>(client, &token, "/v1/users")? {
         for credit in every::<Credit>(
             client,
-pub fn link_policy(client: &Client) -> Result<crate::link_policy::LinkPolicy> {
-    crate::link_policy::refresh(client, API)
-}
-
             &token,
             &format!("/v1/users/{}/contributions", user.id),
         )? {
@@ -1486,7 +1500,9 @@ pub fn link_policy(client: &Client) -> Result<crate::link_policy::LinkPolicy> {
         songs: songs.len(),
         ..IsrcBackfill::default()
     };
-    for id in songs {
+    let total = songs.len();
+    for (done, id) in songs.into_iter().enumerate() {
+        progress(done, total);
         let song: LinkedSong = match get_page(client, &token, &format!("/v1/songs/{id}")) {
             Ok(song) => song,
             Err(error) => {
@@ -2550,6 +2566,17 @@ mod tests {
                 .iter()
                 .any(|(key, _)| key == "client" || key == "scope")
         );
+    }
+
+    #[test]
+    fn creating_an_account_returns_to_the_desktop_request() {
+        let sign_in =
+            sign_in_url("proj1", "http://127.0.0.1:5000/cb", "verifier", "state").unwrap();
+        let url = super::register_url(&sign_in).unwrap();
+        assert_eq!(url.path(), "/register");
+        let (_, back) = url.query_pairs().next().unwrap();
+        assert!(back.starts_with("/authorize?"));
+        assert_eq!(url.join(&back).unwrap(), sign_in);
     }
 
     #[test]

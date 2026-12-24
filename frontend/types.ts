@@ -673,6 +673,8 @@ export type AppEvent =
   | { type: "narration"; active: boolean }
   /** Signed in or out of Lyssna, possibly from another window. */
   | { type: "lyssna_account" }
+  /** How far adding ISRC links to every Lyssna song is. */
+  | { type: "lyssna_backfill"; done: number; total: number }
   /** An event of a review lock stream the Review tab follows. */
   | { type: "review_event"; stream: string; event: string; data: unknown }
   | { type: "dj_context"; active: boolean }

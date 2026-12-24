@@ -7872,10 +7872,15 @@ async fn lyssna_account() -> std::result::Result<Option<crate::lyssna_account::A
 #[tauri::command]
 async fn lyssna_sign_in(
     app: tauri::AppHandle,
+    register: Option<bool>,
 ) -> std::result::Result<crate::lyssna_account::Account, String> {
     LYSSNA_SIGN_IN_CANCELLED.store(false, Ordering::Relaxed);
-    let account = tauri::async_runtime::spawn_blocking(|| {
-        crate::lyssna_account::sign_in(&crate::auth::http_client()?, &LYSSNA_SIGN_IN_CANCELLED)
+    let account = tauri::async_runtime::spawn_blocking(move || {
+        crate::lyssna_account::sign_in(
+            &crate::auth::http_client()?,
+            &LYSSNA_SIGN_IN_CANCELLED,
+            register.unwrap_or_default(),
+        )
     })
     .await
     .map_err(|_| "Lyssna sign-in worker unavailable".to_owned())?
@@ -8665,19 +8670,31 @@ fn lyssna_published(track: Track, state: State<'_, Desktop>) {
 }
 #[tauri::command]
 async fn lyssna_backfill_isrc(
+    app: tauri::AppHandle,
     state: State<'_, Desktop>,
 ) -> std::result::Result<crate::lyssna_account::IsrcBackfill, String> {
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::lyssna_account::backfill_isrc(&crate::auth::http_client()?, |spotify| {
-            controls
-                .isrc(&format!("spotify:track:{spotify}"))
-                .inspect_err(|failure| {
-                    crate::native::diagnostic(&format!("isrc lookup {spotify} failed: {failure:#}"))
-                })
-                .ok()
-                .flatten()
-        })
+        crate::lyssna_account::backfill_isrc(
+            &crate::auth::http_client()?,
+            |spotify| {
+                controls
+                    .isrc(&format!("spotify:track:{spotify}"))
+                    .inspect_err(|failure| {
+                        crate::native::diagnostic(&format!(
+                            "isrc lookup {spotify} failed: {failure:#}"
+                        ))
+                    })
+                    .ok()
+                    .flatten()
+            },
+            |done, total| {
+                let _ = app.emit(
+                    "lyssna",
+                    json!({"type":"lyssna_backfill","done":done,"total":total}),
+                );
+            },
+        )
     })
     .await
     .map_err(|_| "Lyssna account worker unavailable".to_owned())?
@@ -13906,6 +13923,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             spotify_match_ytm,
             lyssna_published,
             lyssna_backfill_isrc,
+            lyssna_link_policy,
             creator_volume,
             play_effect,
             effect_level,
@@ -13923,7 +13941,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             configure_spicy_lyrics,
             retry_lyrics,
             refresh_lyrics,
-            lyssna_link_policy,
             ytm_timing,
             set_ytm_timing,
             spotify_music_video,

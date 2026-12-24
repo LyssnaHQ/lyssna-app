@@ -29184,6 +29184,42 @@ test("Trusted members send a song without lyrics as instrumental", async ({
   ).toBeVisible();
 });
 
+test("admins confirm adding ISRC links and see how far it is", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(() => {
+    const test = (window as any).__clientTest;
+    (window as any).__lyssnaAccount = {
+      id: "u1",
+      username: "Arashii",
+      role: "admin",
+      reputation: 5,
+      tier_name: "Trusted",
+      email_verified: true,
+    };
+    test.answers = {
+      ...test.answers,
+      lyssna_backfill_isrc: new Promise(() => {}),
+    };
+  });
+  await openSettings(page);
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  await dialog.getByRole("button", { name: "Add ISRC links" }).click();
+  expect(await commandArgs(page, "lyssna_backfill_isrc")).toHaveLength(0);
+  await dialog.getByRole("button", { name: /^Click again/ }).click();
+  await expect.poll(() => commandArgs(page, "lyssna_backfill_isrc")).toHaveLength(1);
+  await expect(dialog.getByText("Finding songs…")).toBeVisible();
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "lyssna_backfill",
+      done: 12,
+      total: 340,
+    }),
+  );
+  await expect(dialog.getByText("Checked 12 of 340 songs")).toBeVisible();
+});
+
 test("admins can choose an account to upload lyrics as", async ({ page }) => {
   await startClient(page);
   await page.evaluate(() => {

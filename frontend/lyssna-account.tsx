@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Link2, LogOut } from "lucide-react";
+import { ExternalLink, Link2, LogOut, UserPlus } from "lucide-react";
+import { subscribe } from "./bridge";
 import { SettingRow } from "./setting-row";
 
 interface IsrcBackfill {
@@ -59,10 +60,13 @@ export function LyssnaAccount({
       active = false;
     };
   }, [onCall]);
-  const signIn = async () => {
+  const signIn = async (register = false) => {
     setSigningIn(true);
     try {
-      const found = await onCall<Account>("lyssna_sign_in");
+      const found = await onCall<Account>(
+        "lyssna_sign_in",
+        register ? { register } : undefined,
+      );
       if (found) {
         setAccount(found);
         onNotice(`Signed in to Lyssna as ${found.username}`);
@@ -84,7 +88,18 @@ export function LyssnaAccount({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signInRequested, loading]);
   const [backfilling, setBackfilling] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number }>();
+  useEffect(() => {
+    if (!backfilling) return;
+    const stop = subscribe((event) => {
+      if (event.type === "lyssna_backfill") setProgress(event);
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, [backfilling]);
   const backfill = async () => {
+    setConfirming(false);
+    setProgress(undefined);
     setBackfilling(true);
     try {
       const report = await onCall<IsrcBackfill>("lyssna_backfill_isrc");
@@ -138,10 +153,19 @@ export function LyssnaAccount({
                 className="pill outline"
                 disabled={backfilling}
                 title="Look up each Lyssna song's ISRC on Spotify and add it as a link"
-                onClick={() => void backfill()}
+                onBlur={() => setConfirming(false)}
+                onClick={() =>
+                  confirming ? void backfill() : setConfirming(true)
+                }
               >
                 <Link2 size={14} />
-                {backfilling ? "Adding ISRCs…" : "Add ISRC links"}
+                {backfilling
+                  ? progress
+                    ? `Checked ${progress.done} of ${progress.total} songs`
+                    : "Finding songs…"
+                  : confirming
+                    ? "Click again to add to every song"
+                    : "Add ISRC links"}
               </button>
             )}
             <button
@@ -166,14 +190,24 @@ export function LyssnaAccount({
             Cancel
           </button>
         ) : (
-          <button
-            className="pill"
-            disabled={loading}
-            onClick={() => void signIn()}
-          >
-            Sign in
-            <ExternalLink size={13} />
-          </button>
+          <div className="inline-actions">
+            <button
+              className="pill outline"
+              disabled={loading}
+              onClick={() => void signIn(true)}
+            >
+              <UserPlus size={14} />
+              Create account
+            </button>
+            <button
+              className="pill"
+              disabled={loading}
+              onClick={() => void signIn()}
+            >
+              Sign in
+              <ExternalLink size={13} />
+            </button>
+          </div>
         )}
       </SettingRow>
       {account?.role === "admin" && <ActAsSetting onCall={onCall} />}

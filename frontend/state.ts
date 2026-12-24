@@ -399,6 +399,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case "creator_profile":
       return { ...state, creator_profile_open: action.open };
     case "lyssna_account":
+    case "lyssna_backfill":
     case "review_event":
       return state;
     case "dj_context":
