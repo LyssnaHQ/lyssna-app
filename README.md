@@ -4,7 +4,7 @@
 
 # Lyssna
 
-**Spotify on your desktop, with Spicy Lyrics built in.**
+**Spotify on your desktop. Every word in sync.**
 
 [![Release](https://img.shields.io/badge/release-0.2.0-1ed760?style=for-the-badge)](#get-started)
 [![Windows · macOS](https://img.shields.io/badge/Windows%20%C2%B7%20macOS-2b2b2b?style=for-the-badge)](#build-from-source)
@@ -29,7 +29,7 @@ A Spotify client written in Rust. It streams through [librespot](https://github.
 
 | Feature | What you get |
 | --- | --- |
-| **Lyrics** | Word- and syllable-synced lyrics from seven sources (Lyssna, Apple Music, Spicy Lyrics, lrc.red, Spotify, LRCLIB, Netease), the Spicy Lyrics animator, Space Gravity, full screen (F11), your own LRC and TTML files, and community credits |
+| **Lyrics** | Word- and syllable-synced lyrics from seven sources (Lyssna, Apple Music, lrc.red, Spotify, YouTube Music, Unison, LRCLIB), word-by-word animation you can tune, Space Gravity, full screen (F11), your own LRC and TTML files, and community credits |
 | **Canvas** | The song's Spotify Canvas beside the lyrics, tinting the background and the Now Playing panel |
 | **Listening** | Gapless playback, crossfade from 1 to 12 seconds, media keys, Spotify Connect, and optional playback from the tray after closing the window |
 | **Library** | Every playlist and Spotify folder, plus saved albums and followed artists, in Spotify's Recents order |
@@ -40,7 +40,7 @@ Press **F11** for full-screen lyrics over the Canvas. The controls fade out unti
 ![Full-screen lyrics over a Spotify Canvas](.github/assets/fullscreen.avif)
 
 > [!NOTE]
-> **Early development.** Some of Spotify's and Spicy Lyrics' features are still missing.
+> **Early development.** Some of Spotify's features are still missing.
 
 ## Get started
 
@@ -63,14 +63,14 @@ Lyssna Lyrics applies TTML files and preserves standalone LRC and older JSON lyr
 
 ## Privacy
 
-Spotify credentials stay on your computer in Windows Credential Manager on Windows and AES-256-GCM encrypted files on Linux and macOS. Lyrics requests carry the Spotify track ID, and Spotify tokens are never sent to Spicy Lyrics.
+Spotify credentials stay on your computer in Windows Credential Manager on Windows and AES-256-GCM encrypted files on Linux and macOS. Lyrics sources are sent only what they need to find a song.
 
 <details>
 <summary>Lyrics lookups: who receives what</summary>
 
-Every build includes Lyssna's publishable Spicy Lyrics client key, so you do not need a Spicy Lyrics account. Lyric sources receive the track ID, title and artist they need to find a match. Answers are cached on disk for three days, separately for each source; **Settings > Storage** clears them.
+Depending on the source, that is the track ID, the song's ISRC, or its title, artist, album and length. **Settings > Sources** lists what each one receives, and you can turn any of them off. Answers are cached on disk for three days, separately for each source; **Settings > Storage** clears them.
 
-Community credits show the maker's Discord username by looking up their public spicylyrics.org profile. **Settings > Display** turns this off.
+Community credits show the maker's Discord username by looking up their Discord ID on an unofficial third-party service. Turn off **Discord usernames in credits** in Settings to stop this.
 
 Self-hosted lyrics deployments can still be provisioned through standard input. That legacy mode asks for explicit consent before it sends a short-lived Spotify access token to the configured host, and it never sends refresh tokens or client secrets:
 
