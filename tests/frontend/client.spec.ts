@@ -24050,6 +24050,15 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(creator.locator(".ttml-part")).toHaveCount(0);
   await creator.getByRole("button", { name: "Genius", exact: true }).click();
   await creator.getByRole("menuitem", { name: "Sections from Genius" }).click();
+  // The timing keys still work while it waits.
+  await expect(review).toBeVisible();
+  const timed = creator.locator(".ttml-line").first();
+  const before = await timed.textContent();
+  await page.keyboard.press("g");
+  await expect(timed).not.toHaveText(before!);
+  await page.keyboard.press("Control+z");
+  await expect(timed).toHaveText(before!);
+  await expect(review).toBeVisible();
   await review.getByRole("button", { name: "Keep" }).click();
   await expect(review).toHaveCount(0);
   await creator.getByRole("button", { name: "Genius", exact: true }).click();

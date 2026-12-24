@@ -609,6 +609,9 @@ const SECTION_NAMES = [
   "Outro",
 ];
 
+// The Genius card stays open beside the draft, so it leaves the keys alone.
+const KEY_BLOCKERS =
+  ".ttml-menu, .ttml-dialog:not(.ttml-review), .auto-fetch-prompt";
 /** "Differs from Genius" items waved off, where Genius has it wrong. */
 const IGNORED_GENIUS = "lyssna.ttml.genius-ignored";
 const ignoreKey = (each: { text: string; genius: string }) =>
@@ -4276,9 +4279,7 @@ export function TtmlCreator({
       !target.closest(
         "input, textarea, select, [contenteditable=true], .lyrics-settings-backdrop, .review-panel",
       ) &&
-      !document.querySelector(
-        ".ttml-menu, .ttml-dialog, .auto-fetch-prompt",
-      );
+      !document.querySelector(KEY_BLOCKERS);
     const destination = () => {
       const last = pickedFrom.current;
       const index = pickedRef.current.has(last)
@@ -4339,9 +4340,7 @@ export function TtmlCreator({
         !(IS_MAC ? event.metaKey : event.ctrlKey) ||
         event.altKey ||
         isTextInput(event.target) ||
-        document.querySelector(
-          ".ttml-menu, .ttml-dialog, .auto-fetch-prompt, .lyrics-settings-backdrop",
-        )
+        document.querySelector(`${KEY_BLOCKERS}, .lyrics-settings-backdrop`)
       )
         return;
       event.preventDefault();
@@ -4355,9 +4354,7 @@ export function TtmlCreator({
     if (!editable) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (document.querySelector(
-        ".ttml-menu, .ttml-dialog, .auto-fetch-prompt",
-      )) return;
+      if (document.querySelector(KEY_BLOCKERS)) return;
       if (
         (IS_MAC ? event.metaKey : event.ctrlKey) &&
         !event.altKey &&
