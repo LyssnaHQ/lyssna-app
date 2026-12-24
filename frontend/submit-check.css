@@ -247,11 +247,16 @@
   border-radius: 8px;
   background: #ffffff12;
 }
-.submit-check-counts li span {
-  color: #ffffffb3;
-  font-size: 13px;
+.submit-check-counts li + li {
+  border-left: 1px solid #ffffff12;
+}
+.submit-check-counts :is(span, b) {
   line-height: 1;
   text-box: trim-both cap alphabetic;
+}
+.submit-check-counts span {
+  color: var(--muted);
+  font-size: 12px;
 }
 .submit-check-counts b {
   margin-left: 4px;

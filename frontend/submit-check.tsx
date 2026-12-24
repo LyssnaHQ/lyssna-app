@@ -278,10 +278,11 @@ function Changes({
         <>
           <ul className="submit-check-counts">
             {[...counts].map(([change, count]) => (
-              <li key={change}>
+              <li key={change} title={change}>
                 <span>
-                  {change} <b>{count}</b>
-                </span>
+                  {change === "Background vocals" ? "Background" : change}
+                </span>{" "}
+                <b>{count}</b>
               </li>
             ))}
           </ul>
