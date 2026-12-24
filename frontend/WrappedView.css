@@ -1428,3 +1428,44 @@
 .wrapped-view.watching .wrapped-blob {
   animation-play-state: paused;
 }
+.wrapped-resume {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 999px;
+  color: #fff;
+  background: #1f1f1f;
+  box-shadow: 0 10px 30px #00000066;
+  transform: translateX(-50%);
+}
+.wrapped-resume button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  color: inherit;
+  background: none;
+  font-size: 14px;
+  font-weight: 700;
+}
+.wrapped-resume button.end {
+  width: 36px;
+  padding: 0;
+  color: #ffffffb3;
+}
+.wrapped-resume button:hover {
+  color: #fff;
+  background: #ffffff1f;
+}
+.wrapped-resume span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}

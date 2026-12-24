@@ -104,6 +104,7 @@ import {
 import { HomePage, Shelf } from "./HomePage";
 import { ScrollRow } from "./scroll-row";
 import { WrappedView } from "./WrappedView";
+import { WrappedResume } from "./WrappedResume";
 import { loadWrapped } from "./wrapped";
 import { SearchPage } from "./SearchPage";
 import { SpotifyText } from "./SpotifyText";
@@ -5063,6 +5064,12 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             <div className="offline-banner" role="status">
               You're offline. Only downloaded songs play.
             </div>
+          )}
+          {(center === "browse" || center === "profile") && (
+            <WrappedResume
+              account={state.profile?.id}
+              onResume={openWrapped}
+            />
           )}
           {center === "wrapped" && state.profile ? (
             <WrappedView

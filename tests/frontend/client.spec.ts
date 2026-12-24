@@ -3229,6 +3229,28 @@ test("a Wrapped card that can't be drawn offers another try", async ({
   await expect(view.getByRole("button", { name: "Share" })).toBeEnabled();
 });
 
+test("leaving Wrapped keeps its place until it is closed", async ({ page }) => {
+  const view = await openWrappedStories(page, [
+    { id: "intro-1", lines: [{ text: "Hello again", size: 3 }] },
+    { id: "intro-2", lines: [{ text: "Your year in music", size: 3 }] },
+    { id: "intro-3", lines: [{ text: "Here we go", size: 3 }] },
+  ]);
+  const pill = page.getByRole("group", { name: "Your Wrapped" });
+  await expect(view).toContainText("Hello again");
+  await page.keyboard.press("ArrowRight");
+  await expect(view).toContainText("Your year in music");
+  await page.locator(".library-item[data-context-route='liked']").click();
+  await expect(view).toHaveCount(0);
+  await expect(pill).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await pill.getByRole("button", { name: "Resume Wrapped" }).click();
+  await expect(view).toContainText("Your year in music");
+  await expect(pill).toHaveCount(0);
+  await page.locator(".library-item[data-context-route='liked']").click();
+  await pill.getByRole("button", { name: "Close Wrapped" }).click();
+  await expect(pill).toHaveCount(0);
+});
+
 test("Wrapped waits for the listener when motion is reduced", async ({
   page,
 }) => {

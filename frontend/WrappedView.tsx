@@ -55,6 +55,7 @@ import { WrappedRing } from "./WrappedRing";
 import { WrappedBars } from "./WrappedBars";
 import { drawCard, type CardStyle } from "./wrapped-card";
 import { rpc } from "./bridge";
+import { endWrapped, leaveWrapped, openWrapped } from "./wrapped-session";
 import "./WrappedView.css";
 
 const HOLD_MS = 220;
@@ -106,7 +107,7 @@ export function WrappedView({
   lyrics,
   onPlay,
   onPlayAt,
-  onClose,
+  onClose: onLeave,
 }: {
   account: string;
   playingUri?: string;
@@ -139,10 +140,24 @@ export function WrappedView({
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const still = useStill(reduceMotion);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => openWrapped(account).index);
   const [paused, setPaused] = useState(false);
   const [answered, setAnswered] = useState<number | null>(null);
   const held = useRef<{ timer: number; holding: boolean } | null>(null);
+  // Going elsewhere in the app keeps the place; closing starts over.
+  useEffect(() => {
+    openWrapped(account);
+    return leaveWrapped;
+  }, [account]);
+  useEffect(() => {
+    openWrapped(account).index = index;
+  }, [account, index]);
+  const closed = useRef(onLeave);
+  closed.current = onLeave;
+  const onClose = useCallback(() => {
+    endWrapped();
+    closed.current();
+  }, []);
 
   useEffect(() => {
     let live = true;
