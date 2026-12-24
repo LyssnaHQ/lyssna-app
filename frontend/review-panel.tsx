@@ -905,7 +905,23 @@ function ReviewDetail({
           onClick={() => {
             if (!playback) return;
             // Playing a submission opens it, unless it already is open.
+          {submission.client?.kind === "web"
+            ? " · via lyssna.org"
+            : submission.client?.kind === "app" &&
+              submission.client.name &&
+              ` · via ${submission.client.name}`}
             if (ttml && !editing && !instrumental) {
+        {decisionLabel(submission.status) && (
+          <p className="submission-status" data-decision={submission.status}>
+            {[
+              decisionLabel(submission.status),
+              GRADES.find(([grade]) => grade === submission.quality_grade)?.[1],
+              submission.decided_at && ago(submission.decided_at),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
               onOpen({ submission, ...playback, ttml });
               // Opening only starts a song that isn't loaded already.
               if (playingIt) onPlay(playback.uri);

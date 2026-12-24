@@ -55,6 +55,10 @@ export interface ReviewSubmission {
   decided_at?: string;
   head_score: number;
   head_votes: number;
+  quality_grade?: number;
+  last_activity_at?: string;
+  /** What it was sent from. */
+  client?: { kind: "web" | "app" | "unknown"; name?: string };
   /** Where it stands among everything waiting, from the front. */
   queue_position?: number | null;
   /** The reviewer working on it right now. */
