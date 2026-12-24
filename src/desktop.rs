@@ -7948,6 +7948,17 @@ async fn local_track_isrc(track: Track) -> Option<String> {
     .flatten()
 }
 #[tauri::command]
+async fn release_fields(
+    uri: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Vec<crate::release_meta::Field>, String> {
+    let controls = signed_in_controls(&state)?;
+    tauri::async_runtime::spawn_blocking(move || controls.release_fields(&uri))
+        .await
+        .map_err(|_| "Release details unavailable".to_owned())?
+        .map_err(error)
+}
+#[tauri::command]
 async fn local_match_isrc(
     track: Track,
     value: String,
@@ -13855,6 +13866,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             source_lyrics,
             set_lyrics_song_source,
             local_track_isrc,
+            release_fields,
             local_match_isrc,
             local_suggest_isrc,
             local_match_recording,

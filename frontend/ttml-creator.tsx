@@ -139,6 +139,7 @@ import {
   AUTHOR_KEYS,
   defaultMetadata,
   withSongwriters,
+  withRelease,
   breakLine,
   clampCursor,
   clearAll,
@@ -4905,15 +4906,33 @@ export function TtmlCreator({
       setAssistance({ ...assistance, mode: on ? "beat" : "off" }),
     [assistance, setAssistance],
   );
-  const entries = useMemo(
-    () =>
-      track
-        ? metadata
-          ? withSongwriters(metadata, meta(track))
-          : defaultMetadata(meta(track), loadAuthor())
-        : (metadata ?? []),
-    [metadata, track],
-  );
+  const [release, setRelease] = useState<{
+    uri: string;
+    entries: MetaEntry[];
+  }>();
+  useEffect(() => {
+    if (!trackUri?.startsWith("spotify:track:")) return;
+    let active = true;
+    rpc<MetaEntry[] | null>("release_fields", { uri: trackUri })
+      .then((entries) => {
+        if (active && entries?.length) setRelease({ uri: trackUri, entries });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [trackUri]);
+  const reviewingDraft = !!reviewEdit;
+  const entries = useMemo(() => {
+    if (!track) return metadata ?? [];
+    const own = metadata
+      ? withSongwriters(metadata, meta(track))
+      : defaultMetadata(meta(track), loadAuthor());
+    // A submission keeps only the details its sender gave it.
+    return release?.uri === track.uri && !reviewingDraft
+      ? withRelease(own, release.entries)
+      : own;
+  }, [metadata, track, release, reviewingDraft]);
   useEffect(() => {
     if (track) showLive(track.uri, coloured, songwriterNames(entries));
   }, [track, coloured, entries]);

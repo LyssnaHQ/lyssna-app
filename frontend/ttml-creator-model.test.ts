@@ -59,6 +59,7 @@ import {
   shiftLines,
   defaultMetadata,
   withSongwriters,
+  withRelease,
   metaProblem,
   duplicateLine,
   editUnit,
@@ -1461,6 +1462,29 @@ describe("TTML Creator metadata", () => {
   });
 
   it("flags values the AMLL TTML DB would reject", () => {
+  it("fills release details around what the person wrote or cleared", () => {
+    const release = [
+      { key: "isrc", values: ["USUM71703861"] },
+      { key: "label", values: ["Label"] },
+      { key: "upc", values: ["1"] },
+    ];
+    expect(
+      withRelease(
+        [
+          { key: "isrc", values: [] },
+          { key: "label", values: ["Mine"] },
+          { key: "upc", values: [], cleared: true },
+        ],
+        release,
+      ),
+    ).toEqual([
+      release[0],
+      { key: "label", values: ["Mine"] },
+      { key: "upc", values: [], cleared: true },
+    ]);
+    expect(withRelease([], release)).toEqual(release);
+  });
+
     expect(metaProblem("isrc", "USUM71703861")).toBeNull();
     expect(metaProblem("isrc", "usum7170")).not.toBeNull();
     expect(metaProblem("appleMusicId", "1440841766")).toBeNull();

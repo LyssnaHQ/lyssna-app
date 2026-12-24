@@ -72,6 +72,7 @@ pub mod provider;
 pub mod providers;
 mod reconnect;
 mod recording;
+mod release_meta;
 pub mod rename;
 pub mod resume;
 pub mod search;

@@ -883,6 +883,22 @@ impl NativeControls {
         let message = librespot_protocol::metadata::Track::parse_from_bytes(&bytes)?;
         Ok(track_isrcs(&message))
     }
+    pub fn release_fields(&self, uri: &str) -> Result<Vec<crate::release_meta::Field>> {
+        use librespot_protocol::{extension_kind::ExtensionKind, metadata};
+        use protobuf::Message;
+        let track =
+            metadata::Track::parse_from_bytes(&self.metadata(uri, ExtensionKind::TRACK_V4)?)?;
+        let album = librespot_core::SpotifyId::from_raw(track.album.gid())
+            .map_err(anyhow::Error::from)
+            .and_then(|id| {
+                let uri = format!("spotify:album:{}", id.to_base62());
+                let bytes = self.metadata(&uri, ExtensionKind::ALBUM_V4)?;
+                Ok(metadata::Album::parse_from_bytes(&bytes)?)
+            })
+            // The song names its album, just with less about it.
+            .unwrap_or_else(|_| track.album.clone().unwrap_or_default());
+        Ok(crate::release_meta::fields(&track, &album))
+    }
     fn request_metadata(
         &self,
         uri: &str,

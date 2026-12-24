@@ -30859,3 +30859,39 @@ test("TTML Creator shows worked-out readings under words or in their place", asy
   await view.selectOption("off");
   await expect(words).toHaveText(["夜", "に", "yeah"]);
 });
+
+test("TTML Creator fills release details and keeps cleared ones out", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await page.evaluate(() => {
+    const client = (window as any).__clientTest;
+    client.answers = {
+      ...client.answers,
+      release_fields: [
+        { key: "isrc", values: ["USUG12002836"] },
+        { key: "releaseDate", values: ["2020-07-09"] },
+        { key: "label", values: ["Grade A Productions/Interscope Records"] },
+        { key: "explicit", values: ["true"] },
+      ],
+    };
+  });
+  const creator = await openTtmlCreator(page);
+  await creator.getByRole("button", { name: "Metadata" }).click();
+  const dialog = page.getByRole("dialog", { name: "Song metadata" });
+  const label = dialog.getByRole("textbox", { name: "Record label" });
+  await expect(label).toHaveValue("Grade A Productions/Interscope Records");
+  await expect(dialog.getByRole("textbox", { name: "ISRC" })).toHaveValue(
+    "USUG12002836",
+  );
+  await dialog.getByRole("button", { name: "Remove Record label" }).click();
+  await expect(label).toHaveCount(0);
+  await expect(
+    dialog.getByRole("textbox", { name: "Release date" }),
+  ).toHaveValue("2020-07-09");
+  await dialog.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  await expect(label).toHaveCount(1);
+});

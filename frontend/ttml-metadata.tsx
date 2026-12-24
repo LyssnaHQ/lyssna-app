@@ -21,6 +21,21 @@ const LABELS: Record<
     label: "Songwriter",
     hint: "Filled from the song's credits when Spotify names any.",
   },
+  albumArtists: { label: "Album artist" },
+  releaseDate: { label: "Release date", example: "2020-07-09" },
+  trackNumber: { label: "Track number" },
+  discNumber: { label: "Disc number" },
+  trackTotal: { label: "Songs on release" },
+  albumType: { label: "Release type", example: "album" },
+  genres: { label: "Genre" },
+  label: { label: "Record label" },
+  copyright: { label: "Copyright" },
+  phonographicCopyright: { label: "Recording copyright" },
+  explicit: { label: "Explicit", example: "true" },
+  spotifyAlbumId: { label: "Spotify album ID" },
+  spotifyArtistId: { label: "Spotify artist ID" },
+  upc: { label: "UPC" },
+  ean: { label: "EAN" },
   isrc: {
     label: "ISRC",
     hint: "One per region if the song has several.",
@@ -47,7 +62,35 @@ const LABELS: Record<
 
 const GROUPS: [string, string[]][] = [
   ["Song", ["musicName", "artists", "songwriters"]],
-  ["Identifiers", ["isrc", "appleMusicId", "ncmMusicId", "qqMusicId"]],
+  [
+    "Release",
+    [
+      "albumArtists",
+      "releaseDate",
+      "trackNumber",
+      "discNumber",
+      "trackTotal",
+      "albumType",
+      "genres",
+      "label",
+      "copyright",
+      "phonographicCopyright",
+      "explicit",
+    ],
+  ],
+  [
+    "Identifiers",
+    [
+      "isrc",
+      "spotifyAlbumId",
+      "spotifyArtistId",
+      "upc",
+      "ean",
+      "appleMusicId",
+      "ncmMusicId",
+      "qqMusicId",
+    ],
+  ],
   ["You", ["ttmlAuthorGithub", "ttmlAuthorGithubLogin"]],
 ];
 
@@ -68,7 +111,15 @@ export function MetadataDialog({
   const setValues = (index: number, values: string[]) =>
     onChange(
       entries
-        .map((entry, at) => (at === index ? { ...entry, values } : entry))
+        .map((entry, at) =>
+          at === index
+            ? {
+                key: entry.key,
+                values,
+                ...(values.length ? {} : { cleared: true as const }),
+              }
+            : entry,
+        )
         .filter((entry) => entry.values.length || isPreset(entry.key)),
     );
   const addField = (key: string) => {
@@ -76,7 +127,9 @@ export function MetadataDialog({
     onChange(
       index >= 0
         ? entries.map((entry, at) =>
-            at === index ? { ...entry, values: [...entry.values, ""] } : entry,
+            at === index
+              ? { key: entry.key, values: [...entry.values, ""] }
+              : entry,
           )
         : [...entries, { key, values: [""] }],
     );
@@ -86,7 +139,7 @@ export function MetadataDialog({
     onChange([
       ...entries.map((entry) =>
         isPreset(entry.key) && !entry.values.length
-          ? { ...entry, values: [""] }
+          ? { key: entry.key, values: [""] }
           : entry,
       ),
       ...META_KEYS.filter(
@@ -295,7 +348,15 @@ export function MetadataDialog({
           </button>
           <button
             className="ttml-meta-quiet danger"
-            onClick={() => onChange([])}
+            onClick={() =>
+              onChange(
+                Object.keys(LABELS).map((key) => ({
+                  key,
+                  values: [],
+                  cleared: true,
+                })),
+              )
+            }
           >
             <Trash2 size={14} />
             Clear

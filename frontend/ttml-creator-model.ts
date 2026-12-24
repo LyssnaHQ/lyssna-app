@@ -84,6 +84,8 @@ export interface SongMeta {
 export interface MetaEntry {
   key: string;
   values: string[];
+  /** Emptied on purpose, so nothing fills it in again. */
+  cleared?: true;
 }
 
 // Key names as the AMLL TTML DB stores them. Songwriters go to
@@ -134,6 +136,21 @@ export function withSongwriters(
     { key: "songwriters", values: names },
     ...entries.slice(at),
   ];
+}
+
+/** Fills release details the entries leave open. */
+export function withRelease(
+  entries: MetaEntry[],
+  release: MetaEntry[],
+): MetaEntry[] {
+  if (!release.length) return entries;
+  const known = new Map(release.map((entry) => [entry.key, entry]));
+  const merged = entries.map((entry) => {
+    const found = known.get(entry.key);
+    known.delete(entry.key);
+    return found && !entry.values.length && !entry.cleared ? found : entry;
+  });
+  return [...merged, ...known.values()];
 }
 
 export function metaProblem(key: string, value: string): string | null {
