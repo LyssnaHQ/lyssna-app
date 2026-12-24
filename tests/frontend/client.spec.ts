@@ -23118,7 +23118,7 @@ test("TTML Creator shows what changed and the credit before submitting", async (
     check.getByRole("region", { name: "Changes from the community sync" }),
   ).toContainText("Timing 1");
   const cancel = creator.getByRole("button", {
-    name: "Cancel formatting check",
+    name: "Cancel submitting",
   });
   await expect(cancel).toHaveAttribute("aria-busy", "true");
   await expect(

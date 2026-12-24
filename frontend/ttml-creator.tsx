@@ -6003,7 +6003,7 @@ export function TtmlCreator({
                 aria-busy={submitting || !!checkingUpload}
                 title={
                   checkingUpload
-                    ? "Cancel formatting check"
+                    ? "Cancel submitting"
                     : uploadBlock ??
                   (!submittable
                     ? track?.is_local
@@ -6027,7 +6027,7 @@ export function TtmlCreator({
                 )}
                 <span className="ttml-label">
                   {checkingUpload
-                    ? "Cancel formatting check"
+                    ? "Cancel submitting"
                     : formatCheck.advisory
                       ? "Submit anyway"
                       : "Submit to Lyssna"}
