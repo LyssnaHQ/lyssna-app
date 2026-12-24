@@ -1,39 +1,10 @@
 import type { ReactNode } from "react";
 import { rpc } from "./bridge";
+import { allowedLink, useLinkPolicy } from "./link-policy";
 
 const STAMP =
   /(?<![\d:])(?:\d{1,3}:)?\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?(?![\d:])/g;
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"`]+/gi;
-const LINKABLE = [
-  "lyssna.org",
-  "spotify.com",
-  "genius.com",
-  "music.apple.com",
-  "youtube.com",
-] as const;
-
-function reviewLink(value: string) {
-  const url = URL.parse(value);
-  if (
-    !url ||
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.port ||
-    value.includes("\\")
-  )
-    return;
-  const host = url.hostname.toLowerCase();
-  if (
-    LINKABLE.some(
-      (allowed) =>
-        host === allowed ||
-        (allowed !== "music.apple.com" && host.endsWith(`.${allowed}`)),
-    )
-  )
-    return url.href;
-}
-
 // A sentence's closing punctuation or bracket isn't part of the link.
 function linkText(token: string) {
   let text = token.replace(/[.,!?;:'’”]+$/u, "");
@@ -61,6 +32,7 @@ export function TimestampText({
   seek?: (ms: number) => void;
   links?: boolean;
 }) {
+  const policy = useLinkPolicy(links);
   if (!seek && !links) return body;
   const pattern = links
     ? new RegExp(
@@ -76,7 +48,7 @@ export function TimestampText({
     parts.push(body.slice(end, start));
     if (match[1]) {
       const text = linkText(token);
-      const href = reviewLink(text);
+      const href = allowedLink(text, policy);
       if (href)
         parts.push(
           <a

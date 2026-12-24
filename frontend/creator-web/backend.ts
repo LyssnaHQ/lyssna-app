@@ -961,8 +961,12 @@ async function invoke(command: string, args: any = {}) {
     case "lyssna_published":
     case "resolve_review_youtube_music":
       return null;
+    case "lyssna_link_policy":
+      return fetch(`${API}/v1/link-policy`).then((response) =>
+        response.ok ? response.json() : null,
+      );
     case "open_review_link":
-      if (/^https:\/\//.test(String(args.url)))
+      if (/^https?:\/\//.test(String(args.url)))
         window.open(args.url, "_blank", "noopener");
       return;
     case "open_creator_profile":

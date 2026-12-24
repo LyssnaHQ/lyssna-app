@@ -34,6 +34,7 @@ pub mod home;
 pub mod jam;
 pub mod library_cache;
 pub mod library_items;
+pub mod link_policy;
 pub mod links;
 pub mod local_files;
 pub mod local_isrc;

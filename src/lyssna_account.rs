@@ -1472,6 +1472,10 @@ pub fn backfill_isrc(
     for user in every::<Listed>(client, &token, "/v1/users")? {
         for credit in every::<Credit>(
             client,
+pub fn link_policy(client: &Client) -> Result<crate::link_policy::LinkPolicy> {
+    crate::link_policy::refresh(client, API)
+}
+
             &token,
             &format!("/v1/users/{}/contributions", user.id),
         )? {
