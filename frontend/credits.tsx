@@ -1,3 +1,4 @@
+import { AppLinks } from "./app-links";
 import { ExternalLink } from "lucide-react";
 
 /** The people behind Lyssna and the projects it builds on, creator
@@ -93,6 +94,9 @@ export function Credits({ onOpen }: { onOpen: (url: string) => void }) {
             <span className="credit-note">{credit.note}</span>
           </button>
         ))}
+      </div>
+      <div className="credits-licence">
+        <AppLinks />
       </div>
       <p className="credits-licence">
         Lyssna is free software under the GNU Affero General Public License

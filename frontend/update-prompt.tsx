@@ -1,7 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type SyntheticEvent,
+} from "react";
 import { TriangleAlert, X } from "lucide-react";
 import { rpc } from "./bridge";
 import { nightlyProgress } from "./nightly-dialog";
+import {
+  RELEASES,
+  ReleaseNotes,
+  releasesBetween,
+  showUpdateNotes,
+} from "./release-notes";
 import type { AppState } from "./state";
 
 /** What a dismissal hides: one version, before or after it is ready. */
@@ -98,6 +111,63 @@ function UpdateToast({
   );
 }
 
+/** A dialog that fades away before it closes. */
+function useNoteDialog(onClose: () => void) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [closing, setClosing] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || element.open) return;
+    element.showModal();
+    element.querySelector<HTMLElement>(".pill.primary")?.focus();
+  }, []);
+  const leave = () => {
+    if (closing) return;
+    setClosing(true);
+    setTimeout(onClose, 160);
+  };
+  return {
+    leave,
+    ref,
+    className: `dialog update-dialog${closing ? " update-closing" : ""}`,
+    onCancel: (event: SyntheticEvent) => {
+      event.preventDefault();
+      leave();
+    },
+    onClick: (event: MouseEvent<HTMLDialogElement>) => {
+      if (event.target !== event.currentTarget) return;
+      const box = event.currentTarget.getBoundingClientRect();
+      if (
+        event.clientX < box.left ||
+        event.clientX > box.right ||
+        event.clientY < box.top ||
+        event.clientY > box.bottom
+      )
+        leave();
+    },
+  };
+}
+
+/** Every release's notes, newest first. */
+function AllNotesDialog({ onClose }: { onClose(): void }) {
+  const { leave, className, ...props } = useNoteDialog(onClose);
+  return (
+    <dialog
+      {...props}
+      className={`${className} all-notes`}
+      aria-labelledby="all-notes-title"
+    >
+      <h2 id="all-notes-title">Update notes</h2>
+      <ReleaseNotes releases={RELEASES} label="Update notes" />
+      <div className="inline-actions">
+        <button className="pill primary" autoFocus onClick={leave}>
+          Close
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 /** Says what changed, once, after Lyssna restarts on a new version. */
 function UpdatedDialog({
   pending,
@@ -106,45 +176,26 @@ function UpdatedDialog({
   pending: Pending;
   onClose(): void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [closing, setClosing] = useState(false);
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (element && !element.open) element.showModal();
-  }, []);
-  const leave = () => {
-    if (closing) return;
-    setClosing(true);
-    setTimeout(onClose, 160);
-  };
+  const { leave, ...props } = useNoteDialog(onClose);
+  const releases = releasesBetween(pending.from, pending.to, pending.notes);
   return (
-    <dialog
-      ref={dialog}
-      className={`dialog update-dialog${closing ? " update-closing" : ""}`}
-      aria-labelledby="updated-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        leave();
-      }}
-      onClick={(event) => {
-        if (event.target !== event.currentTarget) return;
-        const box = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < box.left ||
-          event.clientX > box.right ||
-          event.clientY < box.top ||
-          event.clientY > box.bottom
-        )
-          leave();
-      }}
-    >
+    <dialog {...props} aria-labelledby="updated-title">
       <h2 id="updated-title">Updated to {pending.to}</h2>
       <p id="update-description">
         You were on <strong>{pending.from}</strong>. You're now on{" "}
         <strong>{pending.to}</strong>.
       </p>
-      {pending.notes && <ReleaseNotes notes={pending.notes} />}
+      {releases.length > 0 && <ReleaseNotes releases={releases} />}
       <div className="inline-actions">
+        <button
+          className="pill outline"
+          onClick={() => {
+            leave();
+            showUpdateNotes();
+          }}
+        >
+          See all update notes
+        </button>
         <button className="pill primary" autoFocus onClick={leave}>
           Got it
         </button>
@@ -208,6 +259,12 @@ export function UpdatePrompt({
     offered && !nightly && !asked && key(version, ready) !== dismissed;
   const [staying, setStaying] = useState(false);
   const [updated, setUpdated] = useState<Pending | null>(null);
+  const [history, setHistory] = useState(false);
+  useEffect(() => {
+    const show = () => setHistory(true);
+    window.addEventListener("lyssna:update-notes", show);
+    return () => window.removeEventListener("lyssna:update-notes", show);
+  }, []);
   const origin = useRef<DOMRect>(undefined);
   const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Checking for a Nightly by hand shows what was found again.
@@ -328,6 +385,9 @@ export function UpdatePrompt({
           onDismiss={() => setStaying(false)}
         />
       )}
+      {history && !updated && (
+        <AllNotesDialog onClose={() => setHistory(false)} />
+      )}
       {updated && enabled && !open && (
         <UpdatedDialog pending={updated} onClose={() => setUpdated(null)} />
       )}
@@ -390,7 +450,9 @@ export function UpdatePrompt({
               latest={version?.replace(/^Nightly /, "")}
             />
           ) : (
-            <ReleaseNotes notes={state.update_notes} />
+            <ReleaseNotes
+              releases={[{ version: version ?? "", notes: state.update_notes }]}
+            />
           ))}
         {fetched && !nightly && !ready && (
           <div className="update-progress">
@@ -500,28 +562,6 @@ export function UpdatePrompt({
         </div>
       </dialog>
     </>
-  );
-}
-
-/** Release notes, one change per line, as a list. */
-function ReleaseNotes({ notes }: { notes: string }) {
-  const lines = notes
-    .split(NEWLINE)
-    .map((line) => line.replace(/^\s*(?:[-*•]\s+)?/u, "").trim())
-    .filter(Boolean);
-  return (
-    <section aria-label="Release notes" className="update-release">
-      <h3>What's new</h3>
-      {lines.length > 1 ? (
-        <ul className="update-list">
-          {lines.map((line, index) => (
-            <li key={index}>{line}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className="update-notes">{lines[0] ?? notes}</p>
-      )}
-    </section>
   );
 }
 

@@ -15,7 +15,7 @@ The updater backs up the running executable to Lyssna's application data `update
 
 The GitHub Actions secrets for signing and upload have been configured. Neither secret is committed or bundled into the client. Local copies are in the operating system credential store under `Lyssna/Release`; entries saved under the old `SpotiFlex/Release` name migrate automatically.
 
-1. Update `version` in `Cargo.toml`, run checks, commit, and push.
+1. Update `version` in `Cargo.toml` and save the release notes as `frontend/release-notes/<version>.md`, so later versions can show them to people who skip this one. Run checks, commit, and push.
 2. Push a matching `vMAJOR.MINOR.PATCH` tag, or run **Publish signed release to R2** from GitHub Actions with the matching version and release notes.
 3. The workflow builds and tests the client, signs the manifest, uploads the immutable executable and source archive, then activates the stable channel last.
 

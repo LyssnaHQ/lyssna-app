@@ -6269,45 +6269,6 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   margin-bottom: 20px;
   color: var(--muted);
 }
-.update-release {
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: light-dark(#0000000a, #ffffff0a);
-}
-.update-release h3 {
-  margin-bottom: 10px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.update-list {
-  display: grid;
-  gap: 8px;
-  max-height: 240px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-.update-list li {
-  position: relative;
-  padding-left: 16px;
-  font-size: 13px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.update-list li::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 0.6em;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #1ed760;
-}
 .update-dialog .update-progress .nightly-total {
   margin-bottom: 0;
 }

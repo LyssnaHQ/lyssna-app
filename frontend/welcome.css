@@ -1,0 +1,25 @@
+.welcome ul {
+  display: grid;
+  gap: 18px;
+  margin: 20px 0 28px;
+  padding: 0;
+  list-style: none;
+}
+.welcome li {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  align-items: center;
+  gap: 16px;
+}
+.welcome li svg {
+  color: var(--muted);
+}
+.welcome li strong {
+  font-size: 14px;
+}
+.welcome li p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}

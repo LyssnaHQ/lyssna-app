@@ -119,6 +119,8 @@ import { CoverViewer } from "./cover-viewer";
 import { Logo, MicLoader } from "./brand";
 import { playingRoute } from "./playing-context";
 import { keys, shortcutFor, type Shortcut } from "./shortcuts";
+import { LegalLinks } from "./app-links";
+import { Welcome } from "./welcome";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import {
   browseService as shownService,
@@ -8173,6 +8175,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         current={nightlyCommit}
       />
       {sessionScreen(state) === "client" && <PulledSyncsNotice />}
+      <Welcome screen={sessionScreen(state)} />
       {firstBuildOpen && installingNightly && (
         <NightlyDialog
           report={state.nightly ?? null}
@@ -8947,6 +8950,9 @@ function Setup({
           </button>
         )}
         <small>No password or client secret is stored in Lyssna.</small>
+        <div className="legal-links">
+          <LegalLinks />
+        </div>
       </section>
     </div>
   );

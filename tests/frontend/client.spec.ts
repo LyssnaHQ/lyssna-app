@@ -834,6 +834,41 @@ test("first-run Spotify sign-in needs no developer Client ID", async ({
   );
 });
 
+test("a first sign-in is welcomed once", async ({ page }) => {
+  await startClient(page);
+  const welcome = page.getByRole("dialog", { name: "Welcome to Lyssna" });
+  const signIn = async () => {
+    await page.evaluate(() =>
+      (window as any).__clientTest.emit({ type: "signed_out" }),
+    );
+    await expect(page.getByRole("dialog")).toContainText("Terms of Service");
+    if (process.env.SHOT)
+      await page.screenshot({ path: process.env.SHOT + "4.png" });
+    await page.evaluate(
+      (profile) =>
+        (window as any).__clientTest.emit({
+          type: "session",
+          profile,
+          can_follow: true,
+        }),
+      { id: "test-user", display_name: "Test" },
+    );
+  };
+  await signIn();
+  await expect(page.locator(".setup-dialog")).toHaveCount(0);
+  await expect(welcome).toHaveCount(0);
+  await page.evaluate(() => localStorage.removeItem("lyssna.welcomed"));
+  await signIn();
+  await expect(welcome).toBeVisible();
+  if (process.env.SHOT)
+    await page.screenshot({ path: process.env.SHOT + "5.png" });
+  await welcome.getByRole("button", { name: "Get started" }).click();
+  await expect(welcome).toHaveCount(0);
+  await signIn();
+  await expect(page.locator(".setup-dialog")).toHaveCount(0);
+  await expect(welcome).toHaveCount(0);
+});
+
 test("developer connection remains optional and validates its Client ID", async ({
   page,
 }) => {
@@ -11961,9 +11996,11 @@ test("after restarting on a new release, Lyssna says what changed once", async (
     name: `Updated to ${appVersion}`,
   });
   await expect(updated).toContainText("You were on 0.0.1.");
-  await expect(
-    updated.getByRole("region", { name: "Release notes" }),
-  ).toContainText("Faster start.");
+  const notes = updated.getByRole("region", { name: "Release notes" });
+  await expect(notes).toContainText("Faster start.");
+  // Every release the update skipped is there too.
+  await expect(notes.getByRole("heading", { name: "0.3.1" })).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   await updated.getByRole("button", { name: "Got it" }).click();
   await expect(updated).toBeHidden();
   expect(
@@ -12493,6 +12530,24 @@ test("Help > About Lyssna opens the About dialog", async ({ page }) => {
   await expect(about).toBeVisible();
   await expect(about).toContainText("Lyssna for Windows (64 bit)");
   await expect(about.locator(".about-legal")).toContainText("Copyright");
+  if (process.env.SHOT)
+    await page.screenshot({ path: process.env.SHOT + "2.png" });
+  await about.getByRole("button", { name: "Privacy Policy" }).click();
+  expect((await commandArgs(page, "open_link")).at(-1)?.url).toBe(
+    "https://lyssna.org/privacy",
+  );
+  await about.getByRole("button", { name: "Update notes" }).click();
+  const history = page.getByRole("dialog", { name: "Update notes" });
+  await expect(
+    history.getByRole("heading", { name: "TTML Creator", exact: true }),
+  ).toBeVisible();
+  if (process.env.SHOT)
+    await page.screenshot({ path: process.env.SHOT + "3.png" });
+  await history.getByRole("button", { name: "Close" }).click();
+  await expect(history).toHaveCount(0);
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Help" }).click();
+  await page.getByRole("menuitem", { name: "About Lyssna" }).click();
   await about.getByRole("button", { name: "Close", exact: true }).click();
   await expect(about).toHaveCount(0);
   await page.getByRole("button", { name: "Menu", exact: true }).click();
@@ -20300,6 +20355,7 @@ test("switching to Nightly shows the build on the top bar at once", async ({
     (window as any).__clientTest.emit({
       type: "nightly",
       report: {
+        mode: "install",
         running: true,
         finished: false,
         error: null,
@@ -21855,6 +21911,12 @@ test("shortcodes become emoji in replies and history shows before Lyssna answers
   await expect
     .poll(() => page.evaluate(() => (window as any).__sent))
     .toEqual(["Fixed at 0:42 🔥 🚀"]);
+  // The submission left open is there again when the sidebar comes back.
+  await page.evaluate(() => ((window as any).__hold = false));
+  await open.click();
+  await expect(panel).toHaveCount(0);
+  await open.click();
+  await expect(panel.getByRole("textbox")).toBeVisible();
 });
 
 test("your syncs lists every sync you sent, however it was approved", async ({

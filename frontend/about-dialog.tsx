@@ -1,3 +1,4 @@
+import { AppLinks } from "./app-links";
 import { useEffect } from "react";
 import { dismissOnBackdrop } from "./backdrop";
 import { ClipboardCopy, X } from "lucide-react";
@@ -29,7 +30,10 @@ export function AboutDialog({
   const details = `Lyssna for ${PLATFORM_LABEL}\n${__APP_VERSION__} (${build})`;
   const ready = updateStatus === "Ready to install";
   return (
-    <div className="modal-backdrop about-backdrop" {...dismissOnBackdrop(onClose)}>
+    <div
+      className="modal-backdrop about-backdrop"
+      {...dismissOnBackdrop(onClose)}
+    >
       <section
         className="about-dialog"
         role="dialog"
@@ -98,6 +102,7 @@ export function AboutDialog({
           </div>
         </dl>
         <footer className="about-legal">
+          <AppLinks onNotes={onClose} />
           <p>Copyright © {new Date().getFullYear()} Arashii.</p>
           <p>
             Lyssna is an independent client and is not affiliated with Spotify
