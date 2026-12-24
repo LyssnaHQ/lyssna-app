@@ -352,6 +352,8 @@ export interface Settings {
 export interface SpotifyPlus {
   /** Folders whose playlists Add to playlist offers; empty offers all. */
   playlist_folders?: string[];
+  /** Offers every playlist again without forgetting the folders. */
+  playlist_folders_paused?: boolean;
 }
 export interface Word {
   start_ms: number;

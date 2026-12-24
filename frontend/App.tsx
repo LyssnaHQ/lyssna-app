@@ -120,6 +120,7 @@ import { Logo, MicLoader } from "./brand";
 import { playingRoute } from "./playing-context";
 import { keys, shortcutFor, type Shortcut } from "./shortcuts";
 import { LegalLinks } from "./app-links";
+import { menuArrows } from "./menu-keys";
 import { Welcome } from "./welcome";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import {
@@ -480,6 +481,9 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   centerRef.current = center;
   const [canvasInLyrics, setCanvasInLyrics] = useState(false);
   const plus = state.settings.spotify_plus ?? {};
+  const editablePlaylists = state.playlists.filter(
+    (playlist) => isOwnedPlaylist(playlist, state) || playlist.collaborative,
+  );
   const copyText = (text: string, done: string) =>
     void navigator.clipboard
       .writeText(text)
@@ -6969,6 +6973,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               left: songMenu.x,
               top: songMenu.y,
             }}
+            onKeyDown={menuArrows}
           >
             {[
               [
@@ -7150,6 +7155,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   onMouseEnter={(event) =>
                     submenu ? openFlyout(event.currentTarget) : setPicker(null)
                   }
+                  onKeyDown={(event) => {
+                    if (!submenu || event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    openFlyout(event.currentTarget);
+                  }}
                   onClick={(event) => {
                     if (submenu) return openFlyout(event.currentTarget);
                     (action as () => void)();
@@ -7362,31 +7372,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   top: menu.y,
                   visibility: menuWaiting ? "hidden" : undefined,
                 }}
-                onKeyDown={(event) => {
-                  if (
-                    !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
-                  )
-                    return;
-                  event.preventDefault();
-                  const buttons = Array.from(
-                    event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                      "button",
-                    ),
-                  );
-                  const index = buttons.indexOf(
-                    document.activeElement as HTMLButtonElement,
-                  );
-                  buttons[
-                    event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? buttons.length - 1
-                        : (index +
-                            (event.key === "ArrowDown" ? 1 : -1) +
-                            buttons.length) %
-                          buttons.length
-                  ]?.focus();
-                }}
+                onKeyDown={menuArrows}
               >
                 {actions.map((action) => (
                   <button
@@ -7413,14 +7399,18 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             key={`${picker.x}:${picker.y}`}
             x={picker.x}
             y={picker.y}
+            every={editablePlaylists}
             playlists={inChosenFolders(
-              state.playlists.filter(
-                (playlist) =>
-                  isOwnedPlaylist(playlist, state) || playlist.collaborative,
-              ),
+              editablePlaylists,
               state.library_folders,
               plus.playlist_folders,
             )}
+            onClose={() => {
+              setPicker(null);
+              songMenuElement.current
+                ?.querySelector<HTMLElement>('[aria-haspopup="menu"]')
+                ?.focus();
+            }}
             holding={
               holding?.key === holdingKey(picker.tracks)
                 ? holding.ids

@@ -7,6 +7,7 @@ const LIFETIME = 24 * 60 * 60 * 1000;
 const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   lyssna: { revision: 1, label: "Updated" },
   "lyssna-playlists": { revision: 1 },
+  "playlist-folders-on": { revision: 1 },
   lyrics_snowfall: { revision: 1, label: "Updated" },
   lyrics_snow_density: { revision: 1 },
   lyrics_snow_size: { revision: 1 },

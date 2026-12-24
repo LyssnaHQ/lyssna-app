@@ -492,6 +492,8 @@ pub struct SpotifyPlus {
     /// Spotify folder IDs whose playlists Add to playlist offers; empty
     /// offers every editable playlist.
     pub playlist_folders: Vec<String>,
+    /// Offers every playlist without forgetting the folders.
+    pub playlist_folders_paused: bool,
 }
 
 impl Default for Settings {

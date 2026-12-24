@@ -2642,7 +2642,21 @@ export function SettingsWindow({
             </button>
           </SettingRow>
         ) : null,
-        <SettingRow
+        state.library_folders?.length ? (
+          <SettingRow
+            key="playlist-folders-on"
+            label="Pick folders for Add to playlist"
+            help="Off lists every playlist and remembers your folders."
+            keywords="add playlist folders menu pause limit"
+          >
+            <Toggle
+              label="Pick folders for Add to playlist"
+              checked={!plus.playlist_folders_paused}
+              onChange={(on) => setPlus({ playlist_folders_paused: !on })}
+            />
+          </SettingRow>
+        ) : null,
+        plus.playlist_folders_paused && !dependents ? null : <SettingRow
           key="folders"
           stacked
           label="Add to playlist folders"

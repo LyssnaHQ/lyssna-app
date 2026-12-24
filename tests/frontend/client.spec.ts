@@ -421,6 +421,10 @@ test("Connect retains registered speakers and transfers back to this computer", 
   );
   await expect(menu).toHaveCount(0);
   await page.getByTitle("Devices", { exact: true }).click();
+  await page.getByRole("button", { name: "What can I connect to?" }).click();
+  expect((await commandArgs(page, "open_link")).at(-1)?.url).toBe(
+    "https://www.spotify.com/connect",
+  );
   await page.getByRole("button", { name: /^This computer/ }).click();
   const transfers = await page.evaluate(() =>
     (window as any).__clientTest.commands
