@@ -31,7 +31,10 @@ import {
   milestonesPassed,
   storyDuration,
   storyHero,
+  artistRanking,
+  storyDeck,
   storySong,
+  storySound,
   storyLayout,
   storyWaits,
   storyHolds,
@@ -46,6 +49,7 @@ import {
   storyChoices,
   type Wrapped,
   type WrappedCard,
+  type WrappedDeck as Deck,
   type WrappedPick,
   type WrappedLine,
   type WrappedQuiz,
@@ -57,6 +61,7 @@ import { useMotionCover } from "./motion-cover";
 import type { Track } from "./types";
 import { WrappedRing } from "./WrappedRing";
 import { WrappedBars } from "./WrappedBars";
+import { WrappedDeck } from "./WrappedDeck";
 import { drawCard, type CardStyle } from "./wrapped-card";
 import { rpc } from "./bridge";
 import {
@@ -80,7 +85,9 @@ const LOOP_LEAD_MS = 300;
 
 const isControl = (target: EventTarget | null) =>
   target instanceof Element &&
-  !!target.closest("button, a, input, [role=button], [role=tab]");
+  !!target.closest(
+    "button, a, input, [role=button], [role=tab], .wrapped-pile",
+  );
 
 function useStill(reduceMotion: boolean) {
   const [system, setSystem] = useState(
@@ -237,11 +244,21 @@ export function WrappedView({
   }, [counting, finishCount, step]);
   // The opening cards have no song of their own; the first one sets the mood.
   const firstSong = stories.findIndex((item) => storySong(item));
-  const song = story
-    ? (storySong(story) ??
-      (firstSong > index ? storySong(stories[firstSong]) : undefined))
-    : undefined;
+  const deck = useMemo(
+    () => (story ? storyDeck(story, stories[index + 1]) : null),
+    [stories, story, index],
+  );
+  const sound = story?.audio ? undefined : story?.audio_url;
+  const song =
+    answered != null && story?.quiz?.reveal_song
+      ? story.quiz.reveal_song
+      : story && !sound
+        ? (storySong(story) ??
+          deck?.cards[0].song ??
+          (firstSong > index ? storySong(stories[firstSong]) : undefined))
+        : undefined;
   const lastSong = useRef("");
+  const upcoming = useRef(() => {});
   const songRef = useRef(song);
   songRef.current = song;
   // After an artist video the next story starts its own song; only when it
@@ -300,13 +317,15 @@ export function WrappedView({
       lastSong.current = song.uri;
       cancel = playClip(song, startSongs, startAt);
     }, SETTLE_MS);
-    return () => {
+    upcoming.current = () => {
       cancel();
       window.clearTimeout(timer);
     };
+    return upcoming.current;
   }, [song, music]);
   // A song the listener picks plays even with the stories' music off.
   const picked = useCallback(() => {
+    upcoming.current();
     lastSong.current = songRef.current?.uri ?? "";
     setMusic(true);
   }, []);
@@ -342,6 +361,9 @@ export function WrappedView({
           ...stories
             .slice(index + 1, index + 3)
             .flatMap((item) => storySong(item) ?? []),
+          ...(stories[index]?.quiz?.reveal_song
+            ? [stories[index].quiz.reveal_song]
+            : []),
           ...(stories[index] ? storyChoices(stories[index]) : []),
         ]),
       WARM_AFTER_MS,
@@ -381,11 +403,14 @@ export function WrappedView({
     !!story &&
     (still ||
       !!story.quiz ||
+      !!deck ||
       (!!story.video && !videoNow?.failed) ||
       storyHolds(stories, index));
   useEffect(() => {
     for (const ahead of stories.slice(index, index + 3))
       if (ahead.video) void artistVideo(ahead.video.id);
+      else if (ahead.audio_url && !ahead.audio)
+        void storySound(ahead.audio_url);
   }, [stories, index]);
 
   useEffect(() => {
@@ -493,7 +518,9 @@ export function WrappedView({
         )}
         <span className="wrapped-blob one" />
         <span className="wrapped-blob two" />
-        {!story?.video && <WrappedRing playing={playing} still={still} />}
+        {!story?.video && !deck && (
+          <WrappedRing playing={playing} still={still} />
+        )}
         {story && <span key={story.id} className="wrapped-burst" />}
       </div>
       <header className="wrapped-top">
@@ -656,6 +683,8 @@ export function WrappedView({
           playlists={playlists}
           answered={answered}
           onAnswer={answer}
+          deck={deck}
+          onNext={advance}
           counting={counting}
           onCounted={finishCount}
           onOpenPlaylist={onOpenPlaylist}
@@ -675,42 +704,56 @@ export function WrappedView({
           onResume={afterVideo}
         />
       )}
-      {(track || (song && music)) && !story?.video && !finale && (
-        <div
-          className={`wrapped-now ${lyrics ? "with-lyrics" : ""}`}
-          onPointerDown={(event) => event.stopPropagation()}
-          onPointerUp={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-          onContextMenu={(event) => event.stopPropagation()}
-        >
-          {lyrics && <div className="wrapped-now-lyrics">{lyrics}</div>}
-          <button
-            className="wrapped-now-song"
-            title="Play full song"
-            aria-label={`Play full song: ${track ? track.name : song?.title}`}
-            onClick={() => {
-              const uri = track?.uri ?? song?.uri;
-              if (uri) pickAt(uri, 0);
-            }}
-          >
-            {(track ? track.album.images[0]?.url : song?.image) && (
-              <img
-                src={track ? track.album.images[0]?.url : song?.image}
-                alt=""
-                draggable={false}
-              />
-            )}
-            <span>
-              <strong>{track ? track.name : song?.title}</strong>
-              <small>
-                {track
-                  ? track.artists.map((artist) => artist.name).join(", ")
-                  : song?.artists}
-              </small>
-            </span>
-          </button>
-        </div>
+      {sound && !song && (
+        <StorySound
+          key={sound}
+          url={sound}
+          on={music}
+          playing={playing}
+          volume={volume}
+          onPause={onPause}
+          onResume={() => music && afterVideo()}
+        />
       )}
+      {(track || (song && music)) &&
+        !(sound && !song && music) &&
+        !story?.video &&
+        !finale && (
+          <div
+            className={`wrapped-now ${lyrics ? "with-lyrics" : ""}`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerUp={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.stopPropagation()}
+          >
+            {lyrics && <div className="wrapped-now-lyrics">{lyrics}</div>}
+            <button
+              className="wrapped-now-song"
+              title="Play full song"
+              aria-label={`Play full song: ${track ? track.name : song?.title}`}
+              onClick={() => {
+                const uri = track?.uri ?? song?.uri;
+                if (uri) pickAt(uri, 0);
+              }}
+            >
+              {(track ? track.album.images[0]?.url : song?.image) && (
+                <img
+                  src={track ? track.album.images[0]?.url : song?.image}
+                  alt=""
+                  draggable={false}
+                />
+              )}
+              <span>
+                <strong>{track ? track.name : song?.title}</strong>
+                <small>
+                  {track
+                    ? track.artists.map((artist) => artist.name).join(", ")
+                    : song?.artists}
+                </small>
+              </span>
+            </button>
+          </div>
+        )}
     </section>
   );
 }
@@ -732,7 +775,11 @@ function StoryContent({
   after,
   counting,
   onCounted,
+  deck,
+  onNext,
 }: {
+  deck: Deck | null;
+  onNext: () => void;
   after?: ReactNode;
   counting: boolean;
   onCounted: () => void;
@@ -756,7 +803,7 @@ function StoryContent({
     lines,
     pictures,
     songs,
-    entries,
+    entries: listed,
     facts,
     years,
     cards,
@@ -766,8 +813,23 @@ function StoryContent({
     spotlight,
     playlists,
   } = storyLayout(story, summary.artists);
+  const ranking = artistRanking(story);
+  const entries = ranking ?? listed;
+  const cancelClip = useRef(() => {});
+  const playingNow = useRef(playingUri);
+  playingNow.current = playingUri;
+  useEffect(() => () => cancelClip.current(), []);
+  const playCard = useCallback(
+    (song: WrappedSong) => {
+      if (song.uri === playingNow.current) return;
+      cancelClip.current();
+      cancelClip.current = playClip(song, onPlay, onPlayAt);
+    },
+    [onPlay, onPlayAt],
+  );
   const uris = songs.map((song) => song.uri);
   const media =
+    !!deck ||
     pictures.length > 0 ||
     songs.length > 0 ||
     entries.length > 0 ||
@@ -803,7 +865,7 @@ function StoryContent({
         "wrapped-story",
         media && "with-media",
         dense && "dense",
-        spotlight && "spotlight",
+        spotlight && !deck && "spotlight",
         !media && lines.length > 14 && "long",
       ]
         .filter(Boolean)
@@ -837,7 +899,7 @@ function StoryContent({
                 : line
             }
             style={enter()}
-            words={spotlight}
+            words={spotlight && !deck}
             song={story.audio}
           />
         ))}
@@ -875,170 +937,184 @@ function StoryContent({
           />
         )}
       </div>
-      {media && (
+      {deck ? (
         <div className="wrapped-media">
-          {feature && (feature.image || featureVideo) && (
-            <figure className="wrapped-feature">
-              {featureVideo ? (
-                <video
-                  key={featureVideo}
-                  src={featureVideo}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                />
-              ) : featureMotion ? (
-                <video
-                  key={featureMotion}
-                  className="motion"
-                  src={featureMotion}
-                  poster={feature.image}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                />
-              ) : (
-                <img src={feature.image} alt="" draggable={false} />
-              )}
-              {"caption" in feature && feature.caption && (
-                <figcaption>{feature.caption}</figcaption>
-              )}
-            </figure>
-          )}
-          {years.length > 0 && (
-            <YearTimeline
-              years={years}
-              shown={year}
-              onShow={setYear}
-              style={enter()}
-              onPlay={onPlay}
-              onPlayAt={onPlayAt}
-            />
-          )}
-          {entries.length > 0 && (
-            <ol className="wrapped-entries">
-              {entries.map((entry, at) => {
-                const uri = entry.uri ?? entry.extra?.uri;
-                const owned = playlists
-                  ? libraryPlaylists?.get(entry.title)
-                  : undefined;
-                const image = entry.image ?? owned?.image;
-                const open = owned
-                  ? () => onOpenPlaylist(owned.id)
-                  : uri
-                    ? () => onPlay([uri], 0)
-                    : undefined;
-                const name = owned
-                  ? `Open ${entry.title}`
-                  : `Play ${entry.extra?.title ?? entry.title}`;
-                return (
-                  <li
-                    key={`${entry.title}:${at}`}
-                    style={enter()}
-                    className={
-                      // A song list marks what is playing; Spotify's labelled
-                      // lists build up to their last entry.
-                      (
-                        entries.some((item) => item.uri ?? item.extra?.uri)
-                          ? uri === playingUri
-                          : !!entry.eyebrow && at === entries.length - 1
-                      )
-                        ? "now"
-                        : undefined
-                    }
-                    {...(open && {
-                      role: "button",
-                      tabIndex: 0,
-                      title: name,
-                      "aria-label": name,
-                      "data-playable": "",
-                      onClick: open,
-                      onKeyDown: (event: ReactKeyboardEvent) => {
-                        if (event.key !== "Enter" && event.key !== " ") return;
-                        event.preventDefault();
-                        open();
-                      },
-                    })}
-                  >
-                    {(playlists || entries.length > 2) && !entry.eyebrow && (
-                      <span className="wrapped-rank">
-                        <b>{entry.rank ?? at + 1}</b>
-                        {owned ? (
-                          <ArrowUpRight className="line" aria-hidden />
-                        ) : (
-                          <Play aria-hidden />
-                        )}
-                      </span>
-                    )}
-                    {image && <img src={image} alt="" draggable={false} />}
-                    <div>
-                      {entry.eyebrow && <small>{entry.eyebrow}</small>}
-                      <strong>{entry.title}</strong>
-                      {entry.sub && <span>{entry.sub}</span>}
-                      {entry.note && <p>{entry.note}</p>}
-                      {entry.extra && (
-                        <em>
-                          <img
-                            src={entry.extra.image}
-                            alt=""
-                            draggable={false}
-                          />
-                          {entry.extra.title}
-                        </em>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-          {pictures.length > 0 && (
-            <div className="wrapped-pictures" style={enter()}>
-              {pictures.map((picture) => (
-                <figure key={picture.url}>
-                  <img
-                    src={picture.url}
-                    alt={picture.alt ?? ""}
-                    draggable={false}
-                  />
-                  {picture.alt && <figcaption>{picture.alt}</figcaption>}
-                </figure>
-              ))}
-            </div>
-          )}
-          {songs.length > 0 && (
-            <ol
-              className={`wrapped-songs ${songs.length > 5 ? "grid" : "ranked"}`}
-              style={enter()}
-            >
-              {songs.map((song, at) => (
-                <li key={song.uri}>
-                  <button
-                    className={song.uri === playingUri ? "playing" : ""}
-                    aria-label={`Play ${song.title} by ${song.artists}`}
-                    onClick={() => onPlay(uris, at)}
-                  >
-                    {songs.length > 1 && songs.length <= 5 && (
-                      <span className="wrapped-rank">{at + 1}</span>
-                    )}
-                    <span className="wrapped-song-art">
-                      {song.image && (
-                        <img src={song.image} alt="" draggable={false} />
-                      )}
-                      <Play size={20} fill="currentColor" />
-                    </span>
-                    <span className="wrapped-song-text">
-                      <strong>{song.title}</strong>
-                      <small>{song.artists}</small>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          )}
+          <WrappedDeck
+            deck={deck}
+            songs={story.songs}
+            still={still}
+            style={enter()}
+            onPlay={playCard}
+            onDone={onNext}
+          />
         </div>
+      ) : (
+        media && (
+          <div className="wrapped-media">
+            {feature && (feature.image || featureVideo) && (
+              <figure className="wrapped-feature">
+                {featureVideo ? (
+                  <video
+                    key={featureVideo}
+                    src={featureVideo}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                  />
+                ) : featureMotion ? (
+                  <video
+                    key={featureMotion}
+                    className="motion"
+                    src={featureMotion}
+                    poster={feature.image}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                  />
+                ) : (
+                  <img src={feature.image} alt="" draggable={false} />
+                )}
+                {"caption" in feature && feature.caption && (
+                  <figcaption>{feature.caption}</figcaption>
+                )}
+              </figure>
+            )}
+            {years.length > 0 && (
+              <YearTimeline
+                years={years}
+                shown={year}
+                onShow={setYear}
+                style={enter()}
+                onPlay={onPlay}
+                onPlayAt={onPlayAt}
+              />
+            )}
+            {entries.length > 0 && (
+              <ol className="wrapped-entries">
+                {entries.map((entry, at) => {
+                  const uri = entry.uri ?? entry.extra?.uri;
+                  const owned = playlists
+                    ? libraryPlaylists?.get(entry.title)
+                    : undefined;
+                  const image = entry.image ?? owned?.image;
+                  const open = owned
+                    ? () => onOpenPlaylist(owned.id)
+                    : uri
+                      ? () => onPlay([uri], 0)
+                      : undefined;
+                  const name = owned
+                    ? `Open ${entry.title}`
+                    : `Play ${entry.extra?.title ?? entry.title}`;
+                  return (
+                    <li
+                      key={`${entry.title}:${at}`}
+                      style={enter()}
+                      className={
+                        // A song list marks what is playing; Spotify's labelled
+                        // lists build up to their last entry.
+                        (
+                          entries.some((item) => item.uri ?? item.extra?.uri)
+                            ? uri === playingUri
+                            : !!entry.eyebrow && at === entries.length - 1
+                        )
+                          ? "now"
+                          : undefined
+                      }
+                      {...(open && {
+                        role: "button",
+                        tabIndex: 0,
+                        title: name,
+                        "aria-label": name,
+                        "data-playable": "",
+                        onClick: open,
+                        onKeyDown: (event: ReactKeyboardEvent) => {
+                          if (event.key !== "Enter" && event.key !== " ")
+                            return;
+                          event.preventDefault();
+                          open();
+                        },
+                      })}
+                    >
+                      {(playlists || entries.length > 2) && !entry.eyebrow && (
+                        <span className="wrapped-rank">
+                          <b>{entry.rank ?? at + 1}</b>
+                          {owned ? (
+                            <ArrowUpRight className="line" aria-hidden />
+                          ) : (
+                            <Play aria-hidden />
+                          )}
+                        </span>
+                      )}
+                      {image && <img src={image} alt="" draggable={false} />}
+                      <div>
+                        {entry.eyebrow && <small>{entry.eyebrow}</small>}
+                        <strong>{entry.title}</strong>
+                        {entry.sub && <span>{entry.sub}</span>}
+                        {entry.note && <p>{entry.note}</p>}
+                        {entry.extra && (
+                          <em>
+                            <img
+                              src={entry.extra.image}
+                              alt=""
+                              draggable={false}
+                            />
+                            {entry.extra.title}
+                          </em>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            {pictures.length > 0 && (
+              <div className="wrapped-pictures" style={enter()}>
+                {pictures.map((picture) => (
+                  <figure key={picture.url}>
+                    <img
+                      src={picture.url}
+                      alt={picture.alt ?? ""}
+                      draggable={false}
+                    />
+                    {picture.alt && <figcaption>{picture.alt}</figcaption>}
+                  </figure>
+                ))}
+              </div>
+            )}
+            {songs.length > 0 && (
+              <ol
+                className={`wrapped-songs ${songs.length > 5 ? "grid" : "ranked"}`}
+                style={enter()}
+              >
+                {songs.map((song, at) => (
+                  <li key={song.uri}>
+                    <button
+                      className={song.uri === playingUri ? "playing" : ""}
+                      aria-label={`Play ${song.title} by ${song.artists}`}
+                      onClick={() => onPlay(uris, at)}
+                    >
+                      {songs.length > 1 && songs.length <= 5 && (
+                        <span className="wrapped-rank">{at + 1}</span>
+                      )}
+                      <span className="wrapped-song-art">
+                        {song.image && (
+                          <img src={song.image} alt="" draggable={false} />
+                        )}
+                        <Play size={20} fill="currentColor" />
+                      </span>
+                      <span className="wrapped-song-text">
+                        <strong>{song.title}</strong>
+                        <small>{song.artists}</small>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )
       )}
     </article>
   );
@@ -1699,6 +1775,56 @@ function SummaryCard({
       </figcaption>
     </figure>
   );
+}
+
+/** The story's own sound, in place of whatever Lyssna was playing. */
+function StorySound({
+  url,
+  on,
+  playing,
+  volume,
+  onPause,
+  onResume,
+}: {
+  url: string;
+  on: boolean;
+  playing: boolean;
+  volume: number;
+  onPause?: () => void;
+  onResume: () => void;
+}) {
+  const [src, setSrc] = useState("");
+  const player = useRef<HTMLAudioElement>(null);
+  const interrupted = useRef(false);
+  const calls = useRef({ playing, onPause, onResume });
+  calls.current = { playing, onPause, onResume };
+  useEffect(() => {
+    let live = true;
+    void storySound(url).then((found) => live && found && setSrc(found));
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  useEffect(() => {
+    if (player.current) player.current.volume = voiceGain(volume);
+  }, [volume, src]);
+  useEffect(() => {
+    const audio = player.current;
+    if (!src || !on || !audio) return;
+    if (calls.current.playing) {
+      interrupted.current = true;
+      calls.current.onPause?.();
+    }
+    void audio.play().catch(() => undefined);
+    return () => audio.pause();
+  }, [src, on]);
+  useEffect(
+    () => () => {
+      if (interrupted.current) calls.current.onResume();
+    },
+    [],
+  );
+  return src ? <audio ref={player} src={src} loop /> : null;
 }
 
 /** The minutes climb in steps, resting at each milestone under its cheer. */

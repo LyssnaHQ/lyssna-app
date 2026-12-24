@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import type { Lyrics } from "./types";
 import {
+  albumStack,
+  artistPack,
+  artistRanking,
   milestoneCount,
   milestonesPassed,
   middleStart,
@@ -88,4 +91,58 @@ it("counts the time machine's heading on with the year", () => {
   );
   expect(yearHeading("First year", 1)).toBe("Second year");
   expect(yearHeading("Your first song", 3)).toBe("Your first song");
+});
+
+it("deals a pack's cards up to the top artist, each with their own song", () => {
+  const card = (rank: number, name: string, top: string) => ({
+    rank,
+    name,
+    image: { url: `${name}.jpg` },
+    top_song: { label: "Top song", name: top, art: { url: `${top}.jpg` } },
+  });
+  const song = (title: string, artists: string) => ({
+    uri: `spotify:track:${title}`,
+    title,
+    artists,
+  });
+  const cards = [
+    card(1, "M83", "Midnight City"),
+    card(2, "Daft Punk", "One More Time"),
+  ];
+  const songs = [
+    song("Wait", "M83"),
+    song("Midnight City", "M83"),
+    song("Get Lucky", "Daft Punk, Pharrell Williams"),
+  ];
+  const pack = story("cards-1", { pack: { variant: "intro" } });
+  const reveal = story("cards-2", {
+    pack: { variant: "reveal" },
+    cards,
+    songs,
+  });
+  expect(
+    artistPack(pack, reveal)?.cards.map((item) => [
+      item.rank,
+      item.title,
+      item.song?.title,
+    ]),
+  ).toEqual([
+    [2, "Daft Punk", "Get Lucky"],
+    [1, "M83", "Midnight City"],
+  ]);
+  expect(artistPack(reveal, pack)).toBeNull();
+  expect(artistRanking(reveal)).toBeNull();
+});
+
+it("stacks only entries that are all ranked albums", () => {
+  const album = (title: string, eyebrow: string) => ({ title, eyebrow });
+  expect(
+    albumStack([
+      album("Currents", "Your #2 album"),
+      album("Discovery", "Your top album"),
+    ])?.cards.map((card) => card.title),
+  ).toEqual(["Discovery", "Currents"]);
+  expect(
+    albumStack([album("Currents", "Your #2 album"), album("Kevin", "#1 fan")]),
+  ).toBeNull();
 });

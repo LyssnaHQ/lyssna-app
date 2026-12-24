@@ -26,6 +26,8 @@ export type WrappedQuiz = {
   reveal: WrappedLine[];
   before?: number;
   after?: number;
+  /** Plays once the listener has answered. */
+  reveal_song?: WrappedSong;
 };
 export type WrappedFact = { name: string; value: number };
 export type WrappedSong = {
@@ -36,6 +38,27 @@ export type WrappedSong = {
   preview?: string;
 };
 export type WrappedPicture = { url: string; alt?: string };
+export type WrappedArtistCard = {
+  name: string;
+  rank: number;
+  uri?: string;
+  image?: WrappedPicture;
+  sticker?: WrappedPicture;
+  text_foil?: WrappedPicture;
+  text_colour?: string;
+  colours?: string[];
+  back_colours?: string[];
+  stats?: { slot: string; label: string; value: string; secondary?: string }[];
+  top_song?: { label: string; name: string; art?: WrappedPicture };
+};
+export type WrappedPack = {
+  variant: string;
+  title_image?: WrappedPicture;
+  wrapper_image?: WrappedPicture;
+  opening_light?: WrappedPicture;
+  artist_border?: WrappedPicture;
+  logo?: WrappedPicture;
+};
 export type WrappedStory = {
   id: string;
   label: string;
@@ -45,6 +68,8 @@ export type WrappedStory = {
   summary?: string;
   texture?: string;
   audio?: WrappedSong;
+  /** Its sound when that is no song. */
+  audio_url?: string;
   audio_group?: string;
   lines: WrappedLine[];
   facts: WrappedFact[];
@@ -55,8 +80,9 @@ export type WrappedStory = {
   save?: { uri: string; label: string; done: string };
   /** An artist's video message. */
   video?: { id: string; ms: number };
-  /** Artist trading cards. */
-  cards?: { name: string; rank: number }[];
+  /** Artist trading cards, and what is drawn around them. */
+  cards?: WrappedArtistCard[];
+  pack?: WrappedPack;
 };
 export type Wrapped = { stories: WrappedStory[] };
 
@@ -101,18 +127,36 @@ const videos = new Map<
   Promise<{ video: string; audio: string } | null>
 >();
 
+// Media may only come from blobs (see the CSP), never data URLs.
+const blob = (data: string) => {
+  const [head, body] = data.split(",", 2);
+  const bytes = Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
+  return URL.createObjectURL(
+    new Blob([bytes], { type: head.slice(5).split(";")[0] }),
+  );
+};
+
+const sounds = new Map<string, Promise<string | null>>();
+
+/** A story's own sound, fetched once per run. */
+export function storySound(url: string) {
+  let found = sounds.get(url);
+  if (!found) {
+    found = rpc<string>("wrapped_sound", { url })
+      .then(blob)
+      .catch(() => {
+        sounds.delete(url);
+        return null;
+      });
+    sounds.set(url, found);
+  }
+  return found;
+}
+
 /** An artist's video and its voice, fetched once per run. */
 export function artistVideo(id: string) {
   let found = videos.get(id);
   if (!found) {
-    // Media may only come from blobs (see the CSP), never data URLs.
-    const blob = (data: string) => {
-      const [head, body] = data.split(",", 2);
-      const bytes = Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
-      return URL.createObjectURL(
-        new Blob([bytes], { type: head.slice(5).split(";")[0] }),
-      );
-    };
     found = rpc<{ video: string; audio: string }>("wrapped_video", { id })
       .then((files) => ({
         video: blob(files.video),
@@ -394,6 +438,137 @@ export function rankedArtists(stories: WrappedStory[]) {
     if (names.length > best.length) best = names;
   }
   return best;
+}
+
+export type WrappedDeckCard = {
+  title: string;
+  rank: number;
+  image?: string;
+  sub?: string;
+  note?: string;
+  song?: WrappedSong;
+  artist?: WrappedArtistCard;
+};
+export type WrappedDeck = { cards: WrappedDeckCard[]; art?: WrappedPack };
+
+const plain = (name: string) =>
+  name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+
+const byArtist = (song: WrappedSong, artist: string) =>
+  song.artists.split(/,\s*/).some((name) => plain(name) === plain(artist));
+
+/** The sealed pack and the cards inside it, dealt up to the top artist.
+ * Spotify sends them as two stories: the pack, then its cards. */
+export function artistPack(
+  story: WrappedStory,
+  next?: WrappedStory,
+): WrappedDeck | null {
+  if (
+    story.pack?.variant !== "intro" ||
+    next?.pack?.variant !== "reveal" ||
+    !next.cards?.length
+  )
+    return null;
+  const songs = next.songs;
+  return {
+    cards: [...next.cards]
+      .sort((one, other) => other.rank - one.rank)
+      .map((artist) => ({
+        title: artist.name,
+        rank: artist.rank,
+        image: artist.image?.url,
+        artist,
+        song:
+          songs.find(
+            (song) =>
+              song.title === artist.top_song?.name &&
+              byArtist(song, artist.name),
+          ) ?? songs.find((song) => byArtist(song, artist.name)),
+      })),
+    art: {
+      ...next.pack,
+      wrapper_image: story.pack.wrapper_image ?? next.pack.wrapper_image,
+      title_image: story.pack.title_image ?? next.pack.title_image,
+      logo: story.pack.logo ?? next.pack.logo,
+    },
+  };
+}
+
+const albumRank = (label = "") => {
+  const rank = /^(?:your\s+)?#(\d{1,2})(?:\s|$)/i.exec(label)?.[1];
+  if (rank) return Number(rank);
+  return /^your top album\s*$/i.test(label) ? 1 : undefined;
+};
+
+/** Albums each named by their place, such as "Your #2 album". */
+export function albumStack(entries: WrappedEntry[]): WrappedDeck | null {
+  const cards = entries.flatMap((entry) => {
+    const rank = entry.rank ?? albumRank(entry.eyebrow);
+    return rank && /album/i.test(entry.eyebrow ?? "")
+      ? [
+          {
+            title: entry.title,
+            rank,
+            image: entry.image,
+            sub: entry.sub,
+            note: entry.note,
+          },
+        ]
+      : [];
+  });
+  if (cards.length < 2 || cards.length !== entries.length) return null;
+  return { cards: cards.sort((one, other) => one.rank - other.rank) };
+}
+
+export const storyDeck = (story: WrappedStory, next?: WrappedStory) =>
+  artistPack(story, next) ?? albumStack(storyLayout(story).entries);
+
+/** The pack's closing list: all five artists, each with their top song. */
+export function artistRanking(story: WrappedStory): WrappedEntry[] | null {
+  if (story.pack?.variant !== "list") return null;
+  const cards = [1, 2, 3, 4, 5].flatMap(
+    (rank) => story.cards?.find((card) => card.rank === rank) ?? [],
+  );
+  if (cards.length < 5) return null;
+  return cards.map(({ name, rank, image, top_song }) => ({
+    title: name,
+    rank,
+    image: image?.url,
+    extra: top_song?.art && {
+      title: top_song.name,
+      image: top_song.art.url,
+      uri: story.songs.find((song) => song.title === top_song.name)?.uri,
+    },
+  }));
+}
+
+/** The story's song from each album. */
+export async function albumSongs(
+  cards: WrappedDeckCard[],
+  songs: WrappedSong[],
+) {
+  const albums = await Promise.all(
+    songs.map(async (song) => ({
+      song,
+      album: await rpc<Track>("resolve_track", { uri: song.uri }).then(
+        (track) => track.album.name,
+        () => "",
+      ),
+    })),
+  );
+  return cards.map(
+    (card) =>
+      albums.find(
+        ({ song, album }) =>
+          album &&
+          plain(album) === plain(card.title) &&
+          (!card.sub || byArtist(song, card.sub)),
+      )?.song ??
+      songs.find((song) => !!song.image && song.image === card.image),
+  );
 }
 
 const ORDINALS = [

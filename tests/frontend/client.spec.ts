@@ -3097,6 +3097,7 @@ async function openWrappedStories(page: Page, stories: any[], failures = 0) {
             : null;
         },
         wrapped_playlist: { name: "Your Top Songs 2026" },
+        wrapped_sound: "data:audio/mpeg;base64,AAAA",
         wrapped_image: Promise.resolve(
           "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
         ),
@@ -3361,6 +3362,192 @@ test("Wrapped jumps between stories, mutes them and ends on its own page", async
   await view.getByRole("button", { name: "Done" }).click();
   await expect(view).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Your Wrapped" })).toHaveCount(0);
+});
+
+test("Wrapped plays a story's own sound and the listening age song", async ({
+  page,
+}) => {
+  const url =
+    "https://campaigns-service.spotifycdn.com/wrapped-2026/tracks/age.mp3";
+  await page.addInitScript(() => {
+    const played: string[] = [];
+    (window as any).__played = played;
+    HTMLMediaElement.prototype.play = function () {
+      if (this instanceof HTMLAudioElement) played.push(this.src);
+      return Promise.resolve();
+    };
+  });
+  const view = await openWrappedStories(page, [
+    {
+      id: "listening-age-1",
+      lines: [{ text: "Age is just a number", size: 3 }],
+      audio_url: url,
+    },
+    {
+      id: "listening-age-2",
+      lines: [{ text: "Your listening age last year was", size: 5 }],
+      quiz: {
+        choices: [{ text: "Younger" }, { text: "The same" }, { text: "Older" }],
+        answer: 0,
+        right: [],
+        wrong: [],
+        reveal: [],
+        before: 51,
+        after: 35,
+        reveal_song: {
+          uri: "spotify:track:0j2T0R9dR9qdJYsB7ciXhf",
+          title: "Midnight City",
+          artists: "M83",
+        },
+      },
+    },
+  ]);
+  await expect(view).toContainText("Age is just a number");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__played.length))
+    .toBe(1);
+  expect((await commandArgs(page, "wrapped_sound")).at(0)).toEqual({ url });
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(900);
+  const plays = async () =>
+    (await commandArgs(page, "player"))
+      .map((entry: any) => entry.request)
+      .filter((request: any) => request.command === "play_uris");
+  expect(await plays()).toEqual([]);
+  await view.getByRole("button", { name: "Younger", exact: true }).click();
+  await expect
+    .poll(async () => (await plays()).at(-1)?.uris)
+    .toEqual(["spotify:track:0j2T0R9dR9qdJYsB7ciXhf"]);
+});
+
+/** A plain square of one colour standing in for a picture. */
+const swatch = (colour: string) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path fill="${colour}" d="M0 0h1v1H0z"/></svg>`)}`;
+
+test("Wrapped's artist cards open from their pack, turn over and swipe away", async ({
+  page,
+}) => {
+  const song = (id: string, title: string, artists: string) => ({
+    uri: `spotify:track:${id.padStart(22, "0")}`,
+    title,
+    artists,
+  });
+  const card = (rank: number, name: string, colour: string, top: string) => ({
+    rank,
+    name,
+    image: { url: swatch(colour) },
+    colours: ["#FF20242C", `#FF${colour.slice(1)}`],
+    back_colours: [`#FF${colour.slice(1)}`],
+    stats: [
+      { slot: "front_left", label: "Minutes", value: "4,210" },
+      { slot: "front_right", label: "Top fan", value: "1", secondary: "%" },
+      { slot: "back_top_left", label: "First stream", value: "3 Jan" },
+      { slot: "back_top_right", label: "Days listened", value: "212" },
+    ],
+    top_song: { label: "Top song", name: top, art: { url: swatch(colour) } },
+  });
+  const view = await openWrappedStories(page, [
+    {
+      id: "artist-cards-1",
+      background: "#1B2A41",
+      accent: "#F2C14E",
+      lines: [
+        { text: "Your top artists", size: 3 },
+        { text: "Open the pack to meet them", size: 6 },
+      ],
+      pack: { variant: "intro" },
+    },
+    {
+      id: "artist-cards-2",
+      lines: [{ text: "What a line-up", size: 3 }],
+      pack: { variant: "reveal" },
+      cards: [
+        card(1, "M83", "#7a4fc9", "Midnight City"),
+        card(2, "Daft Punk", "#c9503f", "One More Time"),
+      ],
+      songs: [
+        song("1", "Midnight City", "M83"),
+        song("2", "One More Time", "Daft Punk"),
+      ],
+    },
+  ]);
+  const lastPlay = async () =>
+    (await commandArgs(page, "player")).at(-1)?.request;
+  const sealed = view.getByRole("button", { name: "Open your artist cards" });
+  await expect(sealed).toBeVisible();
+  if (process.env.SHOT) {
+    await page.waitForTimeout(1800);
+    await page.screenshot({ path: `${process.env.SHOT}.pack.png` });
+  }
+  await sealed.click();
+  const top = view.getByRole("group", { name: /^#2 Daft Punk/ });
+  await expect(top).toBeFocused();
+  await expect
+    .poll(lastPlay)
+    .toMatchObject({ uris: [song("2", "", "").uri], offset: 0 });
+  await view.getByRole("button", { name: "Turn over Daft Punk" }).click();
+  await expect(
+    view.getByRole("button", { name: "Show Daft Punk" }),
+  ).toBeVisible();
+  await expect(view.locator(".wrapped-artist-card.flipped")).toContainText(
+    "First stream",
+  );
+  if (process.env.SHOT) {
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${process.env.SHOT}.back.png` });
+  }
+  await view.getByRole("button", { name: "Show Daft Punk" }).click();
+  await page.waitForTimeout(600);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  const box = (await top.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 60, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const next = view.getByRole("group", { name: /^#1 M83/ });
+  await expect(next).toBeVisible();
+  await expect(view.locator(".wrapped-artist-card.flipped")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(view).toContainText("What a line-up");
+});
+
+test("Wrapped's top albums stack up from the first", async ({ page }) => {
+  const albums = [
+    ["Random Access Memories", "Daft Punk", "#c9a23f"],
+    ["Currents", "Tame Impala", "#a23fc9"],
+    ["Hurry Up, We're Dreaming", "M83", "#3f6bc9"],
+  ];
+  const view = await openWrappedStories(page, [
+    {
+      id: "top-albums-2",
+      background: "#1B2A41",
+      accent: "#F2C14E",
+      lines: [
+        { text: "Your top albums", size: 3 },
+        ...albums.flatMap(([title, artist], at) => [
+          { text: at ? `Your #${at + 1} album` : "Your top album", size: 6 },
+          { text: title, size: 4 },
+          { text: artist, size: 7 },
+          { text: `${40 - at * 9} hours together`, size: 6 },
+        ]),
+      ],
+      pictures: albums.map(([alt, , colour]) => ({ alt, url: swatch(colour) })),
+    },
+    { id: "outro", lines: [{ text: "See you next year", size: 3 }] },
+  ]);
+  const words = view.locator(".wrapped-deck-words");
+  await expect(words).toContainText("Random Access Memories");
+  await expect(words).toContainText("Daft Punk");
+  await page.waitForTimeout(1500);
+  if (process.env.SHOT)
+    await page.screenshot({ path: `${process.env.SHOT}.png` });
+  await view.getByRole("group", { name: /^#1 Random/ }).click();
+  await expect(words).toContainText("Currents");
+  await view.getByRole("group", { name: /^#2 Currents/ }).hover();
+  await page.mouse.wheel(0, 120);
+  await expect(words).toContainText("Hurry Up, We're Dreaming");
+  await view.getByRole("group", { name: /^#3 Hurry/ }).click();
+  await expect(view).toContainText("See you next year");
 });
 
 test("leaving Wrapped keeps its place until it is closed", async ({ page }) => {
