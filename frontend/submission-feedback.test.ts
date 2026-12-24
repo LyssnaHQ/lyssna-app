@@ -42,4 +42,22 @@ describe("sync feedback notifications", () => {
       ]),
     ).toMatchObject([{ id: "s1", section: "approved", songId: "x" }]);
   });
+
+  it("adds published songs once, and only without a submission", () => {
+    const song = (song_id: string) => ({
+      song_id,
+      title: song_id,
+      original: true,
+    });
+    const list = {
+      items: [],
+      owned: new Map(),
+      published: [song("x"), song("y")],
+    };
+    expect(
+      mergeNotifications(list, [
+        notice("submission.approved", { song_id: "x" }),
+      ]).map((item) => item.id),
+    ).toEqual(["s1", "song:y"]);
+  });
 });

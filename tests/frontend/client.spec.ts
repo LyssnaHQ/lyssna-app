@@ -21777,6 +21777,63 @@ test("shortcodes become emoji in replies and history shows before Lyssna answers
     .toEqual(["Fixed at 0:42 🔥 🚀"]);
 });
 
+test("your syncs lists every sync you sent, however it was approved", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "admin" };
+    const sync = (id: string, title: string, status: string, by?: string) => ({
+      id,
+      song_id: `song-${id}`,
+      song_title: title,
+      kind: "new",
+      status,
+      submitter_id: "me",
+      submitter_tier: 5,
+      submitted_at: "2026-12-01T00:00:00Z",
+      decided_at: by && "2026-12-02T00:00:00Z",
+      decided_by: by,
+      proposed_links: [],
+    });
+    const song = (id: string, title: string, original = true) => ({
+      song_id: id,
+      title,
+      original,
+      approved_at: "2026-11-01T00:00:00Z",
+    });
+    host.__lyssnaReview = ({ path }: { path: string }) => {
+      if (path.startsWith("/v1/me/submissions"))
+        return [
+          sync("own", "Come & Go", "approved", "me"),
+          sync("other", "Runaway", "approved", "u2"),
+          sync("gone", "Heartless", "withdrawn"),
+        ];
+      if (path.includes("/contributions"))
+        return [
+          song("song-own", "Come & Go"),
+          song("bulk", "Stronger"),
+          song("minor", "Flashing Lights", false),
+        ];
+      return [];
+    };
+  });
+  await startClient(page);
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  await panel.getByRole("tab", { name: /Your syncs/ }).click();
+  await panel.getByRole("button", { name: "Approved 3" }).click();
+  const approved = panel.getByRole("region", { name: "Approved" });
+  await expect(approved.locator(".review-song strong")).toHaveText([
+    "Come & Go",
+    "Runaway",
+    "Stronger",
+  ]);
+  await expect(panel.getByRole("region", { name: "Other" })).toContainText(
+    "Withdrawn",
+  );
+});
+
 test("review history filters decisions and opens older comments at their timestamps", async ({
   page,
 }) => {

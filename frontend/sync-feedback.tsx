@@ -46,6 +46,7 @@ import { SongSkeleton } from "./sidebar-song";
 import {
   isReviewerNotification,
   listFeedback,
+  listPublished,
   mergeNotifications,
   notificationLabel,
   notificationSection,
@@ -64,6 +65,7 @@ const openSite = (url: string) =>
   void rpc("open_link", { url }).catch(() => {});
 
 const NO_NOTES: [] = [];
+const ROWS = 100;
 type Detail = Awaited<ReturnType<typeof readFeedback>>;
 
 // Kept across panel closes, so reopening doesn't load from scratch.
@@ -209,8 +211,8 @@ const SECTIONS = [
   ["to_review", "To review"],
   ["changes_requested", "Changes requested"],
   ["waiting", "Waiting for review"],
-  ["other", "Other feedback"],
   ["approved", "Approved"],
+  ["other", "Other"],
 ] as const;
 
 /** What became of this account's own syncs, and one of them opened. */
@@ -255,6 +257,7 @@ export function SyncFeedback({
   );
   const [listError, setListError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [approvedRows, setApprovedRows] = useState(ROWS);
   const [detail, setDetail] = useState<Detail>();
   const [track, setTrack] = useState<Track>();
   const [detailError, setDetailError] = useState("");
@@ -320,9 +323,19 @@ export function SyncFeedback({
         if (submission.song_id)
           rememberSubmissionSong(submission.id, submission.song_id);
       }
-      feedbackCache.list = listResult.value;
+      const next = {
+        ...listResult.value,
+        published: feedbackCache.list?.published,
+      };
+      feedbackCache.list = next;
       feedbackCache.loadedAt = Date.now();
-      setList(listResult.value);
+      setList(next);
+      const published = await listPublished(actingAs()?.id ?? signedIn).catch(
+        () => undefined,
+      );
+      if (request !== listRequest.current || !published) return;
+      feedbackCache.list = { ...next, published };
+      setList(feedbackCache.list);
     } catch (error) {
       if (request === listRequest.current)
         setListError(error instanceof Error ? error.message : String(error));
@@ -504,10 +517,19 @@ export function SyncFeedback({
     const date = newsDate(item.date);
     return (
       <li key={item.id} className="sync-row">
-        <button type="button" onClick={() => void openDetail(item.id)}>
+        <button
+          type="button"
+          onClick={() =>
+            item.published && item.songId
+              ? openSite(
+                  `https://lyssna.org/song/${encodeURIComponent(item.songId)}`,
+                )
+              : void openDetail(item.id)
+          }
+        >
           <FeedbackCover
             submission={list?.owned.get(item.id)}
-            submissionId={item.id}
+            submissionId={item.published ? undefined : item.id}
             songId={item.songId ?? entrySongIds.get(item.id)}
           />
           <span className="review-song">
@@ -799,8 +821,20 @@ export function SyncFeedback({
                       songId: submission.song_id,
                     }),
                   )
-                : submissions.map(feedbackRow)}
+                : (section === "approved"
+                    ? submissions.slice(0, approvedRows)
+                    : submissions
+                  ).map(feedbackRow)}
             </ul>
+            {section === "approved" && submissions.length > approvedRows && (
+              <button
+                type="button"
+                className="sidebar-text-button"
+                onClick={() => setApprovedRows(approvedRows + ROWS)}
+              >
+                <span>Show more</span>
+              </button>
+            )}
           </SidebarGroup>
         );
       })}

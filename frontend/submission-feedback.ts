@@ -14,9 +14,18 @@ export interface FeedbackItem {
   date: string;
   section: Section;
   songId?: string;
+  /** Known only from the published song; there is no submission to open. */
+  published?: boolean;
+}
+interface PublishedSong {
+  song_id: string;
+  title: string;
+  original: boolean;
+  approved_at?: string;
 }
 export interface FeedbackList {
   items: FeedbackItem[];
+  published?: PublishedSong[];
   owned: Map<string, ReviewSubmission>;
 }
 export interface FeedbackReviewer {
@@ -47,20 +56,20 @@ export const feedbackChanged = () =>
 const get = <T>(path: string) =>
   rpc<T>("lyssna_review", { method: "get", path });
 
-const selfApproved = (submission: ReviewSubmission) =>
-  submission.status === "approved" &&
-  submission.decided_by === submission.submitter_id;
 const sectionFor = (status: string): Section =>
   status === "changes_requested" || status === "approved" ? status : "other";
-const hasDecision = (submission: ReviewSubmission) =>
-  submission.status === "approved" ||
-  submission.status === "changes_requested" ||
-  !!submission.decision_note?.trim();
+const STATUSES = new Map([
+  ["withdrawn", "Withdrawn"],
+  ["superseded", "Replaced"],
+  ["removed", "Removed"],
+]);
+const statusLabel = (status: string) =>
+  decisionLabel(status) ?? STATUSES.get(status);
 /** Only an open submission takes new lyrics from the editor. */
 export const takesEdits = (submission: ReviewSubmission) =>
   submission.status === "changes_requested" || submission.status === "pending";
 const newestFirst = (a: FeedbackItem, b: FeedbackItem) =>
-  Date.parse(b.date) - Date.parse(a.date);
+  (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0);
 
 export async function listFeedback(): Promise<FeedbackList> {
   const submissions = await get<ReviewSubmission[]>(
@@ -68,13 +77,10 @@ export async function listFeedback(): Promise<FeedbackList> {
   );
   return {
     items: submissions
-      .filter(
-        (submission) => !selfApproved(submission) && hasDecision(submission),
-      )
       .map((submission) => ({
         id: submission.id,
         title: submission.song_title,
-        label: decisionLabel(submission.status) ?? "Reviewer note",
+        label: statusLabel(submission.status) ?? "Submitted",
         date: submission.decided_at ?? submission.submitted_at,
         section: sectionFor(submission.status),
         songId: submission.song_id,
@@ -84,6 +90,19 @@ export async function listFeedback(): Promise<FeedbackList> {
       submissions.map((submission) => [submission.id, submission]),
     ),
   };
+}
+
+/** Published syncs the submissions list leaves out: it stops at the newest 200
+ *  and skips bulk uploads. */
+export async function listPublished(account: string) {
+  const songs: PublishedSong[] = [];
+  for (;;) {
+    const page = await get<PublishedSong[]>(
+      `/v1/users/${encodeURIComponent(account)}/contributions?sort=recent&limit=200&offset=${songs.length}`,
+    );
+    songs.push(...page);
+    if (page.length < 200) return songs.filter((song) => song.original);
+  }
 }
 
 const LABELS = new Map([
@@ -121,10 +140,9 @@ export function notificationSection(
   const id = notification.payload?.submission_id;
   if (id && isReviewerNotification(notification)) return "to_review";
   if (!id || !submissionNotice(notification)) return "other";
-  const submission = list?.owned.get(id);
-  if (submission && selfApproved(submission)) return "other";
   return sectionFor(
-    submission?.status ?? notification.kind.slice("submission.".length),
+    list?.owned.get(id)?.status ??
+      notification.kind.slice("submission.".length),
   );
 }
 
@@ -150,9 +168,7 @@ export function mergeNotifications(
       title:
         submission?.song_title || notification.payload?.song || "Submission",
       label:
-        (submission && !selfApproved(submission)
-          ? decisionLabel(submission.status)
-          : undefined) ??
+        (submission && statusLabel(submission.status)) ??
         existing?.label ??
         notificationLabel(notification),
       date: notification.created_at,
@@ -160,6 +176,22 @@ export function mergeNotifications(
       songId: submission?.song_id ?? notification.payload?.song_id,
     });
   }
+  const listed = new Set(
+    [...items.values()]
+      .filter((item) => item.section === "approved")
+      .map((item) => item.songId),
+  );
+  for (const song of list.published ?? [])
+    if (!listed.has(song.song_id))
+      items.set(`song:${song.song_id}`, {
+        id: `song:${song.song_id}`,
+        title: song.title,
+        label: "Approved",
+        date: song.approved_at ?? "",
+        section: "approved",
+        songId: song.song_id,
+        published: true,
+      });
   return [...items.values()].sort(newestFirst);
 }
 
