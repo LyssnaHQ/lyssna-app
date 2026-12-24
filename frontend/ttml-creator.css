@@ -2109,6 +2109,10 @@
   overflow: hidden;
   user-select: none;
 }
+/* Keeps its buttons out from under the floating play controls. */
+.application .ttml-spectrum {
+  margin-bottom: 26px;
+}
 .ttml-spectrum-body {
   display: flex;
   min-height: 0;

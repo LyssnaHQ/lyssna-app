@@ -21,6 +21,8 @@ pub(crate) enum PitchScale {
     #[default]
     Linear,
     Log,
+    /// Mel-spaced from 80 Hz to 8 kHz with the backing held down.
+    Voice,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -61,17 +63,262 @@ pub(crate) fn pcm_spectrogram_slice<S: Sample>(stereo: &[S], from_ms: f64, to_ms
     mono
 }
 
-#[allow(dead_code)]
-pub(crate) fn pcm_spectrogram<S: Sample>(
-    stereo: &[S],
-    from_ms: f64,
-    to_ms: f64,
-    columns: usize,
-    rows: usize,
-    scales: SpectrogramScales,
-) -> Vec<u8> {
-    let mono = pcm_spectrogram_slice(stereo, from_ms, to_ms);
-    spectrogram_tile_scaled(&mono, columns.clamp(1, 8192), rows.clamp(8, 1024), scales)
+/// The audio one tile is drawn from, copied out so its source is free again.
+pub(crate) enum TileAudio {
+    Mono(Vec<f32>),
+    Voice(VoiceAudio),
+}
+
+impl TileAudio {
+    pub(crate) fn of_file<S: Sample>(
+        stereo: &[S],
+        from_ms: f64,
+        to_ms: f64,
+        pitch: PitchScale,
+    ) -> Self {
+        match pitch {
+            PitchScale::Voice => Self::Voice(VoiceAudio::of(stereo, from_ms, to_ms)),
+            _ => Self::Mono(pcm_spectrogram_slice(stereo, from_ms, to_ms)),
+        }
+    }
+
+    pub(crate) fn draw(&self, columns: usize, rows: usize, scales: SpectrogramScales) -> Vec<u8> {
+        let (columns, rows) = (columns.clamp(1, 8192), rows.clamp(8, 1024));
+        match self {
+            Self::Mono(mono) => spectrogram_tile_scaled(mono, columns, rows, scales),
+            Self::Voice(audio) => audio.draw(columns, rows, scales.volume),
+        }
+    }
+}
+
+const VOICE_LOW_HZ: f64 = 80.0;
+const VOICE_HIGH_HZ: f64 = 8_000.0;
+const MEL_BASE: f64 = 700.0;
+/// How far back the steady backing under each column is judged from.
+pub(crate) const VOICE_LEAD_MS: f64 = 550.0;
+const VOICE_TAIL_FRAMES: usize = LOG_WINDOW / 2;
+const VOICE_HISTORY: usize = 12;
+/// How much of what sits off centre still shows.
+const SIDE_LEVEL: f64 = 0.12;
+/// How much of a steady sound still shows.
+const STEADY_LEVEL: f64 = 0.12;
+
+fn voice_hz(position: f64) -> f64 {
+    let ratio = (VOICE_HIGH_HZ + MEL_BASE) / (VOICE_LOW_HZ + MEL_BASE);
+    (VOICE_LOW_HZ + MEL_BASE) * ratio.powf(position) - MEL_BASE
+}
+
+/// A stretch of a song as its middle and, in stereo, its sides, with the
+/// audio around it that Voice view listens to.
+pub(crate) struct VoiceAudio {
+    mid: Vec<f32>,
+    side: Option<Vec<f32>>,
+    /// Where the tile starts in `mid`, and how long it is.
+    from: usize,
+    length: usize,
+}
+
+struct VoiceBand<'a> {
+    fft: &'a Fft,
+    hann: &'a [f64],
+    /// Each row's lowest and highest bin, from the bottom row.
+    bins: Vec<(f64, f64)>,
+    first_row: usize,
+}
+
+impl<'a> VoiceBand<'a> {
+    fn new(fft: &'a Fft, hann: &'a [f64], rows: usize, range: Range<usize>) -> Self {
+        let size = hann.len();
+        let bin_of = |row: usize| {
+            (voice_hz(row as f64 / rows as f64) * size as f64 / f64::from(SAMPLE_RATE))
+                .min((size / 2 - 2) as f64)
+        };
+        Self {
+            fft,
+            hann,
+            bins: range
+                .clone()
+                .map(|row| (bin_of(row), bin_of(row + 1)))
+                .collect(),
+            first_row: range.start,
+        }
+    }
+
+    /// Adds each row's share of the power around `center` into `out`.
+    fn measure(
+        &self,
+        audio: &VoiceAudio,
+        center: usize,
+        re: &mut Vec<f64>,
+        im: &mut Vec<f64>,
+        mut put: impl FnMut(usize, f64),
+    ) {
+        let size = self.hann.len();
+        let sample = |from: &[f32], index: usize| {
+            (center + index)
+                .checked_sub(size / 2)
+                .and_then(|at| from.get(at))
+                .map_or(0.0, |&level| f64::from(level) * self.hann[index])
+        };
+        re.clear();
+        re.extend((0..size).map(|index| sample(&audio.mid, index)));
+        im.clear();
+        match &audio.side {
+            Some(side) => im.extend((0..size).map(|index| sample(side, index))),
+            None => im.resize(size, 0.0),
+        }
+        self.fft.run(re, im);
+        let power = |bin: usize| {
+            if audio.side.is_none() {
+                return re[bin].powi(2) + im[bin].powi(2);
+            }
+            // One transform holds both: the middle in its even part, the
+            // sides in its odd one.
+            let mirror = (size - bin) & (size - 1);
+            let mid = ((re[bin] + re[mirror]).powi(2) + (im[bin] - im[mirror]).powi(2)) / 4.0;
+            let side = ((im[bin] + im[mirror]).powi(2) + (re[mirror] - re[bin]).powi(2)) / 4.0;
+            let centred = if mid > side {
+                (mid - side) / (mid + side)
+            } else {
+                0.0
+            };
+            mid * (SIDE_LEVEL + (1.0 - SIDE_LEVEL) * centred.powi(3))
+        };
+        for (at, &(low, high)) in self.bins.iter().enumerate() {
+            let found = if high - low < 1.0 {
+                let middle = (low + high) / 2.0;
+                let bin = middle as usize;
+                let under = power(bin);
+                under + (middle - bin as f64) * (power(bin + 1) - under)
+            } else {
+                (low.ceil() as usize..=high as usize)
+                    .map(&power)
+                    .fold(0.0, f64::max)
+            };
+            put(self.first_row + at, found / (size * size) as f64);
+        }
+    }
+}
+
+impl VoiceAudio {
+    pub(crate) fn of<S: Sample>(stereo: &[S], from_ms: f64, to_ms: f64) -> Self {
+        let from_ms = from_ms.max(0.0);
+        let around = frames(stereo, from_ms - VOICE_LEAD_MS, to_ms);
+        let end = (around.end + VOICE_TAIL_FRAMES * CHANNELS).min(stereo.len());
+        let pairs = stereo[around.start..end].as_chunks::<CHANNELS>().0;
+        let of = |blend: fn(f32, f32) -> f32| {
+            pairs
+                .iter()
+                .map(|&[left, right]| blend(left.level(), right.level()))
+                .collect()
+        };
+        let start = around.start / CHANNELS;
+        Self {
+            mid: of(|left, right| (left + right) / 2.0),
+            side: Some(of(|left, right| (left - right) / 2.0)),
+            from: Self::frame(from_ms).saturating_sub(start),
+            length: Self::frame(to_ms - from_ms),
+        }
+    }
+
+    /// Mono audio that starts at `starts_ms`, for the tile from `from_ms`.
+    pub(crate) fn of_mono(mono: Vec<f32>, starts_ms: f64, from_ms: f64, to_ms: f64) -> Self {
+        Self {
+            mid: mono,
+            side: None,
+            from: Self::frame(from_ms - starts_ms),
+            length: Self::frame(to_ms - from_ms),
+        }
+    }
+
+    fn frame(ms: f64) -> usize {
+        (ms.max(0.0) * f64::from(SAMPLE_RATE) / 1000.0).round() as usize
+    }
+
+    fn draw(&self, columns: usize, rows: usize, volume: VolumeScale) -> Vec<u8> {
+        let mut tile = vec![0u8; columns * rows * 4];
+        if self.mid.len() <= self.from {
+            return tile;
+        }
+        let hz: Vec<f64> = (0..rows)
+            .map(|row| voice_hz((row as f64 + 0.5) / rows as f64))
+            .collect();
+        // Low notes need the long window to stay apart, consonants the short
+        // one to stay sharp; between 900 and 1800 Hz they blend.
+        let long_end = hz.iter().filter(|&&hz| hz < 1800.0).count();
+        let short_start = hz.iter().filter(|&&hz| hz <= 900.0).count();
+        let long = VoiceBand::new(&FFT_2048, &HANN_2048, rows, 0..long_end);
+        let short = VoiceBand::new(&FFT_1024, &HANN_1024, rows, short_start..rows);
+        let (mut re, mut im) = (Vec::new(), Vec::new());
+        let mut energies = |center: usize| {
+            let mut out = vec![0.0; rows];
+            long.measure(self, center, &mut re, &mut im, |row, power| {
+                out[row] = power * (1.0 - ((hz[row] - 900.0) / 900.0).clamp(0.0, 1.0));
+            });
+            short.measure(self, center, &mut re, &mut im, |row, power| {
+                out[row] += 0.6 * power * ((hz[row] - 900.0) / 900.0).clamp(0.0, 1.0);
+            });
+            out
+        };
+        let step = Self::frame(500.0) / VOICE_HISTORY;
+        // The columns' centres against what came before each, sampled on a
+        // grid so the cost doesn't grow with the zoom.
+        let grid = self.from % step;
+        let samples: Vec<Vec<f64>> = (0..=(self.from + self.length - grid) / step)
+            .map(|at| energies(grid + at * step))
+            .collect();
+        let mut steady = vec![0.0; rows];
+        let mut judged = None;
+        let mut bytes = vec![[0u8; 4]; rows];
+        let mut drawn = None;
+        for column in 0..columns {
+            let offset = (column as f64 + 0.5) / columns as f64 * self.length as f64;
+            let center = self.from + offset as usize / HOP * HOP;
+            if drawn != Some(center) {
+                drawn = Some(center);
+                let latest = (center - grid) / step;
+                if judged != Some(latest) {
+                    judged = Some(latest);
+                    let history = &samples[(latest + 1).saturating_sub(VOICE_HISTORY)..=latest];
+                    for (row, steady) in steady.iter_mut().enumerate() {
+                        // Before the song starts there is nothing steady yet.
+                        let mut lowest = [f64::INFINITY; 3];
+                        let missing = VOICE_HISTORY - history.len();
+                        for energy in std::iter::repeat_n(0.0, missing)
+                            .chain(history.iter().map(|sample| sample[row]))
+                        {
+                            if energy < lowest[2] {
+                                lowest[2] = energy;
+                                lowest.sort_by(f64::total_cmp);
+                            }
+                        }
+                        *steady = lowest[2] * 0.8;
+                    }
+                }
+                for (row, energy) in energies(center).into_iter().enumerate() {
+                    let sung = (energy - steady[row]).max(energy * STEADY_LEVEL);
+                    // Voices fade towards the top; this evens them out.
+                    let amplitude = (sung * (hz[row] / 500.0).max(1.0)).sqrt();
+                    let level = match volume {
+                        VolumeScale::Linear => {
+                            (amplitude * 9.0 * (2.0 * LOG_WINDOW as f64).sqrt() + 1.0).log10()
+                                / LEVEL_SPAN
+                        }
+                        VolumeScale::Log => {
+                            let db = 20.0 * (amplitude * 4.0).max(1e-9).log10();
+                            ((db + LOG_DB_RANGE) / LOG_DB_RANGE).clamp(0.0, 1.0)
+                        }
+                    };
+                    bytes[row] = (level as f32).to_le_bytes();
+                }
+            }
+            for (row, bytes) in bytes.iter().enumerate() {
+                let at = ((rows - 1 - row) * columns + column) * 4;
+                tile[at..at + 4].copy_from_slice(bytes);
+            }
+        }
+        tile
+    }
 }
 
 pub(crate) fn pcm_duration<S>(stereo: &[S]) -> f64 {
@@ -188,7 +435,9 @@ pub(crate) fn spectrogram_tile_scaled(
     let times = (slice.len() - win_size) / HOP + 1;
     let bin_hz = rate / win_size as f64;
     let bins = match pitch {
-        PitchScale::Linear => ((TOP_HZ / bin_hz).round() as usize).min(win_size / 2),
+        PitchScale::Linear | PitchScale::Voice => {
+            ((TOP_HZ / bin_hz).round() as usize).min(win_size / 2)
+        }
         PitchScale::Log => ((TOP_HZ / bin_hz).ceil() as usize + 1).min(win_size / 2),
     };
     let use_hann = pitch == PitchScale::Log || volume == VolumeScale::Log;
@@ -216,7 +465,7 @@ pub(crate) fn spectrogram_tile_scaled(
             })
             .collect()
     });
-    let linear_rows: Option<Vec<(usize, usize)>> = (pitch == PitchScale::Linear).then(|| {
+    let linear_rows: Option<Vec<(usize, usize)>> = (pitch != PitchScale::Log).then(|| {
         let bin_at = |row: usize| row as f64 / rows as f64 * (bins - 1) as f64 + 1.0;
         (0..rows)
             .map(|row| {
@@ -366,8 +615,21 @@ impl Fft {
         re.resize(size, 0.0);
         im.clear();
         im.resize(size, 0.0);
+        self.run(re, im);
+        out.clear();
+        out.extend(
+            re.iter()
+                .zip(im.iter())
+                .take(size / 2)
+                .map(|(r, i)| r * r + i * i),
+        );
+    }
+
+    fn run(&self, re: &mut [f64], im: &mut [f64]) {
+        let size = self.twiddles.len() * 2;
         for &(a, b) in &self.bit_rev {
             re.swap(a, b);
+            im.swap(a, b);
         }
         let mut span = 2;
         while span <= size {
@@ -387,13 +649,6 @@ impl Fft {
             }
             span <<= 1;
         }
-        out.clear();
-        out.extend(
-            re.iter()
-                .zip(im.iter())
-                .take(size / 2)
-                .map(|(r, i)| r * r + i * i),
-        );
     }
 
     #[allow(dead_code)]

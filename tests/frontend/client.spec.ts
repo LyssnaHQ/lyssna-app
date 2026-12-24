@@ -23911,7 +23911,7 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   const wave = page.getByRole("slider", { name: "Song position" });
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(toggle.locator(".lucide-audio-waveform")).toHaveCount(1);
-  await expect(page.locator(".creator-extras-slot button")).toHaveAttribute(
+  await expect(page.locator(".creator-extras-slot button[aria-pressed]")).toHaveAttribute(
     "aria-label",
     "Spectrogram",
   );
@@ -23935,7 +23935,7 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
       columns: 1024,
       rows: 256,
     });
-  await expect(panel.locator(".ttml-spectrum-tile").first()).toBeVisible();
+  await expect(panel.locator(".ttml-spectrum-canvas")).toBeVisible();
 
   const plot = panel.locator(".ttml-spectrum-plot");
   const box = (await plot.boundingBox())!;
@@ -24091,6 +24091,15 @@ test("TTML Creator spectrogram switches between linear and logarithmic scales", 
       (await asked()).some(
         (args: any) => !args.pitchScale && !args.volumeScale,
       ),
+    )
+    .toBe(true);
+
+  await panel.getByRole("button", { name: "Voice view" }).click();
+  await expect(pitchToggle).toBeDisabled();
+  await expect(panel.locator(".ttml-spectrum-scale")).not.toContainText("20k");
+  await expect
+    .poll(async () =>
+      (await asked()).some((args: any) => args.pitchScale === "voice"),
     )
     .toBe(true);
 });

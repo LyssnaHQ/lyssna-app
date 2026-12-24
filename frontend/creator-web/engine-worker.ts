@@ -24,9 +24,18 @@ const calls: Record<string, (...args: any[]) => unknown> = {
     rows: number,
     logPitch: boolean,
     logVolume: boolean,
+    voice: boolean,
   ) =>
-    engine.spectrogram(id, fromMs, toMs, columns, rows, logPitch, logVolume)
-      .buffer,
+    engine.spectrogram(
+      id,
+      fromMs,
+      toMs,
+      columns,
+      rows,
+      logPitch,
+      logVolume,
+      voice,
+    ).buffer,
   clip: (id: number, fromMs: number, toMs: number) =>
     engine.clip(id, fromMs, toMs).buffer,
   onsets: (id: number) => {

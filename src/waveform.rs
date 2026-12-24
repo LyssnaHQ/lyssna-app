@@ -160,13 +160,11 @@ pub(crate) fn track_spectrogram(
     scales: SpectrogramScales,
 ) -> Result<Vec<u8>> {
     let stereo = track_pcm(session, uri)?;
-    let mono = mono_of(&stereo[frames(&stereo, from_ms, to_ms)]);
-    Ok(spectrogram_tile_scaled(
-        &mono,
-        columns.clamp(1, 8192),
-        rows.clamp(8, 1024),
-        scales,
-    ))
+    let audio = match scales.pitch {
+        PitchScale::Voice => TileAudio::Voice(VoiceAudio::of(&stereo, from_ms, to_ms)),
+        _ => TileAudio::Mono(mono_of(&stereo[frames(&stereo, from_ms, to_ms)])),
+    };
+    Ok(audio.draw(columns, rows, scales))
 }
 
 /// Audio the TTML Creator works from: a song or file decoded to 16-bit, or
@@ -545,6 +543,46 @@ mod tests {
         // 5 kHz sits near the top quarter (~77% up, around row 3 from top).
         let (row_5k, col_5k) = tone_row(5000.0);
         assert!((3..=4).contains(&row_5k), "{col_5k:?}");
+    }
+
+    #[test]
+    fn voice_view_lifts_what_moves_in_the_middle() {
+        let rate = f64::from(librespot_playback::SAMPLE_RATE);
+        let tone = |hz: f64, frame: usize| (TAU * hz * frame as f64 / rate).sin() as f32 * 0.2;
+        let row_of = |hz: f64| {
+            let mel = |hz: f64| (hz + 700.0).ln();
+            let up = (mel(hz) - mel(80.0)) / (mel(8000.0) - mel(80.0));
+            ((1.0 - up) * 64.0) as usize
+        };
+        // 400 Hz drones throughout, 1 kHz comes in at 6 s in the middle, and
+        // 3 kHz comes in with it on opposite sides.
+        let stereo: Vec<f32> = (0..rate as usize * 10)
+            .flat_map(|frame| {
+                let sings = frame as f64 >= 6.0 * rate;
+                let middle = tone(400.0, frame) + if sings { tone(1000.0, frame) } else { 0.0 };
+                let side = if sings { tone(3000.0, frame) } else { 0.0 };
+                [middle + side, middle - side]
+            })
+            .collect();
+        let scales = SpectrogramScales {
+            pitch: PitchScale::Voice,
+            volume: VolumeScale::Linear,
+        };
+        let tile = levels(
+            &TileAudio::of_file(&stereo, 5000.0, 10_000.0, PitchScale::Voice).draw(500, 64, scales),
+        );
+        let at = |hz: f64, ms: usize| {
+            let row = row_of(hz);
+            (row - 1..=row + 1)
+                .map(|row| tile[row * 500 + (ms - 5000) / 10])
+                .max()
+                .unwrap()
+        };
+        assert!(at(1000.0, 5900) < 2000, "{}", at(1000.0, 5900));
+        assert!(at(1000.0, 6100) > at(400.0, 6100) + 5000);
+        assert!(at(1000.0, 6100) > at(3000.0, 6100) + 5000);
+        // A drone is already steady on a tile's first column.
+        assert!(at(400.0, 5000).abs_diff(at(400.0, 9000)) < 1500);
     }
 
     #[test]

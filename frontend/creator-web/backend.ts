@@ -927,6 +927,7 @@ async function invoke(command: string, args: any = {}) {
         args.rows,
         args.pitchScale === "log",
         args.volumeScale === "log",
+        args.pitchScale === "voice",
       ]);
     case "track_onsets":
       return engine("onsets", [fileFor(args.audioId).id]);

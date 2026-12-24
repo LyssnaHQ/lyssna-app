@@ -191,3 +191,10 @@ test("renderWindow holds a 3x viewport window steady during continuous scroll", 
   // Zooming out clamps an out-of-range previous window back into bounds.
   expect(renderWindow(200, 1000, 5000, 15000)).toBe(0);
 });
+
+test("spaces the voice view from 80 Hz to 8 kHz", () => {
+  expect(pitchPosition(80, "voice")).toBeCloseTo(0, 6);
+  expect(pitchPosition(8000, "voice")).toBeCloseTo(1, 6);
+  for (const hz of [100, 440, 3000])
+    expect(pitchHzAt(pitchPosition(hz, "voice"), "voice")).toBeCloseTo(hz, 4);
+});

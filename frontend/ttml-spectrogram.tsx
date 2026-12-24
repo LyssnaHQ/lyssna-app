@@ -14,6 +14,7 @@ import {
   EyeOff,
   Music2,
   Plus,
+  MicVocal,
   Settings2,
   SlidersHorizontal,
   Trash2,
@@ -51,6 +52,8 @@ import {
   assistSpectrumTiming,
   LOG_MIN_HZ,
   type PitchScale,
+  voiceHzAt,
+  voicePosition,
 } from "./spectrum-timing";
 import type { TimingAssistance } from "./timing-assistance";
 
@@ -91,6 +94,7 @@ export function pitchPosition(
       Math.min(1, Math.log(hz / LOG_MIN_HZ) / Math.log(TOP_HZ / LOG_MIN_HZ)),
     );
   }
+  if (scale === "voice") return Math.max(0, Math.min(1, voicePosition(hz)));
   return Math.max(0, Math.min(1, hz / TOP_HZ));
 }
 
@@ -99,6 +103,7 @@ export function pitchHzAt(
   scale: PitchScale = "linear",
 ): number {
   const clamped = Math.max(0, Math.min(1, position));
+  if (scale === "voice") return voiceHzAt(clamped);
   return scale === "log"
     ? LOG_MIN_HZ * (TOP_HZ / LOG_MIN_HZ) ** clamped
     : clamped * TOP_HZ;
@@ -106,6 +111,10 @@ export function pitchHzAt(
 
 export function pitchTicks(scale: PitchScale, plotHeight: number): number[] {
   if (scale === "linear") return [20000, 15000, 10000, 5000];
+  if (scale === "voice")
+    return plotHeight < 160
+      ? [4000, 1000, 250]
+      : [8000, 4000, 2000, 1000, 500, 250, 100];
   return plotHeight < 160
     ? [10000, 5000, 1000, 500, 100]
     : [20000, 10000, 5000, 2000, 1000, 500, 200, 100];
@@ -691,11 +700,17 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     true,
     isBoolean,
   );
-  const [pitchScale, setPitchScale] = useStored<PitchScale>(
+  const [voiceView, setVoiceView] = useStored(
+    "lyssna.ttml-spectrum-voice",
+    false,
+    isBoolean,
+  );
+  const [plainScale, setPitchScale] = useStored<"linear" | "log">(
     "lyssna.ttml-spectrum-pitch-scale",
     "log",
     validScale,
   );
+  const pitchScale: PitchScale = voiceView ? "voice" : plainScale;
   const [volumeScale, setVolumeScale] = useStored<VolumeScale>(
     "lyssna.ttml-spectrum-volume-scale",
     "log",
@@ -919,7 +934,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       const hoverFreqText =
         hoverHz === null
           ? null
-          : ps === "log" && Math.round(hoverHz) < 1000
+          : ps !== "linear" && Math.round(hoverHz) < 1000
             ? `${Math.round(hoverHz)} Hz`
             : `${(hoverHz / 1000).toFixed(2)} kHz`;
       const text =
@@ -2054,11 +2069,26 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           <span className="ttml-label">Center playhead</span>
         </button>
         <button
+          className={`ttml-spectrum-tool${voiceView ? " on" : ""}`}
+          aria-pressed={voiceView}
+          aria-label="Voice view"
+          title="Bring out voices and hold back the music behind them"
+          onClick={() => setVoiceView(!voiceView)}
+        >
+          <MicVocal size={15} />
+          <span className="ttml-label">Voice view</span>
+        </button>
+        <button
           className={`ttml-spectrum-tool${pitchScale === "log" ? " on" : ""}`}
           aria-pressed={pitchScale === "log"}
+          disabled={voiceView}
           aria-label="Logarithmic pitch scale"
-          title="Use a logarithmic frequency scale (50 Hz – 20 kHz)"
-          onClick={() => setPitchScale(pitchScale === "log" ? "linear" : "log")}
+          title={
+            voiceView
+              ? "Voice view has its own scale (80 Hz – 8 kHz)"
+              : "Use a logarithmic frequency scale (50 Hz – 20 kHz)"
+          }
+          onClick={() => setPitchScale(plainScale === "log" ? "linear" : "log")}
         >
           <Music2 size={15} />
           <span className="ttml-label">Log pitch</span>

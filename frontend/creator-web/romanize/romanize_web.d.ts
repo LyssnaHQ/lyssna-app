@@ -121,13 +121,23 @@ export class Syllable {
     values(): Float64Array;
 }
 
+export function adjustRotations(bodies: Float64Array, before: Float64Array, limit: number, speed: number): Float64Array;
+
 export function animatorParameters(): string;
 
 export function animatorValue(id: string, value: number): number;
 
 export function artistNames(singer: string): string[];
 
+/**
+ * `floor` and `lead_top` are NaN when there is none, `harmonies` pairs of
+ * top and height. Returns the target and the furthest the view may go.
+ */
+export function backingTarget(base: number, floor: number, lead_top: number, harmonies: Float64Array, client_height: number, end: number): Float64Array;
+
 export function bodyIntersects(body: Float64Array, rect: Float64Array): boolean;
+
+export function bounceWordsApart(bodies: Float64Array, field: Float64Array): Float64Array;
 
 export function cleanAnimatorValues(input_json: string): string;
 
@@ -259,7 +269,11 @@ export function scrollTarget(line_top: number, line_height: number, centred: boo
 
 export function shareAnimatorCode(name: string, source_json: string): string;
 
+export function sharedSettings(settings_json: string): string;
+
 export function simpleGoal(start: number, end: number, time: number): Float64Array;
+
+export function singerList(voices: string[]): string;
 
 export function songPart(header: string): string | undefined;
 
@@ -316,7 +330,7 @@ export function wordGoal(start: number, end: number, time: number): Float64Array
 
 export function wordGroupSizes(texts: string[]): Uint32Array;
 
-export function wordSyncDisplay(lyrics: string, duration_ms: number): string;
+export function wordSyncDisplay(lyrics: string, duration_ms: number, analysis?: string | null): string;
 
 export function wordWindow(anchor: number, total: number, count: number): Float64Array;
 
@@ -341,10 +355,13 @@ export interface InitOutput {
     readonly __wbg_spline_free: (a: number, b: number) => void;
     readonly __wbg_spring_free: (a: number, b: number) => void;
     readonly __wbg_syllable_free: (a: number, b: number) => void;
+    readonly adjustRotations: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly animatorParameters: (a: number) => void;
     readonly animatorValue: (a: number, b: number, c: number) => number;
     readonly artistNames: (a: number, b: number, c: number) => void;
+    readonly backingTarget: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly bodyIntersects: (a: number, b: number, c: number, d: number) => number;
+    readonly bounceWordsApart: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly cleanAnimatorValues: (a: number, b: number, c: number) => void;
     readonly collideVisualiser: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => void;
     readonly constrainBody: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -424,7 +441,9 @@ export interface InitOutput {
     readonly scroller_tick: (a: number, b: number) => number;
     readonly scroller_velocity: (a: number) => number;
     readonly shareAnimatorCode: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly sharedSettings: (a: number, b: number, c: number) => void;
     readonly simpleGoal: (a: number, b: number, c: number, d: number) => void;
+    readonly singerList: (a: number, b: number, c: number) => void;
     readonly songPart: (a: number, b: number, c: number) => void;
     readonly songParts: (a: number) => void;
     readonly songSection: (a: number, b: number, c: number) => void;
@@ -461,7 +480,7 @@ export interface InitOutput {
     readonly voicesOf: (a: number, b: number, c: number) => void;
     readonly wordGoal: (a: number, b: number, c: number, d: number) => void;
     readonly wordGroupSizes: (a: number, b: number, c: number) => void;
-    readonly wordSyncDisplay: (a: number, b: number, c: number, d: number) => void;
+    readonly wordSyncDisplay: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wordWindow: (a: number, b: number, c: number, d: number) => void;
     readonly wrappedCountdownPlaces: (a: number, b: number, c: number) => void;
     readonly wrappedStoryChoices: (a: number, b: number, c: number) => void;

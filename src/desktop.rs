@@ -6771,15 +6771,10 @@ async fn track_spectrogram(
         return tauri::async_runtime::spawn_blocking(move || {
             // Copy only the 5s mono slice while holding Recording's read lock
             // so live Soloist capture writes are not stalled by FFT work.
-            let mono = crate::waveform::with_pcm!(&pcm, |stereo| {
-                crate::waveform::pcm_spectrogram_slice(stereo, from_ms, to_ms)
-            });
-            crate::waveform::spectrogram_tile_scaled(
-                &mono,
-                columns.clamp(1, 8192),
-                rows.clamp(8, 1024),
-                scales,
-            )
+            crate::waveform::with_pcm!(&pcm, |stereo| {
+                crate::waveform::TileAudio::of_file(stereo, from_ms, to_ms, scales.pitch)
+            })
+            .draw(columns, rows, scales)
         })
         .await
         .map(tauri::ipc::Response::new)
@@ -6789,9 +6784,15 @@ async fn track_spectrogram(
         let bridge = state.0.ytm_bridge.clone();
         return tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>> {
             use base64::Engine as _;
+            let voice = scales.pitch == crate::waveform::PitchScale::Voice;
+            let starts_ms = if voice {
+                (from_ms - crate::waveform::VOICE_LEAD_MS).max(0.0)
+            } else {
+                from_ms
+            };
             let value = bridge.rpc(
                 "getTrackPcmSlice",
-                json!({ "videoId": video_id, "fromMs": from_ms, "toMs": to_ms }),
+                json!({ "videoId": video_id, "fromMs": starts_ms, "toMs": to_ms }),
                 Duration::from_secs(30),
             )?;
             let b64 = value
@@ -6807,12 +6808,14 @@ async fn track_spectrogram(
                 .iter()
                 .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
                 .collect();
-            Ok(crate::waveform::spectrogram_tile_scaled(
-                &mono,
-                columns.clamp(1, 8192),
-                rows.clamp(8, 1024),
-                scales,
-            ))
+            let audio = if voice {
+                crate::waveform::TileAudio::Voice(crate::waveform::VoiceAudio::of_mono(
+                    mono, starts_ms, from_ms, to_ms,
+                ))
+            } else {
+                crate::waveform::TileAudio::Mono(mono)
+            };
+            Ok(audio.draw(columns, rows, scales))
         })
         .await
         .map_err(|_| "Spectrogram worker unavailable".to_owned())?

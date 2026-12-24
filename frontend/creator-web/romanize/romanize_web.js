@@ -536,6 +536,31 @@ export class Syllable {
 if (Symbol.dispose) Syllable.prototype[Symbol.dispose] = Syllable.prototype.free;
 
 /**
+ * @param {Float64Array} bodies
+ * @param {Float64Array} before
+ * @param {number} limit
+ * @param {number} speed
+ * @returns {Float64Array}
+ */
+export function adjustRotations(bodies, before, limit, speed) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(bodies, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(before, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.adjustRotations(retptr, ptr0, len0, ptr1, len1, limit, speed);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v3 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @returns {string}
  */
 export function animatorParameters() {
@@ -588,6 +613,33 @@ export function artistNames(singer) {
 }
 
 /**
+ * `floor` and `lead_top` are NaN when there is none, `harmonies` pairs of
+ * top and height. Returns the target and the furthest the view may go.
+ * @param {number} base
+ * @param {number} floor
+ * @param {number} lead_top
+ * @param {Float64Array} harmonies
+ * @param {number} client_height
+ * @param {number} end
+ * @returns {Float64Array}
+ */
+export function backingTarget(base, floor, lead_top, harmonies, client_height, end) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(harmonies, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.backingTarget(retptr, base, floor, lead_top, ptr0, len0, client_height, end);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v2 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @param {Float64Array} body
  * @param {Float64Array} rect
  * @returns {boolean}
@@ -599,6 +651,29 @@ export function bodyIntersects(body, rect) {
     const len1 = WASM_VECTOR_LEN;
     const ret = wasm.bodyIntersects(ptr0, len0, ptr1, len1);
     return ret !== 0;
+}
+
+/**
+ * @param {Float64Array} bodies
+ * @param {Float64Array} field
+ * @returns {Float64Array}
+ */
+export function bounceWordsApart(bodies, field) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(bodies, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(field, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.bounceWordsApart(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v3 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
 }
 
 /**
@@ -1580,6 +1655,29 @@ export function shareAnimatorCode(name, source_json) {
 }
 
 /**
+ * @param {string} settings_json
+ * @returns {string}
+ */
+export function sharedSettings(settings_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(settings_json, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.sharedSettings(retptr, ptr0, len0);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred2_0 = r0;
+        deferred2_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
  * @param {number} start
  * @param {number} end
  * @param {number} time
@@ -1596,6 +1694,29 @@ export function simpleGoal(start, end, time) {
         return v1;
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {string[]} voices
+ * @returns {string}
+ */
+export function singerList(voices) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayJsValueToWasm0(voices, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.singerList(retptr, ptr0, len0);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred2_0 = r0;
+        deferred2_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
     }
 }
 
@@ -2006,24 +2127,27 @@ export function wordGroupSizes(texts) {
 /**
  * @param {string} lyrics
  * @param {number} duration_ms
+ * @param {string | null} [analysis]
  * @returns {string}
  */
-export function wordSyncDisplay(lyrics, duration_ms) {
-    let deferred2_0;
-    let deferred2_1;
+export function wordSyncDisplay(lyrics, duration_ms, analysis) {
+    let deferred3_0;
+    let deferred3_1;
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(lyrics, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         const len0 = WASM_VECTOR_LEN;
-        wasm.wordSyncDisplay(retptr, ptr0, len0, duration_ms);
+        var ptr1 = isLikeNone(analysis) ? 0 : passStringToWasm0(analysis, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        var len1 = WASM_VECTOR_LEN;
+        wasm.wordSyncDisplay(retptr, ptr0, len0, duration_ms, ptr1, len1);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        deferred2_0 = r0;
-        deferred2_1 = r1;
+        deferred3_0 = r0;
+        deferred3_1 = r1;
         return getStringFromWasm0(r0, r1);
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
-        wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
+        wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
 

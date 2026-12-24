@@ -7,7 +7,8 @@ export type TimingSpectrumTile = {
   rows: number;
 };
 
-export type PitchScale = "linear" | "log";
+/** Voice is mel-spaced over the range voices sing in. */
+export type PitchScale = "linear" | "log" | "voice";
 
 const STEP_MS = 8;
 const RADIUS_MS = 120;
@@ -19,6 +20,13 @@ const SAMPLES_PER_BAND = 3;
 // where voices are.
 const TOP_HZ = 20_000;
 export const LOG_MIN_HZ = 50;
+const VOICE_HZ = [80, 8000] as const;
+const mel = (hz: number) => Math.log(hz + 700);
+const VOICE_SPAN = mel(VOICE_HZ[1]) - mel(VOICE_HZ[0]);
+export const voicePosition = (hz: number) =>
+  (mel(hz) - mel(VOICE_HZ[0])) / VOICE_SPAN;
+export const voiceHzAt = (position: number) =>
+  Math.exp(mel(VOICE_HZ[0]) + position * VOICE_SPAN) - 700;
 const vocalHz = Array.from(
   { length: BANDS * SAMPLES_PER_BAND },
   (_, index) => 200 * 25 ** ((index + 0.5) / (BANDS * SAMPLES_PER_BAND)),
@@ -27,6 +35,7 @@ const linearPositions = vocalHz.map((hz) => 1 - hz / TOP_HZ);
 const logPositions = vocalHz.map(
   (hz) => 1 - Math.log(hz / LOG_MIN_HZ) / Math.log(TOP_HZ / LOG_MIN_HZ),
 );
+const voicePositions = vocalHz.map((hz) => 1 - voicePosition(hz));
 
 /** Find a nearby rise or fall in vocal-band energy in the loaded audio. */
 export function assistSpectrumTiming(
@@ -38,7 +47,11 @@ export function assistSpectrumTiming(
   pitchScale: PitchScale = "linear",
 ): number | undefined {
   if (!tiles.length || softness === 100) return;
-  const rowPositions = pitchScale === "log" ? logPositions : linearPositions;
+  const rowPositions = {
+    linear: linearPositions,
+    log: logPositions,
+    voice: voicePositions,
+  }[pitchScale];
   const first = Math.ceil((target - RADIUS_MS) / STEP_MS);
   const last = Math.floor((target + RADIUS_MS) / STEP_MS);
   const count = last - first + 1;
