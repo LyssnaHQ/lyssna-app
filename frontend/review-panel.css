@@ -526,17 +526,14 @@
   object-fit: cover;
 }
 .review-lock {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
   border: 1px solid var(--review-edge);
   border-radius: 8px;
   font-size: 12px;
-}
-.review-lock[data-state="free"] {
-  grid-template-columns: minmax(0, 1fr);
 }
 .review-lock[data-state="theirs"] {
   border-color: light-dark(#d98a00, #f5a623);
@@ -550,12 +547,32 @@
   height: 24px;
   font-size: 11px;
 }
+.review-lock .review-lock-text {
+  display: flex;
+  flex: 1 1 0;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.review-lock-text > * {
+  min-width: 0;
+  overflow: hidden;
+  padding-block: 4px;
+  text-overflow: ellipsis;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.review-lock-text > small {
+  font-size: inherit;
+}
 .review-lock > button {
-  grid-column: 1 / -1;
-  justify-self: start;
+  flex: none;
+}
+.review-lock .review-lock-note {
+  flex-basis: 100%;
+  padding: 0 6px 4px 0;
 }
 .review-lock .review-lock-notice {
-  grid-column: 1 / -1;
   color: light-dark(#a15c00, #ffc36b);
 }
 

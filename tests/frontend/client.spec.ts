@@ -21902,7 +21902,25 @@ test("a review open in the editor stays claimed when the sidebar switches", asyn
   await playLyricTrack(page);
   const panel = await pickReview(page);
   await sayUnlocked(page);
-  await expect(panel).toContainText("You're reviewing this.");
+  await expect(panel).toContainText("You're reviewing this");
+  const bar = await panel.locator(".review-lock").evaluate((lock) => {
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    const button = lock.querySelector("button")!;
+    return {
+      height: lock.getBoundingClientRect().height,
+      drift: middle(lock.querySelector(".review-lock-text > span")!) - middle(button),
+      clipped: (() => {
+        const text = lock.querySelector(".review-lock-text > span")!;
+        return text.scrollWidth > text.clientWidth;
+      })(),
+    };
+  });
+  expect(bar.height).toBeLessThan(50);
+  expect(Math.abs(bar.drift)).toBeLessThanOrEqual(0.5);
+  expect(bar.clipped).toBe(false);
   await page.evaluate(async () => {
     const { reviewEditor } = await import("/review-editor.ts" as string);
     (window as any).__reviewEditor = reviewEditor;

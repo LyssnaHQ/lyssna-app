@@ -467,19 +467,28 @@ function ReviewLockBar({ view }: { view: ReviewLockView }) {
   }, [armed]);
   const { lock } = view;
   const state = !lock ? "free" : view.ours ? "ours" : "theirs";
+  const barred = !!lock && !view.ours && !view.canTakeOver;
   return (
     <div className="review-lock" data-state={state}>
       {lock && <HolderFace holder={lock.user} />}
-      <p>
-        {!lock
-          ? "Nobody is reviewing this right now."
-          : view.ours
-            ? "You're reviewing this. Other reviewers see it until you go back to the queue or release it."
-            : `${holderName(lock.user)} started reviewing this ${ago(lock.taken_at)}.${
-                view.canTakeOver
-                  ? ""
-                  : " An admin has barred your account from taking over reviews."
-              }`}
+      <p
+        className="review-lock-text"
+        title={
+          view.ours
+            ? "Other reviewers see this until you go back to the queue or release it."
+            : undefined
+        }
+      >
+        {!lock ? (
+          <span>Nobody's reviewing this</span>
+        ) : view.ours ? (
+          <span>You're reviewing this</span>
+        ) : (
+          <>
+            <span title={holderName(lock.user)}>{holderName(lock.user)}</span>
+            <small>started {ago(lock.taken_at)}</small>
+          </>
+        )}
       </p>
       {!lock ? (
         <button disabled={view.busy} onClick={view.take}>
@@ -504,8 +513,13 @@ function ReviewLockBar({ view }: { view: ReviewLockView }) {
           </button>
         )
       )}
+      {barred && (
+        <p className="review-lock-note">
+          An admin has barred your account from taking over reviews.
+        </p>
+      )}
       {(view.lost || view.error) && (
-        <p className="review-lock-notice" role="alert">
+        <p className="review-lock-note review-lock-notice" role="alert">
           {view.lost ?? view.error}
         </p>
       )}
