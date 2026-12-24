@@ -4282,6 +4282,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         }
         event.preventDefault();
         if (!stateRef.current.profile) return;
+        if (target.closest("[data-ask-dj]")) {
+          if (stateRef.current.native_ready) setDJRequest(true);
+          return;
+        }
         const element = target.closest<HTMLElement>("[data-context-route]");
         const route = element?.dataset.contextRoute;
         if (!element || !route) {
@@ -7225,6 +7229,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   ? play({ command: "dj" })
                   : navigate(`${menu.kind}:${menu.id}`),
             });
+            if (menu.id === DJ_ID && current.native_ready)
+              actions.push({ label: "Ask DJ", run: () => setDJRequest(true) });
             actions.push({
               label: "Play",
               run: () =>

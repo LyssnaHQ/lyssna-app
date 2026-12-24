@@ -24,7 +24,7 @@ export function DJButton({
   return (
     <button
       className="icon-button dj-refresh"
-      title="Click to refresh DJ. Hold or press Shift+Enter to ask DJ."
+      title="Click to refresh DJ. Right-click, hold or press Shift+Enter to ask DJ."
       aria-label="Refresh DJ"
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.shiftKey && !event.repeat) {
@@ -47,7 +47,12 @@ export function DJButton({
       onPointerLeave={cancel}
       onPointerCancel={cancel}
       onBlur={cancel}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+        callbacks.current.onHold();
+      }}
       onClick={(event) => {
         clear();
         const held = suppressClick.current;

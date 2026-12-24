@@ -2618,6 +2618,130 @@ test("player DJ button requests a fresh DJ selection on every click", async ({
     .toBe(2);
 });
 
+test("DJ takes requests from its library menu, its button and its panel", async ({
+  page,
+}) => {
+  await startClient(page);
+  const dialog = page.getByRole("dialog", { name: "Ask DJ" });
+  await page
+    .locator('[data-context-route^="playlist:37i9dQZF1EYkqdzj48dyYq"]')
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Ask DJ" }).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await inDJSession(page);
+  await page
+    .getByRole("button", { name: "Refresh DJ", exact: true })
+    .click({ button: "right" });
+  await expect(dialog).toBeVisible();
+});
+
+test("the song menu copies an ISRC and works with arrow keys", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await startClient(page);
+  await page.evaluate(() => {
+    const test = (window as any).__clientTest;
+    test.answers = { ...test.answers, track_isrc: "USAT21811534" };
+    const list = (id: string, name: string, folders?: unknown) => ({
+      id,
+      name,
+      images: [],
+      owner: { id: "test-user" },
+      collaborative: false,
+      folders,
+    });
+    const folder = { id: "f1", name: "Moods", parents: [] };
+    test.emit({
+      type: "library",
+      playlists: [
+        list("4123456789abcdefghijkl", "Late Night Drive", [folder]),
+        list("5123456789abcdefghijkl", "Gym"),
+      ],
+    });
+    test.emit({ type: "library_folders", folders: [folder] });
+  });
+  const row = page.locator(".track-row .track-name").first();
+  await row.click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Song actions" });
+  await page.keyboard.press("End");
+  await expect(menu.getByRole("menuitem").last()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await menu.getByRole("menuitem", { name: "Add to playlist" }).focus();
+  await page.keyboard.press("ArrowRight");
+  const flyout = page.getByRole("menu", { name: "Add to playlist" });
+  await expect(flyout.getByPlaceholder("Find a playlist")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    flyout.getByRole("menuitem", { name: "New playlist" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(flyout).toHaveCount(0);
+  await expect(
+    menu.getByRole("menuitem", { name: "Add to playlist" }),
+  ).toBeFocused();
+  await menu.getByRole("menuitem", { name: "Copy ISRC" }).click();
+  await expect(page.getByText("ISRC copied.")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "USAT21811534",
+  );
+});
+
+test("Add to playlist searches past the chosen folders, which can be paused", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate((settings) => {
+    const test = (window as any).__clientTest;
+    const folder = { id: "f1", name: "Moods", parents: [] };
+    const list = (id: string, name: string, folders?: unknown) => ({
+      id,
+      name,
+      images: [],
+      owner: { id: "test-user" },
+      collaborative: false,
+      folders,
+    });
+    test.emit({
+      type: "library",
+      playlists: [
+        list("4123456789abcdefghijkl", "Late Night Drive", [folder]),
+        list("5123456789abcdefghijkl", "Gym"),
+      ],
+    });
+    test.emit({ type: "library_folders", folders: [folder] });
+    test.emit({
+      type: "settings",
+      settings: { ...settings, spotify_plus: { playlist_folders: ["f1"] } },
+    });
+  }, emptyState.settings);
+  const row = page.locator(".track-row .track-name").first();
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Add to playlist" }).hover();
+  const flyout = page.getByRole("menu", { name: "Add to playlist" });
+  const items = flyout.locator(".playlist-flyout-list > button");
+  await expect(items).toHaveText(["Late Night Drive"]);
+  await flyout.getByPlaceholder("Find a playlist").fill("gym");
+  await expect(items).toHaveText(["Gym"]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await openSettings(page);
+  await page.getByPlaceholder("Search settings").fill("Pick folders");
+  await page
+    .getByRole("switch", { name: "Pick folders for Add to playlist" })
+    .uncheck();
+  expect(
+    (await commandArgs(page, "save_settings")).at(-1)?.settings.spotify_plus,
+  ).toEqual({ playlist_folders: ["f1"], playlist_folders_paused: true });
+  if (process.env.SHOT)
+    await page.screenshot({ path: process.env.SHOT + "2.png" });
+});
+
 test("holding DJ opens requests without refreshing", async ({ page }) => {
   await startClient(page);
   await page.clock.install();

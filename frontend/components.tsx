@@ -2429,7 +2429,7 @@ type Links = {
 export { DJArtwork };
 export function DJPresentation({ playing }: { playing: boolean }) {
   return (
-    <div className="dj-presentation">
+    <div className="dj-presentation" data-ask-dj>
       <DJArtwork />
       <div>
         <h2>DJ</h2>
@@ -4001,7 +4001,7 @@ export function NowPlaying({
   }, [followable]);
   if (state.narrating)
     return (
-      <aside className="now-playing dj-view">
+      <aside className="now-playing dj-view" data-ask-dj>
         <Ambience
           image={DJ_COVER}
           reduceMotion={state.settings.reduce_motion}
