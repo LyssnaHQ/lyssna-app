@@ -234,16 +234,18 @@ const comboRows = (rows: [string, ReactNode][]) =>
     </SettingRow>
   ));
 
-type Tab = "Settings" | "Profile" | "Controls";
+type Tab = "Settings" | "Shortcuts" | "Profile" | "Controls";
 // Only the website's creator signs in here; the app signs in from its Settings.
 const TABS: readonly (readonly [Tab, typeof Settings2])[] = __LYSSNA_WEB__
   ? [
       ["Settings", Settings2],
+      ["Shortcuts", Pin],
       ["Profile", UserRound],
       ["Controls", Keyboard],
     ]
   : [
       ["Settings", Settings2],
+      ["Shortcuts", Pin],
       ["Controls", Keyboard],
     ];
 const ICONS = {
@@ -252,7 +254,7 @@ const ICONS = {
   Timing: Timer,
   Experimental: FlaskConical,
   Layout: LayoutTemplate,
-  Toolbar: Pin,
+  "Pinned buttons": Pin,
   Help: GraduationCap,
   Always: Keyboard,
   Moving: Move,
@@ -656,8 +658,8 @@ export function CreatorSettingsDialog({
       ],
     ],
     [
-      "Settings",
-      "Toolbar",
+      "Shortcuts",
+      "Pinned buttons",
       CREATOR_BUTTONS.map(([group, title, buttons]) => (
         <SettingRow
           key={`creator-buttons-${group}`}
@@ -716,6 +718,19 @@ export function CreatorSettingsDialog({
             <Settings2 size={20} />
             TTML Creator settings
           </h2>
+          {tab === "Shortcuts" && !searching && (
+            <button
+              type="button"
+              className="pill outline ttml-reset-keys"
+              disabled={!unpinned.size}
+              onClick={() => onPin([...unpinned], true)}
+              title="Pin every button again"
+              aria-label="Pin all"
+            >
+              <Pin size={14} aria-hidden="true" />
+              <span>Pin all</span>
+            </button>
+          )}
           {tab === "Controls" && !searching && (
             <button
               type="button"

@@ -22453,6 +22453,8 @@ test("TTML Creator leaves out toolbar buttons that aren't pinned", async ({
   const settings = page.getByRole("dialog", { name: "TTML Creator settings" });
   const pin = (name: string) =>
     settings.getByRole("button", { name, exact: true });
+  await expect(pin("Copy")).toHaveCount(0);
+  await settings.getByRole("tab", { name: "Shortcuts" }).click();
   await pin("Copy").click();
   await pin("Undo").click();
   await expect(pin("Copy")).toHaveAttribute("aria-pressed", "false");
