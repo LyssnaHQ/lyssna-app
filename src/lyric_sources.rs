@@ -42,6 +42,9 @@ static LRC_RED_AI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 static UNISON_SPOTIFY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Whether Lyssna syncs still waiting for review are shown.
 pub static UNCURATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What happens when Lyssna and Apple Music both have a sync: 0 nothing,
+/// 1 offers the other one, 2 also shows Apple Music's first.
+static APPLE_SYNC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 type YtmLyricsFetcher = Box<dyn Fn(&Track) -> Result<Lyrics> + Send + Sync>;
 static YTM_LYRICS: std::sync::OnceLock<YtmLyricsFetcher> = std::sync::OnceLock::new();
 
@@ -124,6 +127,80 @@ pub fn configure(order: &[String], disabled: &[String], lrc_red_ai: bool, unison
     if let Ok(mut active) = ACTIVE.lock() {
         *active = Some(enabled);
     }
+}
+
+pub fn set_apple_sync(preference: &str) {
+    let choice = match preference {
+        "community" => 1,
+        "apple" => 2,
+        _ => 0,
+    };
+    APPLE_SYNC.store(choice, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Applies the Apple Music sync preference to a pick: names the other sync
+/// the song has, and swaps to Apple Music's if it is preferred.
+pub fn pair_syncs(
+    pick: Lyrics,
+    chosen: bool,
+    sources: &[String],
+    fetch: SourceFetch,
+    watch: Watch,
+) -> Lyrics {
+    let choice = APPLE_SYNC.load(std::sync::atomic::Ordering::Relaxed);
+    if choice == 0
+        || !["lyssna", "apple"]
+            .iter()
+            .all(|id| sources.iter().any(|source| source == id))
+    {
+        return pick;
+    }
+    pair(pick, choice == 2 && !chosen, fetch, watch)
+}
+
+fn pair(mut pick: Lyrics, prefer_apple: bool, fetch: SourceFetch, watch: Watch) -> Lyrics {
+    let words = |lyrics: &Lyrics| !lyrics.instrumental && quality(lyrics) == 3;
+    let other = match pick.source.as_str() {
+        "lyssna" if !pick.instrumental && (pick.synced || prefer_apple) => "apple",
+        "apple_music" if words(&pick) => "lyssna",
+        _ => return pick,
+    };
+    // The other sync was usually asked for already, so its answer is saved or
+    // on its way; the pick shows meanwhile.
+    let (sender, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(fetch(other));
+    });
+    let started = std::time::Instant::now();
+    let mut shown = false;
+    let found = loop {
+        match answer.recv_timeout(Duration::from_millis(100)) {
+            Ok(found) => break found.ok(),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let wanted = watch((!shown).then_some(&pick));
+                shown = true;
+                if !wanted || started.elapsed() > PAIR_WAIT {
+                    break None;
+                }
+            }
+        }
+    };
+    let Some(mut found) = found else {
+        return pick;
+    };
+    if other == "lyssna" {
+        if found.synced && !found.instrumental {
+            pick.other_sync = Some("lyssna".into());
+        }
+    } else if words(&found) {
+        if prefer_apple {
+            found.other_sync = pick.synced.then(|| "lyssna".into());
+            return found;
+        }
+        pick.other_sync = Some("apple".into());
+    }
+    pick
 }
 
 /// Sources to try, in order. Before settings load, the fork's defaults.
@@ -316,6 +393,8 @@ pub type Watch<'a> = &'a mut dyn FnMut(Option<&Lyrics>) -> bool;
 /// How long line-synced lyrics wait for another source's word sync. Answers
 /// after that are saved, so the song has them next time.
 const WORD_WAIT: Duration = Duration::from_secs(5);
+/// How long the pick waits to learn whether the song has another sync.
+const PAIR_WAIT: Duration = Duration::from_secs(8);
 
 /// Queries every enabled source at once and takes the best timing any has:
 /// word by word, then by line, then plain. The chosen order settles ties.
@@ -1120,6 +1199,29 @@ mod tests {
         // A newer song ends the wait with what there is.
         let pick = fetch_best(&order, fetch, &mut |lyrics| lyrics.is_some());
         assert_eq!(pick.unwrap().source, "apple");
+    }
+
+    #[test]
+    fn the_other_sync_is_offered_or_preferred() {
+        let named = |source: &str| {
+            let mut lyrics = gapped(source, 0);
+            lyrics.source = source.replace("apple", "apple_music");
+            lyrics
+        };
+        let fetch: SourceFetch = Arc::new(move |source: &str| Ok(named(source)));
+        let paired = |lyrics, prefer| {
+            let pick = pair(lyrics, prefer, fetch.clone(), &mut |_| true);
+            (pick.source, pick.other_sync)
+        };
+        let is = |source: &str, other: &str| (source.to_owned(), Some(other.to_owned()));
+        assert_eq!(paired(named("lyssna"), false), is("lyssna", "apple"));
+        assert_eq!(paired(named("lyssna"), true), is("apple_music", "lyssna"));
+        assert_eq!(paired(named("apple"), false), is("apple_music", "lyssna"));
+        assert_eq!(paired(named("spotify"), true).1, None);
+        // Apple Music timed only by line is not worth offering.
+        let by_lines: SourceFetch = Arc::new(|source: &str| Ok(by_line(source)));
+        let pick = pair(named("lyssna"), true, by_lines, &mut |_| true);
+        assert_eq!((pick.source.as_str(), pick.other_sync), ("lyssna", None));
     }
 
     #[test]

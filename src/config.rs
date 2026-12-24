@@ -258,6 +258,9 @@ pub struct Settings {
     pub lrcred_allow_ai_syncs: bool,
     /// Show Lyssna syncs that are still waiting for review.
     pub lyrics_display_uncurated: bool,
+    /// When Lyssna and Apple Music both have a sync: "off", "community"
+    /// (offer Apple Music's) or "apple" (show it first).
+    pub lyrics_apple_sync_preference: String,
     /// Unison is asked for Spotify songs too, not only YouTube Music ones.
     pub unison_spotify: bool,
     /// The lyrics page artwork crossfades when the song changes.
@@ -524,6 +527,7 @@ impl Default for Settings {
             background_fps_cap: false,
             lrcred_allow_ai_syncs: false,
             lyrics_display_uncurated: false,
+            lyrics_apple_sync_preference: "off".into(),
             unison_spotify: false,
             fullscreen_video_background: false,
             fullscreen_remember_state: false,
@@ -857,6 +861,9 @@ impl Settings {
             .contains(&self.lyrics_word_filter.as_str())
         {
             self.lyrics_word_filter = "off".into();
+        }
+        if !["off", "community", "apple"].contains(&self.lyrics_apple_sync_preference.as_str()) {
+            self.lyrics_apple_sync_preference = "off".into();
         }
         if !["song", "reload", "all"].contains(&self.lyrics_cache_action.as_str()) {
             self.lyrics_cache_action = "song".into();

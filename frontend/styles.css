@@ -2585,6 +2585,20 @@ small {
   display: block;
   margin-top: 0.3em;
 }
+.lyrics-sync-switch {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: light-dark(#000, #fff);
+  opacity: 0.8;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.1em;
+  cursor: pointer;
+}
+.lyrics-sync-switch:is(:hover, :focus-visible) {
+  opacity: 1;
+}
 .lyric-source.expanded > span {
   display: block;
   margin-top: 8px;

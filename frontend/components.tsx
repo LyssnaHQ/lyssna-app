@@ -1908,6 +1908,23 @@ const LyricCredits = memo(function LyricCredits({
       These lyrics have not yet been curated
     </span>
   );
+  const offered = lyrics.other_sync;
+  const syncOffer = offered && (
+    <span className="lyrics-curation-note">
+      {offered === "apple" ? "Apple Music" : "Community"} sync available.{" "}
+      <button
+        className="lyrics-sync-switch"
+        aria-label={`Switch to the ${offered === "apple" ? "Apple Music" : "community"} sync`}
+        onClick={() =>
+          void rpc("set_lyrics_song_source", { source: offered }).catch(
+            () => {},
+          )
+        }
+      >
+        Switch
+      </button>
+    </span>
+  );
   if (lyrics.source === "lyssna" && lyrics.credits?.length) {
     // Lyrics that are mostly Apple Music's original sync credit Apple Music first.
     const top = lyrics.credits.reduce((best, person) =>
@@ -1926,6 +1943,7 @@ const LyricCredits = memo(function LyricCredits({
           song={lyrics.song_id}
         />
         {uncuratedNote}
+        {syncOffer}
       </div>
     );
   }
@@ -2076,6 +2094,7 @@ const LyricCredits = memo(function LyricCredits({
           );
         })}
       {uncuratedNote}
+      {syncOffer}
     </div>
   );
 });

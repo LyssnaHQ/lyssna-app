@@ -1996,6 +1996,7 @@ impl Desktop {
             settings.lrcred_allow_ai_syncs,
             settings.unison_spotify,
         );
+        crate::lyric_sources::set_apple_sync(&settings.lyrics_apple_sync_preference);
         crate::lyric_sources::UNCURATED.store(
             settings.lyrics_display_uncurated,
             std::sync::atomic::Ordering::Relaxed,
@@ -9492,7 +9493,9 @@ fn apply_settings(
         let sources_changed = settings.lyrics_source_order != snapshot.settings.lyrics_source_order
             || settings.lyrics_sources_disabled != snapshot.settings.lyrics_sources_disabled
             || settings.unison_spotify != snapshot.settings.unison_spotify
-            || settings.lyrics_display_uncurated != snapshot.settings.lyrics_display_uncurated;
+            || settings.lyrics_display_uncurated != snapshot.settings.lyrics_display_uncurated
+            || settings.lyrics_apple_sync_preference
+                != snapshot.settings.lyrics_apple_sync_preference;
         if output_changed {
             ensure!(snapshot.profile.is_some(), "Sign in first");
             ensure!(
@@ -9542,6 +9545,7 @@ fn apply_settings(
             settings.lrcred_allow_ai_syncs,
             settings.unison_spotify,
         );
+        crate::lyric_sources::set_apple_sync(&settings.lyrics_apple_sync_preference);
         crate::lyric_sources::UNCURATED.store(
             settings.lyrics_display_uncurated,
             std::sync::atomic::Ordering::Relaxed,

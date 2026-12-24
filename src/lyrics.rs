@@ -668,12 +668,13 @@ fn fetch_sources(
     };
     // A source chosen for this song wins whenever it has lyrics; without
     // them the usual order answers.
-    if let Some(chosen) = song_source
-        && let Ok(lyrics) = pick_sources(&[chosen])
-    {
-        return Ok(lyrics);
-    }
-    pick_sources(&sources)
+    let (lyrics, chosen) = match song_source.and_then(|chosen| pick_sources(&[chosen]).ok()) {
+        Some(lyrics) => (lyrics, true),
+        None => (pick_sources(&sources)?, false),
+    };
+    Ok(crate::lyric_sources::pair_syncs(
+        lyrics, chosen, &sources, fetch, watch,
+    ))
 }
 
 /// One song's per-source lyrics cache.

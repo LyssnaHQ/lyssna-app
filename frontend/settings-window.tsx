@@ -1545,6 +1545,33 @@ export function SettingsWindow({
       "lyssna community pending approval review uncurated",
     ),
     <SettingRow
+      key="apple-sync"
+      label="Apple Music word sync"
+      help="When Lyssna and Apple Music both have a sync, offer the other one under the lyrics."
+      keywords="prefer apple music community lyssna word sync switch source"
+      unavailable={
+        disabled.has("apple") || disabled.has("lyssna")
+          ? "Turn on Lyssna and Apple Music first"
+          : undefined
+      }
+    >
+      <select
+        className="settings-select"
+        aria-label="Apple Music word sync"
+        value={settings.lyrics_apple_sync_preference ?? "off"}
+        onChange={(event) =>
+          onSettings({
+            lyrics_apple_sync_preference: event.target
+              .value as Settings["lyrics_apple_sync_preference"],
+          })
+        }
+      >
+        <option value="off">Off</option>
+        <option value="community">Community first</option>
+        <option value="apple">Apple Music first</option>
+      </select>
+    </SettingRow>,
+    <SettingRow
       key="always-show"
       label="Always show in full screen"
       help="Keep the playback controls, the time, or both on screen instead of hiding them when the mouse rests."
@@ -3050,7 +3077,13 @@ export function SettingsWindow({
     [
       "Sources",
       "Providers and imports",
-      rowsFor("sources", "lyrics_display_uncurated", "ttml", "database"),
+      rowsFor(
+        "sources",
+        "apple-sync",
+        "lyrics_display_uncurated",
+        "ttml",
+        "database",
+      ),
     ],
     [
       "Sources",

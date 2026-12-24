@@ -5638,6 +5638,57 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
     .toBeGreaterThanOrEqual(2);
 });
 
+test("the credits offer the song's other sync", async ({ page }) => {
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const show = (source: string, other_sync?: string) =>
+    page.evaluate(
+      (lyrics) =>
+        (window as any).__clientTest.emit({
+          type: "lyrics",
+          uri: lyrics.uri,
+          lyrics: {
+            source: lyrics.source,
+            other_sync: lyrics.other_sync,
+            synced: true,
+            instrumental: false,
+            lines: [
+              {
+                text: "Only line",
+                start_ms: 1000,
+                end_ms: 3000,
+                background: false,
+                opposite: false,
+                words: [],
+                translation: "",
+                romanization: "",
+              },
+            ],
+          },
+        }),
+      { uri: track.uri, source, other_sync },
+    );
+  await show("lyssna", "apple");
+  const credits = page.locator(".lyrics-page .lyric-source.expanded").first();
+  await expect(credits).toContainText("Apple Music sync available. Switch");
+  await credits
+    .getByRole("button", { name: "Switch to the Apple Music sync" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === "set_lyrics_song_source")
+          .map((entry: any) => entry.args.source),
+      ),
+    )
+    .toEqual(["apple"]);
+  await show("apple_music", "lyssna");
+  await expect(credits).toContainText("Community sync available. Switch");
+  await show("lyssna");
+  await expect(credits).not.toContainText("sync available");
+});
+
 test("community credits show the Discord username looked up by ID", async ({
   page,
 }) => {

@@ -304,6 +304,7 @@ export interface Settings {
   lyrics_source_order?: string[];
   lrcred_allow_ai_syncs?: boolean;
   lyrics_display_uncurated?: boolean;
+  lyrics_apple_sync_preference?: "off" | "community" | "apple";
   unison_spotify?: boolean;
   fullscreen_video_background?: boolean;
   fullscreen_remember_state?: boolean;
@@ -411,6 +412,8 @@ export interface Lyrics {
   syllable_splits?: boolean;
   /** A Lyssna sync still waiting for review. */
   uncurated?: boolean;
+  /** The song's other sync, offered under the lyrics. */
+  other_sync?: "lyssna" | "apple";
   /** Line boundaries were estimated from static text and track duration. */
   estimated_lines?: boolean;
   /** Lyssna community members credited, largest share first. */

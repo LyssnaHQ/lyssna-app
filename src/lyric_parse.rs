@@ -47,6 +47,9 @@ pub struct Lyrics {
     /// A Lyssna sync still waiting for review.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncurated: bool,
+    /// The song's other sync, `lyssna` or `apple`, offered under the lyrics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_sync: Option<String>,
 }
 
 /// A seasonal effect's window, in the listener's local time

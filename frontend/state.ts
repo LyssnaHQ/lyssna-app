@@ -255,6 +255,7 @@ export const emptyState: AppState = {
     lyrics_sources_disabled: ["lrclib"],
     lrcred_allow_ai_syncs: false,
     lyrics_display_uncurated: false,
+    lyrics_apple_sync_preference: "off",
     unison_spotify: false,
     fullscreen_video_background: false,
     fullscreen_remember_state: false,
