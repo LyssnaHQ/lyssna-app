@@ -78,20 +78,35 @@
   flex: 1;
   gap: 4px;
 }
-.wrapped-progress > span {
+.wrapped-progress > button {
   position: relative;
   flex: 1;
-  height: 3px;
-  border-radius: 2px;
-  background: #ffffff40;
-  overflow: hidden;
+  min-width: 0;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
 }
-.wrapped-progress > span.seen {
-  background: #fff;
-}
+.wrapped-progress > button::before,
 .wrapped-progress i {
   position: absolute;
   inset: 0;
+  height: 3px;
+  margin: auto 0;
+  border-radius: 2px;
+}
+.wrapped-progress > button::before {
+  content: "";
+  background: #ffffff40;
+}
+.wrapped-progress > button:hover::before {
+  background: #ffffffa0;
+}
+.wrapped-progress > button.seen::before {
+  background: #fff;
+}
+.wrapped-progress i {
   background: #fff;
   transform-origin: left;
   animation: wrapped-fill linear forwards;
@@ -120,6 +135,19 @@
 }
 .wrapped-controls button:hover {
   background: #00000073;
+}
+.wrapped-controls button[aria-pressed="false"] {
+  position: relative;
+  color: #ffffff99;
+}
+.wrapped-controls button[aria-pressed="false"]::after {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(-45deg);
 }
 .wrapped-status {
   position: relative;
@@ -451,6 +479,16 @@
   gap: 10px;
   min-width: 0;
   padding: 6px 14px 6px 6px;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  background: none;
+}
+.wrapped-now-song:hover {
+  background: #ffffff14;
+}
+.wrapped-view .wrapped-now-song:focus-visible {
+  outline-offset: -3px;
 }
 .wrapped-now.with-lyrics .wrapped-now-song {
   border-top: 1px solid #ffffff14;
@@ -490,6 +528,48 @@
   break-inside: avoid;
 }
 
+.wrapped-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.2;
+  filter: blur(14px) saturate(1.2);
+  transform: scale(1.12);
+  animation: wrapped-fade 1.2s ease backwards;
+}
+.wrapped-end {
+  justify-items: center;
+  align-content: center;
+  gap: 18px;
+  text-align: center;
+}
+.wrapped-end > h1 {
+  margin: 0;
+  color: var(--wrapped-accent);
+  font-size: clamp(44px, 8cqw, 112px);
+  font-weight: 900;
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.wrapped-end > p {
+  margin: 0;
+  font-size: clamp(17px, 1.6cqw, 23px);
+  font-weight: 600;
+}
+.wrapped-end > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.wrapped-save.plain {
+  color: #fff;
+  background: #ffffff24;
+}
 .wrapped-canvas {
   position: absolute;
   inset: 0;

@@ -5130,6 +5130,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               onPlayAt={(uri, positionMs) =>
                 play({ command: "play", uri, positionMs })
               }
+              isSaved={(uri) => !!state.saved[uri]}
+              onSaveSong={(uri) => {
+                dispatch({ type: "saved", uri, saved: true });
+                void call("save_item", { uri, saved: true });
+              }}
               onClose={() => setCenter("browse")}
             />
           ) : center === "ttml" ? (

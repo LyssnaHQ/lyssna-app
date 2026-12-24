@@ -305,6 +305,29 @@ export function storyChoices(story: WrappedStory): WrappedSong[] {
 export const storySong = (story: WrappedStory) =>
   story.audio ?? story.songs.find((song) => song.preview) ?? story.songs[0];
 
+const MILESTONES = [500, 2_000, 10_000, 50_000, 100_000];
+const CLIMB_MS = 720;
+const REST_MS = 500;
+
+export const milestonesPassed = (minutes: number) =>
+  MILESTONES.filter((milestone) => milestone <= minutes).length;
+
+/** How far a minutes count has climbed: it slows into each milestone it
+ * passes and rests there before the next. */
+export function milestoneCount(value: number, elapsed: number) {
+  const stops = [...MILESTONES.filter((milestone) => milestone < value), value];
+  const step = Math.min(
+    Math.floor(elapsed / (CLIMB_MS + REST_MS)),
+    stops.length - 1,
+  );
+  const part = Math.min((elapsed - step * (CLIMB_MS + REST_MS)) / CLIMB_MS, 1);
+  const from = stops[step - 1] ?? 0;
+  return {
+    shown: Math.floor(from + (stops[step] - from) * part ** 2 * (3 - 2 * part)),
+    done: step === stops.length - 1 && part === 1,
+  };
+}
+
 /** Long enough to read: Spotify gives wordier cards more time. */
 export function storyDuration(story: WrappedStory) {
   return engine.wrappedStoryDuration(JSON.stringify(story));

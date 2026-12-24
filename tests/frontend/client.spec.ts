@@ -3010,7 +3010,9 @@ test("Wrapped opens from Home in place of the lyrics view", async ({
   ).toHaveCount(0);
   await page.getByRole("button", { name: "Wrapped", exact: true }).click();
   const view = page.getByRole("region", { name: "Your Wrapped" });
-  await expect(view.locator(".wrapped-hero strong")).toHaveText("85,910");
+  await expect(view.locator(".wrapped-hero strong")).toHaveText("85,910", {
+    timeout: 10_000,
+  });
   await expect(view).toContainText("minutes listened");
   const lastPlay = () =>
     page.evaluate(
@@ -3227,6 +3229,96 @@ test("a Wrapped card that can't be drawn offers another try", async ({
   await view.getByRole("button", { name: "Try again" }).click();
   await expect(view.getByRole("img", { name: "Your 2026" })).toBeVisible();
   await expect(view.getByRole("button", { name: "Share" })).toBeEnabled();
+});
+
+test("Wrapped jumps between stories, mutes them and ends on its own page", async ({
+  page,
+}) => {
+  const song = {
+    uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
+    title: "Midnight City",
+    artists: "M83",
+    image: "https://i.scdn.co/image/ab67",
+  };
+  const view = await openWrappedStories(page, [
+    { id: "intro-1", lines: [{ text: "Hello again", size: 3 }] },
+    {
+      id: "minutes-listened-2",
+      number: 2100,
+      lines: [{ text: "minutes listened", size: 3 }],
+      tiers: [
+        { text: "Nice", size: 0 },
+        { text: "Wow", size: 0 },
+        { text: "Unreal", size: 0 },
+        { text: "Beyond", size: 0 },
+      ],
+    },
+    {
+      id: "listening-age-2",
+      lines: [{ text: "Your listening age last year was", size: 5 }],
+      quiz: {
+        choices: [{ text: "Younger" }, { text: "The same" }, { text: "Older" }],
+        answer: 0,
+        right: [],
+        wrong: [{ text: "Not quite", size: 4 }],
+        reveal: [],
+        before: 51,
+        after: 35,
+      },
+    },
+    {
+      id: "wrapped-twin-4",
+      lines: [{ text: "Your twin's song", size: 3 }],
+      audio: song,
+    },
+  ]);
+  const plays = () =>
+    page.evaluate(() =>
+      (window as any).__clientTest.commands
+        .filter((entry: any) => entry.command === "player")
+        .map((entry: any) => entry.args.request),
+    );
+  const stories = view.getByRole("navigation", { name: "Wrapped stories" });
+  await expect(view).toContainText("Hello again");
+  const music = view.getByRole("button", { name: /Play music as stories/ });
+  await music.click();
+  await expect(music).toHaveAttribute("aria-pressed", "false");
+
+  await stories.getByRole("button", { name: /minutes listened/ }).click();
+  const hero = view.locator(".wrapped-hero strong");
+  await expect(hero).not.toHaveText("2,100", { timeout: 500 });
+  await page.keyboard.press("ArrowRight");
+  await expect(hero).toHaveText("2,100", { timeout: 500 });
+  await expect(view.locator(".wrapped-tier")).toHaveText("Unreal");
+  await page.keyboard.press("ArrowRight");
+  await view.getByRole("button", { name: "Older", exact: true }).click();
+  await expect(view).toContainText("Not quite");
+
+  await stories.getByRole("button", { name: /twin's song/ }).click();
+  await view.getByRole("button", { name: "Save to Liked Songs" }).click();
+  await expect(
+    view.getByRole("button", { name: "Saved to Liked Songs" }),
+  ).toBeDisabled();
+  expect((await commandArgs(page, "save_item")).at(-1)).toEqual({
+    uri: song.uri,
+    saved: true,
+  });
+  await page.waitForTimeout(900);
+  expect(await plays()).toEqual([]);
+  await music.click();
+  await expect.poll(plays).toHaveLength(1);
+
+  await page.keyboard.press("ArrowRight");
+  await expect(view).toContainText("That's your year");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await view.getByRole("button", { name: "Watch again" }).click();
+  await expect(view).toContainText("Hello again");
+  await stories.getByRole("button", { name: /last year was/ }).click();
+  await expect(view).toContainText("Not quite");
+  await stories.getByRole("button", { name: /The end/ }).click();
+  await view.getByRole("button", { name: "Done" }).click();
+  await expect(view).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Your Wrapped" })).toHaveCount(0);
 });
 
 test("leaving Wrapped keeps its place until it is closed", async ({ page }) => {

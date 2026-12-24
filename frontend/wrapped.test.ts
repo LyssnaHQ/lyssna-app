@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import type { Lyrics } from "./types";
 import {
+  milestoneCount,
+  milestonesPassed,
   middleStart,
   rankedArtists,
   storyHolds,
@@ -37,6 +39,15 @@ it("holds at the end of a section and on the last story", () => {
     true,
     true,
   ]);
+});
+
+it("rests at each milestone the minutes pass", () => {
+  expect(milestoneCount(2_100, 0)).toEqual({ shown: 0, done: false });
+  expect(milestoneCount(2_100, 800)).toEqual({ shown: 500, done: false });
+  expect(milestoneCount(2_100, 2_000).shown).toBe(2_000);
+  expect(milestoneCount(2_100, 9_000)).toEqual({ shown: 2_100, done: true });
+  expect(milestoneCount(500, 720)).toEqual({ shown: 500, done: true });
+  expect([499, 500, 2_100, 85_910].map(milestonesPassed)).toEqual([0, 1, 2, 4]);
 });
 
 it("starts an unmatched song in its middle, at the same place each time", () => {
