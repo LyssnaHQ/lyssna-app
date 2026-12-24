@@ -24,7 +24,7 @@ export function peaks(id: number, buckets: number): Uint8Array;
 
 export function release_audio(id: number): void;
 
-export function spectrogram(id: number, from_ms: number, to_ms: number, columns: number, rows: number, log_pitch: boolean, log_volume: boolean): Uint8Array;
+export function spectrogram(id: number, from_ms: number, to_ms: number, columns: number, rows: number, log_pitch: boolean, log_volume: boolean, voice?: boolean | null): Uint8Array;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -37,7 +37,7 @@ export interface InitOutput {
     readonly parse_lyric_file: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly peaks: (a: number, b: number) => [number, number, number, number];
     readonly release_audio: (a: number) => void;
-    readonly spectrogram: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly spectrogram: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

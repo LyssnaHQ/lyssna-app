@@ -118,10 +118,11 @@ export function release_audio(id) {
  * @param {number} rows
  * @param {boolean} log_pitch
  * @param {boolean} log_volume
+ * @param {boolean | null} [voice]
  * @returns {Uint8Array}
  */
-export function spectrogram(id, from_ms, to_ms, columns, rows, log_pitch, log_volume) {
-    const ret = wasm.spectrogram(id, from_ms, to_ms, columns, rows, log_pitch, log_volume);
+export function spectrogram(id, from_ms, to_ms, columns, rows, log_pitch, log_volume, voice) {
+    const ret = wasm.spectrogram(id, from_ms, to_ms, columns, rows, log_pitch, log_volume, isLikeNone(voice) ? 0xFFFFFF : voice ? 1 : 0);
     if (ret[3]) {
         throw takeFromExternrefTable0(ret[2]);
     }
@@ -193,6 +194,10 @@ function getUint8ArrayMemory0() {
         cachedUint8ArrayMemory0 = new Uint8Array(wasm.memory.buffer);
     }
     return cachedUint8ArrayMemory0;
+}
+
+function isLikeNone(x) {
+    return x === undefined || x === null;
 }
 
 function passArrayF32ToWasm0(arg, malloc) {

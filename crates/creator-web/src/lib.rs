@@ -6,6 +6,20 @@ mod beat;
 mod lyric_parse;
 #[path = "../../../src/pcm_dsp.rs"]
 mod pcm_dsp;
+/// The app's own module also fetches; parsed lyrics only carry this.
+mod unison {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Default, Serialize, Deserialize, Debug, PartialEq)]
+    pub struct Submitter {
+        pub key: String,
+        pub name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub avatar: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub video: Option<String>,
+    }
+}
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -87,9 +101,12 @@ pub fn spectrogram(
     rows: usize,
     log_pitch: bool,
     log_volume: bool,
+    voice: Option<bool>,
 ) -> Result<Vec<u8>, JsError> {
     let scales = SpectrogramScales {
-        pitch: if log_pitch {
+        pitch: if voice == Some(true) {
+            PitchScale::Voice
+        } else if log_pitch {
             PitchScale::Log
         } else {
             PitchScale::Linear
@@ -101,7 +118,8 @@ pub fn spectrogram(
         },
     };
     with_file(id, |stereo| {
-        pcm_dsp::pcm_spectrogram(stereo, from_ms, to_ms, columns, rows, scales)
+        pcm_dsp::TileAudio::of_file(stereo, from_ms, to_ms, scales.pitch)
+            .draw(columns, rows, scales)
     })
 }
 
