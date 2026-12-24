@@ -100,7 +100,7 @@ fn main() {
         return;
     }
     let path = out.join("lyssna.ico");
-    std::fs::write(&path, ico(&[16, 24, 32, 48, 64, 128, 256])).expect("write icon");
+    std::fs::write(&path, ico(&ICON_SIZES)).expect("write icon");
     let mut resource = winresource::WindowsResource::new();
     resource.set_icon(path.to_str().expect("icon path"));
     resource.set("ProductName", "Lyssna");

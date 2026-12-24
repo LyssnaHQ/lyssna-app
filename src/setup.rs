@@ -50,6 +50,7 @@ pub fn needed() -> bool {
     {
         return false;
     }
+    reload_icon(&exe);
     let installed = registry::read(UNINSTALL_KEY, "InstallLocation");
     if installed
         .as_deref()
@@ -383,6 +384,21 @@ fn register(exe: &Path) -> Result<()> {
     registry::write_dword(UNINSTALL_KEY, "NoRepair", 1)?;
     registry::write_dword(UNINSTALL_KEY, "EstimatedSize", size_kb as u32)?;
     Ok(())
+}
+
+/// After an update swaps the executable, the taskbar can keep a small,
+/// off-centre copy of its icon unless told to read the file again.
+fn reload_icon(exe: &Path) {
+    use windows::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
+    let path = windows::core::HSTRING::from(exe.as_os_str());
+    unsafe {
+        SHChangeNotify(
+            SHCNE_UPDATEITEM,
+            SHCNF_PATHW,
+            Some(path.as_ptr().cast()),
+            None,
+        );
+    }
 }
 
 /// Updates replace only the executable, so the version shown in Installed

@@ -134,6 +134,9 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
     pixels
 }
 
+/// Windows' 16, 24, 32 and 48 px icons at each common display scale.
+pub const ICON_SIZES: [u32; 14] = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 96, 128, 256];
+
 /// ICO file with uncompressed 32-bit BGRA entries.
 pub fn ico(sizes: &[u32]) -> Vec<u8> {
     let images: Vec<Vec<u8>> = sizes.iter().map(|size| dib(*size)).collect();
@@ -196,7 +199,7 @@ mod tests {
 
     #[test]
     fn transparent_pixels_support_alpha_and_legacy_icon_readers() {
-        for size in [16u32, 24, 32, 48, 64, 128, 256] {
+        for size in ICON_SIZES {
             let image = dib(size);
             let mask_start = 40 + (size * size * 4) as usize;
             let mask_stride = (size.div_ceil(32) * 4) as usize;
@@ -249,7 +252,7 @@ mod tests {
     fn write_bundled_icon() {
         std::fs::write(
             concat!(env!("CARGO_MANIFEST_DIR"), "/assets/lyssna.ico"),
-            ico(&[16, 24, 32, 48, 64, 128, 256]),
+            ico(&ICON_SIZES),
         )
         .unwrap();
     }
@@ -257,7 +260,7 @@ mod tests {
     #[test]
     fn bundled_icon_matches_shared_geometry_and_encoder() {
         assert_eq!(
-            ico(&[16, 24, 32, 48, 64, 128, 256]),
+            ico(&ICON_SIZES),
             include_bytes!("../../assets/lyssna.ico").as_slice(),
         );
     }
