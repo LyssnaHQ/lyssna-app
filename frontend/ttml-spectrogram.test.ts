@@ -198,3 +198,30 @@ test("spaces the voice view from 80 Hz to 8 kHz", () => {
   for (const hz of [100, 440, 3000])
     expect(pitchHzAt(pitchPosition(hz, "voice"), "voice")).toBeCloseTo(hz, 4);
 });
+
+test("two singers overlapping in one line get a row each", () => {
+  const unit = (text: string, start: number, end: number, sungBy: string) => ({
+    text,
+    joined: false,
+    start,
+    end,
+    sungBy,
+  });
+  const line = {
+    background: false,
+    opposite: false,
+    units: [
+      unit("ze", 34392, 34632, "B"),
+      unit("ro,", 34632, 34864, "B"),
+      unit("it's", 34438, 34698, "A"),
+      unit("that", 34698, 34935, "A"),
+      unit("1-", 34935, 35152, "A"),
+    ],
+  };
+  const [lanes] = vocalLanes([line]);
+  expect(line.units.map((_, at) => lanes.unitLanes?.[at] ?? lanes.lane)).toEqual(
+    [0, 0, 1, 1, 0],
+  );
+  const alone = line.units.map((each) => ({ ...each, sungBy: "A" }));
+  expect(vocalLanes([{ ...line, units: alone }])[0].unitLanes).toBeUndefined();
+});

@@ -215,7 +215,7 @@ export type VocalKind = "main" | "overlap" | "background";
 export interface VocalLane {
   lane: number;
   kind: VocalKind;
-  /** Rows of a background line's words, when they aren't all on its own. */
+  /** Rows of a line's words, when they aren't all on its own. */
   unitLanes?: number[];
 }
 
@@ -224,6 +224,7 @@ export interface VocalLane {
  * line whose words are sung over another's drops to the next free row, and
  * background vocals sit in rows under the lead lines they overlap. Overlap
  * counts timed words only; a line's span can reach past its last word.
+ * Two singers overlapping within one lead line get a row each meanwhile.
  * Background words sung over each other each take the next free row, one of
  * the first `rowCount` while there is one.
  */
@@ -315,9 +316,50 @@ export function vocalLanes(
   const leads = order(false);
   const leadRows: number[][] = [];
   const leadRowEnd: number[] = [];
+  /** The lowest row any of a lead line's words uses. */
+  const deepest = new Array<number>(lines.length).fill(0);
   for (const index of leads) {
     const lane = place(leadRows, leadRowEnd, index, 0);
     lanes[index] = { lane, kind: lane ? "overlap" : "main" };
+    deepest[index] = lane;
+  }
+  for (const index of leads) {
+    const row = lanes[index];
+    const { units, sungBy } = lines[index];
+    const sung = units
+      .flatMap(({ start, end, sungBy: own }, unit) =>
+        start !== undefined && end !== undefined && end > start
+          ? [{ unit, start, end, voice: own ?? sungBy, lane: row.lane }]
+          : [],
+      )
+      .sort((a, b) => a.start - b.start || a.unit - b.unit);
+    if (sung.every((word) => word.voice === sung[0].voice)) continue;
+    const others = leads.filter(
+      (other) =>
+        other !== index &&
+        minStart[other] < maxEnd[index] &&
+        maxEnd[other] > minStart[index],
+    );
+    sung.forEach((word, at) => {
+      const over = sung
+        .slice(0, at)
+        .filter((before) => before.end > word.start);
+      if (!over.some((before) => before.voice !== word.voice)) return;
+      const taken = new Set(over.map((before) => before.lane));
+      for (const other of others)
+        if (
+          words[other].some(
+            (theirs) => theirs.start < word.end && theirs.end > word.start,
+          )
+        )
+          taken.add(lanes[other].lane);
+      let lane = row.lane;
+      while (taken.has(lane)) lane++;
+      if (lane === row.lane || lane >= rowCount) return;
+      word.lane = lane;
+      (row.unitLanes ??= [])[word.unit] = lane;
+      deepest[index] = Math.max(deepest[index], lane);
+    });
   }
   const backingRows: number[][] = [];
   const backingRowEnd: number[] = [];
@@ -329,8 +371,8 @@ export function vocalLanes(
     for (let i = 0; i < leads.length; i++) {
       const other = leads[i];
       if (minStart[other] >= end) break;
-      if (clash(index, other) && lanes[other].lane > below)
-        below = lanes[other].lane;
+      if (clash(index, other) && deepest[other] > below)
+        below = deepest[other];
     }
     under.set(index, below + 1);
     lanes[index] = {
