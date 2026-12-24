@@ -24,9 +24,9 @@ pub const MAX_SONG_SORTS: usize = 500;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PinnedLyricsFooter {
+    #[default]
     NoWriters,
     Full,
-    #[default]
     #[serde(other)]
     Off,
 }
@@ -396,6 +396,9 @@ pub struct Settings {
     /// When TTML lyrics show with default timing and rendering: off, temporary or always.
     pub ttml_reviewer: String,
     pub lyrics_pinned_footer: PinnedLyricsFooter,
+    // Absent from older files, whose Off was only ever the old default.
+    #[serde(default)]
+    pub lyrics_pinned_footer_chosen: bool,
     pub fullscreen_always_show: FullscreenAlwaysShow,
     pub fullscreen_volume: FullscreenVolume,
     /// Lyrics slide down out of view before full screen closes.
@@ -610,7 +613,8 @@ impl Default for Settings {
             lyrics_background_blur: 0,
             lyrics_background_brightness: 100,
             ttml_reviewer: "off".into(),
-            lyrics_pinned_footer: PinnedLyricsFooter::Off,
+            lyrics_pinned_footer: PinnedLyricsFooter::NoWriters,
+            lyrics_pinned_footer_chosen: true,
             fullscreen_always_show: FullscreenAlwaysShow::None,
             fullscreen_volume: FullscreenVolume::Off,
             fullscreen_animate_close: false,
@@ -872,6 +876,13 @@ impl Settings {
             self.lyrics_year_position = YearPosition::Off;
         }
     }
+    fn adopt_pinned_footer(&mut self) {
+        if !std::mem::replace(&mut self.lyrics_pinned_footer_chosen, true)
+            && self.lyrics_pinned_footer == PinnedLyricsFooter::Off
+        {
+            self.lyrics_pinned_footer = PinnedLyricsFooter::NoWriters;
+        }
+    }
     fn adopt_source_layout(&mut self) {
         if self.lyrics_sources_layout < 1 {
             let fresh = Self::default();
@@ -907,6 +918,7 @@ impl Settings {
         settings.lyric_offset_ms = settings.lyric_offset_ms.clamp(-10_000, 10_000);
         settings.clean_lyrics_options();
         settings.adopt_source_layout();
+        settings.adopt_pinned_footer();
         settings.lyrics_source_order = crate::lyric_sources::migrate(
             &settings.lyrics_source_order,
             &mut settings.lyrics_sources_disabled,
@@ -1067,7 +1079,20 @@ mod tests {
             assert_eq!(restored.lyrics_pinned_footer, expected);
         }
         let older: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(older.lyrics_pinned_footer, PinnedLyricsFooter::Off);
+        assert_eq!(older.lyrics_pinned_footer, PinnedLyricsFooter::NoWriters);
+    }
+
+    #[test]
+    fn an_old_files_unpinned_footer_moves_once_and_a_later_off_stays() {
+        let mut saved: Settings =
+            serde_json::from_str(r#"{"lyrics_pinned_footer":"off"}"#).unwrap();
+        saved.adopt_pinned_footer();
+        assert_eq!(saved.lyrics_pinned_footer, PinnedLyricsFooter::NoWriters);
+        saved.lyrics_pinned_footer = PinnedLyricsFooter::Off;
+        let mut saved: Settings =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        saved.adopt_pinned_footer();
+        assert_eq!(saved.lyrics_pinned_footer, PinnedLyricsFooter::Off);
     }
 
     #[test]

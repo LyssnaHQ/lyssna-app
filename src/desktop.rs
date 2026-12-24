@@ -9483,6 +9483,7 @@ fn apply_settings(
         let mut snapshot = lock(&state.0.snapshot)?;
         let mut settings = settings;
         settings.lyrics_sources_layout = crate::lyric_sources::LAYOUT;
+        settings.lyrics_pinned_footer_chosen = true;
         let output_changed = settings.audio_output != snapshot.settings.audio_output;
         if !["stable", "nightly"].contains(&settings.update_channel.as_str()) {
             settings.update_channel = "stable".into();

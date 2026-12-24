@@ -812,7 +812,7 @@ export function LyricsDisplay({
   const [following, setFollowing] = useState(true);
   const [atEnd, setAtEnd] = useState(false);
   const [returnDirection, setReturnDirection] = useState<"up" | "down">("down");
-  const pinnedFooter = settings.lyrics_pinned_footer ?? "off";
+  const pinnedFooter = settings.lyrics_pinned_footer ?? "no_writers";
   const footerMode =
     compact && pinnedFooter === "off" ? "no_writers" : pinnedFooter;
   const writerNames = lyrics.songwriters?.length ? lyrics.songwriters : writers;

@@ -239,7 +239,7 @@ export const emptyState: AppState = {
     lyrics_background_blur: 0,
     lyrics_background_brightness: 100,
     ttml_reviewer: "off",
-    lyrics_pinned_footer: "off",
+    lyrics_pinned_footer: "no_writers",
     fullscreen_always_show: "none",
     fullscreen_volume: "off",
     fullscreen_animate_close: false,

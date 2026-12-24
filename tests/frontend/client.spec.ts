@@ -6836,6 +6836,14 @@ test("wide lyrics start above centre, centre playback and end above padded credi
 }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await startClient(page);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_pinned_footer: "off" },
+      }),
+    emptyState.settings,
+  );
   await playLyricTrack(page, false);
   const position = (position_ms: number) =>
     page.evaluate(
@@ -7031,10 +7039,8 @@ test("Appearance pins the lyrics footer with Off, No Writers and Full modes", as
   }, track.uri);
   await page.getByTitle("Lyrics", { exact: true }).click();
   const mode = async (value: string) => {
-    await page.getByTitle("Lyssna settings", { exact: true }).click();
+    await openSettings(page, "Lyrics");
     const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
-    // Settings reopen where they were left; pick Lyrics each time.
-    await dialog.getByRole("tab", { name: "Lyrics", exact: true }).click();
     const select = dialog.getByLabel("Pinned Lyrics Footer", { exact: true });
     await expect(select.locator("option")).toHaveText([
       "Off",
@@ -7057,6 +7063,8 @@ test("Appearance pins the lyrics footer with Off, No Writers and Full modes", as
   const display = page.locator(".lyrics-page .lyrics-display"),
     flow = display.locator(".lyric-scroll"),
     pinned = display.getByRole("region", { name: "Pinned lyrics footer" });
+  await expect(pinned).toHaveCount(1);
+  await mode("off");
   await expect(pinned).toHaveCount(0);
   await mode("no_writers");
   await expect(pinned).toContainText("Lyrics provided by: Spicy Lyrics");
@@ -16795,6 +16803,14 @@ test("credits follow a duet that ends on the right when asked", async ({
   page,
 }) => {
   await startClient(page);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_pinned_footer: "off" },
+      }),
+    emptyState.settings,
+  );
   await page.getByTitle("Lyrics", { exact: true }).click();
   await page.evaluate((uri) => {
     const line = (text: string, start: number, opposite: boolean) => ({

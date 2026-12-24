@@ -25,6 +25,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   split_existing_words: { revision: 1 },
   show_connection_status: { revision: 1 },
   lyrics_sections: { revision: 1, label: "Updated" },
+  "pinned-footer": { revision: 1, label: "Updated" },
   sources: { revision: 1, label: "Updated" },
   lyrics_display_uncurated: { revision: 1 },
   "apple-sync": { revision: 1 },
