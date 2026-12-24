@@ -1777,13 +1777,15 @@
 }
 
 /* Admins: the account to upload as, found by name or user ID. */
-.act-as-search {
+.act-as-search,
+.lyssna-playlist-link {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.act-as-search input {
+.act-as-search input,
+.lyssna-playlist-link input {
   flex: 1 1 200px;
   min-width: 0;
   height: 32px;
@@ -1796,8 +1798,15 @@
   font-size: 13px;
   color: light-dark(#000, #fff);
 }
-.act-as-search input:focus-visible {
+.act-as-search input:focus-visible,
+.lyssna-playlist-link input:focus-visible {
   border-color: light-dark(#00000059, #ffffff66);
+}
+.lyssna-playlist-warning {
+  color: light-dark(#8a5a00, #ffcc78);
+}
+.lyssna-playlist-error {
+  color: light-dark(#b3261e, #ff8f87);
 }
 .act-as-none {
   font-size: 12px;

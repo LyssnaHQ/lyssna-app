@@ -90,6 +90,7 @@ import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
 import { LyssnaAccount, type Account } from "./lyssna-account";
+import { LyssnaPlaylistSettings } from "./lyssna-playlist-settings";
 import { WinterGimmickSetting } from "./seasonal-admin";
 import {
   translationMode,
@@ -425,7 +426,10 @@ export function SettingsWindow({
   onNotice,
   onManageAnimator,
   onSoloistSetup,
+  onPlaylist,
 }: {
+  /** Opens a playlist's page; absent in windows that have none. */
+  onPlaylist?: (id: string) => void;
   initialTab?: Tab;
   onSoloistSetup?: () => void;
   /** Opens Custom animator tuning beside full screen lyrics. */
@@ -2140,6 +2144,13 @@ export function SettingsWindow({
           signInRequested={lyssnaSignIn}
           onSignInRequestHandled={() => setLyssnaSignIn(false)}
         />,
+        lyssna && onPlaylist ? (
+          <LyssnaPlaylistSettings
+            key="lyssna-playlists"
+            account={lyssna}
+            onPlaylist={onPlaylist}
+          />
+        ) : null,
         lyssna?.role === "admin" ? (
           <WinterGimmickSetting
             key={`winter:${state.playback.item?.uri ?? ""}`}

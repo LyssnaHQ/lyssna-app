@@ -220,14 +220,16 @@ export function startNotifications() {
   };
 }
 
+export const peekNotifications = () => snapshot;
+export function onNotifications(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function useNotifications() {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => snapshot,
-  );
+  return useSyncExternalStore(onNotifications, peekNotifications);
 }
 
 /** `undefined` until it is known, `null` when signed out. */

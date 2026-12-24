@@ -216,6 +216,7 @@ import {
 import { setWindowActivity, setWindowPosition } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import { SongSortMenu } from "./song-sort-menu";
+import { setSpotifyLibrary, startLyssnaPlaylists } from "./lyssna-playlists";
 import { stopActingAs, useActingAs, watchActingAs } from "./acting-as";
 import { ProfileMenu } from "./profile-menu";
 import { ProfilePage } from "./profile-page";
@@ -874,6 +875,18 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   useEffect(() => watchActingAs(), []);
   const acting = useActingAs();
   useEffect(() => startNotifications(), []);
+  useEffect(() => startLyssnaPlaylists(), []);
+  const spotifyAccount =
+    (state.connected_providers?.some(
+      (provider) => provider.id === "spotify" && provider.state === "connected",
+    ) ??
+      true)
+      ? state.profile?.id
+      : undefined;
+  useEffect(
+    () => setSpotifyLibrary(spotifyAccount, state.playlists),
+    [spotifyAccount, state.playlists],
+  );
   // Only opening or closing the right panel morphs. Swapping what an open
   // panel shows applies at once: mid-transition its glass has no backdrop
   // to blur, so it flashed as a grey box with the page showing through.
@@ -7639,6 +7652,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           }}
           onOpen={(url) => void call("open_link", { url })}
           onClose={() => setSettingsTab(null)}
+          onPlaylist={(id) => {
+            setSettingsTab(null);
+            navigate(`playlist:${id}`);
+          }}
           onCall={call}
           onNotice={notify}
           onManageAnimator={() => {

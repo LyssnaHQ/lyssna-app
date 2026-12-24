@@ -1,3 +1,4 @@
+import { syncApproved } from "./lyssna-playlists";
 import {
   useCallback,
   useEffect,
@@ -776,7 +777,10 @@ function ReviewDetail({
       });
       saveReviewDraftText(decisionKey, "", JSON.stringify(decisionDraft));
       reviewEditor.decided(id);
-      if (action === "approve") void reviewPublished(submission);
+      if (action === "approve") {
+        void reviewPublished(submission);
+        syncApproved();
+      }
       onDecided(
         action === "approve"
           ? `Approved ${submission.song_title}${withEdits ? " with your corrections" : ""}.`

@@ -29295,6 +29295,93 @@ test("admins confirm adding ISRC links and see how far it is", async ({
   await expect(dialog.getByText("Checked 12 of 340 songs")).toBeVisible();
 });
 
+test("a Lyssna playlist can be created, reordered and unlinked", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.evaluate(() => {
+    const test = (window as any).__clientTest;
+    const host = window as any;
+    host.__lyssnaAccount = {
+      id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
+      username: "Arashii",
+      role: "user",
+      reputation: 5,
+      tier_name: "Trusted",
+      email_verified: true,
+    };
+    const song = (letter: string, share: number, approved: string) => ({
+      song_id: letter,
+      spotify_id: letter.repeat(22),
+      title: letter,
+      artists: ["Artist"],
+      share,
+      original: true,
+      plays: 0,
+      approved_at: approved,
+    });
+    host.__lyssnaReview = ({ path }: { path: string }) =>
+      path.includes("/contributions")
+        ? [
+            song("a", 100, "2026-12-01T00:00:00Z"),
+            song("b", 100, "2026-12-03T00:00:00Z"),
+            song("c", 5, "2026-12-02T00:00:00Z"),
+          ]
+        : path.includes("/me/submissions")
+          ? []
+          : null;
+    test.answers = {
+      ...test.answers,
+      lyssna_playlist_create: "p".repeat(22),
+      lyssna_playlist_sync: { added: 2, removed: 0 },
+      lyssna_playlist_cover: null,
+    };
+    test.emit({ type: "lyssna_account" });
+  });
+  await openSettings(page);
+  const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
+  const kinds = dialog.getByLabel("Lyssna playlist", { exact: true });
+  await expect(kinds.locator("option")).toHaveText([
+    "Submissions",
+    "Contributions",
+  ]);
+  await dialog.getByLabel("Spotify playlist link").fill("not a link");
+  await expect(
+    dialog.getByRole("button", { name: "Link playlist" }),
+  ).toBeDisabled();
+  await dialog.getByLabel("Spotify playlist link").fill("");
+  await dialog.getByRole("button", { name: "Create playlist" }).click();
+  await expect(
+    dialog.getByText("2 songs synced. 1 song under 30% left out."),
+  ).toBeVisible();
+  expect(await commandArgs(page, "lyssna_playlist_create")).toEqual([
+    { name: "Arashii's Lyssna Submissions" },
+  ]);
+  const uris = (letters: string) =>
+    [...letters].map((letter) => `spotify:track:${letter.repeat(22)}`);
+  expect(await commandArgs(page, "lyssna_playlist_sync")).toEqual([
+    { id: "p".repeat(22), managed: [], tracks: uris("ba") },
+  ]);
+  const [{ cover }] = await commandArgs(page, "lyssna_playlist_cover");
+  expect(cover.startsWith("/9j/")).toBe(true);
+
+  await dialog.getByLabel("Playlist order").selectOption("oldest");
+  await expect
+    .poll(() => commandArgs(page, "lyssna_playlist_sync"))
+    .toHaveLength(2);
+  expect((await commandArgs(page, "lyssna_playlist_sync"))[1]).toEqual({
+    id: "p".repeat(22),
+    managed: uris("ba"),
+    tracks: uris("ab"),
+  });
+
+  await dialog.getByRole("button", { name: "Unlink" }).click();
+  await dialog.getByRole("button", { name: "Click again to unlink" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Create playlist" }),
+  ).toBeVisible();
+});
+
 test("admins can choose an account to act as", async ({ page }) => {
   await startClient(page);
   await page.evaluate(() => {
