@@ -112,6 +112,25 @@
   justify-content: center;
   min-width: max-content;
 }
+.review-actions {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(max(130px, calc(50% - 3px)), 1fr)
+  );
+}
+.review-panel
+  .review-actions
+  :is(.review-actions > button, .sidebar-menu-button) {
+  min-width: 0;
+  height: 36px;
+}
+.review-panel .review-actions .sidebar-menu-button {
+  font-weight: inherit;
+}
+.review-actions > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .review-decide .review-choice > button {
   flex: 1 1 calc((100% - 12px) / 3);
   justify-content: center;

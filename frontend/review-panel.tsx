@@ -12,6 +12,7 @@ import {
 import {
   CircleCheck,
   CircleX,
+  ExternalLink,
   MessageSquareWarning,
   Play,
   RefreshCw,
@@ -77,10 +78,10 @@ import {
   useReviewSong,
   who,
 } from "./review-queue";
-import { ReviewVersions } from "./review-versions";
+import { ReviewVersions, VersionMenu } from "./review-versions";
 import { EmojiField } from "./emoji-field";
 import { ReplyBox } from "./reply-box";
-import { SubmissionHead } from "./submission-head";
+import { openSubmissionSite, SubmissionHead } from "./submission-head";
 import { SyncFeedback } from "./sync-feedback";
 import { WantedSongs } from "./wanted-songs";
 import type { ReleaseMenu } from "./whats-new-panel";
@@ -572,6 +573,7 @@ function ReviewDetail({
   const [commentError, setCommentError] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<ReviewTimelineEvent[]>([]);
   const [versions, setVersions] = useState<ReviewVersion[]>([]);
+  const [compared, setCompared] = useState<string>();
   const [sentId, setSentId] = useState<string>();
   const { replyKey, decisionKey } = useMemo(
     () => reviewDraftKeys(submission, account),
@@ -932,6 +934,7 @@ function ReviewDetail({
         track={song}
         back={backLabel}
         disabled={busy}
+        siteLink={false}
         onBack={onBack}
         onClose={onClose}
         onOpen={onNavigate}
@@ -978,7 +981,7 @@ function ReviewDetail({
         )}
       </SubmissionHead>
       {submission.status === "pending" && <ReviewLockBar view={lock} />}
-      <div className="review-buttons">
+      <div className="review-buttons review-actions">
         <button
           disabled={
             !uri ||
@@ -1033,6 +1036,20 @@ function ReviewDetail({
             </span>
           </button>
         )}
+        <button onClick={() => openSubmissionSite(id)}>
+          <ExternalLink size={15} />
+          <span>Open on site</span>
+        </button>
+        {!instrumental &&
+          versions.length + (submission.base_revision_id ? 1 : 0) > 1 && (
+            <VersionMenu
+              versions={versions}
+              head={submission.head_revision_id}
+              original={submission.base_revision_id}
+              chosen={compared ?? submission.head_revision_id}
+              onChoose={setCompared}
+            />
+          )}
       </div>
       {unclaimed && !lock.ours ? (
         <p className="review-empty" role="status">
@@ -1131,11 +1148,15 @@ function ReviewDetail({
       )}
       {!!ttml &&
         !instrumental &&
-        versions.length + (submission.base_revision_id ? 1 : 0) > 1 && (
+        compared &&
+        compared !== submission.head_revision_id && (
           <ReviewVersions
-            versions={versions}
-            head={submission.head_revision_id}
-            original={submission.base_revision_id}
+            chosen={compared}
+            name={
+              compared === submission.base_revision_id
+                ? "the original"
+                : `v${versions.find((version) => version.revision_id === compared)?.version ?? "?"}`
+            }
             ttml={ttml}
             loading={ttmlHead !== submission.head_revision_id}
             blocked={restoreBlocked}

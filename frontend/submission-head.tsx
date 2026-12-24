@@ -5,6 +5,11 @@ import { Cover } from "./components";
 import type { Track } from "./types";
 import "./lyssna-sidebar.css";
 
+export const openSubmissionSite = (id: string) =>
+  void rpc("open_link", {
+    url: `https://lyssna.org/submission?id=${encodeURIComponent(id)}`,
+  }).catch(() => {});
+
 /** The top of an open submission: the way back, then its song. */
 export function SubmissionHead({
   id,
@@ -12,6 +17,7 @@ export function SubmissionHead({
   track,
   back,
   disabled,
+  siteLink = true,
   onBack,
   onClose,
   onRefresh,
@@ -25,6 +31,7 @@ export function SubmissionHead({
   track?: Track | null;
   back: string;
   disabled?: boolean;
+  siteLink?: boolean;
   onBack: () => void;
   onClose: () => void;
   onRefresh?: () => void;
@@ -50,19 +57,17 @@ export function SubmissionHead({
         </button>
         <span className="submission-bar-space" />
         {actions}
-        <button
-          type="button"
-          className="review-icon"
-          title="Open on site"
-          aria-label="Open on site"
-          onClick={() =>
-            void rpc("open_link", {
-              url: `https://lyssna.org/submission?id=${encodeURIComponent(id)}`,
-            }).catch(() => {})
-          }
-        >
-          <ExternalLink size={16} />
-        </button>
+        {siteLink && (
+          <button
+            type="button"
+            className="review-icon"
+            title="Open on site"
+            aria-label="Open on site"
+            onClick={() => openSubmissionSite(id)}
+          >
+            <ExternalLink size={16} />
+          </button>
+        )}
         {onRefresh && (
           <button
             type="button"

@@ -21753,6 +21753,7 @@ test("an open review downloads its song ahead and splits its buttons evenly", as
     const row = panel.locator(".review-buttons").filter({
       has: page.getByRole("button", { name: right, exact: true }),
     });
+    await expect(row).toHaveCount(1);
     const [whole, first, second] = await Promise.all(
       [
         row,
@@ -22559,8 +22560,39 @@ test("a reviewer restores a line from an earlier version", async ({ page }) => {
       return Math.abs(byline - avatar);
     });
   expect(offsets).toBeLessThan(0.6);
+  const actions = panel.locator(".review-actions");
+  for (const [width, columns] of [
+    [420, 2],
+    [340, 2],
+    [240, 1],
+  ]) {
+    const layout = await actions.evaluate((grid, width) => {
+      grid.closest<HTMLElement>("aside")!.style.width = `${width}px`;
+      const boxes = [...grid.children].map((each) =>
+        each.getBoundingClientRect(),
+      );
+      return {
+        count: boxes.length,
+        columns: new Set(boxes.map(({ left }) => Math.round(left))).size,
+        heights: new Set(boxes.map(({ height }) => Math.round(height))).size,
+        widths: new Set(boxes.map(({ width }) => Math.round(width))).size,
+        spills: [...grid.querySelectorAll("button")].some(
+          (each) => each.scrollWidth > each.clientWidth,
+        ),
+      };
+    }, width);
+    expect(layout).toEqual({
+      count: 4,
+      columns,
+      heights: 1,
+      widths: 1,
+      spills: false,
+    });
+    if (process.env.SHOT && width === 340)
+      await panel.screenshot({ path: process.env.SHOT });
+  }
   await panel.getByRole("button", { name: /^Compare with/ }).click();
-  await panel.getByRole("menuitemradio", { name: /^Version 1/ }).click();
+  await panel.getByRole("menuitemradio", { name: /^v1/ }).click();
   const changes = panel.locator(".version-changes li");
   await expect(changes).toHaveCount(2);
   await expect(changes.first()).toContainText("second line");

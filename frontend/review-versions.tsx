@@ -38,21 +38,61 @@ const NOTES: Record<VersionChange["kind"], string> = {
   added: "Added since",
 };
 
-/** What changed since an earlier version of a submission, line by line. */
-export function ReviewVersions({
+/** Picks the version the submission is compared with. */
+export function VersionMenu({
   versions,
   head,
   original,
-  ttml,
-  loading,
-  blocked,
-  onRestore,
+  chosen,
+  onChoose,
 }: {
   versions: ReviewVersion[];
   /** The revision under review. */
   head?: string;
   /** The published lyrics an edit started from. */
   original?: string;
+  chosen?: string;
+  onChoose: (revision: string) => void;
+}) {
+  return (
+    <SidebarMenu
+      label="Compare with"
+      value={chosen ?? ""}
+      options={[
+        ...versions.map((version) => ({
+          value: version.revision_id,
+          name: `v${version.version}${version.revision_id === head ? " (current)" : ""}`,
+          about: [
+            version.actor_name ? `@${version.actor_name}` : "Deleted user",
+            savedAt.format(Date.parse(version.at)),
+          ].join(" · "),
+        })),
+        ...(original
+          ? [
+              {
+                value: original,
+                name: "Original lyrics",
+                about: "What was live before this edit",
+              },
+            ]
+          : []),
+      ]}
+      onChange={onChoose}
+    />
+  );
+}
+
+/** What changed since the chosen version of a submission, line by line. */
+export function ReviewVersions({
+  chosen,
+  name,
+  ttml,
+  loading,
+  blocked,
+  onRestore,
+}: {
+  chosen: string;
+  name: string;
   ttml: string;
   /** The lyrics shown are older than head, so their line numbers may be off. */
   loading: boolean;
@@ -60,14 +100,11 @@ export function ReviewVersions({
   blocked?: string;
   onRestore: (from: string, line: RestoreLine) => Promise<void>;
 }) {
-  const [chosen, setChosen] = useState(head ?? "");
   const [earlier, setEarlier] = useState<{ id: string; ttml: string }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const comparing = chosen !== head;
   useEffect(() => {
     setError("");
-    if (!comparing) return;
     let live = true;
     revisionTtml(chosen).then(
       (text) => live && setEarlier({ id: chosen, ttml: text }),
@@ -76,14 +113,14 @@ export function ReviewVersions({
     return () => {
       live = false;
     };
-  }, [chosen, comparing]);
+  }, [chosen]);
   const changes = useMemo(() => {
-    if (!comparing || earlier?.id !== chosen) return;
+    if (earlier?.id !== chosen) return;
     const before = versionLines(earlier.ttml);
     return before.length
       ? versionChanges(before, versionLines(ttml))
       : undefined;
-  }, [comparing, chosen, earlier, ttml]);
+  }, [chosen, earlier, ttml]);
   const restore = async (line: RestoreLine) => {
     if (busy || loading) return;
     setBusy(true);
@@ -98,43 +135,18 @@ export function ReviewVersions({
   };
   return (
     <section className="review-section review-versions">
-      <h4>Versions</h4>
-      <SidebarMenu
-        label="Compare with"
-        value={chosen}
-        disabled={busy}
-        options={[
-          ...versions.map((version) => ({
-            value: version.revision_id,
-            name: `Version ${version.version}${version.revision_id === head ? " (current)" : ""}`,
-            about: [
-              version.actor_name ? `@${version.actor_name}` : "Deleted user",
-              savedAt.format(Date.parse(version.at)),
-            ].join(" · "),
-          })),
-          ...(original
-            ? [
-                {
-                  value: original,
-                  name: "Original lyrics",
-                  about: "What was live before this edit",
-                },
-              ]
-            : []),
-        ]}
-        onChange={setChosen}
-      />
+      <h4>Changes since {name}</h4>
       {error && (
         <p className="review-empty wanted-error" role="alert">
           {error}
         </p>
       )}
-      {comparing && !error && earlier?.id !== chosen && (
+      {!error && earlier?.id !== chosen && (
         <p className="review-empty" role="status">
           Comparing…
         </p>
       )}
-      {comparing && earlier?.id === chosen && !changes && (
+      {earlier?.id === chosen && !changes && (
         <p className="review-empty">Couldn&rsquo;t read this version.</p>
       )}
       {changes && (
