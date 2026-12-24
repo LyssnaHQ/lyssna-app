@@ -54,7 +54,10 @@ export const releaseReviewLock = (id: string) =>
 
 let nextStream = 0;
 /** Follows a review event stream until the returned function is called. */
-function watch(path: string, on: (event: string, data: unknown) => void) {
+export function watchLyssna(
+  path: string,
+  on: (event: string, data: unknown) => void,
+) {
   const stream = `review-${++nextStream}`;
   let stopped = false;
   const unlisten = subscribe((event) => {
@@ -101,7 +104,7 @@ function keepWhileEditing(id: string, mine: string, onFailed: () => void) {
     unsubscribe();
     if (release) void letGo(id, mine, onFailed);
   };
-  const unwatch = watch(
+  const unwatch = watchLyssna(
     `/v1/submissions/${id}/review-lock/events`,
     (_, data) => {
       const { lock } = data as { lock: ReviewLock | null };
@@ -132,7 +135,7 @@ export function useQueueLocks(onClosed: (id: string) => void, active: boolean) {
       setLocks(null);
       return;
     }
-    return watch("/v1/queue/events", (event, data) => {
+    return watchLyssna("/v1/queue/events", (event, data) => {
       if (event === "locks") {
         const all = (data as { locks: ReviewLock[] }).locks ?? [];
         setLocks(
@@ -236,7 +239,7 @@ export function useReviewLock(
     open.current = true;
     if (kept && kept.id !== submissionId) kept.stop(true);
     void cachedLyssnaAccountId().then((id) => live && id && setMine(id));
-    const stop = watch(
+    const stop = watchLyssna(
       `/v1/submissions/${submissionId}/review-lock/events`,
       (event, data) => {
         if (!live) return;

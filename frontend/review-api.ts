@@ -55,6 +55,8 @@ export interface ReviewSubmission {
   decided_at?: string;
   head_score: number;
   head_votes: number;
+  /** Where it stands among everything waiting, from the front. */
+  queue_position?: number | null;
   /** The reviewer working on it right now. */
   review_lock?: ReviewLock;
 }
@@ -101,6 +103,12 @@ export const isReviewDecision = (event: ReviewTimelineEvent) =>
   event.kind === "changes_requested" ||
   event.kind === "approved" ||
   event.kind === "rejected";
+
+/** Something a reviewer did to a submission, unless its sender did it. */
+export const isReviewerActivity = (event: ReviewTimelineEvent) =>
+  event.kind === "comment" ||
+  event.kind === "edited" ||
+  isReviewDecision(event);
 
 const DECISIONS = new Map([
   ["approved", "Approved"],
@@ -181,6 +189,53 @@ export const setArtistSpelling = (artist: string, region: SpellingRegionName) =>
 
 export const reviewQueue = (lane: ReviewLane, limit = 50) =>
   get<ReviewSubmission[]>(`/v1/queue?lane=${lane}&limit=${limit}`);
+
+/** Submissions waiting for their sender's changes, newest request first. */
+export async function reviewChanges() {
+  const found = new Map<string, ReviewSubmission>();
+  for (let offset = 0; ; offset += 200) {
+    const page = await get<ReviewSubmission[]>(
+      `/v1/submissions?status=open&limit=200&offset=${offset}`,
+    );
+    if (!Array.isArray(page)) break;
+    const before = found.size;
+    for (const item of page) found.set(item.id, item);
+    if (page.length < 200 || found.size === before) break;
+  }
+  const at = (item: ReviewSubmission) =>
+    Date.parse(item.decided_at ?? item.submitted_at) || 0;
+  return [...found.values()]
+    .filter((item) => item.status === "changes_requested")
+    .sort((a, b) => at(b) - at(a));
+}
+
+export interface PendingSubmission {
+  id: string;
+  song_id: string;
+  title: string;
+  artists?: string[];
+  spotify_id?: string;
+  cover_url?: string;
+  submitted_at: string;
+}
+/** What everyone may see of the queue, longest waiting first. */
+export async function publicQueue() {
+  const found = new Map<string, PendingSubmission>();
+  for (let offset = 0; ;) {
+    const page = await get<{
+      submissions: PendingSubmission[];
+      total: number;
+    } | null>(`/v1/submissions/pending?limit=100&offset=${offset}`);
+    if (!page?.submissions?.length) break;
+    const before = found.size;
+    for (const item of page.submissions) found.set(item.id, item);
+    offset += page.submissions.length;
+    if (offset >= page.total || found.size === before) break;
+  }
+  return [...found.values()].sort(
+    (a, b) => Date.parse(a.submitted_at) - Date.parse(b.submitted_at),
+  );
+}
 
 export async function reviewHistory(offset: number) {
   const limit = 100;

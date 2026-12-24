@@ -15742,10 +15742,10 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   await page.evaluate(() => {
     (window as any).__clientTest.whatsNew = [];
   });
-  await page.getByRole("button", { name: "What's New" }).click();
-  const panel = page.locator(".whats-new-panel");
-  const tab = panel.getByRole("button", { name: /Sync feedback/ });
-  await expect(tab).toHaveText("Sync feedback (1)");
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  const tab = panel.getByRole("tab", { name: /Your syncs/ });
+  await expect(tab).toHaveText("Your syncs1");
   await tab.click();
   await expect(
     panel.getByRole("region", { name: "Changes requested" }),
@@ -15753,7 +15753,7 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   await panel
     .getByRole("button", { name: "Mark Otonoke as read" })
     .click();
-  await expect(tab).toHaveText("Sync feedback");
+  await expect(tab).toHaveText("Your syncs");
   expect(await page.evaluate(() => (window as any).__acknowledged)).toEqual([
     "n1",
   ]);
@@ -15763,7 +15763,7 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   const reply = panel.getByRole("textbox", { name: "Reply to the reviewer" });
   await reply.fill("Fixed it, thanks!");
   await reply.press("Enter");
-  await expect(panel.locator("article")).toContainText("Fixed it, thanks!");
+  await expect(panel.locator(".review-thread")).toContainText("Fixed it, thanks!");
   await expect(reply).toHaveValue("");
   await page.screenshot({
     path: "target/diagnostics/sync-feedback.png",
@@ -15787,8 +15787,8 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
       ),
     )
     .toBe(true);
-  await panel.getByRole("button", { name: "All feedback" }).click();
-  await panel.getByRole("button", { name: "Close What's New" }).click();
+  await panel.getByRole("button", { name: "Back to your syncs" }).click();
+  await panel.getByRole("button", { name: "Close Lyssna" }).click();
   await expect(panel).toHaveCount(0);
 });
 
@@ -20741,11 +20741,11 @@ test("Soloist explains when this computer cannot run it", async ({ page }) => {
   await expect(page.getByLabel("Soloist API key")).toHaveCount(0);
 });
 
-test("signing in to Lyssna as a moderator shows the Review button at once", async ({
+test("signing in to Lyssna as a moderator sees the review queue at once", async ({
   page,
 }) => {
   await startClient(page);
-  const button = page.getByRole("button", { name: /^Review submissions/ });
+  const button = page.getByRole("button", { name: /^Lyssna(, |$)/ });
   await expect(button).toHaveCount(0);
   await page.evaluate(() => {
     const host = window as any;
@@ -20755,9 +20755,9 @@ test("signing in to Lyssna as a moderator shows the Review button at once", asyn
   });
   await expect(button).toBeVisible();
   await button.click();
-  await expect(page.getByRole("region", { name: "Review" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Lyssna", exact: true })).toBeVisible();
   await button.click();
-  await expect(page.getByRole("region", { name: "Review" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Lyssna", exact: true })).toHaveCount(0);
   await page.evaluate(() => {
     const host = window as any;
     host.__lyssnaAccount = null;
@@ -20796,10 +20796,10 @@ test("reviewers ignore submissions for good with a reason", async ({
         : [];
   });
   await startClient(page);
-  const button = page.getByRole("button", { name: /^Review submissions/ });
-  await expect(button).toHaveAccessibleName("Review submissions, 2 waiting");
+  const button = page.getByRole("button", { name: /^Lyssna(, |$)/ });
+  await expect(button).toHaveAccessibleName("Lyssna, 2 waiting for review");
   await button.click();
-  const panel = page.getByRole("region", { name: "Review" });
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await expect(panel.getByRole("listitem")).toHaveCount(2);
   await panel
     .getByRole("listitem")
@@ -20814,9 +20814,9 @@ test("reviewers ignore submissions for good with a reason", async ({
   await menu.getByRole("menuitem", { name: "Don't know the language" }).click();
   await expect(panel.getByRole("listitem")).toHaveCount(1);
   await expect(panel).not.toContainText("First Song");
-  await expect(button).toHaveAccessibleName("Review submissions, 1 waiting");
+  await expect(button).toHaveAccessibleName("Lyssna, 1 waiting for review");
   await page.reload();
-  await expect(button).toHaveAccessibleName("Review submissions, 1 waiting");
+  await expect(button).toHaveAccessibleName("Lyssna, 1 waiting for review");
   await button.click();
   await panel.getByRole("button", { name: "Show 1 ignored" }).click();
   await expect(panel).toContainText("Ignored: Don't know the language");
@@ -20826,7 +20826,7 @@ test("reviewers ignore submissions for good with a reason", async ({
     .getByRole("button", { name: "More options" })
     .click();
   await page.getByRole("menuitem", { name: "Stop ignoring" }).click();
-  await expect(button).toHaveAccessibleName("Review submissions, 2 waiting");
+  await expect(button).toHaveAccessibleName("Lyssna, 2 waiting for review");
   await expect(panel).not.toContainText("Ignored");
 });
 
@@ -20906,8 +20906,8 @@ async function sayUnlocked(page: Page) {
     .toBe(true);
 }
 async function pickReview(page: Page) {
-  await page.getByRole("button", { name: /Review submissions/ }).click();
-  const panel = page.getByRole("region", { name: "Review" });
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await panel.getByRole("button", { name: /Come & Go/ }).click();
   await expect(panel.locator(".review-detail")).toBeVisible();
   return panel;
@@ -20926,7 +20926,7 @@ test("a review of a song that can't play here isn't claimed", async ({
   await expect(panel).toContainText(
     "This recording isn't on Spotify in your region. This review isn't claimed.",
   );
-  await expect(panel.getByRole("button", { name: "Play song" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: /^Play(ing| song)$/ })).toBeDisabled();
   expect(await lockCalls(page)).toEqual([]);
   await panel.getByRole("button", { name: "Review this" }).click();
   await expect.poll(() => lockCalls(page)).toEqual(["post"]);
@@ -20967,7 +20967,7 @@ test("a review open in the editor stays claimed when the sidebar switches", asyn
       edited: false,
     });
   });
-  await panel.getByRole("button", { name: "Close review" }).click();
+  await panel.getByRole("button", { name: "Close Lyssna" }).click();
   await expect(panel).toHaveCount(0);
   await page.waitForTimeout(1500);
   expect(await lockCalls(page)).toEqual(["post"]);
@@ -21009,9 +21009,8 @@ test("older unread notifications load and are counted", async ({ page }) => {
   await page.evaluate(() => {
     (window as any).__clientTest.whatsNew = [];
   });
-  await page.getByRole("button", { name: "What's New" }).click();
-  const panel = page.locator(".whats-new-panel");
-  await panel.getByRole("button", { name: /Sync feedback/ }).click();
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await expect(
     panel.getByRole("button", { name: "Load older unread notifications" }),
   ).toBeVisible();
@@ -21022,7 +21021,7 @@ test("older unread notifications load and are counted", async ({ page }) => {
     .poll(() => page.evaluate(() => (window as any).__acknowledged.length))
     .toBe(203);
   await expect(
-    panel.getByRole("button", { name: "Sync feedback", exact: true }),
+    panel.getByRole("tab", { name: "Your syncs", exact: true }),
   ).toBeVisible();
 });
 
@@ -21077,7 +21076,7 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await startClient(page);
   await playLyricTrack(page);
   const button = page.getByRole("button", {
-    name: "Review submissions, 1 waiting",
+    name: "Lyssna, 1 waiting for review",
   });
   await expect(button).toContainText("1");
   await button.click();
@@ -21086,10 +21085,10 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   await expect(page.getByRole("region", { name: "TTML Creator" })).toHaveCount(
     0,
   );
-  const panel = page.getByRole("region", { name: "Review" });
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await expect(panel).toContainText("Come & Go (with Marshmello)");
   await expect(panel).toContainText("Juice WRLD, Marshmello");
-  await expect(panel).toContainText("New · @newcomer · Tier 1 · 3h ago");
+  await expect(panel).toContainText("New · @newcomer · Syncer · 3h ago");
   await panel.getByRole("button", { name: /Come & Go/ }).click();
   await panel
     .getByRole("textbox", { name: "Comment", exact: true })
@@ -21164,7 +21163,7 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   ).toBeVisible();
   await expect(panel).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: /^Review submissions/ }),
+    page.getByRole("button", { name: /^Lyssna(, |$)/ }),
   ).toHaveAttribute("aria-pressed", "false");
   const approved = await page.evaluate(() =>
     (window as any).__reviewCalls.find((call: any) =>
@@ -21176,7 +21175,7 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
     path: "/v1/submissions/0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44/approve",
     body: { grade: 2 },
   });
-  await page.getByRole("button", { name: /^Review submissions/ }).click();
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
   await expect(panel).toContainText("Nothing waiting here.");
 });
 
@@ -21222,8 +21221,8 @@ test("approving the submission open in the TTML Creator brings back Submit", asy
   });
   await startClient(page);
   await playLyricTrack(page);
-  await page.getByRole("button", { name: /^Review submissions/ }).click();
-  const panel = page.getByRole("region", { name: "Review" });
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await panel.getByRole("button", { name: /Come & Go/ }).click();
   await page.evaluate(() => {
     (window as any).__clientTest.answers = {
@@ -21313,8 +21312,8 @@ test("opening a submission shows Lyssna's stored singer colours over its own", a
   });
   await startClient(page);
   await playLyricTrack(page);
-  await page.getByRole("button", { name: /^Review submissions/ }).click();
-  const panel = page.getByRole("region", { name: "Review" });
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await panel.getByRole("button", { name: /Come & Go/ }).click();
   await page.evaluate(() => {
     (window as any).__clientTest.answers = {
@@ -21365,6 +21364,167 @@ test("opening a submission shows Lyssna's stored singer colours over its own", a
     .toMatch(
       /name="Ren" color="#ff4455".*name="Mira" color="#3366ff".*name="Aiko" color="#ffda68"/s,
     );
+});
+
+test("the Lyssna sidebar lists wanted songs and claims them", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "user" };
+    host.__sent = [];
+    const claim = {
+      id: "claim-1",
+      title: "Lucid Dreams",
+      user: { id: "me", username: "me" },
+      expires_at: new Date(Date.now() + 23.5 * 3600_000).toISOString(),
+    };
+    let claimed = false;
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (method !== "get") {
+        host.__sent.push({ method, path, body });
+        claimed = method === "post";
+        return claimed ? claim : null;
+      }
+      if (path.startsWith("/v1/me/submissions")) return [];
+      if (path.startsWith("/v1/me/notifications")) return { entries: [] };
+      if (path.startsWith("/v1/submissions/pending"))
+        return {
+          submissions: [
+            {
+              id: "waiting",
+              song_id: "s",
+              title: "Robbery",
+              artists: ["Juice WRLD"],
+              submitted_at: new Date(Date.now() - 7200_000).toISOString(),
+            },
+          ],
+          total: 1,
+        };
+      if (path.startsWith("/v1/sync-queue?"))
+        return {
+          pools: [
+            {
+              pool: Number(/pool=(\d)/.exec(path)![1]),
+              items: path.includes("pool=0")
+                ? [
+                    {
+                      key: "USUG12000001",
+                      title: "Lucid Dreams",
+                      artists: ["Juice WRLD"],
+                      requests: 12,
+                      listeners: 48,
+                      high_quality: false,
+                      claim: claimed ? claim : undefined,
+                    },
+                  ]
+                : [],
+              total: 1,
+            },
+          ],
+          me: {
+            id: "me",
+            claims: claimed ? [claim] : [],
+            claim_limit: 1,
+            can_mark: false,
+          },
+        };
+      return null;
+    };
+  });
+  await startClient(page);
+  await page.getByRole("button", { name: "Lyssna", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  await expect(panel.getByRole("tab")).toHaveText([
+    "Queue",
+    "Wanted",
+    "Your syncs",
+  ]);
+  await panel.getByRole("tab", { name: "Queue" }).click();
+  await expect(panel.getByRole("listitem")).toContainText("Sent 2h ago");
+  await panel.getByRole("tab", { name: "Wanted" }).click();
+  await expect(panel).toContainText("12 requests · 48 listeners");
+  await expect(
+    panel.getByRole("button", { name: "High quality" }),
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "Claim Lucid Dreams" }).click();
+  const claims = panel.getByRole("region", { name: "Your claims" });
+  await expect(claims).toContainText("23h left");
+  await claims.getByRole("button", { name: "Let go of Lucid Dreams" }).click();
+  await expect(claims).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__sent)).toEqual([
+    {
+      method: "post",
+      path: "/v1/sync-queue/claims",
+      body: { isrc: "USUG12000001" },
+    },
+    { method: "delete", path: "/v1/sync-queue/claims/claim-1" },
+  ]);
+  await panel
+    .getByRole("textbox", { name: "Spotify song link" })
+    .fill("not a link");
+  await panel.getByRole("button", { name: "Claim it" }).click();
+  await expect(panel.getByRole("alert")).toHaveText(
+    "Paste a link to a song on Spotify.",
+  );
+  await panel.getByRole("button", { name: "Line sync" }).click();
+  await expect(panel).toContainText("No songs here right now.");
+});
+
+test("the review queue separates started reviews and requested changes", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "reviewer" };
+    const submission = (id: string, more = {}) => ({
+      id,
+      song_id: `song-${id}`,
+      song_title: id,
+      kind: "new",
+      head_revision_id: `r-${id}`,
+      submitter_id: "u2",
+      submitter_name: "newcomer",
+      submitter_tier: 1,
+      status: "pending",
+      proposed_links: [],
+      submitted_at: new Date().toISOString(),
+      ...more,
+    });
+    host.__lyssnaReview = ({ path }: any) => {
+      if (path.includes("lane=priority"))
+        return [
+          submission("Started"),
+          submission("Fresh"),
+          submission("My own", { submitter_id: "me" }),
+        ];
+      if (path.includes("lane=backlog")) return [submission("Later")];
+      if (path.includes("status=open"))
+        return [submission("Sent back", { status: "changes_requested" })];
+      if (path.endsWith("/timeline"))
+        return {
+          events: path.includes("Started")
+            ? [{ kind: "comment", actor_id: "me", at: "2026-12-01T10:00:00Z" }]
+            : [],
+        };
+      if (path.startsWith("/v1/me/notifications")) return { entries: [] };
+      return null;
+    };
+  });
+  await startClient(page);
+  await page
+    .getByRole("button", { name: "Lyssna, 3 waiting for review" })
+    .click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  const group = (name: string) => panel.getByRole("region", { name });
+  await expect(group("Reviews to check")).toContainText("Started");
+  await expect(group("Priority").getByRole("listitem")).toHaveCount(1);
+  await expect(group("Priority")).toContainText("Fresh");
+  await expect(group("Backlog")).toContainText("Later");
+  await expect(panel).not.toContainText("My own");
+  await expect(panel).not.toContainText("Sent back");
+  await group("Changes requested").getByRole("button").first().click();
+  await expect(group("Changes requested")).toContainText("Sent back");
 });
 
 test("review history filters decisions and opens older comments at their timestamps", async ({
@@ -21427,11 +21587,12 @@ test("review history filters decisions and opens older comments at their timesta
     };
   });
   await startClient(page);
-  await page.getByRole("button", { name: /^Review submissions/ }).click();
-  const panel = page.getByRole("region", { name: "Review" });
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await expect(panel.getByRole("tab")).toHaveText([
-    "Priority",
-    "Backlog",
+    "Queue",
+    "Wanted",
+    "Your syncs",
     "History",
   ]);
   await panel.getByRole("tab", { name: "History" }).click();
@@ -21467,7 +21628,7 @@ test("review history filters decisions and opens older comments at their timesta
       uri: "spotify:track:1234567890abcdefghijkl",
       positionMs: 62003,
     });
-  await panel.getByRole("button", { name: "Back to the queue" }).click();
+  await panel.getByRole("button", { name: "Back to history" }).click();
   await expect(panel.getByRole("tab", { name: "History" })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -21513,10 +21674,10 @@ test("instrumental submissions review without lyrics and long titles stay in the
   await startClient(page);
   await playLyricTrack(page);
   await page
-    .getByRole("button", { name: "Review submissions, 1 waiting" })
+    .getByRole("button", { name: "Lyssna, 1 waiting for review" })
     .click();
-  const panel = page.getByRole("region", { name: "Review" });
-  await expect(panel).toContainText("Instrumental · @rain · Tier 3");
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  await expect(panel).toContainText("Instrumental · @rain · Trusted");
   await panel.locator(".review-list button").first().click();
   await expect(panel).toContainText("Marked instrumental by @rain");
   await expect(panel).toContainText("No lyrics sent.");
@@ -30182,8 +30343,8 @@ test("Fix and approve saves the corrections before publishing them", async ({
   await hostSubmission(page);
   await startClient(page);
   await playLyricTrack(page);
-  await page.getByRole("button", { name: /^Review submissions/ }).click();
-  const panel = page.getByRole("region", { name: "Review" });
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await panel.getByRole("button", { name: /Come & Go/ }).click();
   await answerSubmittedLines(page);
   await panel.getByRole("button", { name: "Open in editor" }).click();
@@ -30239,8 +30400,8 @@ test("a review's corrections stay tied to it after a restart", async ({
   await hostSubmission(page);
   await startClient(page);
   await playLyricTrack(page);
-  await page.getByRole("button", { name: /^Review submissions/ }).click();
-  const panel = page.getByRole("region", { name: "Review" });
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await panel.getByRole("button", { name: /Come & Go/ }).click();
   await answerSubmittedLines(page);
   await panel.getByRole("button", { name: "Open in editor" }).click();
@@ -30275,9 +30436,8 @@ test("requested changes go back to the submission they were asked for", async ({
   await startClient(page);
   await playLyricTrack(page);
   await answerSubmittedLines(page);
-  await page.getByRole("button", { name: "What's New" }).click();
-  const panel = page.locator(".whats-new-panel");
-  await panel.getByRole("button", { name: /Sync feedback/ }).click();
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
   await panel.getByRole("button", { name: /Come & Go/ }).click();
   await panel.getByRole("button", { name: "Open in editor" }).click();
   const creator = page.getByRole("region", { name: "TTML Creator" });

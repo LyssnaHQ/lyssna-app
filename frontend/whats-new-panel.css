@@ -1,21 +1,8 @@
-.whats-new-panel > .review-lanes {
-  margin-inline: 16px;
-}
-.whats-new-panel .review-lanes button {
-  padding-inline: 10px;
-}
-.whats-new-panel .review-lanes button:hover:not(:disabled) {
-  color: inherit;
-  background: transparent;
-}
 .whats-new-pane {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 12px 10px 20px;
-}
-.whats-new-pane[hidden] {
-  display: none;
 }
 .whats-new-controls {
   display: flex;
@@ -38,22 +25,8 @@
   color: var(--review-accent);
   background: light-dark(#1ed7601f, #1ed76026);
 }
-.whats-new-panel .review-icon,
 .whats-new-panel .review-list .review-icon {
-  flex: 0 0 32px;
-  justify-content: center;
   width: 32px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0;
-  border-radius: 50%;
-  color: var(--review-muted);
-  background: transparent;
-}
-.whats-new-panel .review-icon:hover:not(:disabled),
-.whats-new-panel .review-list .review-icon:hover:not(:disabled) {
-  color: inherit;
-  background: var(--review-hover);
 }
 .whats-new-panel .review-list .review-icon.saved {
   color: var(--review-accent);
@@ -67,17 +40,10 @@
 .whats-new-pane :is(h4, p) {
   margin: 0;
 }
-.whats-new-group h4,
-.whats-new-controls h4 {
+.whats-new-group h4 {
   margin: 0 4px 6px;
   font-size: 15px;
   font-weight: 700;
-}
-.whats-new-controls h4 {
-  margin: 0;
-  font-size: 13px;
-  color: var(--review-muted);
-  font-weight: 600;
 }
 .review-list > .whats-new-release {
   display: grid;
@@ -169,200 +135,4 @@
   gap: 6px;
   padding: 4px;
   color: var(--review-muted);
-}
-.whats-new-feedback-notes {
-  display: grid;
-  gap: 10px;
-}
-.whats-new-reply {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-}
-.whats-new-reply textarea {
-  flex: 1;
-  min-width: 0;
-  max-height: 160px;
-  padding: 7px 10px;
-  border: 1px solid var(--review-edge);
-  border-radius: 8px;
-  color: inherit;
-  background: var(--review-fill);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.45;
-  field-sizing: content;
-  resize: none;
-}
-.whats-new-reply button span {
-  line-height: 1;
-  text-box: trim-both cap alphabetic;
-}
-.whats-new-group-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 8px;
-  margin: 0 4px 6px;
-}
-.whats-new-group-heading h4 {
-  margin: 0;
-}
-.whats-new-feedback-list > li {
-  border-radius: 8px;
-}
-.whats-new-feedback-list > li:hover,
-.whats-new-feedback-list > li:focus-within {
-  background: var(--review-fill);
-}
-.whats-new-panel .review-list .whats-new-feedback-row {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 10px 8px;
-  background: transparent;
-  text-align: start;
-}
-.whats-new-panel
-  .review-list
-  :is(.whats-new-feedback-row, .whats-new-notification-title):hover:not(
-    :disabled
-  ),
-.whats-new-panel .review-list .whats-new-notification-title[aria-busy="true"] {
-  background: light-dark(#0000001a, #ffffff24);
-}
-.review-cover-pending {
-  display: block;
-  background: light-dark(#00000014, #ffffff14);
-}
-.review-list > .whats-new-notification-row {
-  gap: 6px;
-  padding: 4px;
-}
-.whats-new-notification-row > :is(.whats-new-notification-title, .review-song) {
-  flex: 1;
-  min-width: 0;
-}
-.whats-new-panel .review-list .whats-new-notification-title {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px;
-  background: transparent;
-  text-align: start;
-}
-.whats-new-panel
-  :is(
-    .review-list .whats-new-notification-row > button.whats-new-mark-read,
-    .whats-new-group-heading .whats-new-mark-read
-  ) {
-  flex: none;
-  width: auto;
-  padding: 6px 12px;
-  background: light-dark(#0000000d, #ffffff14);
-}
-.whats-new-feedback-song {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-inline: 4px;
-}
-.whats-new-feedback-notes > :is(div, article) {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--review-fill);
-}
-.whats-new-feedback-notes h4 {
-  font-size: 13px;
-}
-.whats-new-feedback-notes h4 small {
-  margin-inline-start: 4px;
-  color: var(--review-muted);
-  font-weight: 400;
-}
-.whats-new-reviewer-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.whats-new-panel .whats-new-reviewer-profile {
-  min-height: 0;
-  padding: 2px 8px 2px 2px;
-  border-radius: 999px;
-  font-size: 12px;
-  background: transparent;
-}
-.whats-new-reviewer-avatar {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  overflow: hidden;
-  border-radius: 50%;
-  background: var(--review-hover);
-}
-.whats-new-reviewer-avatar img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.whats-new-feedback-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.55;
-}
-.whats-new-feedback-song .review-song {
-  justify-items: start;
-}
-.whats-new-feedback-song .review-song > span {
-  max-width: 100%;
-}
-.whats-new-panel
-  :is(.whats-new-feedback-song, .whats-new-feedback-notes)
-  :is(.whats-new-title, .whats-new-artist) {
-  display: inline;
-  min-height: 0;
-  max-width: 100%;
-  padding: 0;
-  border-radius: 0;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-  text-align: start;
-}
-.whats-new-panel .whats-new-feedback-song .whats-new-title {
-  display: block;
-  overflow: hidden;
-  font-weight: 700;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.whats-new-panel
-  :is(.whats-new-feedback-song, .whats-new-feedback-notes)
-  :is(.whats-new-title, .whats-new-artist):hover:not(:disabled) {
-  background: transparent;
-  text-decoration: underline;
-}
-.whats-new-panel .whats-new-feedback-song .whats-new-cover {
-  width: 44px;
-  height: 44px;
-  min-height: 0;
-  padding: 0;
-  border-radius: 6px;
-  overflow: hidden;
-}
-.whats-new-panel .whats-new-feedback-song button:disabled {
-  opacity: 1;
-  cursor: default;
 }

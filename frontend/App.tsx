@@ -198,7 +198,7 @@ import {
 } from "./library-order";
 import { useAppFonts } from "./custom-fonts";
 import { UpdatePrompt } from "./update-prompt";
-import { openInReview, ReviewPanel } from "./review-panel";
+import { ReviewPanel } from "./review-panel";
 import { reviewEditor } from "./review-editor";
 import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
@@ -246,7 +246,7 @@ import {
 } from "./player-icons";
 import { GlassRefractionFilter } from "./glass-refraction";
 import { RecentsPage } from "./recents-page";
-import { WhatsNewPanel } from "./whats-new-panel";
+import { WhatsNewPanel, type ReleaseMenu } from "./whats-new-panel";
 import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications, useNotifications } from "./lyssna-notifications";
 import { DiscographyPage } from "./discography-page";
@@ -845,13 +845,23 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   );
   const reviewWaiting = waitingIds.filter((id) => !ignoredReview[id]).length;
   const unreadNotices = useNotifications().unread;
+  const lyssnaNews = [
+    reviewWaiting && `${reviewWaiting} waiting for review`,
+    unreadNotices && `${unreadNotices} unread`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   const [reviewCheck, setReviewCheck] = useState(0);
+  // Checking again doesn't close the sidebar, only signing out does.
+  const lyssnaMember = useRef(lyssnaRole);
+  if (lyssnaRole !== undefined) lyssnaMember.current = lyssnaRole;
+  const lyssnaOut = lyssnaRole === null;
   useEffect(() => {
-    if (!reviewer && panel === "review") setPanel("now");
-  }, [reviewer, panel]);
-  const reviewing = sidebar && panel === "review" && reviewer;
+    if (lyssnaOut && panel === "review") setPanel("now");
+  }, [lyssnaOut, panel]);
+  const reviewing = sidebar && panel === "review" && !!lyssnaMember.current;
   const reviewingRef = useRef(reviewing);
-  // Review and What's New both stay beside the TTML Creator.
+  // Lyssna and What's New both stay beside the TTML Creator.
   reviewingRef.current = reviewing || (sidebar && panel === "whats-new");
   // Closing review puts the right panel back as it was before review opened.
   const beforeReview = useRef<{ open: boolean; panel: "now" | "queue" }>({
@@ -893,12 +903,15 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     let live = true;
     const check = () => {
       if (document.hidden) return;
-      void rpc<{ role: string; tier?: number } | null>("lyssna_account")
+      void rpc<{ id?: string; role: string; tier?: number } | null>(
+        "lyssna_account",
+      )
         .then((account) => {
           if (!live) return;
           setLyssnaRole(account?.role ?? null);
           setLyssnaTier(account?.tier ?? 0);
-          if (!canReview(account?.role)) return setWaitingIds([]);
+          if (!account || !canReview(account.role))
+            return setWaitingIds([]);
           return Promise.all([
             reviewQueue("priority", 200),
             reviewQueue("backlog", 200),
@@ -906,9 +919,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             ([priority, backlog]) =>
               live &&
               setWaitingIds(
-                [...(priority ?? []), ...(backlog ?? [])].map(
-                  (item) => item.id,
-                ),
+                [...(priority ?? []), ...(backlog ?? [])]
+                  .filter(
+                    (item) => !account.id || item.submitter_id !== account.id,
+                  )
+                  .map((item) => item.id),
               ),
           );
         })
@@ -3353,6 +3368,21 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     if (positionMs !== undefined) play({ command: "seek", positionMs });
     else if (!current.is_playing) resume();
   };
+  const openTrackOrAlbumMenu: ReleaseMenu = (target, x, y) => {
+    if ("track" in target) {
+      setEntityMenu(null);
+      setSongMenu({ track: target.track, x, y });
+    } else {
+      setSongMenu(null);
+      setEntityMenu({
+        kind: "album",
+        id: target.album,
+        name: target.name,
+        x,
+        y,
+      });
+    }
+  };
   const libraryChip = (key: string) => () => {
     if (state.settings.compact_library)
       updateSettings({ compact_library: false });
@@ -4585,51 +4615,32 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               onRestart={() => void call("app_update", { action: "install" })}
             />
           )}
-          {reviewer && (
+          {lyssnaMember.current && (
             <button
               className="icon-button review-button"
-              title={
-                reviewWaiting
-                  ? `${reviewWaiting} submission${reviewWaiting === 1 ? "" : "s"} waiting for review`
-                  : "Review submissions"
-              }
-              aria-label={
-                reviewWaiting
-                  ? `Review submissions, ${reviewWaiting} waiting`
-                  : "Review submissions"
-              }
+              title={lyssnaNews ? `Lyssna: ${lyssnaNews}` : "Lyssna"}
+              aria-label={lyssnaNews ? `Lyssna, ${lyssnaNews}` : "Lyssna"}
               aria-pressed={reviewing}
               onClick={() => toggleSide("review")}
             >
               <ClipboardCheck size={20} />
-              {reviewWaiting > 0 && (
+              {reviewWaiting + unreadNotices > 0 && (
                 <span className="review-count">
-                  {reviewWaiting > 99 ? "99+" : reviewWaiting}
+                  {reviewWaiting + unreadNotices > 99
+                    ? "99+"
+                    : reviewWaiting + unreadNotices}
                 </span>
               )}
             </button>
           )}
           <button
-            className={`icon-button review-button whats-new-button ${whatsNewOpen ? "active" : ""}`}
-            title={
-              unreadNotices
-                ? `What's New, ${unreadNotices} unread Lyssna notification${unreadNotices === 1 ? "" : "s"}`
-                : "What's New"
-            }
-            aria-label={
-              unreadNotices
-                ? `What's New, ${unreadNotices} unread`
-                : "What's New"
-            }
+            className={`icon-button whats-new-button ${whatsNewOpen ? "active" : ""}`}
+            title="What's New"
+            aria-label="What's New"
             aria-pressed={whatsNewOpen}
             onClick={() => toggleSide("whats-new")}
           >
             <Bell size={20} />
-            {unreadNotices > 0 && (
-              <span className="review-count">
-                {unreadNotices > 99 ? "99+" : unreadNotices}
-              </span>
-            )}
           </button>
           <ProfileMenu
             name={profileName}
@@ -6622,6 +6633,12 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             {reviewing ? (
               <aside className="now-playing review-sidebar">
                 <ReviewPanel
+                  key={String(canReview(lyssnaMember.current))}
+                  reviewer={canReview(lyssnaMember.current)}
+                  waiting={reviewWaiting}
+                  unread={unreadNotices}
+                  onNavigate={(route) => navigate(route)}
+                  onMenu={openTrackOrAlbumMenu}
                   playing={state.playback.item ?? undefined}
                   audible={state.playback.is_playing}
                   provider={
@@ -6659,36 +6676,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   saved={state.saved}
                   onOpen={(route) => navigate(route)}
                   onPlay={(uri) => play({ command: "play_home", context: uri })}
-                  onPlaySong={playReviewSong}
-                  onReview={(submission) => {
-                    openInReview(submission);
-                    toggleSide("review");
-                  }}
                   onSave={(uri, saved) => {
                     dispatch({ type: "saved", uri, saved });
                     void call("save_item", { uri, saved });
                   }}
-                  onMenu={(target, x, y) => {
-                    if ("track" in target) {
-                      setEntityMenu(null);
-                      setSongMenu({ track: target.track, x, y });
-                    } else {
-                      setSongMenu(null);
-                      setEntityMenu({
-                        kind: "album",
-                        id: target.album,
-                        name: target.name,
-                        x,
-                        y,
-                      });
-                    }
-                  }}
-                  onEdit={(open) => {
-                    reviewEditor.open(open);
-                    if (!state.settings.ttml_creator)
-                      updateSettings({ ttml_creator: true });
-                    setCenter("ttml");
-                  }}
+                  onMenu={openTrackOrAlbumMenu}
                   onClose={() => toggleSide("whats-new")}
                 />
               </aside>
