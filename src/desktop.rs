@@ -6944,7 +6944,9 @@ async fn play_clip(
                 ),
             };
             crate::creator_stream::set_volume(volume);
-            let stream = crate::creator_stream::CreatorStream::new(pcm, from_ms, Some(to_ms), 1.0);
+            let loaded = audio_id.is_some() && matches!(pcm, crate::waveform::Pcm::Decoded(_));
+            let stream = crate::creator_stream::CreatorStream::new(pcm, from_ms, Some(to_ms), 1.0)
+                .boosted(loaded);
             output
                 .play_source_if(Box::new(stream), || crate::creator_stream::current(epoch))
                 .map_err(|error| anyhow::anyhow!("{error}"))
@@ -7204,7 +7206,9 @@ async fn creator_play(
         }
         crate::creator_stream::set_volume(volume);
         let speed = f64::from(speed.clamp(25, 200)) / 100.0;
-        let stream = crate::creator_stream::CreatorStream::new(pcm, from_ms, to_ms, speed);
+        let loaded = audio_id.is_some() && matches!(pcm, crate::waveform::Pcm::Decoded(_));
+        let stream =
+            crate::creator_stream::CreatorStream::new(pcm, from_ms, to_ms, speed).boosted(loaded);
         output
             .play_source_if(Box::new(stream), || crate::creator_stream::current(epoch))
             .map_err(|error| anyhow::anyhow!("{error}"))

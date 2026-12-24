@@ -16,6 +16,11 @@ const CHUNK_FRAMES: usize = 2048;
 // Starting or stopping mid-wave clicks; a short ramp removes it.
 const EDGE_FRAMES: usize = SAMPLE_RATE as usize * 3 / 1000;
 
+// Files play without Spotify's loudness, so they get 2 dB more, and peaks
+// that would clip bend over this knee instead.
+const BOOST: f32 = 1.258_925_4;
+const KNEE: f32 = 0.9;
+
 static GAIN: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
@@ -57,9 +62,26 @@ pub(crate) struct CreatorStream {
     /// Samples left to play: the span's length at this speed.
     remaining: usize,
     gain: &'static AtomicU32,
+    boosted: bool,
+}
+
+fn boost(sample: f32) -> f32 {
+    let sample = sample * BOOST;
+    let over = sample.abs() - KNEE;
+    if over <= 0.0 {
+        sample
+    } else {
+        (KNEE + over / (1.0 + over / (1.0 - KNEE))).copysign(sample)
+    }
 }
 
 impl CreatorStream {
+    /// For a file the person loaded.
+    pub(crate) fn boosted(mut self, on: bool) -> Self {
+        self.boosted = on;
+        self
+    }
+
     pub(crate) fn new(pcm: Pcm, from_ms: f64, to_ms: Option<f64>, speed: f64) -> Self {
         Self::with_gain(pcm, from_ms, to_ms, speed, &GAIN)
     }
@@ -93,6 +115,7 @@ impl CreatorStream {
             read: 0,
             drained: false,
             gain,
+            boosted: false,
         }
     }
 
@@ -162,7 +185,8 @@ impl Iterator for CreatorStream {
         let sample = *self.pending.get(self.read)?;
         self.read += 1;
         self.remaining -= 1;
-        Some(sample * f32::from_bits(self.gain.load(Ordering::Relaxed)))
+        let sample = sample * f32::from_bits(self.gain.load(Ordering::Relaxed));
+        Some(if self.boosted { boost(sample) } else { sample })
     }
 }
 
@@ -243,6 +267,18 @@ mod tests {
         assert_eq!(level(), 1.0);
         store_volume(&SLIDER, 50);
         assert!(level() > 0.0 && level() < 0.2);
+    }
+
+    #[test]
+    fn a_boosted_file_is_louder_without_clipping() {
+        let peak = |boosted| {
+            stream(1, 100.0, Some(300.0), 1.0)
+                .boosted(boosted)
+                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+        };
+        assert!((peak(true) / peak(false) - BOOST).abs() < 1e-3);
+        assert!(boost(1.0) > 1.0 / BOOST && boost(1.0) < 1.0);
+        assert!(boost(-1.0) == -boost(1.0));
     }
 
     #[test]
