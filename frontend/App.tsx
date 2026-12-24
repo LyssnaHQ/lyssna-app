@@ -489,6 +489,15 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       .writeText(text)
       .then(() => notify(done))
       .catch(() => notify("Could not copy that.", true));
+  const copyIsrc = async (track: Track) => {
+    try {
+      const isrc = await rpc<string | null>("track_isrc", { track });
+      if (isrc) copyText(isrc, "ISRC copied.");
+      else notify("No ISRC available for this song.", true);
+    } catch {
+      notify("Couldn't look up the ISRC.", true);
+    }
+  };
   // Like Spotify, the window title names the playing song so external
   // tools can read it.
   const windowTitle =
@@ -7115,6 +7124,9 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                         "Song ID copied.",
                       ),
                   ],
+              ...(songMenu.tracks
+                ? []
+                : [["Copy ISRC", Copy, () => void copyIsrc(songMenu.track)]]),
               ...(cleanSongLink(songMenu.track)?.startsWith("https://open.spotify.com/")
                 ? [
                     [
@@ -7403,7 +7415,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             playlists={inChosenFolders(
               editablePlaylists,
               state.library_folders,
-              plus.playlist_folders,
+              plus.playlist_folders_paused ? [] : plus.playlist_folders,
             )}
             onClose={() => {
               setPicker(null);

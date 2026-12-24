@@ -7960,6 +7960,33 @@ async fn local_track_isrc(track: Track) -> Option<String> {
     .ok()
     .flatten()
 }
+/// The recording's ISRC: its own tag, Spotify's, or a confident match.
+#[tauri::command]
+async fn track_isrc(
+    track: Track,
+    state: State<'_, Desktop>,
+) -> std::result::Result<Option<String>, String> {
+    if let Some(isrc) = track.isrc.as_deref().and_then(crate::local_isrc::normalize) {
+        return Ok(Some(isrc));
+    }
+    let controls = (!track.is_local && track.uri.starts_with("spotify:"))
+        .then(|| signed_in_controls(&state))
+        .transpose()?;
+    tauri::async_runtime::spawn_blocking(move || match controls {
+        Some(controls) => controls.isrc(&track.uri),
+        None if track.is_local => Ok(crate::local_isrc::isrc(
+            &crate::auth::http_client()?,
+            &track,
+        )),
+        None => Ok(crate::local_isrc::ytm_submission_isrc(
+            &crate::auth::http_client()?,
+            &track,
+        )),
+    })
+    .await
+    .map_err(|_| "ISRC lookup unavailable".to_owned())?
+    .map_err(error)
+}
 #[tauri::command]
 async fn release_fields(
     uri: String,
@@ -14009,6 +14036,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             source_lyrics,
             set_lyrics_song_source,
             local_track_isrc,
+            track_isrc,
             release_fields,
             local_match_isrc,
             local_suggest_isrc,

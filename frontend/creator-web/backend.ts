@@ -985,6 +985,8 @@ async function invoke(command: string, args: any = {}) {
       return;
     case "release_fields":
       return [];
+    case "track_isrc":
+      return args.track?.isrc ?? null;
     case "local_track_isrc":
       if (matched?.uri === args.track?.uri) return matched?.isrcs[0] ?? null;
       return args.track?.is_local
