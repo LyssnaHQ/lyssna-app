@@ -2016,8 +2016,8 @@ export function moveLines(
   selected: ReadonlySet<number>,
   before: number,
   joinSection = false,
+  sections: ReadonlySet<number> = wholeSections(lines, selected),
 ) {
-  const sections = wholeSections(lines, selected);
   const moving = lines.flatMap((_, index) =>
     selected.has(index) ? [index] : [],
   );
@@ -2129,6 +2129,45 @@ export function moveLines(
   )
     return;
   return { lines: next, order, start, count: moving.length };
+}
+
+/**
+ * Moves a section's heading to start at line `before`, leaving every lyric
+ * where it is. In front of another heading it gets an empty line of its own.
+ * `positions` has each old line's new index.
+ */
+export function moveSectionHeading(
+  lines: CreatorLine[],
+  from: number,
+  before: number,
+) {
+  const source = lines[from];
+  if (!source?.part || from === before || before < 0 || before > lines.length)
+    return;
+  // Moving it past its own empty line changes nothing.
+  if (!source.units.length && before === from + 1) return;
+  const insert = !lines[before] || !!lines[before].part;
+  const positions: number[] = [];
+  let next: CreatorLine[] = [];
+  lines.forEach((line, index) => {
+    if (insert && index === before) next.push(emptyHeading(source));
+    positions.push(next.length);
+    if (index === from) {
+      if (source.units.length) next.push(withoutSection(source));
+    } else next.push(index === before && !insert ? withHeading(line, source) : line);
+  });
+  if (before === lines.length) next.push(emptyHeading(source));
+  // Lines given a singer by name keep them in whichever section they're now in.
+  lines.forEach((line, index) => {
+    if (index === from && !line.units.length) return;
+    const row = positions[index];
+    for (const voice of [
+      line.sungBy,
+      ...line.units.map((unit) => unit.sungBy),
+    ])
+      if (voice) next = ensureSectionVoice(next, row, voice).lines;
+  });
+  return { lines: next, positions };
 }
 
 export function wordBounds(units: CreatorUnit[], index: number) {

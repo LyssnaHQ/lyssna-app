@@ -225,7 +225,11 @@ const editTips = (replayOnDoubleClick: boolean): [string, ReactNode][] => [
   ["Copy selected lines", [...caps(MODIFIER), plus, ...caps("C")]],
   ["Paste lines below the selection", [...caps(MODIFIER), plus, ...caps("V")]],
   ["Duplicate selected lines", [...caps(MODIFIER), plus, ...caps("D")]],
-  ["Move words or lines", <em>Drag</em>],
+  ["Move words, lines or a section heading", <em>Drag</em>],
+  [
+    "Move a whole section",
+    [...caps("Shift"), plus, <em key="d">drag its heading</em>],
+  ],
 ];
 
 const comboRows = (rows: [string, ReactNode][]) =>

@@ -78,6 +78,7 @@ import {
   markNext,
   markStart,
   moveLines,
+  moveSectionHeading,
   moveSpace,
   moveWord,
   moveWords,
@@ -1461,7 +1462,6 @@ describe("TTML Creator metadata", () => {
     expect(withSongwriters([], meta)).toEqual([]);
   });
 
-  it("flags values the AMLL TTML DB would reject", () => {
   it("fills release details around what the person wrote or cleared", () => {
     const release = [
       { key: "isrc", values: ["USUM71703861"] },
@@ -1485,6 +1485,7 @@ describe("TTML Creator metadata", () => {
     expect(withRelease([], release)).toEqual(release);
   });
 
+  it("flags values the AMLL TTML DB would reject", () => {
     expect(metaProblem("isrc", "USUM71703861")).toBeNull();
     expect(metaProblem("isrc", "usum7170")).not.toBeNull();
     expect(metaProblem("appleMusicId", "1440841766")).toBeNull();
@@ -1763,6 +1764,51 @@ describe("dragging lines into sections", () => {
       ["one", "Verse"],
       ["four", "Chorus"],
       ["two", undefined],
+    ]);
+  });
+
+  it("moves a heading on its own", () => {
+    const moved = (from: number, before: number) =>
+      summary(moveSectionHeading(song(), from, before)!.lines);
+    expect(moved(0, 1)).toEqual([
+      ["one", undefined],
+      ["four", "Verse"],
+      ["two", "Chorus"],
+    ]);
+    // In front of another heading, or at the end, it waits on an empty line.
+    expect(moved(0, 2)).toEqual([
+      ["one", undefined],
+      ["four", undefined],
+      [undefined, "Verse"],
+      ["two", "Chorus"],
+    ]);
+    expect(moved(2, 3).at(-1)).toEqual([undefined, "Chorus"]);
+    expect(moveSectionHeading(song(), 0, 0)).toBeUndefined();
+    expect(moveSectionHeading(song(), 1, 0)).toBeUndefined();
+  });
+
+  it("takes back a heading from its empty line", () => {
+    const waiting = moveSectionHeading(song(), 0, 2)!;
+    const back = moveSectionHeading(waiting.lines, 2, 0)!;
+    expect(back.lines).toEqual(song());
+    expect(back.positions[3]).toBe(2);
+  });
+
+  it("keeps named singers when a heading moves off their line", () => {
+    const lines = parseText("[Verse: A]\none\n[Chorus: B & C]\ntwo\nfour");
+    lines[1].sungBy = "C";
+    const { lines: next } = moveSectionHeading(lines, 1, 2)!;
+    expect(next[0].singer).toContain("C");
+    expect(next[1].sungBy).toBe("C");
+    expect(next[2].singer).toBe(lines[1].singer);
+  });
+
+  it("moves a one-line section whole", () => {
+    const moved = moveLines(song(), new Set([2]), 0, false, new Set([2]))!;
+    expect(summary(moved.lines)).toEqual([
+      ["two", "Chorus"],
+      ["one", "Verse"],
+      ["four", undefined],
     ]);
   });
 

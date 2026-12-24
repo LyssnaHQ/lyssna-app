@@ -30895,3 +30895,37 @@ test("TTML Creator fills release details and keeps cleared ones out", async ({
   await dialog.getByRole("button", { name: "Reset" }).click();
   await expect(label).toHaveCount(1);
 });
+
+test("TTML Creator drags section headings, and whole sections with Shift", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await creator.getByRole("button", { name: "Edit as text" }).click();
+  await creator
+    .getByLabel("Lyrics text")
+    .fill("[Verse]\none\nfour\n[Chorus]\ntwo");
+  await creator.getByRole("button", { name: "Done" }).click();
+  const shape = () =>
+    creator
+      .locator(".ttml-lines")
+      .evaluate((list) =>
+        [...list.querySelectorAll(".ttml-part, .ttml-word")].map((element) =>
+          element.textContent!.trim(),
+        ),
+      );
+  const heading = (name: string) =>
+    creator.getByRole("button", { name, exact: true });
+  await expect.poll(shape).toEqual(["Verse", "one", "four", "Chorus", "two"]);
+  await heading("Verse").dragTo(creator.locator(".ttml-card").nth(1), {
+    targetPosition: { x: 200, y: 4 },
+  });
+  await expect.poll(shape).toEqual(["one", "Verse", "four", "Chorus", "two"]);
+  await page.keyboard.down("Shift");
+  await heading("Chorus").dragTo(creator.locator(".ttml-card").first(), {
+    targetPosition: { x: 200, y: 4 },
+  });
+  await page.keyboard.up("Shift");
+  await expect.poll(shape).toEqual(["Chorus", "two", "one", "Verse", "four"]);
+});

@@ -178,6 +178,7 @@ import {
   timingCursor,
   markStart,
   moveLines,
+  moveSectionHeading,
   moveWord,
   moveWords,
   deletePicked,
@@ -434,9 +435,13 @@ type LineDrag = {
   kind: "line";
   line: number;
   selected: ReadonlySet<number>;
-  hasHeading: boolean;
+  /** Headings that go along. */
+  sections: ReadonlySet<number>;
 };
-type Drag = LineDrag | { kind: "word" | "space"; at: Cursor; group?: Cursor[] };
+type Drag =
+  | LineDrag
+  | { kind: "heading"; line: number }
+  | { kind: "word" | "space"; at: Cursor; group?: Cursor[] };
 
 const firstHalf = (event: ReactDragEvent, vertical: boolean) => {
   const box = event.currentTarget.getBoundingClientRect();
@@ -3097,11 +3102,42 @@ export function TtmlCreator({
       kind: "line",
       line,
       selected,
-      hasHeading: wholeSections(lines, selected).size > 0,
+      sections: wholeSections(lines, selected),
     });
   };
+  const dragHeading = (event: ReactDragEvent, line: number) =>
+    startDrag(
+      event,
+      event.shiftKey
+        ? {
+            kind: "line",
+            line,
+            selected: new Set(
+              Array.from(
+                { length: sectionEnd(lines, line) - line },
+                (_, index) => line + index,
+              ),
+            ),
+            sections: new Set([line]),
+          }
+        : { kind: "heading", line },
+    );
+  const landHeading = (event: ReactDragEvent, from: number, before: number) => {
+    event.preventDefault();
+    event.stopPropagation();
+    endDrag();
+    const result = moveSectionHeading(lines, from, before);
+    if (!result) return;
+    const moved = (index: number) => result.positions[index] ?? index;
+    setLines(result.lines);
+    setCursor((at) =>
+      clampCursor(result.lines, { ...at, line: moved(at.line) }),
+    );
+    setPicked((old) => (old.size ? new Set([...old].map(moved)) : old));
+    pickedFrom.current = moved(pickedFrom.current);
+  };
   const canJoinSection = (moving: LineDrag, index: number) =>
-    !!lines[index]?.part && !moving.hasHeading;
+    !!lines[index]?.part && !moving.sections.size;
   const landLines = (
     event: ReactDragEvent,
     moving: LineDrag,
@@ -3111,7 +3147,13 @@ export function TtmlCreator({
     event.preventDefault();
     event.stopPropagation();
     endDrag();
-    const result = moveLines(lines, moving.selected, before, joinSection);
+    const result = moveLines(
+      lines,
+      moving.selected,
+      before,
+      joinSection,
+      moving.sections,
+    );
     if (!result) return;
     setLines(result.lines);
     setPicked(
@@ -6481,7 +6523,9 @@ export function TtmlCreator({
             onDragOverCapture={(event) => drag && scrollWhileDragging(event)}
             // Gaps between cards and rows not drawn yet still take a line.
             onDragOver={(event) => {
-              const at = drag?.kind === "line" && lineAtPointer(event.clientY);
+              const at =
+                (drag?.kind === "line" || drag?.kind === "heading") &&
+                lineAtPointer(event.clientY);
               if (at)
                 over(
                   event,
@@ -6489,9 +6533,14 @@ export function TtmlCreator({
                 );
             }}
             onDrop={(event) => {
-              const at = drag?.kind === "line" && lineAtPointer(event.clientY);
-              if (drag?.kind === "line" && at)
-                landLines(event, drag, at.before ? at.line : at.line + 1);
+              const at =
+                (drag?.kind === "line" || drag?.kind === "heading") &&
+                lineAtPointer(event.clientY);
+              if (!at) return;
+              const before = at.before ? at.line : at.line + 1;
+              if (drag?.kind === "line") landLines(event, drag, before);
+              else if (drag?.kind === "heading")
+                landHeading(event, drag.line, before);
             }}
             onWheel={() => {
               scrolledAt.current = Date.now();
@@ -6566,7 +6615,9 @@ export function TtmlCreator({
                       className={`ttml-part${dropClass(`section:${lineIndex}`)}`}
                       role="button"
                       tabIndex={0}
-                      title={`Click to edit. ${MODIFIER}-click to select its lines.`}
+                      title={`Click to edit. ${MODIFIER}-click to select its lines. Drag to move the heading, or Shift+drag to move the whole section.`}
+                      draggable
+                      onDragStart={(event) => dragHeading(event, lineIndex)}
                       onClick={(event) => {
                         if (event.ctrlKey || event.metaKey || event.shiftKey)
                           selectSection(lineIndex);
@@ -6578,6 +6629,8 @@ export function TtmlCreator({
                         editSection(lineIndex);
                       }}
                       onDragOver={(event) => {
+                        if (drag?.kind === "heading")
+                          over(event, `section:${lineIndex}:before`);
                         if (drag?.kind !== "line") return;
                         const join =
                           canJoinSection(drag, lineIndex) &&
@@ -6588,6 +6641,8 @@ export function TtmlCreator({
                         );
                       }}
                       onDrop={(event) => {
+                        if (drag?.kind === "heading")
+                          landHeading(event, drag.line, lineIndex);
                         if (drag?.kind !== "line") return;
                         landLines(
                           event,
@@ -6674,6 +6729,12 @@ export function TtmlCreator({
                           event,
                           `${aboveHeading ? "section" : "line"}:${lineIndex}:${before ? "before" : "after"}`,
                         );
+                      } else if (drag?.kind === "heading") {
+                        const before = firstHalf(event, true);
+                        over(
+                          event,
+                          `${before && line.part ? "section" : "line"}:${lineIndex}:${before ? "before" : "after"}`,
+                        );
                       } else if (drag?.kind === "word")
                         over(event, `line:${lineIndex}:end`);
                     }}
@@ -6685,6 +6746,12 @@ export function TtmlCreator({
                           drag,
                           before ? lineIndex : lineIndex + 1,
                           before && canJoinSection(drag, lineIndex),
+                        );
+                      } else if (drag?.kind === "heading") {
+                        landHeading(
+                          event,
+                          drag.line,
+                          firstHalf(event, true) ? lineIndex : lineIndex + 1,
                         );
                       } else if (drag?.kind === "word")
                         land(
