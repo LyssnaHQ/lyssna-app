@@ -21763,18 +21763,37 @@ test("an open review downloads its song ahead and splits its buttons evenly", as
     expect(first!.width).toBeCloseTo(second!.width, 0);
     expect(first!.width + second!.width).toBeGreaterThan(whole!.width - 8);
   }
-  const grades = await panel
-    .getByRole("radiogroup", { name: "Quality" })
-    .getByRole("radio")
-    .evaluateAll((pills) =>
-      pills.map((pill) => {
-        const { top, width } = pill.getBoundingClientRect();
-        return { top, width };
-      }),
-    );
-  expect(new Set(grades.map(({ top }) => top)).size).toBe(1);
-  expect(grades[0].width).toBeLessThan(grades[1].width);
-  await panel.screenshot({ path: "target/diagnostics/review-buttons.png" });
+  for (const [width, rows] of [
+    [480, 1],
+    [340, 1],
+    [240, 2],
+  ]) {
+    await panel.evaluate((node, width) => {
+      node.closest<HTMLElement>("aside")!.style.width = `${width}px`;
+    }, width);
+    const layout = await panel
+      .getByRole("radiogroup", { name: "Quality" })
+      .evaluate((group) => {
+        const pills = [...group.children].map((pill) =>
+          pill.getBoundingClientRect(),
+        );
+        return {
+          rows: new Set(pills.map(({ top }) => top)).size,
+          gap:
+            group.getBoundingClientRect().right -
+            Math.max(...pills.map(({ right }) => right)),
+          offset: pills[0].left - group.getBoundingClientRect().left,
+          spills: group.scrollWidth > group.clientWidth,
+        };
+      });
+    expect(layout.rows).toBe(rows);
+    expect(layout.gap).toBeCloseTo(0, 0);
+    expect(layout.offset).toBeCloseTo(0, 0);
+    expect(layout.spills).toBe(false);
+    await panel.screenshot({
+      path: `target/diagnostics/review-buttons-${width}.png`,
+    });
+  }
 });
 
 test("a review of a song that can't play here isn't claimed", async ({

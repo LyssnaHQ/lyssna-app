@@ -101,21 +101,20 @@
   margin-inline: 18px;
 }
 .review-lanes,
-.review-choice {
+.review-choice,
+.review-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.review-buttons {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
 .review-buttons > button {
+  flex: 1 1 calc(50% - 3px);
   justify-content: center;
+  min-width: max-content;
 }
-.review-buttons > :only-child {
-  grid-column: 1 / -1;
+.review-decide .review-choice > button {
+  flex: 1 0 auto;
+  justify-content: center;
 }
 .review-lanes {
   margin: 0 10px;
