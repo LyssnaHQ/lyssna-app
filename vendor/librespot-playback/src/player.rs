@@ -130,10 +130,22 @@ static PLAYER_COUNTER: AtomicUsize = AtomicUsize::new(0);
 // unavailable song.
 static REFUSED_KEYS: AtomicUsize = AtomicUsize::new(0);
 static REFUSED_TRACKS: AtomicUsize = AtomicUsize::new(0);
+static TIMED_OUT_KEYS: AtomicUsize = AtomicUsize::new(0);
+static TIMED_OUT_TRACKS: AtomicUsize = AtomicUsize::new(0);
 
 /// Songs in a row that failed because Spotify refused their audio key.
 pub fn refused_tracks() -> usize {
     REFUSED_TRACKS.load(Ordering::Relaxed)
+}
+
+/// Songs in a row that failed because Spotify never answered their audio key request.
+pub fn timed_out_tracks() -> usize {
+    TIMED_OUT_TRACKS.load(Ordering::Relaxed)
+}
+
+/// Songs in a row that failed to get an audio key (refused or timed out).
+pub fn key_failure_tracks() -> usize {
+    refused_tracks() + timed_out_tracks()
 }
 
 // Lyssna: Spotify answers audio key requests that come too fast with
@@ -1270,19 +1282,28 @@ impl PlayerTrackLoader {
         // showed. Try again once before calling it unavailable.
         let gain_uri = track_uri.clone();
         let music = async {
+            let refused_before = REFUSED_KEYS.load(Ordering::Relaxed);
+            let timed_out_before = TIMED_OUT_KEYS.load(Ordering::Relaxed);
             if let Some(loaded) = self.load_bare_track(track_uri.clone(), position_ms).await {
                 return Ok(loaded);
             }
-            // A refused key was already asked again with back-off.
-            let loaded = if REFUSED_KEYS.load(Ordering::Relaxed) > 0 {
+            let refused_now = REFUSED_KEYS.load(Ordering::Relaxed) > refused_before;
+            let timed_out_now = TIMED_OUT_KEYS.load(Ordering::Relaxed) > timed_out_before;
+            // A refused key was already asked again with back-off, and a timed-out
+            // key already waited out the response deadline.
+            let loaded = if refused_now || timed_out_now {
                 None
             } else {
                 warn!("<{track_uri}> failed to load, trying once more");
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 self.load_bare_track(track_uri, position_ms).await
             };
-            if loaded.is_none() && REFUSED_KEYS.load(Ordering::Relaxed) > 0 {
-                REFUSED_TRACKS.fetch_add(1, Ordering::Relaxed);
+            if loaded.is_none() {
+                if REFUSED_KEYS.load(Ordering::Relaxed) > refused_before {
+                    REFUSED_TRACKS.fetch_add(1, Ordering::Relaxed);
+                } else if TIMED_OUT_KEYS.load(Ordering::Relaxed) > timed_out_before {
+                    TIMED_OUT_TRACKS.fetch_add(1, Ordering::Relaxed);
+                }
             }
             loaded.ok_or(())
         };
@@ -1523,21 +1544,31 @@ impl PlayerTrackLoader {
                 Ok(key) => {
                     REFUSED_KEYS.store(0, Ordering::Relaxed);
                     REFUSED_TRACKS.store(0, Ordering::Relaxed);
+                    TIMED_OUT_KEYS.store(0, Ordering::Relaxed);
+                    TIMED_OUT_TRACKS.store(0, Ordering::Relaxed);
                     Some(key)
                 }
                 Err(e) => {
                     let refused = e.kind == crate::core::error::ErrorKind::Unavailable;
+                    let timed_out = e.kind == crate::core::error::ErrorKind::Aborted;
                     if refused {
                         REFUSED_KEYS.fetch_add(1, Ordering::Relaxed);
+                        TIMED_OUT_KEYS.store(0, Ordering::Relaxed);
+                    } else if timed_out {
+                        TIMED_OUT_KEYS.fetch_add(1, Ordering::Relaxed);
                     }
-                    // Lyssna: songs are always encrypted, so a refused key
-                    // can't play; decoding anyway only stalls ~10 s on the
-                    // decoder's deadline before giving up.
-                    if refused && audio_item.uri.starts_with("spotify:track:") {
-                        warn!(
-                            "Spotify refused the audio key for <{}>: {e}",
-                            audio_item.uri
-                        );
+                    // Lyssna: songs are always encrypted, so decoding without
+                    // a key deletes cached files and stalls ~10 s on Symphonia's
+                    // deadline before giving up.
+                    if audio_item.uri.starts_with("spotify:track:") {
+                        if refused {
+                            warn!(
+                                "Spotify refused the audio key for <{}>: {e}",
+                                audio_item.uri
+                            );
+                        } else {
+                            warn!("Unable to load audio key for <{}>: {e}", audio_item.uri);
+                        }
                         return None;
                     }
                     warn!("Unable to load key, continuing without decryption: {e}");

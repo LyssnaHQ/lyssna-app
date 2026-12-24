@@ -1148,6 +1148,14 @@ pub(crate) fn keys_refused_message() -> &'static str {
     }
 }
 
+fn keys_timed_out_message() -> &'static str {
+    if crate::soloist::supported() {
+        "Spotify isn't answering song unlock requests right now. Wait a moment and press Play, or turn on Play through Spotify Soloist in Settings, under General, Playback."
+    } else {
+        "Spotify isn't answering song unlock requests right now. Wait a moment and press Play, or pick the Spotify app from Lyssna's Devices button."
+    }
+}
+
 /// Transport commands for the local player diagnostics log.
 fn command_kind(action: &PlayerAction) -> Option<&'static str> {
     Some(match action {
@@ -3216,17 +3224,20 @@ async fn run(
                     Some(PlayerEvent::Unavailable { track_id, .. }) => {
                         let uri = track_id.to_uri();
                         unavailable.unavailable(&uri, std::time::Instant::now());
-                        if unavailable.key_refused(&uri, librespot_playback::player::refused_tracks()) {
+                        if unavailable.key_refused(&uri, librespot_playback::player::key_failure_tracks()) {
                             loaded.store(false, Ordering::Release);
                             intent.reset();
-                            // Rate limiting passes; only a lasting refusal
+                            // Rate limiting and timeouts can pass; only a lasting refusal
                             // means this account needs Soloist.
                             if librespot_playback::player::keys_rate_limited() {
                                 diagnostic("Spotify rate-limited audio keys for two songs in a row; stopped");
                                 emit(NativeEvent::ControlError(KEYS_RATE_LIMITED.into()));
-                            } else {
+                            } else if librespot_playback::player::refused_tracks() > 0 {
                                 diagnostic("Spotify refused audio keys for two songs in a row; stopped");
                                 emit(NativeEvent::KeysRefused);
+                            } else {
+                                diagnostic("Spotify audio keys timed out for two songs in a row; stopped");
+                                emit(NativeEvent::ControlError(keys_timed_out_message().into()));
                             }
                         }
                     },

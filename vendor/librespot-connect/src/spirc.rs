@@ -1687,10 +1687,10 @@ impl SpircTask {
                 return Ok(());
             }
             PlayerEvent::Unavailable { track_id, .. } => {
-                // Lyssna: once Spotify refuses keys for two songs in a row it
-                // refuses every song, so skipping on or preloading the next one
-                // would only ask for more keys in silence.
-                if crate::playback::player::refused_tracks() >= 2 {
+                // Lyssna: once Spotify refuses or stops answering keys for two
+                // songs in a row, skipping on or preloading the next one would
+                // only ask for more keys in silence.
+                if crate::playback::player::key_failure_tracks() >= 2 {
                     self.connect_state.mark_unavailable(&track_id)?;
                     if self.connect_state.current_track(|t| &t.uri) == &track_id.to_uri() {
                         self.player.stop();

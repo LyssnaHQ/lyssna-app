@@ -104,9 +104,24 @@ impl AudioKeyManager {
             inner.pending.insert(seq, tx);
             seq
         });
+        struct PendingGuard<'a> {
+            manager: &'a AudioKeyManager,
+            seq: u32,
+        }
+        impl Drop for PendingGuard<'_> {
+            fn drop(&mut self) {
+                self.manager.lock(|inner| {
+                    inner.pending.remove(&self.seq);
+                });
+            }
+        }
+        let _guard = PendingGuard { manager: self, seq };
 
         self.send_key_request(seq, track, file)?;
-        const KEY_RESPONSE_TIMEOUT: Duration = Duration::from_millis(1500);
+        // Lyssna: Spotify's AP can take ~8 s to answer (both slow keys and
+        // delayed `error audio key 0 1` refusals). 1.5 s aborted before either
+        // arrived, masking refusals as timeouts and discarding slow valid keys.
+        const KEY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
         match tokio::time::timeout(KEY_RESPONSE_TIMEOUT, rx).await {
             Err(_) => {
                 error!("Audio key response timeout");
@@ -124,5 +139,54 @@ impl AudioKeyManager {
         data.write_u16::<BigEndian>(0x0000)?;
 
         self.session().send_packet(PacketType::RequestKey, data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Session, SessionConfig};
+
+    #[tokio::test]
+    async fn dispatch_delivers_key_and_refusal_and_removes_pending() {
+        let session = Session::new(SessionConfig::default(), None);
+        let keys = session.audio_key();
+
+        let (tx_ok, rx_ok) = oneshot::channel();
+        let seq_ok = keys.lock(|inner| {
+            let seq = inner.sequence.get();
+            inner.pending.insert(seq, tx_ok);
+            seq
+        });
+        let mut ok_packet = Vec::with_capacity(20);
+        ok_packet.write_u32::<BigEndian>(seq_ok).unwrap();
+        ok_packet.extend_from_slice(&[7u8; 16]);
+        keys.dispatch(PacketType::AesKey, Bytes::from(ok_packet))
+            .unwrap();
+        assert_eq!(rx_ok.await.unwrap().unwrap(), AudioKey([7u8; 16]));
+
+        let (tx_err, rx_err) = oneshot::channel();
+        let seq_err = keys.lock(|inner| {
+            let seq = inner.sequence.get();
+            inner.pending.insert(seq, tx_err);
+            seq
+        });
+        let mut err_packet = Vec::with_capacity(6);
+        err_packet.write_u32::<BigEndian>(seq_err).unwrap();
+        err_packet.extend_from_slice(&[0u8, 1u8]);
+        keys.dispatch(PacketType::AesKeyError, Bytes::from(err_packet))
+            .unwrap();
+        let err = rx_err.await.unwrap().unwrap_err();
+        assert_eq!(err.kind, crate::error::ErrorKind::Unavailable);
+        assert!(keys.lock(|inner| inner.pending.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn failed_send_clears_pending_entry() {
+        let session = Session::new(SessionConfig::default(), None);
+        let track = SpotifyId::from_base62("1OnAHr3q9dbO619lubr1ob").unwrap();
+        let file = FileId([1u8; 20]);
+        assert!(session.audio_key().request(track, file).await.is_err());
+        assert!(session.audio_key().lock(|inner| inner.pending.is_empty()));
     }
 }
