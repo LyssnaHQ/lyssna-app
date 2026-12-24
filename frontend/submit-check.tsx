@@ -65,6 +65,7 @@ export function SubmitCheck({
   title,
   artist,
   label,
+  publishes,
   xml,
   baseline,
   parse,
@@ -75,6 +76,8 @@ export function SubmitCheck({
   title: string;
   artist: string;
   label: string;
+  /** Goes live as soon as it is sent, without a reviewer. */
+  publishes: boolean;
   xml: string;
   baseline: () => Promise<SubmitBaseline | undefined>;
   parse: (xml: string) => Promise<Lyrics>;
@@ -219,7 +222,9 @@ export function SubmitCheck({
               {credit.why ?? "Couldn't estimate your credit."}
             </p>
           ) : (
-            credit.value && <Credit estimate={credit.value} />
+            credit.value && (
+              <Credit estimate={credit.value} publishes={publishes} />
+            )
           )}
         </div>
         <footer className="ttml-dialog-row end">
@@ -414,9 +419,9 @@ function Summary({ children }: { children: string }) {
 }
 
 const BASIS = {
-  served: "Compared with the approved lyrics.",
-  apple_music: "Compared with Apple Music.",
-  none: "First sync for this song.",
+  served: "Compared with the lyrics Lyssna shows now.",
+  apple_music: "Compared with the Apple Music lyrics.",
+  none: "This is the first sync for this song.",
 };
 
 function Item({ title, children }: { title: string; children: ReactNode }) {
@@ -428,7 +433,13 @@ function Item({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Credit({ estimate }: { estimate: CreditEstimate }) {
+function Credit({
+  estimate,
+  publishes,
+}: {
+  estimate: CreditEstimate;
+  publishes: boolean;
+}) {
   const { current, estimated, change, verification, summary, basis } = estimate;
   const approximate = ["unavailable", "nothing_to_compare"].includes(
     verification.status,
@@ -441,16 +452,11 @@ function Credit({ estimate }: { estimate: CreditEstimate }) {
       <h4>Your estimated credit{approximate && " (approximate)"}</h4>
       <div className="submit-check-card submit-check-credit">
         <div className="submit-check-share">
-          <b>{number(estimated.share)}%</b>
-          <span>once approved</span>
-          {change.share !== 0 && (
-            <em className={change.share < 0 ? "down" : undefined}>
-              <span>
-                {change.share > 0 && "+"}
-                {number(change.share)}
-              </span>
-            </em>
-          )}
+          <b>{number(estimated.share)}%</b>{" "}
+          <span>
+            of this song's credit once{" "}
+            {publishes ? "you submit" : "it's approved"}
+          </span>
         </div>
         <div className="submit-check-bar" aria-hidden="true">
           <i style={{ width: `${kept}%` }} />
@@ -459,11 +465,28 @@ function Credit({ estimate }: { estimate: CreditEstimate }) {
             style={{ width: `${Math.abs(estimated.share - current.share)}%` }}
           />
         </div>
-        <p>
-          Now {number(current.share)}%. {BASIS[basis]}
-          {approximate &&
-            " Genius couldn't be checked, so your share may drop when you submit."}
-        </p>
+        {current.share > 0 && change.share !== 0 && (
+          <ul className="submit-check-key">
+            <li>
+              <i />
+              <span>
+                You have now <b>{number(current.share)}%</b>
+              </span>
+            </li>
+            <li>
+              <i className={change.share < 0 ? "down" : "up"} />
+              <span>
+                This upload {change.share < 0 ? "takes away" : "adds"}{" "}
+                <b>{number(Math.abs(change.share))}%</b>
+              </span>
+            </li>
+          </ul>
+        )}
+        {approximate && (
+          <p>
+            Genius couldn't be checked, so your share may drop when you submit.
+          </p>
+        )}
       </div>
       <details>
         <Summary>How this was worked out</Summary>
@@ -513,6 +536,7 @@ function Credit({ estimate }: { estimate: CreditEstimate }) {
           <div className="submit-check-card">
             <h5>Good to know</h5>
             <ul className="submit-check-notes">
+              <li>{BASIS[basis]}</li>
               {estimate.notes?.map((note, at) => (
                 <li key={at}>{note}</li>
               ))}

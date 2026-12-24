@@ -24417,7 +24417,7 @@ test("TTML Creator shows what changed and the credit before submitting", async (
   const check = page.getByRole("dialog", { name: "Review before submitting" });
   await expect(
     check.getByRole("region", { name: "Your estimated credit" }),
-  ).toContainText("41.7%");
+  ).toContainText("41.7% of this song's credit once it's approved");
   await expect(
     check.getByRole("region", { name: "Changes from the community sync" }),
   ).toContainText("Timing 1");
@@ -24453,6 +24453,15 @@ test("a first upload says it can't be taken back before it is sent", async ({
     (window as any).__lyssnaAccount = { id: "me", role: "uploader" };
     (window as any).__lyssnaReview = ({ path }: any) =>
       path === "/v1/me/submissions?limit=1" ? [] : null;
+    (window as any).__creditPreview = {
+      basis: "none",
+      current: { share: 0 },
+      estimated: { share: 100 },
+      change: { share: 100 },
+      summary: {},
+      verification: { status: "verified" },
+    };
+    window.dispatchEvent(new Event("focus"));
   });
   await openTtmlCreator(page);
   const creator = page.getByRole("region", { name: "TTML Creator" });
@@ -24464,6 +24473,11 @@ test("a first upload says it can't be taken back before it is sent", async ({
   await expect(
     check.getByRole("region", { name: "Before your first upload" }),
   ).toContainText("can't remove your lyrics");
+  // An uploader's lyrics go live without waiting for approval.
+  await expect(
+    check.getByRole("region", { name: "Your estimated credit" }),
+  ).toContainText("100% of this song's credit once you submit");
+  await expect(check.locator(".submit-check-key")).toHaveCount(0);
   expect(await commandArgs(page, "lyssna_submit")).toEqual([]);
   await check.getByRole("button", { name: "Agree and submit" }).click();
   await expect

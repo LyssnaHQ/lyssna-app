@@ -700,6 +700,7 @@ export function TtmlCreator({
   onClose,
   reviewer = false,
   moderator = false,
+  publishes = false,
   signedOut = false,
   marksInstrumental = false,
   unmarksInstrumental = false,
@@ -725,6 +726,8 @@ export function TtmlCreator({
   reviewer?: boolean;
   /** It may also set artists' capitalisation for the formatting check. */
   moderator?: boolean;
+  /** Its uploads go live without a reviewer. */
+  publishes?: boolean;
   /** Not signed in to Lyssna, which Genius needs. */
   signedOut?: boolean;
   /** Signed in to Lyssna, so the song can be sent as instrumental. */
@@ -7573,6 +7576,11 @@ export function TtmlCreator({
             .map((artist) => artist.name)
             .join(", ")}
           label={formatCheck.advisory ? "Submit anyway" : "Submit"}
+          publishes={
+            publishes &&
+            !checkingUpload.resend &&
+            !checkingUpload.upload.format.disputes.length
+          }
           xml={checkingUpload.upload.ttml}
           baseline={() => submitBaseline(checkingUpload)}
           parse={(xml) =>
