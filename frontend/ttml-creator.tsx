@@ -6841,11 +6841,10 @@ export function TtmlCreator({
                             (liveWord?.line === lineIndex &&
                               liveWord.unit === unitIndex) ||
                             // The lit word's own line keeps its steadied pick,
-                            // plus any earlier word still held under it.
+                            // plus any other word sung over it.
                             (liveWords.live.has(`${lineIndex}:${unitIndex}`) &&
                               (liveWord?.line !== lineIndex ||
-                                ((unit.start ?? Infinity) < liveWord.start &&
-                                  (unit.end ?? 0) > liveWord.start)));
+                                (unit.end ?? 0) > liveWord.start));
                           // In the romanization view the reading is what's
                           // on screen, so that's what gets edited.
                           const editsReading = syncRoman && !!unit.roman;

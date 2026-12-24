@@ -22309,6 +22309,41 @@ test("TTML Creator keeps a held word lit under the next one", async ({
   ]);
 });
 
+test("TTML Creator lights both singers when one starts before the other's last word", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await creator.getByLabel("Lyric file to import").setInputFiles({
+    name: "duet.qrc",
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      "[10000,1000]ze(10392,240)ro, (10632,232)it's (10438,260)that (10698,237)",
+    ),
+  });
+  await expect(
+    creator.getByRole("button", { name: "ro,", exact: true }),
+  ).toBeVisible();
+  const live = creator.locator(".ttml-unit.live .ttml-word");
+  for (const [position_ms, words] of [
+    [10500, ["ze", "it's"]],
+    [10655, ["ro,", "it's"]],
+    [10750, ["ro,", "that"]],
+  ] as const) {
+    await page.evaluate(
+      (position_ms) =>
+        (window as any).__clientTest.emit({
+          type: "native_position",
+          uri: "spotify:track:0123456789abcdefghijkl",
+          position_ms,
+        }),
+      position_ms,
+    );
+    await expect(live).toHaveText([...words]);
+  }
+});
+
 test("TTML Creator keeps new timings when storage was full of drafts", async ({
   page,
 }) => {
