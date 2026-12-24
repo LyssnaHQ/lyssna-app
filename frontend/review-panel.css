@@ -113,8 +113,9 @@
   min-width: max-content;
 }
 .review-decide .review-choice > button {
-  flex: 1 0 auto;
+  flex: 1 1 calc((100% - 12px) / 3);
   justify-content: center;
+  min-width: max-content;
 }
 .review-lanes {
   margin: 0 10px;

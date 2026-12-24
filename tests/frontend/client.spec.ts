@@ -21779,6 +21779,8 @@ test("an open review downloads its song ahead and splits its buttons evenly", as
         );
         return {
           rows: new Set(pills.map(({ top }) => top)).size,
+          uneven: Math.abs(pills[0].width - pills[1].width),
+          unevenLast: Math.abs(pills[0].width - pills[2].width),
           gap:
             group.getBoundingClientRect().right -
             Math.max(...pills.map(({ right }) => right)),
@@ -21787,12 +21789,19 @@ test("an open review downloads its song ahead and splits its buttons evenly", as
         };
       });
     expect(layout.rows).toBe(rows);
+    expect(layout.uneven).toBeLessThan(1);
+    if (rows === 1) expect(layout.unevenLast).toBeLessThan(1);
     expect(layout.gap).toBeCloseTo(0, 0);
     expect(layout.offset).toBeCloseTo(0, 0);
     expect(layout.spills).toBe(false);
     await panel.screenshot({
       path: `target/diagnostics/review-buttons-${width}.png`,
     });
+    await panel.getByRole("radio", { name: "Reject" }).click();
+    await panel.screenshot({
+      path: `target/diagnostics/review-reject-${width}.png`,
+    });
+    await panel.getByRole("radio", { name: "Approve" }).click();
   }
 });
 
