@@ -30929,3 +30929,43 @@ test("TTML Creator drags section headings, and whole sections with Shift", async
   await page.keyboard.up("Shift");
   await expect.poll(shape).toEqual(["Chorus", "two", "one", "Verse", "four"]);
 });
+
+test("TTML Creator types an em dash with Alt+-", async ({ page }) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await creator.getByRole("button", { name: "Edit as text" }).click();
+  const text = creator.getByLabel("Lyrics text");
+  await text.fill("wait");
+  await text.press("End");
+  await text.press("Alt+-");
+  await text.pressSequentially("no");
+  await expect(text).toHaveValue("wait—no");
+});
+
+test("TTML Creator lets you hear the song while dragging the ruler paused", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openTtmlCreator(page);
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  const ruler = (await panel.locator(".ttml-spectrum-ruler").boundingBox())!;
+  const y = ruler.y + 10;
+  const clips = async () => await commandArgs(page, "play_clip");
+  await page.mouse.click(ruler.x + 300, y);
+  expect(await clips()).toHaveLength(0);
+  await page.mouse.move(ruler.x + 300, y);
+  await page.mouse.down();
+  for (let step = 1; step <= 6; step++) {
+    await page.mouse.move(ruler.x + 300 + step * 20, y);
+    await page.waitForTimeout(80);
+  }
+  await page.mouse.up();
+  const heard = await clips();
+  expect(heard.length).toBeGreaterThan(1);
+  expect(heard.length).toBeLessThan(6);
+  for (const clip of heard as any[])
+    expect(clip.toMs - clip.fromMs).toBeCloseTo(180);
+});

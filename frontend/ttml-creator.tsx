@@ -377,6 +377,7 @@ const OWN_END_LEAD_MS = 200;
 const clampSpeed = (value: number) =>
   Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(value * 20) / 20));
 const SPECTROGRAM_KEY = "lyssna.ttml-spectrogram";
+const SCRUB_CLIP_MS = 180;
 const SYNC_ROMAN_KEY = "lyssna.ttml-sync-roman";
 const GLIDE_MS = 550;
 const WINDOW_FROM = 150;
@@ -846,8 +847,8 @@ export function TtmlCreator({
   const loadedAudioId = loadedAudio?.audioId;
   const audioDuration = audioFile?.durationMs ?? track?.duration_ms ?? 0;
   const audioInput = useRef<HTMLInputElement>(null);
-  const audioRequest = useRef(0);
   useEmDash();
+  const audioRequest = useRef(0);
   const [loadingAudio, setLoadingAudio] = useState(false);
   useLayoutEffect(() => {
     setLoadingAudio(false);
@@ -4073,6 +4074,7 @@ export function TtmlCreator({
       _at: Cursor,
     ) => {},
     playFrom: (_ms: number) => {},
+    scrub: (_ms: number) => {},
   });
   spectrumActions.current = {
     word: (kind, event, at) => {
@@ -4095,6 +4097,19 @@ export function TtmlCreator({
       seekTimeline(ms);
       if (!isPlaying) onToggle();
     },
+    // Paused, a seek is silent, so a moment of the song plays under it.
+    scrub: (ms) => {
+      const to = Math.min(ms + SCRUB_CLIP_MS, audioDuration);
+      if (!track || isPlaying || clipping || to - ms < 40) return;
+      if (recordingOver && !recordedOver(ms, to)) return;
+      rpc("play_clip", {
+        uri: track.uri,
+        fromMs: ms,
+        toMs: to,
+        audioId: audioId ?? (recordingOver ? recordingId : undefined),
+        volume: soloist || local ? Math.round(shownVolume) : undefined,
+      }).catch(() => undefined);
+    },
   };
   const onSpectrumWord = useCallback(
     (
@@ -4106,6 +4121,10 @@ export function TtmlCreator({
   );
   const onPlayFrom = useCallback(
     (ms: number) => spectrumActions.current.playFrom(ms),
+    [],
+  );
+  const onScrub = useCallback(
+    (ms: number) => spectrumActions.current.scrub(ms),
     [],
   );
   useEffect(() => {
@@ -7291,6 +7310,7 @@ export function TtmlCreator({
           onCursor={setCursor}
           onWord={onSpectrumWord}
           onPlayFrom={onPlayFrom}
+          onScrub={onScrub}
           beat={beat}
           onBeat={setBeat}
           divide={divide}

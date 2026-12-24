@@ -74,6 +74,7 @@ const LOG_FLOOR_DB = -80;
 const LOG_SPAN_DB = 76;
 const RULER = 30;
 const SNAP_PX = 7;
+const SCRUB_EVERY_MS = 200;
 const MIN_ZOOM = 50;
 const MAX_ZOOM = 10000;
 const BUTTON_ZOOM = 1.25;
@@ -700,6 +701,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   onCursor,
   onWord,
   onPlayFrom,
+  onScrub,
   beat,
   onBeat,
   divide,
@@ -736,6 +738,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     at: Cursor,
   ) => void;
   onPlayFrom: (ms: number) => void;
+  /** Called now and then while the playhead is dragged. */
+  onScrub: (ms: number) => void;
   beat?: Beat;
   onBeat: (beat: Beat | undefined) => void;
   divide: number;
@@ -1713,6 +1717,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     event.preventDefault();
     event.stopPropagation();
     let lastSeek = 0;
+    let lastHeard = 0;
+    const from = event.clientX;
     scrubbing.current = true;
     setIsScrubbing(true);
     // A glide still under way would slide the song out from under the pointer.
@@ -1728,6 +1734,13 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       if (moved.timeStamp - lastSeek > 120) {
         lastSeek = moved.timeStamp;
         onSeek(time);
+      }
+      if (
+        moved.timeStamp - lastHeard > SCRUB_EVERY_MS &&
+        (lastHeard || Math.abs(moved.clientX - from) >= 3)
+      ) {
+        lastHeard = moved.timeStamp;
+        onScrub(time);
       }
     };
     const up = (done: PointerEvent) => {
