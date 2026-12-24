@@ -21457,6 +21457,9 @@ test("launch waits on a starting Spotify Soloist, once", async ({ page }) => {
   await startClient(page);
   const boot = page.getByRole("status", { name: "Starting Spotify Soloist" });
   await expect(boot).toContainText("Starting Spotify Soloist");
+  // The top bar shows only the window's own buttons meanwhile.
+  const bar = page.locator(".topbar > :not(.window-controls)").first();
+  await expect(bar).toHaveCSS("visibility", "hidden");
   const emit = (state: string) =>
     page.evaluate(
       (state) =>
@@ -21469,6 +21472,7 @@ test("launch waits on a starting Spotify Soloist, once", async ({ page }) => {
     );
   await emit("ready");
   await expect(boot).toHaveCount(0);
+  await expect(bar).toHaveCSS("visibility", "visible");
   await emit("starting");
   await expect(boot).toHaveCount(0);
 });

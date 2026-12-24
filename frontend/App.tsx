@@ -4300,9 +4300,12 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       document.removeEventListener("pointerdown", outside);
     };
   }, [anySelected]);
+  const startingUp =
+    sessionScreen(state) === "restoring" ||
+    (sessionScreen(state) === "client" && soloistBooting);
   return (
     <div
-      className={`application ${IS_MAC ? "macos" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${immersive ? "immersive" : ""} ${immersive && windowed ? "windowed" : ""} ${state.settings.liquid_glass ? "liquid-glass" : ""} ${state.settings.liquid_glass ? "glass-refraction" : ""}`}
+      className={`application ${startingUp ? "starting-up" : ""} ${IS_MAC ? "macos" : ""} ${state.settings.reduce_motion ? "reduce-motion" : ""} ${immersive ? "immersive" : ""} ${immersive && windowed ? "windowed" : ""} ${state.settings.liquid_glass ? "liquid-glass" : ""} ${state.settings.liquid_glass ? "glass-refraction" : ""}`}
       style={fonts}
       onDragOver={(event) => event.preventDefault()}
       onContextMenu={(event) => {
