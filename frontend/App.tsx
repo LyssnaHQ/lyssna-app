@@ -250,6 +250,7 @@ import {
 import { GlassRefractionFilter } from "./glass-refraction";
 import { RecentsPage } from "./recents-page";
 import { WhatsNewPanel, type ReleaseMenu } from "./whats-new-panel";
+import { useUnseenReleases, watchReleases } from "./whats-new-feed";
 import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications, useNotifications } from "./lyssna-notifications";
 import { DiscographyPage } from "./discography-page";
@@ -343,9 +344,10 @@ const LAYOUT_BEFORE_TTML = "lyssna.layout-before-ttml";
 // A history entry opened from the lyrics view; Back returns to the lyrics.
 const FROM_LYRICS = "lyrics>";
 type EntityMenu = {
-  kind: "playlist" | "album" | "artist" | "liked";
+  kind: "playlist" | "album" | "artist" | "liked" | "episode";
   id: string;
   name: string;
+  playable?: boolean;
   x: number;
   y: number;
 };
@@ -848,6 +850,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   );
   const reviewWaiting = waitingIds.filter((id) => !ignoredReview[id]).length;
   const unreadNotices = useNotifications().unread;
+  const unseenReleases = useUnseenReleases();
+  const releaseAccount = state.native_ready ? state.profile?.id : undefined;
+  useEffect(() => {
+    if (releaseAccount) return watchReleases();
+  }, [releaseAccount]);
   const lyssnaNews = [
     reviewWaiting && `${reviewWaiting} waiting for review`,
     unreadNotices && `${unreadNotices} unread`,
@@ -3385,8 +3392,24 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     if (positionMs !== undefined) play({ command: "seek", positionMs });
     else if (!current.is_playing) resume();
   };
+  const playRelease = (uri: string) =>
+    play(
+      uri.startsWith("spotify:episode:")
+        ? { command: "play_uris", uris: [uri], offset: 0 }
+        : { command: "play_home", context: uri },
+    );
   const openTrackOrAlbumMenu: ReleaseMenu = (target, x, y) => {
-    if ("track" in target) {
+    if ("episode" in target) {
+      setSongMenu(null);
+      setEntityMenu({
+        kind: "episode",
+        id: target.episode.uri.slice("spotify:episode:".length),
+        name: target.episode.name,
+        playable: target.episode.playable,
+        x,
+        y,
+      });
+    } else if ("track" in target) {
       setEntityMenu(null);
       setSongMenu({ track: target.track, x, y });
     } else {
@@ -4651,13 +4674,26 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             </button>
           )}
           <button
-            className={`icon-button whats-new-button ${whatsNewOpen ? "active" : ""}`}
-            title="What's New"
-            aria-label="What's New"
+            className={`icon-button review-button whats-new-button ${whatsNewOpen ? "active" : ""}`}
+            title={
+              unseenReleases
+                ? `What's New: ${unseenReleases} new release${unseenReleases === 1 ? "" : "s"}`
+                : "What's New"
+            }
+            aria-label={
+              unseenReleases
+                ? `What's New, ${unseenReleases} new`
+                : "What's New"
+            }
             aria-pressed={whatsNewOpen}
             onClick={() => toggleSide("whats-new")}
           >
             <Bell size={20} />
+            {unseenReleases > 0 && (
+              <span className="review-count">
+                {unseenReleases > 99 ? "99+" : unseenReleases}
+              </span>
+            )}
           </button>
           <ProfileMenu
             name={profileName}
@@ -6694,7 +6730,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   ready={state.native_ready}
                   saved={state.saved}
                   onOpen={(route) => navigate(route)}
-                  onPlay={(uri) => play({ command: "play_home", context: uri })}
+                  onPlay={playRelease}
                   onSave={(uri, saved) => {
                     dispatch({ type: "saved", uri, saved });
                     void call("save_item", { uri, saved });
@@ -7129,7 +7165,37 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               label: "Open Liked Songs",
               run: () => navigate("liked"),
             });
-          else {
+          else if (menu.kind === "episode") {
+            const uri = `spotify:episode:${menu.id}`;
+            const isSaved = !!current.saved[uri];
+            if (menu.playable !== false)
+              actions.push(
+                { label: "Play", run: () => playRelease(uri) },
+                {
+                  label: "Add to queue",
+                  run: () => play({ command: "enqueue", uri }),
+                },
+              );
+            actions.push(
+              {
+                label: isSaved
+                  ? "Remove from Your Library"
+                  : "Save to Your Library",
+                run: () => {
+                  dispatch({ type: "saved", uri, saved: !isSaved });
+                  void call("save_item", { uri, saved: !isSaved });
+                },
+              },
+              {
+                label: "Copy link to episode",
+                run: () =>
+                  copyText(
+                    `https://open.spotify.com/episode/${menu.id}`,
+                    "Link copied.",
+                  ),
+              },
+            );
+          } else {
             actions.push({
               label: `Go to ${menu.kind}`,
               run: () =>

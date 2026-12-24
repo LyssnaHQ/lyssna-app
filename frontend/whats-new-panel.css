@@ -129,6 +129,12 @@
   background: transparent;
   text-decoration: underline;
 }
+.whats-new-failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .whats-new-pane .review-empty {
   display: flex;
   align-items: center;

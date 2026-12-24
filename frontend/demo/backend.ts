@@ -491,6 +491,9 @@ async function invoke(
     case "audio_outputs":
       return ["Speakers"];
     case "whats_new":
+      return { items: [] };
+    case "whats_new_seen":
+      return null;
     case "saved_lyrics":
     case "offline_songs":
       return [];

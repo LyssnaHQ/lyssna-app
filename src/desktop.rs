@@ -12330,21 +12330,34 @@ async fn library_items(
 /// New releases from followed artists, as Spotify's What's New panel.
 #[tauri::command]
 async fn whats_new(
+    kind: String,
+    offset: u64,
+    limit: u64,
     state: State<'_, Desktop>,
-) -> std::result::Result<Vec<crate::whats_new::Release>, String> {
-    let account = lock(&state.0.snapshot)
-        .map_err(error)?
-        .profile
-        .as_ref()
-        .context("Sign in first")
-        .map_err(error)?
-        .id
-        .clone();
-    let controls = state.0.controls.scoped(&account).map_err(error)?;
-    tauri::async_runtime::spawn_blocking(move || controls.run(crate::whats_new::fetch))
-        .await
-        .map_err(error)?
-        .map_err(|_| "What's New is unavailable. Try again shortly.".to_owned())
+) -> std::result::Result<crate::whats_new::Page, String> {
+    let controls = signed_in_controls(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        controls.run(async |session| crate::whats_new::fetch(session, &kind, offset, limit).await)
+    })
+    .await
+    .map_err(error)?
+    .map_err(|_| "What's New is unavailable. Try again shortly.".to_owned())
+}
+#[tauri::command]
+async fn whats_new_seen(
+    ids: Vec<String>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    if ids.len() > 100 {
+        return Err("Too many releases".into());
+    }
+    let controls = signed_in_controls(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        controls.run(async |session| crate::whats_new::mark_seen(session, &ids).await)
+    })
+    .await
+    .map_err(error)?
+    .map_err(error)
 }
 /// Follow or unfollow a Spotify user; returns the confirmed state.
 #[tauri::command]
@@ -14051,6 +14064,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             autostart,
             set_autostart,
             whats_new,
+            whats_new_seen,
             library_items,
             clear_lyrics_cache,
             open_devtools,

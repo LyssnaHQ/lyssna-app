@@ -68,6 +68,7 @@ fn set_for(uri: &str) -> Option<&'static str> {
     match kind {
         "track" | "album" => Some("collection"),
         "artist" => Some("artist"),
+        "episode" => Some("listenlater"),
         _ => None,
     }
 }
@@ -77,7 +78,7 @@ pub async fn contains(session: &Session, uris: &[String]) -> Result<Vec<bool>> {
     ensure!(uris.len() <= 500, "Too many library items");
     let sets = uris
         .iter()
-        .map(|uri| set_for(uri).context("Choose a Spotify song, album or artist"))
+        .map(|uri| set_for(uri).context("Choose a Spotify song, album, artist or episode"))
         .collect::<Result<Vec<_>>>()?;
     let account = session.username();
     let mut mirrors = MIRRORS.lock().await;
@@ -97,7 +98,7 @@ pub async fn contains(session: &Session, uris: &[String]) -> Result<Vec<bool>> {
 
 /// Save or remove one item, then confirm the change through a sync.
 pub async fn write(session: &Session, uri: &str, saved: bool) -> Result<()> {
-    let set = set_for(uri).context("Choose a Spotify song, album or artist")?;
+    let set = set_for(uri).context("Choose a Spotify song, album, artist or episode")?;
     let account = session.username();
     let mut mirrors = MIRRORS.lock().await;
     refresh(session, &mut mirrors, &account, set).await?;
@@ -342,7 +343,7 @@ fn decode_delta(bytes: &[u8]) -> Result<Delta> {
 mod tests {
     use super::*;
     #[test]
-    fn only_songs_albums_and_artists_use_the_collection() {
+    fn only_what_the_library_holds_uses_the_collection() {
         assert_eq!(
             set_for("spotify:track:0123456789abcdefghijkl"),
             Some("collection")
@@ -354,6 +355,10 @@ mod tests {
         assert_eq!(
             set_for("spotify:artist:0123456789abcdefghijkl"),
             Some("artist")
+        );
+        assert_eq!(
+            set_for("spotify:episode:0123456789abcdefghijkl"),
+            Some("listenlater")
         );
         assert_eq!(set_for("spotify:playlist:0123456789abcdefghijkl"), None);
         assert_eq!(set_for("spotify:track:short"), None);

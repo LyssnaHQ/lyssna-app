@@ -1074,6 +1074,9 @@ async function invoke(command: string, args: any = {}) {
     case "audio_outputs":
       return ["Speakers"];
     case "whats_new":
+      return { items: [] };
+    case "whats_new_seen":
+      return null;
     case "saved_lyrics":
     case "offline_songs":
     case "library_items":

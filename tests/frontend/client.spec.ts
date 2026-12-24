@@ -1613,7 +1613,18 @@ async function startClient(
               private: false,
               on_profile: args.shown,
             });
-          if (command === "whats_new") return host.__clientTest.whatsNew ?? [];
+          if (command === "whats_new") {
+            const all = (host.__clientTest.whatsNew ?? []).filter(
+              (item: any) =>
+                args.kind === "all" ||
+                (args.kind === "podcasts") === (item.album_type === "EPISODE"),
+            );
+            const end = args.offset + args.limit;
+            return {
+              items: all.slice(args.offset, end),
+              next: end < all.length ? end : null,
+            };
+          }
           if (command === "library_items")
             return (
               host.__clientTest.libraryItems ?? { albums: [], artists: [] }
@@ -15794,6 +15805,74 @@ test("Sync feedback lists reviewer decisions and acknowledges them", async ({
   await expect(panel).toHaveCount(0);
 });
 
+test("What's New counts unseen releases and keeps loading older ones", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const id = (index: number) => String(index).padStart(22, "0");
+    (window as any).__releases = Array.from({ length: 40 }, (_, index) => ({
+      id: `feed:${index}`,
+      uri: `spotify:${index === 1 ? "episode" : "album"}:${id(index)}`,
+      name: `Release ${index}`,
+      album_type: index === 1 ? "EPISODE" : "ALBUM",
+      artists: [],
+      images: [],
+      released: "2026-11-01T00:00:00Z",
+      new: index < 2,
+      playable: index !== 2,
+    }));
+  });
+  await startClient(page);
+  await page.evaluate(() => {
+    const host = window as any;
+    host.__clientTest.whatsNew = host.__releases;
+    host.__clientTest.emit({ type: "native", ready: false, status: "" });
+  });
+  await page.waitForTimeout(50);
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "native",
+      ready: true,
+      status: "",
+    }),
+  );
+  await page.getByRole("button", { name: "What's New, 2 new" }).click();
+  await expect(
+    page.getByRole("button", { name: "What's New", exact: true }),
+  ).toBeVisible();
+  expect(await commandArgs(page, "whats_new_seen")).toEqual([
+    { ids: ["feed:0", "feed:1"] },
+  ]);
+  const feed = page.locator(".whats-new-panel");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  const rows = feed.getByRole("listitem");
+  await expect(rows).toHaveCount(24);
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(rows).toHaveCount(40);
+  await expect(
+    feed.getByRole("button", { name: "Play Release 2", exact: true }),
+  ).toHaveCount(0);
+
+  await feed.getByRole("button", { name: "Podcasts & Shows" }).click();
+  await expect(rows).toHaveCount(1);
+  await feed.getByRole("button", { name: "Play Release 1" }).click();
+  await expect
+    .poll(async () => (await commandArgs(page, "player")).at(-1)?.request)
+    .toMatchObject({
+      command: "play_uris",
+      uris: ["spotify:episode:0000000000000000000001"],
+    });
+  await rows.first().click({ button: "right" });
+  await expect(
+    page.getByRole("menu", { name: "episode actions" }).getByRole("menuitem"),
+  ).toHaveText([
+    "Play",
+    "Add to queue",
+    "Save to Your Library",
+    "Copy link to episode",
+  ]);
+});
+
 test("What's New waits for the session when the app opens on it", async ({
   page,
 }) => {
@@ -15820,7 +15899,8 @@ test("What's New waits for the session when the app opens on it", async ({
   expect(
     await page.evaluate(() =>
       (window as any).__clientTest.commands.some(
-        (entry: any) => entry.command === "whats_new",
+        (entry: any) =>
+          entry.command === "whats_new" && entry.args.limit === 24,
       ),
     ),
   ).toBe(false);

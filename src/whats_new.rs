@@ -1,7 +1,7 @@
 //! Spotify's What's New feed: new releases from followed artists, behind the
-//! bell beside the profile button. Read only; items are never marked seen.
+//! bell beside the profile button.
 use crate::model::{Artist, Artwork};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use librespot_core::Session;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -19,18 +19,63 @@ pub struct Release {
     pub released: String,
     /// Not yet seen in a Spotify client.
     pub new: bool,
+    pub playable: bool,
 }
 
-pub async fn fetch(session: &Session) -> Result<Vec<Release>> {
-    // Persisted query identifier from Spotify's desktop What's New panel.
+#[derive(Serialize)]
+pub struct Page {
+    pub items: Vec<Release>,
+    /// Where the next page starts, when there is one.
+    pub next: Option<u64>,
+}
+
+// Persisted query identifier shared by the operations of Spotify's desktop
+// What's New panel.
+const DOCUMENT: &str = "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e";
+
+pub async fn fetch(session: &Session, kind: &str, offset: u64, limit: u64) -> Result<Page> {
+    let kinds = match kind {
+        "music" => json!(["ALBUM"]),
+        "podcasts" => json!(["EPISODE"]),
+        _ => json!([]),
+    };
     let data = crate::catalogue::query(
         session,
         "queryWhatsNewFeed",
-        "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e",
-        json!({"offset":0,"limit":50,"onlyUnPlayedItems":false,"includedContentTypes":[],"includeEpisodeContentRatingsV2":false}),
+        DOCUMENT,
+        json!({"offset":offset,"limit":limit.clamp(1, 100),"onlyUnPlayedItems":false,"includedContentTypes":kinds,"includeEpisodeContentRatingsV2":false}),
     )
     .await?;
-    Ok(parse(&data))
+    page(&data)
+}
+
+/// Marks items as seen for the account, in every Spotify client.
+pub async fn mark_seen(session: &Session, ids: &[String]) -> Result<()> {
+    let items: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"id": id, "state": "SEEN"}))
+        .collect();
+    let data = crate::catalogue::query(
+        session,
+        "SetItemsStateInWhatsNewFeed",
+        DOCUMENT,
+        json!({"items": {"items": items}}),
+    )
+    .await?;
+    ensure!(
+        !data["data"]["setItemsStateInWhatsNewFeed"].is_null(),
+        "Spotify did not mark the releases as seen"
+    );
+    Ok(())
+}
+
+fn page(data: &Value) -> Result<Page> {
+    let feed = &data["data"]["whatsNewFeedItems"];
+    ensure!(feed["items"].is_array(), "Spotify returned no feed");
+    Ok(Page {
+        items: parse(data),
+        next: feed["pagingInfo"]["nextOffset"].as_u64(),
+    })
 }
 
 fn artwork(sources: &Value) -> Vec<Artwork> {
@@ -118,6 +163,7 @@ fn parse(data: &Value) -> Vec<Release> {
                     .unwrap_or_default()
                     .to_owned(),
                 new: item["state"]["state"] == "NEW",
+                playable: content["playability"]["playable"] != false,
                 uri,
             })
         })
@@ -151,6 +197,25 @@ mod tests {
         assert_eq!(release.images.len(), 2);
         assert_eq!(release.images[0].width, Some(640));
         assert_eq!(release.released, "2026-10-21T00:00:00Z");
+    }
+
+    #[test]
+    fn pages_say_where_the_next_starts_and_what_can_play() {
+        let album = |playable: bool| {
+            json!({"id":"a","content":{"__typename":"AlbumResponseWrapper","data":{
+                "__typename":"Album","name":"Song","uri":"spotify:album:5jGFlFGPRbQYzKUM5ux9v3",
+                "playability":{"playable":playable}}}})
+        };
+        let data = json!({"data":{"whatsNewFeedItems":{
+            "items":[album(true), album(false)],
+            "pagingInfo":{"nextOffset":24}}}});
+        let first = page(&data).unwrap();
+        assert_eq!(first.next, Some(24));
+        assert!(first.items[0].playable && !first.items[1].playable);
+        let last =
+            json!({"data":{"whatsNewFeedItems":{"items":[],"pagingInfo":{"nextOffset":null}}}});
+        assert_eq!(page(&last).unwrap().next, None);
+        assert!(page(&json!({"errors":[]})).is_err());
     }
 
     #[test]
