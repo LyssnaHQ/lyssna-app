@@ -29,6 +29,8 @@ import {
   Upload,
   Wand2,
   WandSparkles,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import type { CreatorButton } from "./creator-buttons";
 
@@ -58,6 +60,8 @@ const ICONS: Record<CreatorButton, LucideIcon> = {
   japanese: Languages,
   romanize: Languages,
   translate: Captions,
+  zoomOut: ZoomOut,
+  zoomIn: ZoomIn,
   everyLine: Rows3,
   follow: ArrowRightToLine,
   center: Crosshair,

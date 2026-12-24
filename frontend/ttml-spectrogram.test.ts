@@ -10,6 +10,7 @@ import {
   pitchTicks,
   renderWindow,
   rulerStep,
+  gainDb,
   vocalLanes,
 } from "./ttml-spectrogram";
 
@@ -224,4 +225,13 @@ test("two singers overlapping in one line get a row each", () => {
   );
   const alone = line.units.map((each) => ({ ...each, sungBy: "A" }));
   expect(vocalLanes([{ ...line, units: alone }])[0].unitLanes).toBeUndefined();
+});
+
+test("gain keeps darkening below its default", () => {
+  expect(gainDb(0.5)).toBe(-15);
+  expect(gainDb(3)).toBe(0);
+  expect(gainDb(1 / 32)).toBeCloseTo(-39);
+  expect(colourIndex(0.6, 1 / 32, "log")).toBeLessThan(
+    colourIndex(0.6, 0.5, "log"),
+  );
 });

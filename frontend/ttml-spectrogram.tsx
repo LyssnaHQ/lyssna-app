@@ -1,4 +1,5 @@
 import type { CreatorButton } from "./creator-buttons";
+import { readSpectrumView, saveSpectrumView } from "./spectrum-view";
 import {
   memo,
   useCallback,
@@ -19,9 +20,11 @@ import {
   Settings2,
   SlidersHorizontal,
   Trash2,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { rpc } from "./bridge";
-import { IS_MAC } from "./platform";
+import { IS_MAC, MODIFIER } from "./platform";
 import { frameDue } from "./frame-cap";
 import { onWindowActivity, windowActivity } from "./window-activity";
 import {
@@ -72,6 +75,9 @@ const RULER = 30;
 const SNAP_PX = 7;
 const MIN_ZOOM = 50;
 const MAX_ZOOM = 10000;
+const BUTTON_ZOOM = 1.25;
+const MIN_GAIN = 1 / 32;
+const MAX_GAIN = 8;
 const KEPT_TILES = 80;
 const MAX_TILE_BYTES = 96 * 1024 * 1024;
 const MAX_PLOT_CANVAS_PX = 8192;
@@ -121,6 +127,10 @@ export function pitchTicks(scale: PitchScale, plotHeight: number): number[] {
     : [20000, 10000, 5000, 2000, 1000, 500, 200, 100];
 }
 
+/** Halving the gain keeps darkening the picture below the default too. */
+export const gainDb = (gain: number) =>
+  gain >= 0.5 ? (gain - 3) * 6 : -15 + 6 * Math.log2(gain / 0.5);
+
 export const colourIndex = (
   level: number,
   gain: number,
@@ -128,7 +138,7 @@ export const colourIndex = (
 ) => {
   if (volumeScale === "log") {
     if (level <= 0) return 0;
-    const db = (level - 1) * LOG_DB_RANGE + (gain - 3) * 6;
+    const db = (level - 1) * LOG_DB_RANGE + gainDb(gain);
     const normalized = Math.max(
       0,
       Math.min(1, (db - LOG_FLOOR_DB) / LOG_SPAN_DB),
@@ -162,7 +172,7 @@ export function fillSpectrogramPixels(
   const count = Math.min(data.length, pixels32.length);
   if (volumeScale === "log") {
     const invSpan = 255 / LOG_SPAN_DB;
-    const offset = (gain - 3) * 6 - LOG_DB_RANGE - LOG_FLOOR_DB;
+    const offset = gainDb(gain) - LOG_DB_RANGE - LOG_FLOOR_DB;
     for (let index = 0; index < count; index++) {
       const level = data[index];
       if (level <= 0) {
@@ -762,8 +772,10 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     "log",
     validScale,
   );
-  const [zoom, setZoom] = useState(() =>
-    stored("lyssna.ttml-spectrum-zoom", 200, isNumber),
+  const [zoom, setZoom] = useState(
+    () =>
+      readSpectrumView(uri)?.zoom ??
+      stored("lyssna.ttml-spectrum-zoom", 200, isNumber),
   );
   const [windowLeft, setWindowLeft] = useState(0);
   const [width, setWidth] = useState(0);
@@ -789,6 +801,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     volume,
   });
   const scrubbing = useRef(false);
+  const placed = useRef(false);
   const scrubMsRef = useRef<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -891,8 +904,12 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const frame = useRef<number | null>(null);
 
   const span = (atZoom: number) => (live.current.duration / 1000) * atZoom;
-  const clampScroll = (value: number, atZoom: number) =>
-    Math.max(0, Math.min(value, span(atZoom) - live.current.width));
+  // Centred, the song's very start and end reach the middle too.
+  const clampScroll = (value: number, atZoom: number) => {
+    const { width: view } = live.current;
+    const past = centred.current.center ? view / 2 : 0;
+    return Math.max(-past, Math.min(value, span(atZoom) - view + past));
+  };
 
   const syncRuler = (nextScroll: number, nextZoom: number) => {
     const element = ruler.current;
@@ -915,7 +932,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       last.width === viewWidth &&
       last.duration === viewDuration &&
       last.scale === scale &&
-      nextScroll >= last.left &&
+      Math.max(0, nextScroll) >= last.left &&
       nextScroll <= last.left + viewWidth * 2
     ) {
       slide(last.left);
@@ -1027,7 +1044,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       last.palette32 === env.palette32 &&
       last.gain === env.gain &&
       last.volumeScale === env.volumeScale &&
-      nextScroll >= last.left &&
+      Math.max(0, nextScroll) >= last.left &&
       nextScroll + viewWidth <= last.left + last.span
     ) {
       slide(last.left);
@@ -1049,7 +1066,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       plotSpan = viewWidth;
     } else if (
       desiredSpan >= winSpan &&
-      nextScroll >= winLeft &&
+      Math.max(0, nextScroll) >= winLeft &&
       nextScroll + viewWidth <= winLeft + winSpan
     ) {
       left = winLeft;
@@ -1178,6 +1195,22 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     if (next !== windowLeftRef.current) setWindowLeft(next);
   };
 
+  const shownUri = useRef(uri);
+  const rememberView = () => {
+    window.clearTimeout(viewTimer.current);
+    if (!placed.current) return;
+    const { zoom, scroll } = target.current;
+    saveSpectrumView(shownUri.current, {
+      zoom,
+      leftMs: Math.round((scroll / zoom) * 1000),
+    });
+  };
+  const viewTimer = useRef<number>(undefined);
+  const keepView = () => {
+    window.clearTimeout(viewTimer.current);
+    viewTimer.current = window.setTimeout(rememberView, 600);
+  };
+
   const glide = () => {
     if (frame.current !== null) return;
     const step = () => {
@@ -1217,6 +1250,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       if (done) {
         frame.current = null;
         store("lyssna.ttml-spectrum-zoom", goal.zoom);
+        keepView();
       } else frame.current = requestAnimationFrame(step);
     };
     frame.current = requestAnimationFrame(step);
@@ -1235,6 +1269,55 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     [],
   );
 
+  const zoomBy = (scale: number, x: number) => {
+    const goal = target.current;
+    const at = (goal.scroll + x) / goal.zoom;
+    const zoomTo = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, goal.zoom * scale));
+    target.current = {
+      zoom: zoomTo,
+      scroll: clampScroll(at * zoomTo - x, zoomTo),
+    };
+    glide();
+  };
+  // The buttons zoom around the playhead, or the middle while it's off screen.
+  const zoomButton = (scale: number) => {
+    const { width: view } = live.current;
+    const x =
+      (positionRef.current / 1000) * target.current.zoom -
+      target.current.scroll;
+    zoomBy(scale, x >= 0 && x <= view ? x : view / 2);
+  };
+  const seekRef = useRef(onSeek);
+  seekRef.current = onSeek;
+  const panTimer = useRef<number>(undefined);
+  /** Slides the song under the centred playhead, then plays from there. */
+  const pan = (delta: number) => {
+    if (dragRef.current || (scrubbing.current && !panTimer.current)) return;
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    scrubbing.current = true;
+    const { zoom: at, width: view, duration: length } = live.current;
+    const scroll = clampScroll(scrollRef.current + delta, at);
+    target.current = { zoom: at, scroll };
+    scrollRef.current = scroll;
+    live.current = { ...live.current, scroll };
+    const time = Math.max(
+      0,
+      Math.min(length, ((scroll + view / 2) / at) * 1000),
+    );
+    scrubMsRef.current = time;
+    syncVisuals(scroll, at);
+    maybeShiftWindow(scroll, at);
+    window.clearTimeout(panTimer.current);
+    panTimer.current = window.setTimeout(() => {
+      panTimer.current = undefined;
+      scrubbing.current = false;
+      scrubMsRef.current = null;
+      seekRef.current(time);
+    }, 110);
+  };
+  useEffect(() => () => window.clearTimeout(panTimer.current), []);
+
   useEffect(() => {
     const element = area.current;
     if (!element) return;
@@ -1248,12 +1331,11 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       const locked = centred.current.center && centred.current.playing;
       const box = element.getBoundingClientRect();
       // Centred and playing, the view belongs to the playhead: zoom keeps it
-      // in the middle and scrolling does nothing.
+      // in the middle and scrolling moves through the song.
       const x = locked ? box.width / 2 : event.clientX - box.left;
       const goal = target.current;
       if (event.ctrlKey || (IS_MAC && event.metaKey)) {
         if (!event.deltaY) return;
-        const at = (goal.scroll + x) / goal.zoom;
         // A trackpad pinch sends many small steps.
         const scale =
           IS_MAC && event.deltaMode === 0
@@ -1261,16 +1343,13 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
             : event.deltaY < 0
               ? 1.15
               : 0.85;
-        const zoomTo = Math.min(
-          MAX_ZOOM,
-          Math.max(MIN_ZOOM, goal.zoom * scale),
-        );
-        target.current = {
-          zoom: zoomTo,
-          scroll: clampScroll(at * zoomTo - x, zoomTo),
-        };
+        zoomBy(scale, x);
+        return;
       } else {
-        if (locked) return;
+        if (locked) {
+          pan(event.deltaY + event.deltaX);
+          return;
+        }
         browsed.current = performance.now();
         target.current = {
           ...goal,
@@ -1289,14 +1368,25 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     };
   }, []);
 
-  const placed = useRef(false);
   useEffect(() => {
-    target.current = { zoom: target.current.zoom, scroll: 0 };
-    scrollRef.current = 0;
-    live.current = { ...live.current, scroll: 0 };
-    setWindowLeft(0);
+    shownUri.current = uri;
+    const view = readSpectrumView(uri);
+    const nextZoom = Math.min(
+      MAX_ZOOM,
+      Math.max(MIN_ZOOM, view?.zoom ?? target.current.zoom),
+    );
+    const scroll = view ? (view.leftMs / 1000) * nextZoom : 0;
+    target.current = { zoom: nextZoom, scroll };
+    scrollRef.current = scroll;
+    live.current = { ...live.current, zoom: nextZoom, scroll };
+    setZoom(nextZoom);
+    setWindowLeft(
+      renderWindow(scroll, live.current.width, span(nextZoom), null),
+    );
     setFailed(null);
     placed.current = false;
+    return rememberView;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uri]);
 
   const shown = livePosition;
@@ -1948,8 +2038,11 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     window.addEventListener("pointerup", up, { once: true });
   };
 
-  const gainFill = ((gain - 0.5) / 7.5) * 100;
-  const gainDb = (gain - 3) * 6;
+  const gainStep = Math.log2(Math.max(MIN_GAIN, Math.min(MAX_GAIN, gain)));
+  const gainFill =
+    ((gainStep - Math.log2(MIN_GAIN)) / Math.log2(MAX_GAIN / MIN_GAIN)) * 100;
+  const gainText = `${Number(gain.toPrecision(2))}×`;
+  const boost = Math.round(gainDb(gain));
   const totalSpan = Math.ceil(span(zoom));
   const contentWidth =
     windowSpan > 0
@@ -1984,21 +2077,22 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
             className="ttml-spectrum-gain"
             title={
               volumeScale === "log"
-                ? `Gain ${gain}× (${gainDb >= 0 ? "+" : ""}${gainDb} dB)`
-                : `Gain ${gain}×`
+                ? `Gain ${gainText} (${boost >= 0 ? "+" : ""}${boost} dB)`
+                : `Gain ${gainText}`
             }
           >
             <input
               type="range"
               aria-label="Spectrogram gain"
-              min={0.5}
-              max={8}
-              step={0.5}
-              value={gain}
+              aria-valuetext={gainText}
+              min={Math.log2(MIN_GAIN)}
+              max={Math.log2(MAX_GAIN)}
+              step={0.25}
+              value={gainStep}
               style={{ ["--fill" as string]: `${gainFill}%` }}
-              onChange={(event) => setGain(Number(event.target.value))}
+              onChange={(event) => setGain(2 ** Number(event.target.value))}
             />
-            <output>{gain}×</output>
+            <output>{gainText}</output>
           </label>
         </div>
         <div
@@ -2084,6 +2178,24 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
         </div>
       </div>
       <div className="ttml-spectrum-tools">
+        {(
+          [
+            ["zoomOut", "Zoom out", 1 / BUTTON_ZOOM, ZoomOut],
+            ["zoomIn", "Zoom in", BUTTON_ZOOM, ZoomIn],
+          ] as const
+        ).map(([id, label, scale, Icon]) => (
+          <button
+            key={id}
+            hidden={off(id)}
+            className="ttml-spectrum-tool"
+            aria-label={label}
+            title={`${label} (${MODIFIER}+scroll)`}
+            disabled={scale > 1 ? zoom >= MAX_ZOOM : zoom <= MIN_ZOOM}
+            onClick={() => zoomButton(scale)}
+          >
+            <Icon size={15} />
+          </button>
+        ))}
         <button
           hidden={off("everyLine")}
           className={`ttml-spectrum-tool${everyLine ? " on" : ""}`}

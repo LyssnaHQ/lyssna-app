@@ -24186,6 +24186,53 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   ).toBe(null);
 });
 
+test("TTML Creator spectrogram zooms with buttons and centres the song's start", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openTtmlCreator(page);
+  const toggle = page.getByRole("button", { name: "Spectrogram", exact: true });
+  await toggle.click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  const zoom = () =>
+    page.evaluate(() =>
+      JSON.parse(
+        localStorage.getItem("lyssna.ttml-spectrum-views") ?? "[[]]",
+      )[0][1]?.zoom,
+    );
+  await panel.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(zoom).toBe(250);
+  await panel.getByRole("button", { name: "Zoom out" }).click();
+  await panel.getByRole("button", { name: "Zoom out" }).click();
+  await expect.poll(zoom).toBe(160);
+  await page.evaluate(() =>
+    localStorage.setItem("lyssna.ttml-spectrum-zoom", "900"),
+  );
+  await toggle.click();
+  await expect(panel).toHaveCount(0);
+  await toggle.click();
+  await panel.getByRole("button", { name: "Center playhead" }).click();
+  await page.evaluate(() =>
+    (window as any).__clientTest.emit({
+      type: "native_position",
+      uri: "spotify:track:0123456789abcdefghijkl",
+      position_ms: 0,
+    }),
+  );
+  await expect
+    .poll(() =>
+      panel.locator(".ttml-spectrum-playhead").evaluate((element) => {
+        const plot = element.parentElement!.getBoundingClientRect();
+        return Math.abs(
+          element.getBoundingClientRect().x - plot.x - plot.width / 2,
+        );
+      }),
+    )
+    .toBeLessThan(6);
+  await expect.poll(zoom).toBe(160);
+});
+
 test("TTML Creator spectrogram switches between linear and logarithmic scales", async ({
   page,
 }) => {

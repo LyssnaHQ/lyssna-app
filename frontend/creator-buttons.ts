@@ -48,6 +48,8 @@ export const CREATOR_BUTTONS = [
     "spectrogram",
     "Spectrogram",
     [
+      ["zoomOut", "Zoom out"],
+      ["zoomIn", "Zoom in"],
       ["everyLine", "Show every line"],
       ["follow", "Follow playback"],
       ["center", "Center playhead"],
