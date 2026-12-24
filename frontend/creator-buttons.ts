@@ -56,6 +56,7 @@ export const CREATOR_BUTTONS = [
       ["voice", "Voice view"],
       ["logPitch", "Log pitch"],
       ["logVolume", "Log volume"],
+      ["exportImage", "Export spectrogram"],
       ["beat", "Tempo"],
       ["colors", "Colors"],
     ],

@@ -7311,6 +7311,11 @@ export function TtmlCreator({
           onWord={onSpectrumWord}
           onPlayFrom={onPlayFrom}
           onScrub={onScrub}
+          imageName={fileName(meta(track)).replace(
+            /\.ttml$/,
+            " spectrogram.png",
+          )}
+          notify={notify}
           beat={beat}
           onBeat={setBeat}
           divide={divide}

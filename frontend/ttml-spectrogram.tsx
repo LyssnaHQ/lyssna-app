@@ -1,5 +1,6 @@
 import type { CreatorButton } from "./creator-buttons";
 import type { RomanView } from "./creator-readings";
+import { spectrogramImage } from "./spectrogram-image";
 import { readSpectrumView, saveSpectrumView } from "./spectrum-view";
 import {
   memo,
@@ -15,6 +16,7 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  ImageDown,
   Music2,
   Plus,
   MicVocal,
@@ -702,6 +704,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   onWord,
   onPlayFrom,
   onScrub,
+  imageName,
+  notify,
   beat,
   onBeat,
   divide,
@@ -740,6 +744,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   onPlayFrom: (ms: number) => void;
   /** Called now and then while the playhead is dragged. */
   onScrub: (ms: number) => void;
+  imageName: string;
+  notify: (message: string, error?: boolean) => void;
   beat?: Beat;
   onBeat: (beat: Beat | undefined) => void;
   divide: number;
@@ -1620,20 +1626,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       const key = `${source}|${index}|${detail}${scaleTag}${heardIn(index)}`;
       if (tiles.has(key) || asked.has(key)) continue;
       asked.add(key);
-      rpc<ArrayBuffer | number[]>("track_spectrogram", {
-        uri,
-        audioId,
-        fromMs: index * TILE_MS,
-        toMs: (index + 1) * TILE_MS,
-        columns: detail,
-        rows: ROWS,
-        ...(pitchScale !== "linear" ? { pitchScale } : {}),
-        ...(volumeScale !== "linear" ? { volumeScale } : {}),
-      })
-        .then((result) => {
-          const data = Array.isArray(result)
-            ? Float32Array.from(result)
-            : new Float32Array(result);
+      loadTile(index, detail, ROWS)
+        .then((data) => {
           if (data.length === detail * ROWS) {
             keep(
               key,
@@ -1664,11 +1658,52 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     coveredKey,
   ]);
 
+  const loadTile = async (index: number, columns: number, rows: number) => {
+    const result = await rpc<ArrayBuffer | number[]>("track_spectrogram", {
+      uri,
+      audioId,
+      fromMs: index * TILE_MS,
+      toMs: (index + 1) * TILE_MS,
+      columns,
+      rows,
+      ...(pitchScale !== "linear" ? { pitchScale } : {}),
+      ...(volumeScale !== "linear" ? { volumeScale } : {}),
+    });
+    return Array.isArray(result)
+      ? Float32Array.from(result)
+      : new Float32Array(result);
+  };
   const table = useMemo(
     () => paletteTable(palette, customStops),
     [palette, customStops],
   );
   const palette32 = useMemo(() => paletteTable32(table), [table]);
+  const [exporting, setExporting] = useState(false);
+  const exportImage = async () => {
+    setExporting(true);
+    try {
+      const blob = await spectrogramImage({
+        durationMs: duration,
+        tileMs: TILE_MS,
+        load: loadTile,
+        palette: palette32,
+        gain,
+        volumeScale,
+      });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = imageName;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    } catch (error) {
+      notify(
+        `Couldn't export the spectrogram: ${error instanceof Error ? error.message : error}`,
+        true,
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
   const updateColorStop = (index: number, patch: Partial<ColorStop>) =>
     setCustomStops(
       customStops.map((stop, at) =>
@@ -2343,6 +2378,19 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
         >
           <SlidersHorizontal size={15} />
           <span className="ttml-label">Log volume</span>
+        </button>
+        <button
+          hidden={off("exportImage")}
+          className="ttml-spectrum-tool"
+          aria-label="Export spectrogram"
+          title="Save the whole song's spectrogram as a PNG"
+          disabled={exporting || duration <= 0}
+          onClick={() => void exportImage()}
+        >
+          <ImageDown size={15} />
+          <span className="ttml-label">
+            {exporting ? "Exporting…" : "Export"}
+          </span>
         </button>
         <span className="ttml-pin" hidden={off("beat")}>
         <BeatControls

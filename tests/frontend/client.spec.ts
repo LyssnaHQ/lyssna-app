@@ -30969,3 +30969,23 @@ test("TTML Creator lets you hear the song while dragging the ruler paused", asyn
   for (const clip of heard as any[])
     expect(clip.toMs - clip.fromMs).toBeCloseTo(180);
 });
+
+test("TTML Creator exports the spectrogram as an image", async ({ page }) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openTtmlCreator(page);
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  await panel.locator("canvas").first().waitFor();
+  const [saved] = await Promise.all([
+    page.waitForEvent("download"),
+    panel.getByRole("button", { name: "Export spectrogram" }).click(),
+  ]);
+  expect(saved.suggestedFilename()).toMatch(/^Come & Go .* spectrogram\.png$/);
+  const png = readFileSync(await saved.path());
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
+    36 * 455,
+    512,
+  ]);
+});

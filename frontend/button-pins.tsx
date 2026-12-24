@@ -8,6 +8,7 @@ import {
   FileInput,
   Globe,
   History,
+  ImageDown,
   Languages,
   Layers,
   ListChecks,
@@ -68,6 +69,7 @@ const ICONS: Record<CreatorButton, LucideIcon> = {
   voice: MicVocal,
   logPitch: Music2,
   logVolume: SlidersHorizontal,
+  exportImage: ImageDown,
   beat: Timer,
   colors: Settings2,
 };
