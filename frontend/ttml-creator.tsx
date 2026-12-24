@@ -5971,6 +5971,7 @@ export function TtmlCreator({
               <FormatCheckButton
                 state={formatCheck}
                 disabled={!done}
+                locked={!!checkingUpload}
                 canFix={canFix}
                 fixable={() => fixAllLines().fixed}
                 onFixAll={fixAll}
@@ -5992,13 +5993,18 @@ export function TtmlCreator({
               />
               </span>
               <button
-                onClick={() => void submit()}
-                disabled={
-                  !done || !submittable || submitting || formatCheck.blocked
+                onClick={() =>
+                  checkingUpload ? setCheckingUpload(undefined) : void submit()
                 }
-                aria-busy={submitting}
+                disabled={
+                  !checkingUpload &&
+                  (!done || !submittable || submitting || formatCheck.blocked)
+                }
+                aria-busy={submitting || !!checkingUpload}
                 title={
-                  uploadBlock ??
+                  checkingUpload
+                    ? "Cancel formatting check"
+                    : uploadBlock ??
                   (!submittable
                     ? track?.is_local
                       ? "Match this local file to an ISRC first"
@@ -6014,9 +6020,17 @@ export function TtmlCreator({
                             : "Send these lyrics to Lyssna so everyone gets them")
                 }
               >
-                <Send size={15} />
+                {checkingUpload ? (
+                  <LoaderCircle size={15} className="format-spin" />
+                ) : (
+                  <Send size={15} />
+                )}
                 <span className="ttml-label">
-                  {formatCheck.advisory ? "Submit anyway" : "Submit to Lyssna"}
+                  {checkingUpload
+                    ? "Cancel formatting check"
+                    : formatCheck.advisory
+                      ? "Submit anyway"
+                      : "Submit to Lyssna"}
                 </span>
               </button>
             </>

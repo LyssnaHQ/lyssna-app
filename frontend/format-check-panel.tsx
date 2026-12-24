@@ -379,6 +379,7 @@ export interface FormatStyleControl {
 export function FormatCheckButton({
   state,
   disabled,
+  locked,
   canFix,
   fixable,
   onFixAll,
@@ -389,6 +390,8 @@ export function FormatCheckButton({
 }: {
   state: FormatCheckState;
   disabled: boolean;
+  /** Greyed out while the submit window is open. */
+  locked: boolean;
   /** How many problems Fix all would fix; worked out while the panel is open. */
   fixable: () => number;
   onFixAll: () => void;
@@ -445,7 +448,7 @@ export function FormatCheckButton({
           if (!open && !state.checking) state.retry();
           setOpen(!open);
         }}
-        disabled={disabled}
+        disabled={disabled || locked}
         aria-expanded={open}
         title={status}
       >

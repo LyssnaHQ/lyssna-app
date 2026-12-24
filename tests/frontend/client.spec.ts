@@ -23117,6 +23117,19 @@ test("TTML Creator shows what changed and the credit before submitting", async (
   await expect(
     check.getByRole("region", { name: "Changes from the community sync" }),
   ).toContainText("Timing 1");
+  const cancel = creator.getByRole("button", {
+    name: "Cancel formatting check",
+  });
+  await expect(cancel).toHaveAttribute("aria-busy", "true");
+  await expect(
+    creator.getByRole("button", { name: "Check Beta" }),
+  ).toBeDisabled();
+  const spot = (await cancel.boundingBox())!;
+  await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  await expect(check).toHaveCount(0);
+  await expect(cancel).toHaveCount(0);
+  await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  await expect(check).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(check).toHaveCount(0);
   expect(await commandArgs(page, "lyssna_submit")).toEqual([]);
