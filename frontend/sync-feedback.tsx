@@ -358,11 +358,13 @@ export function SyncFeedback({
     else feedbackCache.loadedAt = 0;
   }, [active, revision, refresh]);
 
+  const opened = useRef<string>(undefined);
   const openDetail = useCallback(
     async (id: string, quietly = false) => {
       const request = ++detailRequest.current;
       setDetailError("");
       if (!quietly) {
+        opened.current = id;
         setDetailId.current(id);
         setDetail(undefined);
         setTrack(undefined);
@@ -387,6 +389,10 @@ export function SyncFeedback({
     },
     [account],
   );
+  // One left open before the sidebar closed arrives without its feedback.
+  useEffect(() => {
+    if (detailId && opened.current !== detailId) void openDetail(detailId);
+  }, [detailId]);
   const changed = useRef(() => {});
   changed.current = () => {
     feedbackCache.loadedAt = 0;

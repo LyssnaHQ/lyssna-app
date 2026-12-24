@@ -128,6 +128,24 @@ function saveOpen(id?: string) {
   }
 }
 let reopenChecked = false;
+// This account's own submission left open in Your syncs.
+const FEEDBACK_KEY = "lyssna:feedback-open";
+function savedFeedback(): { account?: string; id?: string } {
+  try {
+    return JSON.parse(localStorage.getItem(FEEDBACK_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+function saveFeedback(account?: string | null, id?: string) {
+  try {
+    if (account && id)
+      localStorage.setItem(FEEDBACK_KEY, JSON.stringify({ account, id }));
+    else localStorage.removeItem(FEEDBACK_KEY);
+  } catch {
+    // It reopens only while the sidebar stays open.
+  }
+}
 
 const PLAYBACK_LIMITS: Record<PlaybackLimit, string> = {
   explicit: "Your Spotify account's explicit content filter blocks this song.",
@@ -190,6 +208,14 @@ export function ReviewPanel({
         ? "queue"
         : "syncs";
   const [feedback, setFeedback] = useState<string>();
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (!account || reopened.current) return;
+    reopened.current = true;
+    const saved = savedFeedback();
+    if (tab === "syncs" && saved.account === account && saved.id)
+      setFeedback((open) => open ?? saved.id);
+  }, [account]);
   const [revision, setRevision] = useState(0);
   const refresh = () => {
     setRevision((count) => count + 1);
@@ -357,6 +383,8 @@ export function ReviewPanel({
           detailId={feedback}
           onDetail={(id) => {
             if (id) keepScroll();
+            reopened.current = true;
+            saveFeedback(account, id);
             setFeedback(id);
           }}
           onPlay={onPlay}
