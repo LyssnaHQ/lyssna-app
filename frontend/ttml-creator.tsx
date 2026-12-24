@@ -342,6 +342,7 @@ import {
 import "./ttml-creator.css";
 import { dismissOnBackdrop } from "./backdrop";
 import { useCreatorAutomations } from "./creator-automations";
+import { estimateWordTimes, useSeedLyrics } from "./seed-lyrics";
 import {
   canShowReadings,
   parseRomanView,
@@ -388,6 +389,8 @@ const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
 const SUGGEST_DUET_KEY = "lyssna.ttml-suggest-duet";
 const PRIMARY_SHARE_KEY = "lyssna.ttml-duet-primary-share";
 const NO_COLORS: ReturnType<typeof useStoredVoiceColors>["stored"] = new Map();
+const ESTIMATED_NOTE =
+  "Word times are estimates. Check them by ear before you submit.";
 const AUTO_SPLIT_KEY = "lyssna.ttml-auto-split-new-drafts";
 const FIX_SPLITS_KEY = "lyssna.ttml-show-fix-ing-splits";
 const REPLAY_ON_DOUBLE_CLICK_KEY = "lyssna.ttml-replay-on-double-click";
@@ -1444,8 +1447,16 @@ export function TtmlCreator({
   const prepareDraft = useRef<(draft: CreatorLine[]) => CreatorLine[]>(
     (draft) => draft,
   );
+  const seedLyrics = useSeedLyrics(
+    state.lyrics_uri === track?.uri ? state.lyrics : undefined,
+    track?.uri,
+    track?.duration_ms ?? 0,
+    automate && automations.times,
+  );
+  const seedLines = (lyrics: Lyrics) =>
+    tidyHyphens(fromLyrics(lyrics, { estimated: lyrics !== state.lyrics }));
   useEffect(() => {
-    const lyrics = state.lyrics;
+    const lyrics = seedLyrics;
     if (
       !track ||
       !here ||
@@ -1476,20 +1487,20 @@ export function TtmlCreator({
         return;
       checkedDraft.current = track.uri;
       const draft = loadDraft(track.uri);
-      const source = tidyHyphens(fromLyrics(lyrics));
+      const sources = [state.lyrics ?? lyrics, lyrics].map(seedLines);
       const now = JSON.stringify(lines);
       if (
         !draft ||
         draft.metadata ||
         JSON.stringify(tidyHyphens(draft.lines)) !== now ||
-        ![source, prepareDraft.current(source)].some(
-          (untouched) => JSON.stringify(untouched) === now,
-        )
+        !sources
+          .flatMap((source) => [source, prepareDraft.current(source)])
+          .some((untouched) => JSON.stringify(untouched) === now)
       )
         return;
     }
     if (allowed !== undefined) checkedDraft.current = track.uri;
-    const joined = tidyHyphens(fromLyrics(lyrics));
+    const joined = seedLines(lyrics);
     const seeded = prepareDraft.current(joined);
     if (!seeded.length) return;
     previewSeed.current = allowed === undefined ? seeded : undefined;
@@ -1503,11 +1514,13 @@ export function TtmlCreator({
     setText(toText(seeded));
     saved.current.content = contentOf(seeded, toText(seeded), metadata);
     if (automate) setFetchedSong(track.uri);
+    if (lyrics !== state.lyrics) notify(ESTIMATED_NOTE);
     void sectionQuietly(track, true);
   }, [
     track,
     here,
     guideReady,
+    seedLyrics,
     state.lyrics,
     state.lyrics_uri,
     lines,
@@ -3870,12 +3883,16 @@ export function TtmlCreator({
     if (!here) return;
     const uri = track.uri;
     const unchanged = watchDraft();
+    const estimate = automate && automations.times;
     setResettingSource(true);
     try {
       const lyrics = await rpc<Lyrics>("source_lyrics", { track });
       if (current.current.uri !== uri) return;
       const seeded = lyrics?.lines.length
-        ? fromLyrics(lyrics, { preserveSpans: true })
+        ? fromLyrics(
+            estimate ? estimateWordTimes(lyrics, track.duration_ms) : lyrics,
+            { preserveSpans: true, estimated: estimate },
+          )
         : [];
       if (!seeded.length) {
         notify("No source lyrics found for this song.");
@@ -3911,9 +3928,21 @@ export function TtmlCreator({
     automate && !autoFetching && !!track && fetchedSong === track.uri;
   const autoFetch = () => {
     if (!track || !here || reviewing) return;
+    const asGiven = (lyrics: Lyrics) =>
+      JSON.stringify(seedLines(lyrics)) === JSON.stringify(lines);
+    const timed =
+      seedable && state.lyrics && automations.times
+        ? estimateWordTimes(state.lyrics, track.duration_ms)
+        : state.lyrics;
     const lyrics =
-      !lines.length && !text.trim() && seedable ? state.lyrics : undefined;
-    const input = lyrics ? tidyHyphens(fromLyrics(lyrics)) : lines;
+      seedable &&
+      timed &&
+      state.lyrics &&
+      ((!lines.length && !text.trim()) ||
+        (timed !== state.lyrics && !metadata && asGiven(state.lyrics)))
+        ? timed
+        : undefined;
+    const input = lyrics ? seedLines(lyrics) : lines;
     if (!input.length) {
       notify("Add some lyrics first, then run Auto fetch.");
       return;
@@ -3936,6 +3965,7 @@ export function TtmlCreator({
         setText(toText(next));
       }
       if (next !== input) record(["auto_split"]);
+      if (lyrics && lyrics !== state.lyrics) notify(ESTIMATED_NOTE);
       setCursor((at) =>
         lyrics ? cursorAt(next, read()) : clampCursor(next, at),
       );
@@ -3950,13 +3980,19 @@ export function TtmlCreator({
   };
   const startFromLyrics = () => {
     if (!state.lyrics || !seedable) return;
-    const source = fromLyrics(state.lyrics);
+    const given =
+      automate && automations.times
+        ? (seedLyrics ??
+          estimateWordTimes(state.lyrics, track?.duration_ms ?? 0))
+        : state.lyrics;
+    const source = fromLyrics(given, { estimated: given !== state.lyrics });
     const seeded = prepareDraft.current(source);
     replaceDraft(seeded, {
       appleOriginal: state.lyrics.apple_original,
       assist: undefined,
     });
     if (seeded !== source) record(["auto_split"]);
+    if (given !== state.lyrics) notify(ESTIMATED_NOTE);
     keepLinkOffset(state.lyrics);
     setCursor({ line: 0, unit: 0 });
     if (track) void sectionQuietly(track);

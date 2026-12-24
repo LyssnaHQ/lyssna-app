@@ -646,7 +646,7 @@ function attachPunctuation(line: CreatorLine): CreatorLine {
 export function fromLyrics(
   lyrics: Lyrics,
   /** Keep word-timed lines exactly as the file wrote them. */
-  { preserveSpans = false } = {},
+  { preserveSpans = false, estimated = false } = {},
 ): CreatorLine[] {
   let voices: string[] = [];
   const source = inSourceOrder(lyrics.lines);
@@ -663,9 +663,10 @@ export function fromLyrics(
       };
       const authored =
         lyrics.synced &&
-        !lyrics.estimated_words &&
         line.words.length > 0 &&
-        line.words.every((word) => !word.estimated);
+        (estimated ||
+          (!lyrics.estimated_words &&
+            line.words.every((word) => !word.estimated)));
       const lineTiming =
         !authored &&
         lyrics.synced &&

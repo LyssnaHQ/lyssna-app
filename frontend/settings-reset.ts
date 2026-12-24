@@ -43,6 +43,7 @@ export const CREATOR_PREFERENCES = [
   "timing-assistance",
   "auto-detect-bpm",
   "auto-lyrics",
+  "auto-times",
   "auto-sections",
   "auto-singers",
   "auto-colors",

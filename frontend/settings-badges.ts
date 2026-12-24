@@ -52,6 +52,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   ui_font: { revision: 2, label: "Updated" },
   automate: { revision: 1, label: "Updated" },
   "creator-auto-lyrics": { revision: 1 },
+  "creator-auto-times": { revision: 1 },
   "creator-auto-sections": { revision: 1 },
   "creator-auto-singers": { revision: 1 },
   "creator-auto-colors": { revision: 1 },

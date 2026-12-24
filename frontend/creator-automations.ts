@@ -8,6 +8,12 @@ export const CREATOR_AUTOMATIONS = [
     "available current seed empty draft",
   ],
   [
+    "times",
+    "Estimate word times",
+    "Gives line-synced lyrics word times to adjust by ear.",
+    "timing line synced words guess",
+  ],
+  [
     "sections",
     "Add Genius sections",
     "Looks up section headings for lyrics that have none.",
@@ -56,12 +62,14 @@ export type CreatorAutomations = Record<CreatorAutomation, boolean>;
 
 /** These run as part of Auto fetch, so they do nothing while it never runs. */
 export const FETCHED_AUTOMATIONS: ReadonlySet<CreatorAutomation> = new Set([
+  "times",
   "sections",
   "singers",
 ]);
 
 const STORAGE_KEYS: Record<CreatorAutomation, string> = {
   lyrics: "lyssna.ttml-auto-lyrics",
+  times: "lyssna.ttml-auto-times",
   sections: "lyssna.ttml-auto-sections",
   singers: "lyssna.ttml-auto-singers",
   colors: "lyssna.ttml-auto-colors",

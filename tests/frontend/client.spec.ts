@@ -1078,6 +1078,8 @@ async function startClient(
       localStorage.setItem("lyssna.ttml-tour-done", "1");
     if (!sessionStorage.getItem("auto-split-test"))
       localStorage.setItem("lyssna.ttml-auto-split-new-drafts", "0");
+    if (!sessionStorage.getItem("auto-times-test"))
+      localStorage.setItem("lyssna.ttml-auto-times", "0");
     if (!sessionStorage.getItem("auto-fetch-test"))
       localStorage.setItem("lyssna.ttml-automate-new-drafts", "1");
   });
@@ -24239,6 +24241,42 @@ test("TTML Creator leaves out the automatic tasks that are off", async ({
   await page.keyboard.press("Escape");
   await expect(creator.locator(".ttml-card").first()).toBeVisible();
 });
+
+for (const estimate of [true, false])
+  test(`TTML Creator ${estimate ? "estimates" : "leaves out"} word times for line-synced lyrics`, async ({
+    page,
+  }) => {
+    await page.addInitScript((estimate) => {
+      sessionStorage.setItem("auto-times-test", "1");
+      if (!estimate) localStorage.setItem("lyssna.ttml-auto-times", "0");
+    }, estimate);
+    await startClient(page);
+    await playLyricTrack(page, false);
+    const creator = await openTtmlCreator(page);
+    const first = creator.locator(".ttml-line").first();
+    await expect(first).toBeVisible({ timeout: 10_000 });
+    const note = page.getByText("Word times are estimates.", { exact: false });
+    await expect(note).toHaveCount(estimate ? 1 : 0);
+    const draft = () =>
+      page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((key) => key.includes("ttml") && key.includes("spotify:track"))
+          .map((key) => localStorage.getItem(key)!)
+          .find((value) => value.includes("units")),
+      );
+    await expect.poll(draft).toBeTruthy();
+    const { lines } = JSON.parse((await draft())!);
+    for (const line of lines) {
+      expect(!!line.lineTiming).toBe(!estimate);
+      for (const unit of line.units)
+        expect(Number.isFinite(unit.start)).toBe(estimate);
+    }
+    await creator.getByRole("button", { name: "Settings", exact: true }).click();
+    const toggle = page
+      .getByRole("dialog", { name: "TTML Creator settings" })
+      .getByRole("switch", { name: "Estimate word times" });
+    await expect(toggle).toBeChecked({ checked: estimate });
+  });
 
 test("TTML Creator waits to fix a line until its words are typed", async ({
   page,
