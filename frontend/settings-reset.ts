@@ -3,7 +3,12 @@ import type { Settings } from "./types";
 
 /** Marks a data reset for the main window to finish as it loads. */
 const PENDING_KEY = "lyssna.pending-reset";
-const DATABASES = ["lyssna-fonts", "spotiflex-fonts", "lyssna-ttml-saves"];
+const DATABASES = [
+  "lyssna-fonts",
+  "spotiflex-fonts",
+  "lyssna-ttml-saves",
+  "lyssna-review",
+];
 
 // Not preferences: the developer setup, connected services, where downloads
 // live, the library's arrangement and what was playing.

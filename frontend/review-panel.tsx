@@ -367,6 +367,7 @@ export function ReviewPanel({
         <ReviewHistory
           active={shows("history")}
           revision={revision}
+          account={account}
           onPick={review}
         />
       )}

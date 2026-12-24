@@ -31,6 +31,7 @@ import {
   type PendingSubmission,
   type ReviewSubmission,
 } from "./review-api";
+import { savedReviewHistory, saveReviewHistory } from "./review-history-cache";
 import {
   IGNORE_REASONS,
   ignoredReviews,
@@ -532,10 +533,12 @@ export function PublicQueue({
 /** Submissions already decided. */
 export function ReviewHistory({
   active,
+  account,
   revision,
   onPick,
 }: {
   active: boolean;
+  account?: string | null;
   revision: number;
   onPick: (submission: ReviewSubmission) => void;
 }) {
@@ -551,19 +554,51 @@ export function ReviewHistory({
   const [paging, setPaging] = useState({ quiet: 0, shown: 0 });
   const [ignoreInstrumentals, setIgnoreInstrumentals] = useState(true);
   const [ignoreSelfApproved, setIgnoreSelfApproved] = useState(true);
-  const shown = items?.filter(
-    (item) =>
-      (!ignoreInstrumentals || !item.instrumental) &&
-      (!ignoreSelfApproved ||
-        item.status !== "approved" ||
-        item.decided_by !== item.submitter_id),
-  );
+  const { entries } = useNotifications();
+  const latest = useMemo(() => {
+    const heard = new Map<string, number>();
+    for (const entry of entries) {
+      const id = entry.payload?.submission_id;
+      const at = Date.parse(entry.created_at);
+      if (id && at > (heard.get(id) ?? 0)) heard.set(id, at);
+    }
+    return (item: ReviewSubmission) =>
+      Math.max(
+        Date.parse(item.decided_at ?? item.submitted_at) || 0,
+        item.status === "changes_requested"
+          ? Date.parse(item.last_activity_at ?? "") || 0
+          : 0,
+        item.status === "changes_requested" ? (heard.get(item.id) ?? 0) : 0,
+      );
+  }, [entries]);
+  const shown = items
+    ?.filter(
+      (item) =>
+        (!ignoreInstrumentals || !item.instrumental) &&
+        (!ignoreSelfApproved ||
+          item.status !== "approved" ||
+          item.decided_by !== item.submitter_id),
+    )
+    .sort((a, b) => latest(b) - latest(a));
+  useEffect(() => {
+    if (!account) return;
+    let live = true;
+    savedReviewHistory(account).then(
+      (saved) => live && saved && setItems((current) => current ?? saved),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [account]);
   useEffect(() => {
     let live = true;
     reviewHistory(offset).then(
       ({ items, nextOffset }) => {
         if (!live) return;
         setFailed("");
+        if (!offset && account)
+          saveReviewHistory(account, items).catch(() => {});
         setItems((previous) => {
           if (!offset || !previous) return items;
           const ids = new Set(previous.map((item) => item.id));
@@ -576,7 +611,7 @@ export function ReviewHistory({
     return () => {
       live = false;
     };
-  }, [refresh, offset]);
+  }, [refresh, offset, account]);
   const reload = () => {
     setOffset(0);
     setNextOffset(undefined);
