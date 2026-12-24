@@ -33,6 +33,7 @@ import {
   storyHero,
   artistRanking,
   storyDeck,
+  storyPlace,
   storySong,
   storySound,
   storyLayout,
@@ -62,6 +63,7 @@ import type { Track } from "./types";
 import { WrappedRing } from "./WrappedRing";
 import { WrappedBars } from "./WrappedBars";
 import { WrappedDeck } from "./WrappedDeck";
+import { WrappedPlace } from "./WrappedPlace";
 import { drawCard, type CardStyle } from "./wrapped-card";
 import { rpc } from "./bridge";
 import {
@@ -86,7 +88,7 @@ const LOOP_LEAD_MS = 300;
 const isControl = (target: EventTarget | null) =>
   target instanceof Element &&
   !!target.closest(
-    "button, a, input, [role=button], [role=tab], .wrapped-pile",
+    "button, a, input, [role=button], [role=tab], .wrapped-pile, .wrapped-place",
   );
 
 function useStill(reduceMotion: boolean) {
@@ -248,11 +250,13 @@ export function WrappedView({
     () => (story ? storyDeck(story, stories[index + 1]) : null),
     [stories, story, index],
   );
-  const sound = story?.audio ? undefined : story?.audio_url;
+  const place = storyPlace(story);
+  const [placeSong, setPlaceSong] = useState("");
+  const sound = place || story?.audio ? undefined : story?.audio_url;
   const song =
     answered != null && story?.quiz?.reveal_song
       ? story.quiz.reveal_song
-      : story && !sound
+      : story && !sound && !place
         ? (storySong(story) ??
           deck?.cards[0].song ??
           (firstSong > index ? storySong(stories[firstSong]) : undefined))
@@ -343,6 +347,14 @@ export function WrappedView({
     },
     [picked, startAt],
   );
+  const cancelSpot = useRef(() => {});
+  useEffect(
+    () => () => {
+      cancelSpot.current();
+      setPlaceSong("");
+    },
+    [index],
+  );
   const toggleMusic = () => {
     setMusic(!music);
     if (music) {
@@ -404,6 +416,7 @@ export function WrappedView({
     (still ||
       !!story.quiz ||
       !!deck ||
+      !!place ||
       (!!story.video && !videoNow?.failed) ||
       storyHolds(stories, index));
   useEffect(() => {
@@ -518,7 +531,7 @@ export function WrappedView({
         )}
         <span className="wrapped-blob one" />
         <span className="wrapped-blob two" />
-        {!story?.video && !deck && (
+        {!story?.video && !deck && !place && (
           <WrappedRing playing={playing} still={still} />
         )}
         {story && <span key={story.id} className="wrapped-burst" />}
@@ -641,6 +654,26 @@ export function WrappedView({
         <div className="wrapped-status" role="status">
           <p>Spotify hasn't made a Wrapped for you yet.</p>
         </div>
+      ) : place ? (
+        <WrappedPlace
+          key={story.id}
+          story={story}
+          scene={place}
+          playingUri={playingUri}
+          still={still}
+          gain={voiceGain(volume)}
+          quiet={!music || placeSong === story.id}
+          paused={paused}
+          onPlay={(picked) => {
+            setPlaceSong(story.id);
+            cancelSpot.current();
+            cancelSpot.current = playClip(picked, pickSongs, pickAt);
+          }}
+          onNext={advance}
+          playing={playing}
+          onPause={onPause}
+          onResume={afterVideo}
+        />
       ) : (
         <StoryContent
           key={story.id}

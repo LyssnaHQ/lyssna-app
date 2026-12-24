@@ -193,7 +193,7 @@ fn scene(fields: &Fields) -> Option<Scene> {
     // Listening Place 1 has only its animation; Listening Place 2 the rest.
     let video = sub(fields, 5)
         .map(|video| SceneVideo {
-            manifest_id: own(&video, 1),
+            manifest_id: own(&video, 1).or_else(|| manifest_in(field_text(&video, 3)?)),
             thumbnail: own(&video, 2),
             url: own(&video, 3),
         })
@@ -219,6 +219,12 @@ fn scene(fields: &Fields) -> Option<Scene> {
         bottom: fade(fields, 14),
     };
     (scene != Scene::default()).then_some(scene)
+}
+
+/// The id in a link to a video's manifest.
+fn manifest_in(url: &str) -> Option<String> {
+    let id = url.split_once("/sources/")?.1.split('/').next()?;
+    super::is_video_id(id).then(|| id.to_owned())
 }
 
 fn fade(fields: &Fields, number: u64) -> Option<Fade> {
@@ -370,6 +376,17 @@ mod tests {
             2,
             &[bytes(1, LAYOUT.as_bytes()), bytes(2, &layout)].concat(),
         )
+    }
+
+    #[test]
+    fn a_manifest_link_names_its_video() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let link = format!(
+            "https://spclient.wg.spotify.com/manifests/v9/json/sources/{id}/options/supports_drm"
+        );
+        assert_eq!(manifest_in(&link).as_deref(), Some(id));
+        assert_eq!(manifest_in("https://a.scdn.co/sources/../x"), None);
+        assert_eq!(manifest_in("https://a.scdn.co/clip.mp4"), None);
     }
 
     #[test]

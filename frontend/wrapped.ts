@@ -59,6 +59,14 @@ export type WrappedPack = {
   artist_border?: WrappedPicture;
   logo?: WrappedPicture;
 };
+type Fade = { colour: string; alpha: number };
+export type WrappedScene = {
+  video?: { url?: string; manifest_id?: string; thumbnail?: string };
+  tracks?: WrappedSong[];
+  top_gradient?: Fade;
+  bottom_gradient?: Fade;
+  tint?: string;
+};
 export type WrappedStory = {
   id: string;
   label: string;
@@ -83,8 +91,15 @@ export type WrappedStory = {
   /** Artist trading cards, and what is drawn around them. */
   cards?: WrappedArtistCard[];
   pack?: WrappedPack;
+  /** The Listening Place to look around. */
+  scene?: WrappedScene;
 };
 export type Wrapped = { stories: WrappedStory[] };
+
+const withSceneSongs = (story: WrappedStory) =>
+  story.scene?.tracks?.length && !story.songs.length
+    ? { ...story, songs: story.scene.tracks }
+    : story;
 
 let loading: Promise<Wrapped> | null = null;
 let loadingFor = "";
@@ -94,7 +109,7 @@ export const loadWrapped = (account: string) => {
   if (!loading || loadingFor !== account) {
     loadingFor = account;
     loading = rpc<Wrapped | null>("wrapped").then(
-      (wrapped) => ({ stories: wrapped?.stories ?? [] }),
+      (wrapped) => ({ stories: (wrapped?.stories ?? []).map(withSceneSongs) }),
       (error) => {
         loading = null;
         throw error;
@@ -151,6 +166,30 @@ export function storySound(url: string) {
     sounds.set(url, found);
   }
   return found;
+}
+
+const clips = new Map<string, Promise<string | null>>();
+
+/** A Listening Place's moving picture, with its sound when it has one. */
+export async function sceneVideo(scene: WrappedScene) {
+  const { manifest_id, url } = scene.video ?? {};
+  if (manifest_id) {
+    const found = await artistVideo(manifest_id);
+    if (found) return found;
+  }
+  if (!url || url.includes("/manifests/")) return null;
+  let found = clips.get(url);
+  if (!found) {
+    found = rpc<string>("wrapped_scene_clip", { url })
+      .then(blob)
+      .catch(() => {
+        clips.delete(url);
+        return null;
+      });
+    clips.set(url, found);
+  }
+  const video = await found;
+  return video && { video, audio: "" };
 }
 
 /** An artist's video and its voice, fetched once per run. */
@@ -344,6 +383,10 @@ export function storyChoices(story: WrappedStory): WrappedSong[] {
     engine.wrappedStoryChoices(JSON.stringify(story)),
   ) as WrappedSong[];
 }
+
+/** A place with a picture is looked around; one without lists its songs. */
+export const storyPlace = (story?: WrappedStory) =>
+  story?.scene?.video ? story.scene : undefined;
 
 /** What the section plays: its own song, else the first it shows. */
 export const storySong = (story: WrappedStory) =>

@@ -6571,6 +6571,13 @@ async fn wrapped_sound(url: String) -> std::result::Result<String, String> {
         .map_err(error)
 }
 #[tauri::command]
+async fn wrapped_scene_clip(url: String) -> std::result::Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::wrapped::scene_clip(&url))
+        .await
+        .map_err(|_| "Wrapped worker unavailable".to_owned())?
+        .map_err(error)
+}
+#[tauri::command]
 async fn save_wrapped_card(name: String, png: String) -> std::result::Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || crate::wrapped::save_card(&name, &png))
         .await
@@ -13991,6 +13998,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             wrapped_clip_start,
             wrapped_video,
             wrapped_sound,
+            wrapped_scene_clip,
             wrapped_playlist,
             wrapped_save_playlist,
             wrapped_image,

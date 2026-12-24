@@ -217,6 +217,24 @@ pub fn story_sound(url: &str) -> Result<String> {
     Ok(format!("data:audio/mpeg;base64,{}", STANDARD.encode(bytes)))
 }
 
+const SCENE_LIMIT: u64 = 48 * 1024 * 1024;
+
+/// A Listening Place's video when Spotify links the file itself.
+pub fn scene_clip(url: &str) -> Result<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Read;
+    anyhow::ensure!(is_spotify_image(url), "Not a Spotify video");
+    let mut bytes = Vec::new();
+    crate::auth::http_client()?
+        .get(url)
+        .send()?
+        .error_for_status()?
+        .take(SCENE_LIMIT)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.get(4..8) == Some(b"ftyp"), "Not an MP4 video");
+    Ok(format!("data:video/mp4;base64,{}", STANDARD.encode(bytes)))
+}
+
 /// Where the clip a story plays starts in its song, so Lyssna can play the
 /// song itself from the same moment. None when the two can't be lined up.
 pub fn clip_start(session: &Session, uri: &str, preview: &str) -> Result<Option<u32>> {

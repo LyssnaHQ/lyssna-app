@@ -3420,6 +3420,73 @@ test("Wrapped plays a story's own sound and the listening age song", async ({
     .toEqual(["spotify:track:0j2T0R9dR9qdJYsB7ciXhf"]);
 });
 
+test("Wrapped's listening place is looked around and plays its songs", async ({
+  page,
+}) => {
+  const land = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><defs><linearGradient id="a" x2="0" y2="1"><stop stop-color="#f0a868"/><stop offset=".6" stop-color="#7a4f8f"/></linearGradient></defs><path fill="url(#a)" d="M0 0h160v90H0z"/><path fill="#274060" d="M0 58h160v32H0z"/><path fill="#1b2a41" d="m20 58 28-22 24 22zm70 0 30-30 34 30z"/></svg>')}`;
+  const view = await openWrappedStories(page, [
+    {
+      id: "wrapped-places-2",
+      accent: "#F2C14E",
+      lines: [
+        { text: "Your listening place", size: 5 },
+        { text: "The night harbour", size: 3 },
+        { text: "Somewhere wide, slow and lit from far away.", size: 6 },
+      ],
+      scene: {
+        video: { thumbnail: land },
+        tracks: [
+          {
+            uri: "spotify:track:0j2T0R9dR9qdJYsB7ciXhf",
+            title: "Midnight City",
+            artists: "M83",
+            image: swatch("#7a4fc9"),
+          },
+          {
+            uri: "spotify:track:5PXHWb7plr43VDkPdX4djf",
+            title: "Nightcall",
+            artists: "Kavinsky",
+            image: swatch("#c9503f"),
+          },
+        ],
+      },
+    },
+    { id: "outro", lines: [{ text: "See you next year", size: 3 }] },
+  ]);
+  const place = view.getByRole("article", { name: /The night harbour/ });
+  await expect(place).toContainText("Somewhere wide");
+  await expect(place).toContainText("Drag to look around");
+  await page.waitForTimeout(900);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  const uris = async () =>
+    (await commandArgs(page, "player"))
+      .map((entry: any) => entry.request)
+      .filter((request: any) => request.command === "play_uris")
+      .map((request: any) => request.uris[0]);
+  expect(await uris()).toEqual([]);
+  await place.getByRole("button", { name: /Midnight City/ }).click();
+  await expect.poll(uris).toEqual(["spotify:track:0j2T0R9dR9qdJYsB7ciXhf"]);
+  await expect(place).not.toContainText("Drag to look around");
+  const box = (await place.boundingBox())!;
+  const [x, y] = [box.x + box.width * 0.5, box.y + box.height * 0.35];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - box.width * 0.6, y - box.height * 0.27, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await uris()).at(-1))
+    .toBe("spotify:track:5PXHWb7plr43VDkPdX4djf");
+  if (process.env.SHOT)
+    await page.screenshot({ path: `${process.env.SHOT}.png` });
+  await place.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(place).toBeVisible();
+  await page.mouse.click(x, box.y + box.height * 0.2);
+  await expect(view).toContainText("See you next year");
+});
+
 /** A plain square of one colour standing in for a picture. */
 const swatch = (colour: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path fill="${colour}" d="M0 0h1v1H0z"/></svg>`)}`;
