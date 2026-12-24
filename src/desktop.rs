@@ -10984,6 +10984,98 @@ fn edit_playlist(
         })
         .map_err(error)
 }
+/// Runs one write of a Lyssna playlist, then shows the playlist as it is now,
+/// also after a failure: Spotify may have applied part of it.
+async fn lyssna_playlist_write<T: Send + 'static>(
+    state: State<'_, Desktop>,
+    id: Option<String>,
+    write: impl FnOnce(&crate::native::NativeControls) -> anyhow::Result<T> + Send + 'static,
+    changed: impl FnOnce(&anyhow::Result<T>) -> Option<String>,
+) -> std::result::Result<T, String> {
+    let controls = signed_in_controls(&state)?;
+    let answer = tauri::async_runtime::spawn_blocking(move || write(&controls))
+        .await
+        .map_err(|_| "Playlist worker unavailable".to_owned())?;
+    if let Some(id) = changed(&answer).or(id.filter(|_| answer.is_err())) {
+        let _ = state.0.commands.send(Command::PlaylistChanged(id));
+    }
+    answer.map_err(error)
+}
+#[tauri::command]
+async fn lyssna_playlist_create(
+    name: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<String, String> {
+    lyssna_playlist_write(
+        state,
+        None,
+        move |controls| controls.create_playlist(&name),
+        |answer| answer.as_ref().ok().cloned(),
+    )
+    .await
+}
+#[tauri::command]
+async fn lyssna_playlist_sync(
+    id: String,
+    managed: std::collections::HashSet<String>,
+    tracks: Vec<String>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<crate::native_browse::Synced, String> {
+    let playlist = id.clone();
+    lyssna_playlist_write(
+        state,
+        Some(id.clone()),
+        move |controls| controls.sync_playlist(&id, &managed, &tracks),
+        |answer| {
+            answer
+                .as_ref()
+                .is_ok_and(|synced| synced.added + synced.removed > 0)
+                .then_some(playlist)
+        },
+    )
+    .await
+}
+#[tauri::command]
+async fn lyssna_playlist_rename(
+    id: String,
+    from: String,
+    to: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<String, String> {
+    let (playlist, renamed) = (id.clone(), to.clone());
+    lyssna_playlist_write(
+        state,
+        None,
+        move |controls| controls.rename_playlist(&id, &from, &to),
+        |answer| {
+            answer
+                .as_ref()
+                .is_ok_and(|name| *name == renamed)
+                .then_some(playlist)
+        },
+    )
+    .await
+}
+#[tauri::command]
+async fn lyssna_playlist_cover(
+    id: String,
+    cover: String,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let jpeg = (cover.len() <= 6 * 1024 * 1024)
+        .then(|| STANDARD.decode(cover).ok())
+        .flatten()
+        .ok_or("Couldn't read the playlist cover")?;
+    let playlist = id.clone();
+    lyssna_playlist_write(
+        state,
+        None,
+        move |controls| controls.set_playlist_cover(&id, &jpeg).map(drop),
+        |answer| answer.is_ok().then_some(playlist),
+    )
+    .await
+}
 #[tauri::command]
 fn move_playlist_song(
     playlist: Playlist,
@@ -13991,6 +14083,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             delete_folder,
             move_to_folder,
             move_playlist_song,
+            lyssna_playlist_create,
+            lyssna_playlist_sync,
+            lyssna_playlist_rename,
+            lyssna_playlist_cover,
             saved_status,
             open_link,
             open_review_link,

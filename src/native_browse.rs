@@ -1108,6 +1108,153 @@ pub async fn move_song(
     Ok(())
 }
 
+/// The writes that leave a playlist's managed songs exactly as wanted.
+#[derive(Debug, PartialEq)]
+struct Arrangement {
+    add: Vec<String>,
+    at_start: bool,
+    remove: Vec<(String, String)>,
+}
+
+/// Rows of songs outside `managed` were added by hand and stay. The longer
+/// matching end stays in place, so one new song is one addition.
+fn arrange(rows: &[(String, String)], managed: &HashSet<String>, wanted: &[String]) -> Arrangement {
+    let keep: HashSet<&String> = wanted.iter().collect();
+    let (existing, obsolete): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .filter(|(uri, _)| managed.contains(uri) || keep.contains(uri))
+        .cloned()
+        .partition(|(uri, _)| keep.contains(uri));
+    let limit = existing.len().min(wanted.len());
+    let prefix = (0..limit)
+        .take_while(|&at| existing[at].0 == wanted[at])
+        .count();
+    let suffix = (1..=limit)
+        .take_while(|&back| existing[existing.len() - back].0 == wanted[wanted.len() - back])
+        .count();
+    let at_start = suffix > prefix;
+    let (add, stale) = if at_start {
+        (
+            &wanted[..wanted.len() - suffix],
+            &existing[..existing.len() - suffix],
+        )
+    } else {
+        (&wanted[prefix..], &existing[prefix..])
+    };
+    let mut remove = stale.to_vec();
+    remove.extend(obsolete);
+    Arrangement {
+        add: add.to_vec(),
+        at_start,
+        remove,
+    }
+}
+
+/// How many songs a sync added and removed.
+#[derive(serde::Serialize, Debug)]
+pub struct Synced {
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// Make the songs Lyssna manages in a playlist match `wanted`, in order. New
+/// rows are confirmed before old ones go, so a failure never loses a song.
+pub async fn sync_playlist(
+    session: &Session,
+    id: &str,
+    managed: &HashSet<String>,
+    wanted: &[String],
+) -> Result<Synced> {
+    valid_playlist_id(id)?;
+    ensure!(
+        managed
+            .iter()
+            .chain(wanted)
+            .all(|uri| uri.strip_prefix("spotify:track:").is_some_and(|id| {
+                id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })),
+        "Invalid playlist songs"
+    );
+    let ours = async || -> Result<Vec<(String, String)>> {
+        let mut rows = playlist_rows(session, id).await?;
+        rows.retain(|(uri, _)| managed.contains(uri) || wanted.contains(uri));
+        ensure!(
+            rows.iter().all(|(_, row)| !row.is_empty()),
+            "Spotify didn't identify the playlist's rows. Refresh again."
+        );
+        Ok(rows)
+    };
+    let matches = |rows: &[(String, String)]| rows.iter().map(|(uri, _)| uri).eq(wanted.iter());
+    let Arrangement {
+        add,
+        at_start,
+        remove,
+    } = arrange(&ours().await?, managed, wanted);
+    let synced = Synced {
+        added: add.len(),
+        removed: remove.len(),
+    };
+    if add.is_empty() && remove.is_empty() {
+        return Ok(synced);
+    }
+    forget_holding(id);
+    let path = format!("/playlist/v2/playlist/{id}/changes");
+    // At the start, the last batch goes in first so the order holds.
+    let batches: Vec<&[String]> = if at_start {
+        add.rchunks(100).collect()
+    } else {
+        add.chunks(100).collect()
+    };
+    for batch in batches {
+        let mut changes = add_changes(batch);
+        if at_start && let Some(add) = changes["deltas"][0]["ops"][0]["add"].as_object_mut() {
+            add.remove("addLast");
+            add.insert("addFirst".into(), json!(true));
+        }
+        playlist_json(session, &path, &changes)
+            .await
+            .context("Spotify could not add the songs")?;
+    }
+    if !remove.is_empty() {
+        if !add.is_empty() {
+            let mut rows = ours().await?;
+            rows.retain(|row| !remove.contains(row));
+            ensure!(
+                matches(&rows),
+                "Spotify hasn't confirmed the new songs, so the old ones were kept. Refresh to retry."
+            );
+        }
+        for batch in remove.chunks(100) {
+            let items: Vec<_> = batch.iter().map(row_key).collect();
+            playlist_json(
+                session,
+                &path,
+                &playlist_changes(json!({"kind": 3, "rem": {"items": items, "itemsAsKey": true}})),
+            )
+            .await
+            .context("Spotify could not remove the old songs")?;
+        }
+    }
+    ensure!(
+        matches(&ours().await?),
+        "Spotify hasn't confirmed the new order. Refresh again to finish."
+    );
+    Ok(synced)
+}
+
+/// Rename a playlist still called `from`, and answer what it is called now.
+/// A name the listener chose is left alone.
+pub async fn rename_playlist(session: &Session, id: &str, from: &str, to: &str) -> Result<String> {
+    valid_playlist_id(id)?;
+    let playlist = read_playlist(session, id).await?;
+    let (name, description) = (playlist.attributes.name, playlist.attributes.description);
+    if name != from || from == to {
+        return Ok(name);
+    }
+    edit_details(session, id, to, &description).await?;
+    Ok(to.trim().to_owned())
+}
+
 fn remove_changes(uri: &str, row: &str) -> Value {
     json!({
         "deltas": [{
@@ -2407,6 +2554,52 @@ mod owner_name_tests {
 #[cfg(test)]
 mod library_write_tests {
     use super::*;
+
+    fn arranged(rows: &[&str], managed: &[&str], wanted: &[&str]) -> (Vec<String>, bool, String) {
+        let rows: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(at, uri)| (uri.to_string(), at.to_string()))
+            .collect();
+        let managed = managed.iter().map(|uri| uri.to_string()).collect();
+        let wanted: Vec<_> = wanted.iter().map(|uri| uri.to_string()).collect();
+        let plan = arrange(&rows, &managed, &wanted);
+        let removed = plan.remove.iter().map(|(_, row)| row.as_str()).collect();
+        (plan.add, plan.at_start, removed)
+    }
+
+    #[test]
+    fn a_new_song_is_one_addition_at_the_end_it_belongs_to() {
+        assert_eq!(
+            arranged(&["b", "c"], &["b", "c"], &["a", "b", "c"]),
+            (vec!["a".into()], true, String::new())
+        );
+        assert_eq!(
+            arranged(&["b", "c"], &["b", "c"], &["b", "c", "d"]),
+            (vec!["d".into()], false, String::new())
+        );
+    }
+
+    #[test]
+    fn songs_added_by_hand_stay_and_dropped_ones_go() {
+        assert_eq!(
+            arranged(&["mine", "a", "old", "b"], &["a", "b", "old"], &["a", "b"]),
+            (vec![], false, "2".into())
+        );
+        assert_eq!(
+            arranged(&["mine", "a", "b"], &["a", "b"], &["b", "a"]),
+            (vec!["b".into(), "a".into()], false, "12".into())
+        );
+    }
+
+    #[test]
+    fn a_repeated_row_is_cleaned_up() {
+        assert_eq!(
+            arranged(&["a", "b", "a"], &["a", "b"], &["a", "b"]),
+            (vec![], false, "2".into())
+        );
+    }
+
     #[test]
     fn play_history_keeps_song_contexts_and_dates() {
         let plays = recent_plays(&json!({"playContexts":[

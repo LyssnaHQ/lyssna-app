@@ -557,6 +557,19 @@ impl NativeControls {
     pub fn set_playlist_cover(&self, id: &str, jpeg: &[u8]) -> Result<String> {
         self.run(async |session| crate::native_browse::set_cover(session, id, jpeg).await)
     }
+    pub fn sync_playlist(
+        &self,
+        id: &str,
+        managed: &std::collections::HashSet<String>,
+        wanted: &[String],
+    ) -> Result<crate::native_browse::Synced> {
+        self.run(async |session| {
+            crate::native_browse::sync_playlist(session, id, managed, wanted).await
+        })
+    }
+    pub fn rename_playlist(&self, id: &str, from: &str, to: &str) -> Result<String> {
+        self.run(async |session| crate::native_browse::rename_playlist(session, id, from, to).await)
+    }
     pub fn move_playlist_song(&self, id: &str, from: usize, uri: &str, to: usize) -> Result<()> {
         self.run(async |session| crate::native_browse::move_song(session, id, from, uri, to).await)
     }

@@ -69,6 +69,8 @@ pub enum Command {
         again: bool,
     },
     /// Create a private playlist holding these songs.
+    /// A playlist was changed outside the worker; show it as it is now.
+    PlaylistChanged(String),
     CreatePlaylist {
         name: String,
         tracks: Vec<Track>,
@@ -1711,6 +1713,10 @@ impl Backend {
                     self.emit(Event::PageChanged(format!("playlist:{}", playlist.id)));
                 }
                 moved?;
+            }
+            Command::PlaylistChanged(id) => {
+                self.emit(Event::PageChanged(format!("playlist:{id}")));
+                self.refresh_library()?;
             }
             Command::CreatePlaylist { name, tracks } => {
                 anyhow::ensure!(

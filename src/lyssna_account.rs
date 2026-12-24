@@ -1611,7 +1611,7 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         }
         (ReviewMethod::Get, ["v1", "submissions"]) => {
             query.len() == 3
-                && matches!(parameter("status"), Some("all" | "open"))
+                && matches!(parameter("status"), Some("all" | "open" | "approved"))
                 && parameter("limit")
                     .and_then(|value| value.parse::<u16>().ok())
                     .is_some_and(|limit| (1..=200).contains(&limit))
@@ -1647,6 +1647,9 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         }
         (ReviewMethod::Post, ["v1", "me", "notifications", "read"]) => plain,
         (ReviewMethod::Get, ["v1", "users", id]) => plain && is_id(id),
+        (ReviewMethod::Get, ["v1", "users", id, "contributions"]) => {
+            is_id(id) && query.iter().all(|(key, value)| page_parameter(key, value))
+        }
         (ReviewMethod::Get, ["v1", "submissions", id, "comments" | "timeline"]) => {
             plain && is_id(id)
         }
@@ -2391,6 +2394,19 @@ mod tests {
             ReviewMethod::Get,
             &format!("/v1/submissions/{id}/timeline")
         ));
+        assert!(ok(
+            ReviewMethod::Get,
+            "/v1/submissions?status=approved&limit=200&offset=0"
+        ));
+        assert!(ok(
+            ReviewMethod::Get,
+            &format!("/v1/users/{id}/contributions?limit=200&offset=200")
+        ));
+        assert!(!ok(
+            ReviewMethod::Get,
+            &format!("/v1/users/{id}/contributions?as={id}")
+        ));
+        assert!(!ok(ReviewMethod::Get, "/v1/me/notifications?offset=50"));
         assert!(!ok(ReviewMethod::Get, "/v1/me/submissions?status=all"));
         assert!(!ok(ReviewMethod::Get, "/v1/me/notifications?limit=999"));
         assert!(ok(
