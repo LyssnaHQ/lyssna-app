@@ -21,7 +21,7 @@ interface GeniusMatch {
   /** Missing when Lyssna can't tell which recording this is. */
   isrc: string | null;
   page: StoredPage | null;
-  /** Uploading as another account, which must not change shared links. */
+  /** Acting as another account, which must not change shared links. */
   acting: boolean;
 }
 
@@ -166,7 +166,7 @@ export function GeniusLinkForm({
         {!match
           ? "Looking up the link…"
           : locked
-            ? `${match.page ? `${describe(match.page)}. ` : ""}${match.acting ? "Stop uploading as another account to change it." : "Only reviewers can change it."}`
+            ? `${match.page ? `${describe(match.page)}. ` : ""}${match.acting ? "Stop acting as another account to change it." : "Only reviewers can change it."}`
             : isrc
               ? `${match.page ? describe(match.page) : "No link yet"}. Changes apply to everyone.`
               : "This song has no ISRC, so the link stays on this device."}

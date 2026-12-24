@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Check, CheckCheck, Play, SquarePen } from "lucide-react";
+import { actingAs, useActingAs } from "./acting-as";
 import { rpc } from "./bridge";
 import { Cover } from "./components";
 import {
@@ -239,6 +240,7 @@ export function SyncFeedback({
   onReview: (submission: ReviewSubmission) => void;
   onClose: () => void;
 }) {
+  const acting = useActingAs();
   const { entries, before, failed } = useNotifications();
   const editing = useSyncExternalStore(
     reviewEditor.subscribe,
@@ -353,7 +355,8 @@ export function SyncFeedback({
         setTrack(undefined);
       }
       try {
-        const owner = account ?? (await cachedLyssnaAccountId());
+        const owner =
+          actingAs()?.id ?? account ?? (await cachedLyssnaAccountId());
         if (!owner) throw new Error("Sign in to Lyssna in Settings first.");
         const known = feedbackCache.list?.owned.get(id);
         const prefetchedSong = known ? reviewSong(known) : undefined;
@@ -717,24 +720,26 @@ export function SyncFeedback({
                 sentId={sentId}
                 seek={play}
               />
-              <FeedbackReply
-                key={submission.id}
-                submission={submission}
-                onSent={(comment) => {
-                  setSentId(comment.id);
-                  setDetail(
-                    (open) =>
-                      open && {
-                        ...open,
-                        comments: open.comments.some(
-                          (each) => each.id === comment.id,
-                        )
-                          ? open.comments
-                          : [...open.comments, comment],
-                      },
-                  );
-                }}
-              />
+              {!acting && (
+                <FeedbackReply
+                  key={submission.id}
+                  submission={submission}
+                  onSent={(comment) => {
+                    setSentId(comment.id);
+                    setDetail(
+                      (open) =>
+                        open && {
+                          ...open,
+                          comments: open.comments.some(
+                            (each) => each.id === comment.id,
+                          )
+                            ? open.comments
+                            : [...open.comments, comment],
+                        },
+                    );
+                  }}
+                />
+              )}
             </section>
           </>
         )}

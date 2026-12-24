@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Plus, X } from "lucide-react";
+import type { ActingAs } from "./acting-as";
 import type { Profile } from "./types";
 
 export type ProfileAction =
@@ -11,6 +12,8 @@ export function ProfileMenu({
   image,
   hidden = [],
   current,
+  acting,
+  onStopActing,
   loadAccounts,
   onSwitch,
   onAddAccount,
@@ -23,6 +26,9 @@ export function ProfileMenu({
   hidden?: ProfileAction[];
   /** The signed-in account's ID. */
   current?: string;
+  /** The Lyssna account an admin acts as. */
+  acting?: ActingAs;
+  onStopActing: () => void;
   /** Accounts signed in on this computer. */
   loadAccounts: () => Promise<Profile[]>;
   onSwitch: (id: string) => void;
@@ -76,8 +82,9 @@ export function ProfileMenu({
     <div className="profile-menu-root" ref={root}>
       <button
         className={`avatar ${open ? "open" : ""}`}
-        title={name}
+        title={acting ? `Acting as ${acting.username}` : name}
         aria-label="Account menu"
+        aria-description={acting && `Acting as ${acting.username}`}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -88,8 +95,34 @@ export function ProfileMenu({
           name.slice(0, 1).toUpperCase()
         )}
       </button>
+      {acting && (
+        <span className="profile-acting" aria-hidden="true">
+          {acting.avatar ? (
+            <img src={acting.avatar} alt="" referrerPolicy="no-referrer" />
+          ) : (
+            <span>{acting.username.slice(0, 1).toUpperCase()}</span>
+          )}
+        </span>
+      )}
       {open && (
         <div className="profile-menu" role="menu" aria-label="Account">
+          {acting && (
+            <>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onStopActing();
+                }}
+              >
+                <span className="profile-account-name">
+                  Stop acting as {acting.username}
+                </span>
+                <X size={17} />
+              </button>
+              <hr />
+            </>
+          )}
           {others.map((account) => {
             const label = account.display_name || account.id;
             const picture = account.images?.at(-1)?.url;

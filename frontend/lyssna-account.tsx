@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Link2, LogOut, UserPlus } from "lucide-react";
 import { subscribe } from "./bridge";
+import type { ActAs } from "./acting-as";
 import { SettingRow } from "./setting-row";
 
 interface IsrcBackfill {
@@ -215,13 +216,6 @@ export function LyssnaAccount({
   );
 }
 
-interface ActAs {
-  id: string;
-  username: string;
-  /** When it ends, Unix milliseconds. */
-  until: number;
-}
-
 interface ActAsMatch {
   id: string;
   username: string;
@@ -231,8 +225,8 @@ interface ActAsMatch {
 const ACT_AS_CHANGED = "lyssna:act-as";
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
-/** Admins only: uploads go to the chosen account until it is cleared, the
- *  app closes or four hours pass. The API refuses it for anyone else. */
+/** Admins only: Lyssna treats the app as the chosen account until it is
+ *  cleared, the app closes or four hours pass. */
 function ActAsSetting({
   onCall,
 }: {
@@ -291,20 +285,18 @@ function ActAsSetting({
   const empty = query.trim() && !searching && matches.length === 0;
   return (
     <SettingRow
-      label={
-        active ? `Uploading as ${active.username}` : "Upload as another account"
-      }
+      label={active ? `Acting as ${active.username}` : "Act as another account"}
       stacked
       help={
         active
-          ? `Lyrics you submit go to ${active.username} until ${clock.format(active.until)}, or until you stop or close Lyssna.`
-          : "Admins only. Type part of an account's name, or paste its user ID, to submit lyrics as it for a while."
+          ? `You submit lyrics and see syncs as ${active.username} until ${clock.format(active.until)}.`
+          : "Submit lyrics and see syncs as someone else for up to four hours."
       }
       keywords="admin upload as another account reserved act as impersonate user id"
     >
       {active ? (
         <button className="pill outline" onClick={() => void stop()}>
-          Stop uploading as {active.username}
+          Stop acting as {active.username}
         </button>
       ) : (
         <div className="act-as-search">

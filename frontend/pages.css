@@ -574,6 +574,32 @@
 .profile-menu-root {
   position: relative;
 }
+.profile-acting {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 50%;
+  color: #000;
+  background: #ffce72;
+  outline: 2px solid light-dark(#fff, #000);
+  font-size: 9px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.profile-acting img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.profile-acting span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
 .avatar {
   transition: transform 0.12s;
 }

@@ -7938,14 +7938,18 @@ async fn lyssna_act_as_find(
 }
 #[tauri::command]
 fn lyssna_act_as_set(
+    app: tauri::AppHandle,
     id: String,
     username: String,
 ) -> std::result::Result<crate::lyssna_account::ActAs, String> {
-    crate::lyssna_account::set_act_as(&id, &username).map_err(error)
+    let chosen = crate::lyssna_account::set_act_as(&id, &username).map_err(error)?;
+    let _ = app.emit("lyssna", json!({"type":"lyssna_account"}));
+    Ok(chosen)
 }
 #[tauri::command]
-fn lyssna_act_as_clear() {
+fn lyssna_act_as_clear(app: tauri::AppHandle) {
     crate::lyssna_account::clear_act_as();
+    let _ = app.emit("lyssna", json!({"type":"lyssna_account"}));
 }
 #[tauri::command]
 async fn local_track_isrc(track: Track) -> Option<String> {
@@ -8812,7 +8816,7 @@ async fn set_genius_match(
     none: bool,
 ) -> std::result::Result<(), String> {
     if crate::lyssna_account::act_as().is_some() {
-        return Err("Stop uploading as another account to change Genius links".into());
+        return Err("Stop acting as another account to change Genius links".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let page = if none {

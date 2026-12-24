@@ -216,6 +216,7 @@ import {
 import { setWindowActivity, setWindowPosition } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import { SongSortMenu } from "./song-sort-menu";
+import { stopActingAs, useActingAs, watchActingAs } from "./acting-as";
 import { ProfileMenu } from "./profile-menu";
 import { ProfilePage } from "./profile-page";
 import { SetupAmbience } from "./setup-ambience";
@@ -870,6 +871,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     panel: "now",
   });
   const whatsNewOpen = sidebar && panel === "whats-new";
+  useEffect(() => watchActingAs(), []);
+  const acting = useActingAs();
   useEffect(() => startNotifications(), []);
   // Only opening or closing the right panel morphs. Swapping what an open
   // panel shows applies at once: mid-transition its glass has no backdrop
@@ -4646,6 +4649,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           <ProfileMenu
             name={profileName}
             image={profileImage}
+            acting={acting}
+            onStopActing={() => void stopActingAs().catch(() => {})}
             current={state.profile?.id}
             loadAccounts={loadAccounts}
             onSwitch={(id) => void call("switch_account", { id })}

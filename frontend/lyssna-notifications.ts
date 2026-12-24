@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { actingAs } from "./acting-as";
 import { rpc, subscribe as subscribeEvents } from "./bridge";
 
 export interface LyssnaNotification {
@@ -166,8 +167,9 @@ export async function acknowledgeNotifications(ids: readonly string[]) {
   const unread = snapshot.entries
     .filter((entry) => !entry.read && selected.has(entry.id))
     .map((entry) => entry.id);
-  // The API reads an empty list as "mark everything read".
-  if (!owner || !unread.length) return;
+  // Someone else's notifications stay as they left them, and the API reads an
+  // empty list as "mark everything read".
+  if (!owner || !unread.length || actingAs()) return;
   await rpc("lyssna_review", {
     method: "post",
     path: "/v1/me/notifications/read",

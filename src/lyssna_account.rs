@@ -1048,7 +1048,7 @@ struct OpenSubmission {
 fn still_acting_as(acting: Option<&ActAs>) -> Result<()> {
     ensure!(
         act_as().map(|act| act.id).as_ref() == acting.map(|act| &act.id),
-        "The account you upload as changed. Your draft is still saved"
+        "The account you act as changed. Your draft is still saved"
     );
     Ok(())
 }
@@ -1689,6 +1689,16 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
     Ok(url)
 }
 
+/// Someone an admin acts as gets their own syncs and notifications. Everything
+/// else stays the admin's own.
+fn acted_for(method: ReviewMethod, mut url: Url, acting: Option<&ActAs>) -> Url {
+    let theirs = matches!(url.path(), "/v1/me/submissions" | "/v1/me/notifications");
+    if let Some(act) = acting.filter(|_| theirs && method == ReviewMethod::Get) {
+        url.query_pairs_mut().append_pair("as", &act.id);
+    }
+    url
+}
+
 /// A reviewer's request to the API: JSON back, or a revision's TTML as a string.
 pub fn review(
     client: &Client,
@@ -1696,7 +1706,7 @@ pub fn review(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value> {
-    let url = review_request(method, path)?;
+    let url = acted_for(method, review_request(method, path)?, act_as().as_ref());
     let Some(token) = access_token(client)? else {
         bail!("Sign in to Lyssna in Settings first");
     };
@@ -2036,7 +2046,7 @@ pub struct ActAsMatch {
     pub reserved: bool,
 }
 
-/// Accounts an admin may upload as: by part of the name or a user ID,
+/// Accounts an admin may act as: by part of the name or a user ID,
 /// reserved accounts first.
 pub fn find_act_as(client: &Client, query: &str) -> Result<Vec<ActAsMatch>> {
     let Some(token) = access_token(client)? else {
@@ -2049,7 +2059,7 @@ pub fn find_act_as(client: &Client, query: &str) -> Result<Vec<ActAsMatch>> {
     })? {
         Ok(response) => Ok(response.json()?),
         Err(rejected) if rejected.status == StatusCode::FORBIDDEN => {
-            bail!("Only admins can upload as another account")
+            bail!("Only admins can act as another account")
         }
         Err(rejected) => Err(rejected.into_error()),
     }
@@ -2577,6 +2587,25 @@ mod tests {
         let (_, back) = url.query_pairs().next().unwrap();
         assert!(back.starts_with("/authorize?"));
         assert_eq!(url.join(&back).unwrap(), sign_in);
+    }
+
+    #[test]
+    fn acting_as_someone_reads_only_their_syncs_and_notices() {
+        use super::{ReviewMethod::*, acted_for, review_request};
+        let act = super::ActAs {
+            id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0".into(),
+            username: "Someone".into(),
+            until: 0,
+        };
+        let sent = |method, path: &str, act| {
+            acted_for(method, review_request(method, path).unwrap(), act).to_string()
+        };
+        let suffix = format!("as={}", act.id);
+        assert!(sent(Get, "/v1/me/submissions?limit=200", Some(&act)).ends_with(&suffix));
+        assert!(sent(Get, "/v1/me/notifications?limit=200", Some(&act)).ends_with(&suffix));
+        assert!(!sent(Get, "/v1/queue?limit=200", Some(&act)).contains("as="));
+        assert!(!sent(Post, "/v1/me/notifications/read", Some(&act)).contains("as="));
+        assert!(!sent(Get, "/v1/me/submissions?limit=200", None).contains("as="));
     }
 
     #[test]

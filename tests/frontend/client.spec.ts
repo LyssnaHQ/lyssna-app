@@ -29184,6 +29184,81 @@ test("Trusted members send a song without lyrics as instrumental", async ({
   ).toBeVisible();
 });
 
+test("acting as someone shows their syncs and who they are", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "admin" };
+    const theirs = {
+      id: "s1",
+      song_id: "song-1",
+      song_title: "Otonoke",
+      kind: "new",
+      submitter_id: "them",
+      submitter_name: "newcomer",
+      submitter_tier: 1,
+      status: "changes_requested",
+      decision_note: "Line two starts early.",
+      proposed_links: [],
+      submitted_at: "2026-12-01T10:00:00Z",
+    };
+    host.__lyssnaReview = ({ method, path }: any) => {
+      if (method !== "get") (host.__changed ??= []).push(path);
+      if (path.startsWith("/v1/me/submissions")) return [theirs];
+      if (path.startsWith("/v1/me/notifications"))
+        return {
+          entries: [
+            {
+              id: "n1",
+              kind: "submission.comment",
+              payload: { submission_id: "s1", song: "Otonoke" },
+              read: false,
+              created_at: "2026-12-02T10:00:00Z",
+            },
+          ],
+        };
+      if (path.endsWith("/comments")) return [];
+      if (path.endsWith("/timeline")) return { events: [] };
+      if (path === "/v1/submissions/s1") return theirs;
+      return path.startsWith("/v1/queue") ? [] : null;
+    };
+  });
+  await startClient(page);
+  await page.evaluate(() => {
+    const test = (window as any).__clientTest;
+    test.answers = {
+      ...test.answers,
+      lyssna_act_as: {
+        id: "them",
+        username: "newcomer",
+        until: Date.now() + 3600_000,
+      },
+    };
+    test.emit({ type: "lyssna_account" });
+  });
+  const avatar = page.getByRole("button", { name: "Account menu" });
+  await expect(avatar).toHaveAttribute("title", "Acting as newcomer");
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  await panel.getByRole("tab", { name: /Your syncs/ }).click();
+  await panel.getByRole("button", { name: /Otonoke/ }).first().click();
+  await expect(panel).toContainText("Line two starts early.");
+  await expect(panel.getByRole("textbox")).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      ((window as any).__changed ?? []).filter((path: string) =>
+        path.includes("/read"),
+      ),
+    ),
+  ).toEqual([]);
+  await avatar.click();
+  await page
+    .getByRole("menuitem", { name: "Stop acting as newcomer" })
+    .click();
+  expect(await commandArgs(page, "lyssna_act_as_clear")).toHaveLength(1);
+});
+
 test("admins confirm adding ISRC links and see how far it is", async ({
   page,
 }) => {
@@ -29220,7 +29295,7 @@ test("admins confirm adding ISRC links and see how far it is", async ({
   await expect(dialog.getByText("Checked 12 of 340 songs")).toBeVisible();
 });
 
-test("admins can choose an account to upload lyrics as", async ({ page }) => {
+test("admins can choose an account to act as", async ({ page }) => {
   await startClient(page);
   await page.evaluate(() => {
     const test = (window as any).__clientTest;
@@ -29252,12 +29327,12 @@ test("admins can choose an account to upload lyrics as", async ({ page }) => {
   await openSettings(page);
   const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
   await expect(
-    dialog.getByText("Upload as another account", { exact: true }).first(),
+    dialog.getByText("Act as another account", { exact: true }).first(),
   ).toBeVisible();
   await dialog.getByLabel("Account name or user ID").fill("Reserved");
   await dialog.getByRole("button", { name: "Reserved Artist" }).click();
   await expect(
-    dialog.getByText("Uploading as Reserved Artist", { exact: true }).first(),
+    dialog.getByText("Acting as Reserved Artist", { exact: true }).first(),
   ).toBeVisible();
   expect(await commandArgs(page, "lyssna_act_as_find")).toEqual([
     { query: "Reserved" },
@@ -29266,10 +29341,10 @@ test("admins can choose an account to upload lyrics as", async ({ page }) => {
     { id: "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", username: "Reserved Artist" },
   ]);
   await dialog
-    .getByRole("button", { name: "Stop uploading as Reserved Artist" })
+    .getByRole("button", { name: "Stop acting as Reserved Artist" })
     .click();
   await expect(
-    dialog.getByText("Upload as another account", { exact: true }).first(),
+    dialog.getByText("Act as another account", { exact: true }).first(),
   ).toBeVisible();
   expect(await commandArgs(page, "lyssna_act_as_clear")).toHaveLength(1);
 });
