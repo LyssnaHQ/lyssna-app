@@ -340,6 +340,7 @@ import {
 import "./ttml-creator.css";
 import { dismissOnBackdrop } from "./backdrop";
 import { useCreatorAutomations } from "./creator-automations";
+import { OffsetCalibration } from "./offset-calibration";
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
   dismissSuggestions,
@@ -758,6 +759,7 @@ export function TtmlCreator({
     () => Number(readStorage(OFFSET_KEY)) || 0,
   );
   const [offsetText, setOffsetText] = useState(() => String(offset));
+  const [calibrating, setCalibrating] = useState(false);
   // The Lyrics page shifts by the listener's timing offset to match what
   // they hear; the creator follows suit so taps and its preview agree.
   const heard = state.settings.lyric_offset_ms ?? 0;
@@ -6072,6 +6074,12 @@ export function TtmlCreator({
                 ms
               </label>
               <button
+                onClick={() => setCalibrating(true)}
+                title="Tap along to a beat to find your offset"
+              >
+                Calibrate
+              </button>
+              <button
                 className={`ttml-roman-toggle${syncRoman ? " active" : ""}`}
                 aria-pressed={syncRoman}
                 disabled={!hasAnyWordRoman}
@@ -7297,6 +7305,20 @@ export function TtmlCreator({
         />
       )}
       {savesDialog}
+      {calibrating && (
+        <OffsetCalibration
+          tapKey={keys.next}
+          onStart={() => {
+            if (isPlaying) onToggle();
+          }}
+          onApply={(value) => {
+            setOffset(value);
+            setOffsetText(String(value));
+            writeStorage(OFFSET_KEY, String(value));
+          }}
+          onClose={() => setCalibrating(false)}
+        />
+      )}
       {checkingUpload && (
         <SubmitCheck
           title={`Submit ${checkingUpload.upload.track.name}`}

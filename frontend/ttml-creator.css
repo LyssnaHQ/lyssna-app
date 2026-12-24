@@ -937,6 +937,29 @@
   margin: 0;
   font-size: 20px;
 }
+.ttml-dialog.ttml-calibration {
+  width: min(400px, calc(100vw - 32px));
+}
+.ttml-calibration-result {
+  font-size: 30px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.ttml-calibration-problem {
+  margin: 0;
+  color: #f5b400;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.ttml-calibration .ttml-dialog-row button {
+  min-width: 84px;
+  justify-content: center;
+}
+.ttml-calibration button.primary kbd {
+  margin-left: 4px;
+  background: #0002;
+  color: inherit;
+}
 .ttml-review {
   position: fixed;
   right: 24px;

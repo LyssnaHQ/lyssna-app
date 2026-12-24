@@ -22399,6 +22399,46 @@ test("TTML Creator keeps new timings when storage was full of drafts", async ({
   ).toBeGreaterThan(20);
 });
 
+test("TTML Creator calibrates the tap offset by tapping along", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await creator.getByRole("button", { name: "Calibrate" }).click();
+  const dialog = page.getByRole("dialog", { name: "Calibrate offset" });
+  await dialog.getByRole("button", { name: "Start" }).click();
+  await expect(dialog.getByRole("timer")).toBeVisible();
+  // Taps the button on the beat, always 80 ms late.
+  await dialog.evaluate(async (box) => {
+    const button = box.querySelector<HTMLButtonElement>("button.primary")!;
+    const from = performance.now() + 600;
+    for (let beat = 0; beat < 12; beat++) {
+      const at = from + beat * 600 + 80;
+      await new Promise((done) => setTimeout(done, at - performance.now()));
+      button.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+    }
+  });
+  await expect(dialog.getByRole("button", { name: "Done" })).toBeVisible({
+    timeout: 8000,
+  });
+  const found = Number.parseInt(
+    (await dialog.locator(".ttml-calibration-result").textContent())!,
+    10,
+  );
+  expect(found).toBeLessThan(-50);
+  expect(found).toBeGreaterThan(-200);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(
+    creator.getByLabel("Tap offset in milliseconds"),
+  ).toHaveValue(String(found));
+  expect(
+    await page.evaluate(() => localStorage.getItem("lyssna.ttml-offset")),
+  ).toBe(String(found));
+});
+
 test("TTML Creator jumps to a problem while the song plays", async ({
   page,
 }) => {
