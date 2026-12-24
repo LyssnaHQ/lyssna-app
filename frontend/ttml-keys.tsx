@@ -7,7 +7,6 @@ import {
 import { ButtonPins } from "./button-pins";
 import { CREATOR_BUTTONS, type CreatorButton } from "./creator-buttons";
 import {
-  type CSSProperties,
   Fragment,
   type ReactNode,
   useEffect,
@@ -47,6 +46,7 @@ import {
   type SettingsSection,
 } from "./settings-frame";
 import {
+  defaultTimingAssistance,
   type TimingAssistance,
   timingAssistanceModes,
 } from "./timing-assistance";
@@ -619,23 +619,17 @@ export function CreatorSettingsDialog({
               ] as const
             ).map(([key, label, help]) => (
               <SettingRow key={key} label={label} help={help}>
-                <span className="settings-range">
-                  <input
-                    type="range"
-                    aria-label={label}
-                    min={0}
-                    max={100}
-                    value={assistance[key]}
-                    style={{ "--fill": `${assistance[key]}%` } as CSSProperties}
-                    onChange={(event) =>
-                      onAssistance({
-                        ...assistance,
-                        [key]: Number(event.target.value),
-                      })
-                    }
-                  />
-                  <output>{assistance[key]}%</output>
-                </span>
+                <SettingsRange
+                  label={label}
+                  value={assistance[key]}
+                  min={0}
+                  max={100}
+                  unit="%"
+                  fallback={defaultTimingAssistance[key]}
+                  onChange={(value) =>
+                    onAssistance({ ...assistance, [key]: value })
+                  }
+                />
               </SettingRow>
             ))
           : []),
