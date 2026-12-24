@@ -27049,13 +27049,13 @@ test("TTML Creator can bring back separate Lyrics, Sync and Preview tabs", async
   const predictive = help.getByRole("switch", {
     name: "Predictive word after pause",
   });
-  await expect(predictive).toBeChecked();
-  await predictive.uncheck();
+  await expect(predictive).not.toBeChecked();
+  await predictive.check();
   expect(
     await page.evaluate(() =>
       localStorage.getItem("lyssna.ttml-predict-after-pause"),
     ),
-  ).toBe("0");
+  ).toBe("1");
   await expect(help.getByRole("slider", { name: "Softness" })).toHaveCount(0);
   await help
     .getByRole("combobox", { name: "Timing assistance" })

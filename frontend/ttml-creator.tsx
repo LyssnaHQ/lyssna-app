@@ -2404,7 +2404,7 @@ export function TtmlCreator({
     () => readStorage(CLASSIC_KEY) === "1",
   );
   const [predictAfterPause, setPredictAfterPause] = useState(
-    () => readStorage(PREDICT_AFTER_PAUSE_KEY) !== "0",
+    () => readStorage(PREDICT_AFTER_PAUSE_KEY) === "1",
   );
   const [replayOnDoubleClick, setReplayOnDoubleClick] = useState(
     () => readStorage(REPLAY_ON_DOUBLE_CLICK_KEY) !== "0",
@@ -7631,7 +7631,7 @@ export function TtmlCreator({
           predictAfterPause={predictAfterPause}
           onPredictAfterPause={(on) => {
             setPredictAfterPause(on);
-            writeStorage(PREDICT_AFTER_PAUSE_KEY, on ? null : "0");
+            writeStorage(PREDICT_AFTER_PAUSE_KEY, on ? "1" : null);
           }}
           automationStart={automationStart}
           onAutomationStart={changeAutomationStart}
