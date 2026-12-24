@@ -5,6 +5,7 @@ import {
   type ReviewComment,
   type ReviewSubmission,
   type ReviewTimelineEvent,
+  type ReviewVersion,
 } from "./review-api";
 import { TimestampText } from "./review-timestamps";
 import { readReviewer } from "./submission-feedback";
@@ -18,8 +19,11 @@ type Message = {
   author?: string;
   avatar?: string | null;
   decision?: string;
+  /** The version this saved. */
+  upload?: string;
 };
 
+const NO_VERSIONS: ReviewVersion[] = [];
 const messageTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
@@ -32,6 +36,7 @@ function threadMessages(
   comments: ReviewComment[] | undefined,
   notes: ReviewTimelineEvent[],
   submission: ReviewSubmission,
+  versions: ReviewVersion[],
 ) {
   const result: Message[] = notes.map((note, index) => ({
     key: `decision:${note.at}:${index}`,
@@ -50,6 +55,26 @@ function threadMessages(
       authorId: submission.decided_by,
       decision: submission.status,
     });
+  // Newest first, so equal times keep their version order once reversed.
+  for (const event of [...versions].reverse()) {
+    const { restored_version: from, restored_lines: count } = event;
+    result.push({
+      key: `version:${event.revision_id}`,
+      at: event.at,
+      authorId: event.actor_id,
+      author: event.actor_name,
+      avatar: event.avatar_url ?? null,
+      upload: `${
+        event.kind === "submitted" || event.actor_id === submission.submitter_id
+          ? "Sent"
+          : "Saved"
+      } version ${event.version}`,
+      body:
+        from === undefined || from === null
+          ? ""
+          : `Restored ${count === 1 ? "1 line" : count ? `${count} lines` : "lines"} from ${from === 0 ? "the original lyrics" : `version ${from}`}.`,
+    });
+  }
   for (const comment of comments ?? [])
     result.push({
       key: `comment:${comment.id}`,
@@ -66,6 +91,7 @@ function threadMessages(
 export function ReviewThread({
   comments,
   notes,
+  versions = NO_VERSIONS,
   submission,
   failed,
   sentId,
@@ -73,14 +99,16 @@ export function ReviewThread({
 }: {
   comments?: ReviewComment[];
   notes: ReviewTimelineEvent[];
+  /** Lyrics saved along the way. */
+  versions?: ReviewVersion[];
   submission: ReviewSubmission;
   failed: boolean;
   sentId?: string;
   seek?: (ms: number) => void;
 }) {
   const messages = useMemo(
-    () => threadMessages(comments, notes, submission),
-    [comments, notes, submission],
+    () => threadMessages(comments, notes, submission, versions),
+    [comments, notes, submission, versions],
   );
   const provided = useMemo(() => {
     const profiles = new Map<string, string | null>();
@@ -136,7 +164,7 @@ export function ReviewThread({
       {messages.length > 0 && (
         <ol className="review-thread" aria-label="Review conversation">
           {messages.map(
-            ({ key, body, at, author, authorId, avatar, decision }) => {
+            ({ key, body, at, author, authorId, avatar, decision, upload }) => {
               const profile = authorId ? profiles.get(authorId) : undefined;
               const image = profilePicture(
                 avatar ??
@@ -178,6 +206,9 @@ export function ReviewThread({
                           "Deleted user"
                         )}
                       </strong>
+                      {upload && (
+                        <span className="review-decision-label">{upload}</span>
+                      )}
                       {Number.isFinite(millis) && (
                         <time className="review-meta" dateTime={at}>
                           {messageTime.format(millis)}
@@ -192,9 +223,11 @@ export function ReviewThread({
                         </span>
                       )}
                     </div>
-                    <p>
-                      <TimestampText body={body} seek={seek} links />
-                    </p>
+                    {body && (
+                      <p>
+                        <TimestampText body={body} seek={seek} links />
+                      </p>
+                    )}
                   </div>
                 </li>
               );

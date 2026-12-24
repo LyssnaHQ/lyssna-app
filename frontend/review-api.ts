@@ -76,6 +76,12 @@ export interface ReviewComment {
 
 export type ReviewTimelineEvent = {
   kind: string;
+  /** Set on events that saved lyrics. */
+  revision_id?: string;
+  version?: number;
+  /** Where restored lines came from; 0 is the lyrics before the submission. */
+  restored_version?: number;
+  restored_lines?: number;
   comment_id?: string;
   actor_id?: string;
   actor_name?: string;
@@ -107,6 +113,18 @@ export const isReviewDecision = (event: ReviewTimelineEvent) =>
   event.kind === "changes_requested" ||
   event.kind === "approved" ||
   event.kind === "rejected";
+
+export type ReviewVersion = ReviewTimelineEvent & {
+  revision_id: string;
+  version: number;
+};
+/** Every set of lyrics saved to a submission, newest first. */
+export const reviewVersions = (events: ReviewTimelineEvent[]) =>
+  events
+    .filter(
+      (event): event is ReviewVersion => !!event.revision_id && !!event.version,
+    )
+    .sort((a, b) => b.version - a.version);
 
 /** Something a reviewer did to a submission, unless its sender did it. */
 export const isReviewerActivity = (event: ReviewTimelineEvent) =>
@@ -268,6 +286,22 @@ export const reviewTimeline = async (id: string) =>
   ).events;
 export const addReviewComment = (id: string, body: string) =>
   post<ReviewComment>(`/v1/submissions/${id}/comments`, { body });
+/** Lines count every line of the file from 0, backing vocals included. */
+export type RestoreLine =
+  | { op: "replace"; line: number; from: number }
+  | { op: "insert"; after: number; from: number }
+  | { op: "remove"; line: number };
+/** Takes one line back from an earlier version, as a new version. */
+export const restoreReviewLine = (
+  submission: ReviewSubmission,
+  from: string,
+  line: RestoreLine,
+) =>
+  post<ReviewSubmission>(`/v1/submissions/${submission.id}/restore-lines`, {
+    head_revision_id: submission.head_revision_id,
+    from_revision_id: from,
+    ops: [line],
+  });
 export const revisionTtml = (id: string) =>
   get<string>(`/v1/revisions/${id}/ttml`);
 export const decideReview = (

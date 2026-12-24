@@ -1632,7 +1632,9 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         }
         (ReviewMethod::Get, ["v1", "revisions", id, "ttml"])
         | (ReviewMethod::Put, ["v1", "submissions", id, "ttml"]) => plain && is_id(id),
-        (ReviewMethod::Post, ["v1", "submissions", id, "comments"]) => plain && is_id(id),
+        (ReviewMethod::Post, ["v1", "submissions", id, "comments" | "restore-lines"]) => {
+            plain && is_id(id)
+        }
         (ReviewMethod::Post | ReviewMethod::Delete, ["v1", "submissions", id, "review-lock"]) => {
             plain && is_id(id)
         }
@@ -2299,6 +2301,10 @@ mod tests {
         assert!(ok(
             ReviewMethod::Post,
             &format!("/v1/submissions/{id}/comments")
+        ));
+        assert!(ok(
+            ReviewMethod::Post,
+            &format!("/v1/submissions/{id}/restore-lines")
         ));
         assert!(ok(
             ReviewMethod::Post,

@@ -34,6 +34,8 @@ import {
   reviewSubmission,
   revisionTtml,
   reviewTimeline,
+  reviewVersions,
+  restoreReviewLine,
   tierName,
   timelineComments,
   type DiffRow,
@@ -44,6 +46,7 @@ import {
   type ReviewPlayback,
   type ReviewSubmission,
   type ReviewTimelineEvent,
+  type ReviewVersion,
 } from "./review-api";
 import {
   reviewEditor,
@@ -72,6 +75,7 @@ import {
   useReviewSong,
   who,
 } from "./review-queue";
+import { ReviewVersions } from "./review-versions";
 import { ReplyBox } from "./reply-box";
 import { SubmissionHead } from "./submission-head";
 import { SyncFeedback } from "./sync-feedback";
@@ -203,7 +207,7 @@ export function ReviewPanel({
   useLayoutEffect(() => {
     if (panel.current)
       panel.current.scrollTop = !picked && !feedback ? listScroll.current : 0;
-  }, [picked, feedback, tab]);
+  }, [picked?.id, feedback, tab]);
   const keepScroll = () => {
     if (!pickedRef.current && !feedback)
       listScroll.current = panel.current?.scrollTop ?? 0;
@@ -391,6 +395,10 @@ export function ReviewPanel({
           onBack={back}
           onClose={onClose}
           onChanged={refresh}
+          onRevision={(updated) => {
+            if (pickedRef.current?.id === updated.id) pick(updated);
+            refresh();
+          }}
           onDecided={(message, approved) => {
             refresh();
             if (approved) notify(message);
@@ -487,6 +495,7 @@ function ReviewDetail({
   onBack,
   onClose,
   onChanged,
+  onRevision,
   onDecided,
 }: {
   account: string | null;
@@ -506,6 +515,8 @@ function ReviewDetail({
   onBack: () => void;
   onClose: () => void;
   onChanged: () => void;
+  /** It has a newer version now. */
+  onRevision: (submission: ReviewSubmission) => void;
   onDecided: (message: string, approved?: boolean) => void;
 }) {
   const song = useReviewSong(submission);
@@ -517,6 +528,7 @@ function ReviewDetail({
     resolved?.provider === provider ? resolved.playback : undefined;
   const uri = playback?.uri;
   const [ttml, setTtml] = useState<string | null>();
+  const [ttmlHead, setTtmlHead] = useState<string>();
   const [preview, setPreview] = useState<Lyrics>();
   const [showPreview, setShowPreview] = useState(false);
   const [diff, setDiff] = useState<DiffRow[] | null>();
@@ -524,12 +536,12 @@ function ReviewDetail({
   const [comments, setComments] = useState<ReviewComment[]>();
   const [commentError, setCommentError] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<ReviewTimelineEvent[]>([]);
+  const [versions, setVersions] = useState<ReviewVersion[]>([]);
   const [sentId, setSentId] = useState<string>();
   const { replyKey, decisionKey } = useMemo(
     () => reviewDraftKeys(submission, account),
     [submission, account],
   );
-  const changesRequested = submission.status === "changes_requested";
   const [reply, setReply] = useState(() =>
     readReviewDraftText(replyKey).slice(0, NOTE_LIMIT),
   );
@@ -642,12 +654,16 @@ function ReviewDetail({
     return () => {
       live = false;
     };
-  }, [submission, provider]);
+  }, [id, provider]);
   useEffect(() => {
     let live = true;
     if (submission.head_revision_id && !instrumental)
       revisionTtml(submission.head_revision_id).then(
-        (text) => live && setTtml(text),
+        (text) => {
+          if (!live) return;
+          setTtml(text);
+          setTtmlHead(submission.head_revision_id);
+        },
         (error) => {
           if (!live) return;
           setTtml(null);
@@ -659,6 +675,7 @@ function ReviewDetail({
     const load = async () => {
       const events = await reviewTimeline(id).catch(() => undefined);
       if (!live) return;
+      if (events) setVersions(reviewVersions(events));
       if (events)
         setReviewNotes(
           events.filter(
@@ -713,6 +730,14 @@ function ReviewDetail({
     ? (positionMs: number) =>
         onPlay(uri, Math.max(0, positionMs + (playback?.offsetMs ?? 0)))
     : undefined;
+  const restoreBlocked =
+    submission.status !== "pending"
+      ? "This submission isn't waiting for review."
+      : !lock.ours
+        ? "Press “Review this” to restore lines."
+        : editing || opening || head !== submission.head_revision_id
+          ? "Close this sync in the TTML Creator to restore lines."
+          : undefined;
   const canDecide = (instrumental || !!ttml) && lock.free;
   const decide = async (action: ReviewAction, withEdits = false) => {
     if (busy || submission.status !== "pending" || !canDecide) return;
@@ -880,7 +905,23 @@ function ReviewDetail({
           )}{" "}
           · {tierName(submission.submitter_tier)} ·{" "}
           {ago(submission.submitted_at)}
+          {submission.client?.kind === "web"
+            ? " · via lyssna.org"
+            : submission.client?.kind === "app" &&
+              submission.client.name &&
+              ` · via ${submission.client.name}`}
         </p>
+        {decisionLabel(submission.status) && (
+          <p className="submission-status" data-decision={submission.status}>
+            {[
+              decisionLabel(submission.status),
+              GRADES.find(([grade]) => grade === submission.quality_grade)?.[1],
+              submission.decided_at && ago(submission.decided_at),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
       </SubmissionHead>
       {submission.status === "pending" && <ReviewLockBar view={lock} />}
       <div className="review-buttons">
@@ -905,23 +946,7 @@ function ReviewDetail({
           onClick={() => {
             if (!playback) return;
             // Playing a submission opens it, unless it already is open.
-          {submission.client?.kind === "web"
-            ? " · via lyssna.org"
-            : submission.client?.kind === "app" &&
-              submission.client.name &&
-              ` · via ${submission.client.name}`}
             if (ttml && !editing && !instrumental) {
-        {decisionLabel(submission.status) && (
-          <p className="submission-status" data-decision={submission.status}>
-            {[
-              decisionLabel(submission.status),
-              GRADES.find(([grade]) => grade === submission.quality_grade)?.[1],
-              submission.decided_at && ago(submission.decided_at),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-        )}
               onOpen({ submission, ...playback, ttml });
               // Opening only starts a song that isn't loaded already.
               if (playingIt) onPlay(playback.uri);
@@ -973,34 +998,21 @@ function ReviewDetail({
           and approve if nobody sings in it.
         </p>
       )}
-      {(preview || changesRequested) && (
+      {preview && (
         <section className="review-section">
           <div className="review-buttons review-preview-actions">
-            {preview && (
-              <button
-                aria-expanded={showPreview}
-                onClick={() => setShowPreview(!showPreview)}
-              >
-                <span>
-                  {showPreview
-                    ? "Hide submitted lyrics"
-                    : "Show submitted lyrics"}
-                </span>
-              </button>
-            )}
-            {changesRequested && (
-              <span
-                className="review-decision-label"
-                data-decision={submission.status}
-                title={
-                  submission.decided_at ? ago(submission.decided_at) : undefined
-                }
-              >
-                {decisionLabel(submission.status)}
+            <button
+              aria-expanded={showPreview}
+              onClick={() => setShowPreview(!showPreview)}
+            >
+              <span>
+                {showPreview
+                  ? "Hide submitted lyrics"
+                  : "Show submitted lyrics"}
               </span>
-            )}
+            </button>
           </div>
-          {preview && showPreview && (
+          {showPreview && (
             <ol className="review-diff review-lyrics">
               {preview.lines
                 .filter((line) => !line.background)
@@ -1063,11 +1075,39 @@ function ReviewDetail({
           )}
         </section>
       )}
+      {!!ttml &&
+        !instrumental &&
+        versions.length + (submission.base_revision_id ? 1 : 0) > 1 && (
+          <ReviewVersions
+            versions={versions}
+            head={submission.head_revision_id}
+            original={submission.base_revision_id}
+            ttml={ttml}
+            loading={ttmlHead !== submission.head_revision_id}
+            blocked={restoreBlocked}
+            onRestore={async (from, line) => {
+              const updated = {
+                ...submission,
+                ...(await restoreReviewLine(submission, from, line)),
+              };
+              const next = reviewDraftKeys(updated, account).decisionKey;
+              if (next !== decisionKey) {
+                saveReviewDraftText(
+                  next,
+                  JSON.stringify(currentDecision.current),
+                );
+                saveReviewDraftText(decisionKey, "");
+              }
+              onRevision(updated);
+            }}
+          />
+        )}
       <section className="review-section">
         <h4>Conversation</h4>
         <ReviewThread
           comments={comments}
           notes={reviewNotes}
+          versions={versions}
           submission={submission}
           failed={commentError}
           sentId={sentId}
@@ -1082,14 +1122,7 @@ function ReviewDetail({
           onSend={() => void send()}
         />
       </section>
-      {changesRequested ? null : submission.status !== "pending" ? (
-        <section className="review-section">
-          <h4>{decisionLabel(submission.status) ?? "Review closed"}</h4>
-          {submission.decided_at && (
-            <p className="review-meta">{ago(submission.decided_at)}</p>
-          )}
-        </section>
-      ) : (
+      {submission.status === "pending" && (
         <section
           className="review-section review-decide"
           data-outcome={outcome}

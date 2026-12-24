@@ -21530,6 +21530,123 @@ test("the review queue separates started reviews and requested changes", async (
   await expect(group("Changes requested")).toContainText("Sent back");
 });
 
+test("a reviewer restores a line from an earlier version", async ({ page }) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "reviewer" };
+    const lyrics = (...lines: string[]) =>
+      `<tt xmlns="http://www.w3.org/ns/ttml"><body><div>${lines
+        .map(
+          (line, at) => `<p begin="${at}.000" end="${at + 1}.000">${line}</p>`,
+        )
+        .join("")}</div></body></tt>`;
+    const files: Record<string, string> = {
+      r1: lyrics("first line", "second line", "third line"),
+      r2: lyrics("first line", "wrong line", "third"),
+      r3: lyrics("first line", "second line", "third"),
+    };
+    let submission: any = {
+      id: "s1",
+      song_id: "song-1",
+      song_title: "Wasted",
+      kind: "new",
+      head_revision_id: "r2",
+      submitter_id: "u2",
+      submitter_name: "newcomer",
+      submitter_tier: 1,
+      status: "pending",
+      proposed_links: [
+        { platform: "spotify", external_id: "0123456789abcdefghijkl" },
+      ],
+      submitted_at: new Date().toISOString(),
+      client: { kind: "web" },
+    };
+    let lock: any = null;
+    host.__restored = [];
+    host.__released = 0;
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (path.endsWith("/restore-lines")) {
+        host.__restored.push(body);
+        submission = { ...submission, head_revision_id: "r3" };
+        return submission;
+      }
+      if (path.endsWith("/review-lock")) {
+        if (method === "delete") host.__released++;
+        else
+          lock = {
+            submission_id: "s1",
+            user: { id: "me", username: "me" },
+            taken_at: "",
+            expires_at: "",
+          };
+        return { lock, ours: true, can_take_over: true };
+      }
+      if (path.includes("lane=priority")) return [submission];
+      if (path.startsWith("/v1/queue")) return [];
+      if (path.endsWith("/ttml")) return files[path.split("/")[3]];
+      if (path.endsWith("/timeline")) {
+        const version = (
+          number: number,
+          kind: string,
+          actor: string,
+          more = {},
+        ) => ({
+          kind,
+          actor_id: actor,
+          actor_name: actor === "me" ? "me" : "newcomer",
+          at: `2026-12-0${number}T10:00:00Z`,
+          revision_id: `r${number}`,
+          version: number,
+          ...more,
+        });
+        return {
+          events: [
+            version(1, "submitted", "u2"),
+            version(2, "resubmitted", "u2"),
+            ...(submission.head_revision_id === "r3"
+              ? [
+                  version(3, "edited", "me", {
+                    restored_version: 1,
+                    restored_lines: 1,
+                  }),
+                ]
+              : []),
+          ],
+        };
+      }
+      if (path.startsWith("/v1/me/notifications")) return { entries: [] };
+      return path === "/v1/submissions/s1" ? submission : null;
+    };
+  });
+  await startClient(page);
+  await page
+    .getByRole("button", { name: "Lyssna, 1 waiting for review" })
+    .click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  await panel.getByRole("button", { name: /@newcomer/ }).click();
+  await expect(panel).toContainText("via lyssna.org");
+  await expect(panel).toContainText("Sent version 2");
+  await panel.getByRole("button", { name: /^Compare with/ }).click();
+  await panel.getByRole("menuitemradio", { name: /^Version 1/ }).click();
+  const changes = panel.locator(".version-changes li");
+  await expect(changes).toHaveCount(2);
+  await expect(changes.first()).toContainText("second line");
+  await expect(changes.first()).toContainText("Now: wrong line");
+  await expect(changes.first().getByRole("button")).toBeDisabled();
+  await panel.getByRole("button", { name: "Review this" }).click();
+  await changes.first().getByRole("button").click();
+  await expect(changes).toHaveCount(1);
+  await expect(panel).toContainText("Restored 1 line from version 1.");
+  expect(await page.evaluate(() => (window as any).__restored)).toEqual([
+    {
+      head_revision_id: "r2",
+      from_revision_id: "r1",
+      ops: [{ op: "replace", line: 1, from: 1 }],
+    },
+  ]);
+  expect(await page.evaluate(() => (window as any).__released)).toBe(0);
+});
+
 test("review history filters decisions and opens older comments at their timestamps", async ({
   page,
 }) => {
