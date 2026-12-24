@@ -31,7 +31,7 @@
   )
   button
   > span,
-.review-panel :is(.sidebar-text-button, .wanted-kind-button) > span,
+.review-panel :is(.sidebar-text-button, .sidebar-menu-button) > span,
 .review-panel small > span:only-child,
 .review-holder > span:last-child,
 .review-history-filters label > span,
@@ -312,68 +312,83 @@
 .review-panel .wanted-link button {
   justify-content: center;
 }
-.wanted-kind {
+.sidebar-menu {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+}
+.sidebar-tab > .sidebar-menu {
   margin-inline: 10px;
 }
-.review-panel .wanted-kind-button {
-  gap: 5px;
-  min-height: 34px;
-  margin-inline-start: -8px;
-  padding: 0 8px;
-  background: transparent;
-  font-size: 15px;
-  font-weight: 700;
+.review-panel .sidebar-menu-button {
+  box-sizing: border-box;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--review-edge);
+  background: var(--review-fill);
+  font-weight: 600;
 }
-.wanted-kind-button svg {
+.review-panel .sidebar-menu-button:is(:hover, [aria-expanded="true"]):enabled {
+  background: var(--review-hover);
+}
+.sidebar-menu-button > span:first-child {
+  flex: 1;
+  text-align: start;
+}
+.sidebar-menu-detail {
+  color: var(--review-muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-menu-button svg {
+  flex: none;
   color: var(--review-muted);
   transition: transform 0.15s;
 }
-.wanted-kind-button[aria-expanded="true"] svg {
+.sidebar-menu-button[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-.wanted-kind > small {
-  color: var(--review-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.wanted-kind .wanted-kind-menu {
-  inset: calc(100% + 4px) -2px auto;
-  width: auto;
+/* The rows' text and tick sit under the box's own text and arrow. */
+.sidebar-menu .sidebar-menu-list {
+  inset: calc(100% + 4px) 0 auto;
   min-width: 0;
-  max-height: none;
+  max-height: 340px;
+  padding: 4px;
+  overflow-y: auto;
+  border-radius: 8px;
 }
-.review-panel .wanted-kind-menu button {
+.review-panel .sidebar-menu-list button {
   display: flex;
+  flex: none;
   justify-content: space-between;
   gap: 12px;
   width: 100%;
   height: auto;
-  min-height: 0;
-  padding: 9px 10px;
-  border-radius: 6px;
+  min-height: 34px;
+  padding: 8px;
+  border-radius: 5px;
   background: transparent;
   text-align: start;
 }
-.review-panel .wanted-kind-menu button:is(:hover, :focus-visible) {
+.review-panel
+  .sidebar-menu-list
+  button:is(:hover, :focus-visible, [aria-checked="true"]) {
+  outline: none;
   background: var(--review-hover);
 }
-.wanted-kind-menu button > svg {
+.sidebar-menu-list button > svg {
   flex: none;
   color: var(--review-accent);
 }
-.wanted-kind-menu button > span {
+.sidebar-menu-list button > span {
   display: grid;
   gap: 2px;
 }
-.wanted-kind-menu strong {
-  font-size: 14px;
+.sidebar-menu-list strong {
+  font-size: 13px;
 }
-.wanted-kind-menu small {
+.sidebar-menu-list small {
   color: var(--review-muted);
   font-size: 12px;
   line-height: 1.35;

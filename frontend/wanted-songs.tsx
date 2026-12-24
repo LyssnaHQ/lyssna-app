@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookmarkCheck,
   BookmarkPlus,
-  Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Link2,
@@ -12,6 +10,7 @@ import {
 import { rpc } from "./bridge";
 import { watchLyssna } from "./review-lock";
 import { SidebarGroup } from "./sidebar-group";
+import { SidebarMenu } from "./sidebar-menu";
 import {
   listedTrack,
   SidebarSong,
@@ -79,108 +78,6 @@ const change = (
     path: `/v1/sync-queue/${path}`,
     body,
   });
-
-/** Picks which kind of wanted song is listed. */
-function WantedKind({
-  choice,
-  total,
-  canMark,
-  onChoice,
-}: {
-  choice: number;
-  total?: number;
-  /** Reviewers also see what they marked as good enough. */
-  canMark: boolean;
-  onChoice: (at: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    root.current
-      ?.querySelector<HTMLElement>('[aria-checked="true"]')
-      ?.focus({ preventScroll: true });
-    const outside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [open]);
-  const close = () => {
-    setOpen(false);
-    button.current?.focus({ preventScroll: true });
-  };
-  const [name, about] = POOLS[choice];
-  return (
-    <div
-      className="wanted-kind"
-      ref={root}
-      onKeyDown={(event) => {
-        if (!open) return;
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          return close();
-        }
-        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-        event.preventDefault();
-        const rows = [
-          ...root.current!.querySelectorAll<HTMLElement>(
-            '[role="menuitemradio"]',
-          ),
-        ];
-        const at = rows.indexOf(document.activeElement as HTMLElement);
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        rows[(at + step + rows.length) % rows.length].focus();
-      }}
-    >
-      <button
-        type="button"
-        ref={button}
-        className="wanted-kind-button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`Show: ${name}`}
-        title={about}
-        onClick={() => setOpen(!open)}
-      >
-        <span>{name}</span>
-        <ChevronDown size={16} aria-hidden="true" />
-      </button>
-      {total !== undefined && (
-        <small>
-          <span>{plural(total, "song")}</span>
-        </small>
-      )}
-      {open && (
-        <div className="sort-menu wanted-kind-menu" role="menu">
-          {POOLS.map(
-            ([name, about], at) =>
-              (at !== MARKED || canMark || choice === MARKED) && (
-                <button
-                  type="button"
-                  key={name}
-                  role="menuitemradio"
-                  aria-checked={choice === at}
-                  aria-label={name}
-                  onClick={() => {
-                    close();
-                    if (choice !== at) onChoice(at);
-                  }}
-                >
-                  <span>
-                    <strong>{name}</strong>
-                    <small>{about}</small>
-                  </span>
-                  {choice === at && <Check size={16} aria-hidden="true" />}
-                </button>
-              ),
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
 /** Songs that still need lyrics, and the ones this person has claimed. */
 export function WantedSongs({
@@ -393,11 +290,16 @@ export function WantedSongs({
           {error || loadError}
         </p>
       )}
-      <WantedKind
-        choice={choice}
-        total={page?.total}
-        canMark={!!me?.can_mark}
-        onChoice={(at) => {
+      <SidebarMenu
+        label="Show"
+        value={choice}
+        detail={page && plural(page.total, "song")}
+        options={POOLS.flatMap(([name, about], value) =>
+          value !== MARKED || me?.can_mark || choice === MARKED
+            ? [{ value, name, about }]
+            : [],
+        )}
+        onChange={(at) => {
           setChoice(at);
           setOffset(0);
           setData((old) => old && { ...old, pools: [] });
