@@ -42,10 +42,10 @@
   text-box: trim-both cap alphabetic;
 }
 
-.sidebar-tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: auto;
+/* Each tab is as wide as its name and count, sharing what is left over. */
+.review-lanes.sidebar-tabs {
+  display: flex;
+  flex-wrap: nowrap;
   gap: 0;
   margin: 0 12px;
 }
@@ -538,3 +538,12 @@
     font-size: 12px;
   }
 }
+  .review-lanes.sidebar-tabs {
+    margin-inline: 4px;
+  }
+  .sidebar-tabs small {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
