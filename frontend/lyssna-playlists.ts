@@ -356,7 +356,10 @@ function save(
   changed();
 }
 
-export function setSpotifyLibrary(account?: string, playlists: Playlist[] = []) {
+export function setSpotifyLibrary(
+  account?: string,
+  playlists: Playlist[] = [],
+) {
   spotify = account;
   library = playlists;
   changed();
@@ -471,7 +474,9 @@ async function sync(
   const listener = spotify;
   const guard = () => {
     if (actingAs())
-      throw new Error("Stop acting as another account to update your playlists.");
+      throw new Error(
+        "Stop acting as another account to update your playlists.",
+      );
     if (
       !listener ||
       spotify !== listener ||
@@ -489,8 +494,7 @@ async function sync(
   if (
     link &&
     (Object.keys(PLAYLIST_KINDS) as PlaylistKind[]).some(
-      (other) =>
-        other !== kind && readPlaylist(account.id, other).id === link,
+      (other) => other !== kind && readPlaylist(account.id, other).id === link,
     )
   )
     throw new Error("That playlist is already used for another type.");
@@ -588,9 +592,10 @@ export function refreshPlaylist(
         save(account.id, kind, { lastRun: started });
     }
   })()
-    .catch(
-      (error): PlaylistResult => ({ tone: "error", message: reason(error) }),
-    )
+    .catch((error): PlaylistResult => ({
+      tone: "error",
+      message: reason(error),
+    }))
     .finally(() => {
       running.delete(key);
       changed();

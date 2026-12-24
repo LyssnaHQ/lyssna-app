@@ -21076,6 +21076,33 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
     };
   });
   await startClient(page);
+  await page.evaluate(() => {
+    const test = (window as any).__clientTest;
+    test.answers = {
+      ...test.answers,
+      parse_lyric_file: {
+        source: "file",
+        instrumental: false,
+        synced: true,
+        lines: [
+          {
+            start_ms: 10000,
+            end_ms: 13000,
+            text: "Come and go",
+            romanization: "",
+            translation: "",
+            background: false,
+            opposite: false,
+            words: ["Come ", "and ", "go"].map((text, index) => ({
+              start_ms: 10000 + index * 1000,
+              end_ms: 11000 + index * 1000,
+              text,
+            })),
+          },
+        ],
+      },
+    };
+  });
   await playLyricTrack(page);
   const button = page.getByRole("button", {
     name: "Lyssna, 1 waiting for review",
