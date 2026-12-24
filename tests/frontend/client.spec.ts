@@ -21763,6 +21763,18 @@ test("an open review downloads its song ahead and splits its buttons evenly", as
     expect(first!.width).toBeCloseTo(second!.width, 0);
     expect(first!.width + second!.width).toBeGreaterThan(whole!.width - 8);
   }
+  const grades = await panel
+    .getByRole("radiogroup", { name: "Quality" })
+    .getByRole("radio")
+    .evaluateAll((pills) =>
+      pills.map((pill) => {
+        const { top, width } = pill.getBoundingClientRect();
+        return { top, width };
+      }),
+    );
+  expect(new Set(grades.map(({ top }) => top)).size).toBe(1);
+  expect(grades[0].width).toBeLessThan(grades[1].width);
+  await panel.screenshot({ path: "target/diagnostics/review-buttons.png" });
 });
 
 test("a review of a song that can't play here isn't claimed", async ({
