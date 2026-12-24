@@ -222,6 +222,7 @@ impl<E: Fn(NativeEvent)> Offline<'_, E> {
                 self.queue.clear_queued();
                 (self.emit)(NativeEvent::QueueChanged);
             }
+            PlayerAction::Prepare(_) => {}
             _ => unavailable(self.emit),
         }
     }

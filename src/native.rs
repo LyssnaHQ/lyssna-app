@@ -1164,6 +1164,7 @@ fn command_kind(action: &PlayerAction) -> Option<&'static str> {
         PlayerAction::RestoreDJ { .. } => "restore-dj",
         PlayerAction::PreparedDJ { .. } => "dj",
         PlayerAction::Enqueue(_) => "enqueue",
+        PlayerAction::Prepare(_) => "prepare",
         _ => return None,
     })
 }
@@ -3124,6 +3125,12 @@ async fn run(
                     diagnostic(&format!("command {kind}"));
                 }
                 if let PlayerAction::PreparedDJ{cancelled,..}=&action && cancelled.load(Ordering::Acquire){continue;}
+                if let PlayerAction::Prepare(uri) = &action {
+                    if let Ok(uri) = librespot_core::SpotifyUri::from_uri(uri) {
+                        local_player.prepare(uri);
+                    }
+                    continue;
+                }
                 if let Some((uri, position)) = preload_selection(&action) {
                     local_player.preload_at(uri, position);
                 }
@@ -3352,7 +3359,7 @@ async fn serve_free(
         tokio::select! {
             Some(request) = metadata.recv() => serve_metadata(session, request),
             Some(request) = playlists.recv() => serve_playlist(session, request),
-            Some(_) = commands.recv() => emit(NativeEvent::ControlError(FREE_PLAYBACK.into())),
+            Some(action) = commands.recv() => if !matches!(action, PlayerAction::Prepare(_)) { emit(NativeEvent::ControlError(FREE_PLAYBACK.into())) },
             _ = &mut *stopped => break false,
             _ = session_watch.tick(), if session.is_invalid() => {
                 diagnostic("free account session closed by Spotify");

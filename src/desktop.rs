@@ -12911,6 +12911,17 @@ async fn track_restriction(
         .map_err(error)
 }
 
+/// Downloads a song about to be played so it starts at once.
+#[tauri::command]
+fn prepare_song(state: State<'_, Desktop>, uri: String) -> std::result::Result<(), String> {
+    if !uri.starts_with("spotify:track:") || lock(&state.0.soloist_device).map_err(error)?.is_some()
+    {
+        return Ok(());
+    }
+    let _ = signed_in_controls(&state)?.send(PlayerAction::Prepare(uri));
+    Ok(())
+}
+
 #[tauri::command]
 async fn resolve_review_youtube_music(
     track: Track,
@@ -14178,6 +14189,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             resolve_track,
             resolve_review_youtube_music,
             track_restriction,
+            prepare_song,
             user_profile,
             follow_user,
             playlist_privacy,

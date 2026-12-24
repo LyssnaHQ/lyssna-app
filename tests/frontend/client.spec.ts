@@ -21645,8 +21645,8 @@ test("reviewers ignore submissions for good with a reason", async ({
 });
 
 const REVIEW_ID = "0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44";
-async function openPendingReview(page: Page) {
-  await page.addInitScript((id) => {
+async function openPendingReview(page: Page, song = "0123456789abcdefghijkl") {
+  await page.addInitScript(({ id, song }) => {
     const host = window as any;
     host.__lyssnaAccount = { id: "me", role: "reviewer" };
     const submission = {
@@ -21660,7 +21660,7 @@ async function openPendingReview(page: Page) {
       submitter_tier: 1,
       status: "pending",
       proposed_links: [
-        { platform: "spotify", external_id: "0123456789abcdefghijkl" },
+        { platform: "spotify", external_id: song },
       ],
       major_rewrite: false,
       light_review: false,
@@ -21692,7 +21692,7 @@ async function openPendingReview(page: Page) {
       if (path.endsWith("/ttml")) return "<tt></tt>";
       return submission;
     };
-  }, REVIEW_ID);
+  }, { id: REVIEW_ID, song });
 }
 const lockCalls = (page: Page) =>
   page.evaluate(() => (window as any).__lockCalls);
@@ -21727,6 +21727,44 @@ async function pickReview(page: Page) {
   return panel;
 }
 
+const preparedSongs = (page: Page) =>
+  page.evaluate(() =>
+    (window as any).__clientTest.commands
+      .filter((entry: any) => entry.command === "prepare_song")
+      .map((entry: any) => entry.args.uri),
+  );
+
+test("an open review downloads its song ahead and splits its buttons evenly", async ({
+  page,
+}) => {
+  await openPendingReview(page, "abcdefghijkl0123456789");
+  await startClient(page);
+  const panel = await pickReview(page);
+  await expect
+    .poll(() => preparedSongs(page))
+    .toEqual(["spotify:track:abcdefghijkl0123456789"]);
+  await panel.evaluate((node) => {
+    node.closest<HTMLElement>("aside")!.style.width = "480px";
+  });
+  for (const [left, right] of [
+    [/^Play(ing| song)$/, "Open in editor"],
+    ["Approve", "Fix and approve"],
+  ] as const) {
+    const row = panel.locator(".review-buttons").filter({
+      has: page.getByRole("button", { name: right, exact: true }),
+    });
+    const [whole, first, second] = await Promise.all(
+      [
+        row,
+        row.getByRole("button", { name: left, exact: true }),
+        row.getByRole("button", { name: right, exact: true }),
+      ].map((part) => part.boundingBox()),
+    );
+    expect(first!.width).toBeCloseTo(second!.width, 0);
+    expect(first!.width + second!.width).toBeGreaterThan(whole!.width - 8);
+  }
+});
+
 test("a review of a song that can't play here isn't claimed", async ({
   page,
 }) => {
@@ -21742,6 +21780,7 @@ test("a review of a song that can't play here isn't claimed", async ({
   );
   await expect(panel.getByRole("button", { name: /^Play(ing| song)$/ })).toBeDisabled();
   expect(await lockCalls(page)).toEqual([]);
+  expect(await preparedSongs(page)).toEqual([]);
   await panel.getByRole("button", { name: "Review this" }).click();
   await expect.poll(() => lockCalls(page)).toEqual(["post"]);
 });

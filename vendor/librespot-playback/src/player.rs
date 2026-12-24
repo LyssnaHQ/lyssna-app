@@ -243,6 +243,7 @@ enum PlayerCommand {
         position_ms: u32,
     },
     Warm(Vec<SpotifyUri>),
+    Prepare(SpotifyUri),
     SetNarration {
         track_id: SpotifyUri,
         narration: Option<Narration>,
@@ -760,6 +761,12 @@ impl Player {
         }
     }
 
+    /// Downloads a song likely to be picked next without touching the queue's
+    /// preloaded song.
+    pub fn prepare(&self, track: SpotifyUri) {
+        self.command(PlayerCommand::Prepare(track));
+    }
+
     /// Gives a track the DJ lines to speak around it the next time it loads,
     /// or takes them away. Send it before the `load` or `preload` it is for.
     pub fn set_narration(&self, track_id: SpotifyUri, narration: Option<Narration>) {
@@ -1181,6 +1188,25 @@ struct PlayerTrackLoader {
     normalise_as_album: bool,
 }
 
+/// The decoder reads an Ogg file's end before its first sound, so that part
+/// comes first; streaming mode then downloads the rest.
+fn download_ahead(mut file: AudioFile) -> io::Result<AudioFile> {
+    const PART: usize = 128 * 1024;
+    let controller = file
+        .get_stream_loader_controller()
+        .map_err(io::Error::other)?;
+    let start = (controller.len() as u64).saturating_sub(PART as u64);
+    file.seek(SeekFrom::Start(start))?;
+    io::copy(&mut file, &mut io::sink())?;
+    file.seek(SeekFrom::Start(0))?;
+    controller.set_stream_mode();
+    // The downloader sleeps until asked for something.
+    controller
+        .fetch_next_and_wait(PART, PART)
+        .map_err(io::Error::other)?;
+    Ok(file)
+}
+
 impl PlayerTrackLoader {
     async fn find_available_alternative(&self, audio_item: AudioItem) -> Option<AudioItem> {
         if let Err(e) = audio_item.availability {
@@ -1396,7 +1422,7 @@ impl PlayerTrackLoader {
     /// Opens a song's audio ahead of a skip to it. Spotify's servers can
     /// take seconds to send a file's first bytes, which a skip to an
     /// unprepared song otherwise waits on.
-    async fn warm(&self, track_uri: SpotifyUri) {
+    async fn warm(&self, track_uri: SpotifyUri, whole: bool) {
         if !matches!(track_uri, SpotifyUri::Track { .. })
             || crate::downloads::downloaded(&track_uri).is_some()
         {
@@ -1414,6 +1440,14 @@ impl PlayerTrackLoader {
         if let Ok(file) = AudioFile::open(&self.session, file_id, bytes_per_second).await
             && !file.is_cached()
         {
+            let file = if whole {
+                match tokio::task::spawn_blocking(move || download_ahead(file)).await {
+                    Ok(Ok(file)) => file,
+                    _ => return,
+                }
+            } else {
+                file
+            };
             self.load_cache
                 .warm_files
                 .insert(file_id, file, Instant::now());
@@ -2863,9 +2897,15 @@ impl PlayerInternal {
                 let loader = self.track_loader();
                 self.session.spawn(async move {
                     for track in tracks {
-                        loader.warm(track).await;
+                        loader.warm(track, false).await;
                     }
                 });
+            }
+
+            PlayerCommand::Prepare(track) => {
+                let loader = self.track_loader();
+                self.session
+                    .spawn(async move { loader.warm(track, true).await });
             }
 
             PlayerCommand::Seek(position_ms) => self.handle_command_seek(position_ms)?,
@@ -3216,6 +3256,7 @@ impl fmt::Debug for PlayerCommand {
                 .field(&track_id)
                 .field(&position_ms)
                 .finish(),
+            PlayerCommand::Prepare(track) => f.debug_tuple("Prepare").field(&track).finish(),
             PlayerCommand::Warm(tracks) => f.debug_tuple("Warm").field(&tracks).finish(),
             PlayerCommand::Play => f.debug_tuple("Play").finish(),
             PlayerCommand::Pause => f.debug_tuple("Pause").finish(),

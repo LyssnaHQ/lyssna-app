@@ -671,6 +671,10 @@ export const playbackLimit = (uri: string) =>
     () => undefined,
   );
 
+/** Downloads a song ahead of Play. */
+export const prepareSong = (uri: string) =>
+  rpc("prepare_song", { uri }).catch(() => {});
+
 /** Approved lyrics go live, so the app drops its saved answers for the song. */
 export async function reviewPublished(submission: ReviewSubmission) {
   const track = await reviewSong(submission);

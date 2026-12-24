@@ -29,6 +29,7 @@ import {
   editKinds,
   isReviewDecision,
   playbackLimit,
+  prepareSong,
   reviewComments,
   reviewPlayback,
   reviewPublished,
@@ -638,6 +639,16 @@ function ReviewDetail({
   const restriction = checked?.limit
     ? PLAYBACK_LIMITS[checked.limit]
     : undefined;
+  const prepare =
+    submission.status === "pending" &&
+    checked?.limit === null &&
+    !playingIt &&
+    uri?.startsWith("spotify:")
+      ? uri
+      : undefined;
+  useEffect(() => {
+    if (prepare) void prepareSong(prepare);
+  }, [prepare]);
   const unclaimed =
     submission.status !== "pending"
       ? undefined

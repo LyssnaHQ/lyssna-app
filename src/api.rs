@@ -532,6 +532,7 @@ impl Spotify {
             PlayerAction::RemoveFromQueue(_) | PlayerAction::ClearQueue => {
                 anyhow::bail!(QUEUE_EDIT_LOCAL)
             }
+            PlayerAction::Prepare(_) => return Ok(()),
             PlayerAction::HostJam(_) => anyhow::bail!("Only this computer's player hosts a Jam"),
             PlayerAction::Transfer(id) => {
                 self.request(
@@ -708,6 +709,8 @@ pub enum PlayerAction {
     SkipTo(String),
     Previous,
     Seek(u64),
+    /// Download a song likely to be played next, leaving playback alone.
+    Prepare(String),
     Volume(u8),
     Shuffle(bool),
     Repeat(String),
