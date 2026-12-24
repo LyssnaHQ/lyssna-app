@@ -21649,6 +21649,94 @@ test("a reviewer restores a line from an earlier version", async ({ page }) => {
   expect(await page.evaluate(() => (window as any).__released)).toBe(0);
 });
 
+test("shortcodes become emoji in replies and history shows before Lyssna answers", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.__lyssnaAccount = { id: "me", role: "reviewer" };
+    const sync = (id: string, title: string, hours: number, more = {}) => ({
+      id,
+      song_id: `song-${id}`,
+      song_title: title,
+      kind: "new",
+      submitter_id: "u2",
+      submitter_name: "newcomer",
+      submitter_tier: 1,
+      status: "approved",
+      decided_by: "u4",
+      proposed_links: [],
+      submitted_at: "2026-12-01T10:00:00Z",
+      decided_at: new Date(Date.now() - hours * 3600_000).toISOString(),
+      ...more,
+    });
+    const mine = sync("m1", "Otonoke", 5, {
+      submitter_id: "me",
+      status: "changes_requested",
+      decision_note: "Line two starts early.",
+    });
+    host.__sent = [];
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (path.startsWith("/v1/me/submissions")) return [mine];
+      if (path.startsWith("/v1/me/notifications"))
+        return {
+          entries: [
+            {
+              id: "n1",
+              kind: "submission.reply",
+              payload: { submission_id: "old" },
+              read: true,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        };
+      if (path.startsWith("/v1/submissions?status=all"))
+        return host.__hold
+          ? new Promise(() => {})
+          : [
+              sync("new", "Idol", 1),
+              sync("old", "Lucid Dreams", 90, { status: "changes_requested" }),
+            ];
+      if (path.endsWith("/comments") && method === "post") {
+        host.__sent.push(body.body);
+        return { id: "c1", author_id: "me", body: body.body };
+      }
+      if (path.endsWith("/comments")) return [];
+      if (path.endsWith("/timeline")) return { events: [] };
+      if (path.startsWith("/v1/submissions/m1")) return mine;
+      return path.startsWith("/v1/queue") ? [] : null;
+    };
+  });
+  await startClient(page);
+  const open = page.getByRole("button", { name: /^Lyssna(, |$)/ });
+  await open.click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  await panel.getByRole("tab", { name: /History/ }).click();
+  const rows = panel.getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("Lucid Dreams");
+  await page.evaluate(() => ((window as any).__hold = true));
+  await panel.getByRole("button", { name: "Close Lyssna" }).click();
+  await open.click();
+  await expect(rows).toHaveCount(2);
+
+  await panel.getByRole("tab", { name: /Your syncs/ }).click();
+  await panel.getByRole("button", { name: /Otonoke/ }).click();
+  const reply = panel.getByRole("textbox");
+  await reply.click();
+  await reply.pressSequentially("Fixed at 0:42 :fire:");
+  await expect(reply).toHaveValue("Fixed at 0:42 🔥");
+  await reply.pressSequentially(" :rocke");
+  await expect(page.getByRole("listbox", { name: "Emoji" })).toBeVisible();
+  await reply.press("Enter");
+  await expect(reply).toHaveValue("Fixed at 0:42 🔥 🚀");
+  expect(await page.evaluate(() => (window as any).__sent)).toEqual([]);
+  await reply.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__sent))
+    .toEqual(["Fixed at 0:42 🔥 🚀"]);
+});
+
 test("review history filters decisions and opens older comments at their timestamps", async ({
   page,
 }) => {

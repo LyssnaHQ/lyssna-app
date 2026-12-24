@@ -1,0 +1,43 @@
+.emoji-menu {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  max-height: var(--popover-available-height);
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid light-dark(#00000026, #ffffff24);
+  border-radius: 10px;
+  color: light-dark(#141414, #fff);
+  background: light-dark(#fff, #242424);
+  box-shadow: 0 6px 20px #0006;
+  list-style: none;
+}
+.emoji-menu li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.emoji-menu li:is(:hover, [aria-selected="true"]) {
+  background: light-dark(#00000014, #ffffff1f);
+}
+.emoji-menu i {
+  width: 22px;
+  font-size: 17px;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+}
+.emoji-menu span {
+  overflow: clip;
+  overflow-clip-margin: 6px;
+  font-size: 13px;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

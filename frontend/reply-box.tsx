@@ -1,4 +1,5 @@
 import { SendHorizontal } from "lucide-react";
+import { EmojiField } from "./emoji-field";
 import { NOTE_LIMIT } from "./review-draft-storage";
 import "./lyssna-sidebar.css";
 
@@ -20,14 +21,14 @@ export function ReplyBox({
 }) {
   return (
     <div className="reply-box">
-      <textarea
+      <EmojiField
         aria-label={label}
         placeholder={placeholder}
         rows={1}
         maxLength={NOTE_LIMIT}
         value={value}
         readOnly={sending}
-        onChange={(event) => onChange(event.target.value)}
+        onText={onChange}
         onKeyDown={(event) => {
           if (
             event.key !== "Enter" ||

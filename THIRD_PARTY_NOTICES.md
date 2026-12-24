@@ -568,6 +568,10 @@ The Apple, Android, Linux and PlayStation marks on device icons in `frontend/dev
 
 The Settings footer uses the official [Discord symbol](https://discord.com/branding) and [Ko-fi cup](https://more.ko-fi.com/brand-assets) as link icons, with custom outlines for their idle states, in `frontend/footer-logos`. The marks belong to their respective owners.
 
+## emojibase-data 18.0.0
+
+The emoji names in `frontend/emoji-names.json` come from the iamcal shortcodes in [emojibase-data](https://github.com/milesj/emojibase) by Miles Johnson, released under the MIT License. Copyright (c) 2017-2019 Miles Johnson.
+
 ## country-flag-icons 1.6.20
 
 The New Year world countdown shows city flags from [country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons) by catamphetamine, released under the MIT License. Copyright (c) 2020 @catamphetamine.

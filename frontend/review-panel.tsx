@@ -76,6 +76,7 @@ import {
   who,
 } from "./review-queue";
 import { ReviewVersions } from "./review-versions";
+import { EmojiField } from "./emoji-field";
 import { ReplyBox } from "./reply-box";
 import { SubmissionHead } from "./submission-head";
 import { SyncFeedback } from "./sync-feedback";
@@ -366,8 +367,8 @@ export function ReviewPanel({
       {reviewer && visited.includes("history") && (
         <ReviewHistory
           active={shows("history")}
-          revision={revision}
           account={account}
+          revision={revision}
           onPick={review}
         />
       )}
@@ -403,7 +404,7 @@ export function ReviewPanel({
           }}
           onDecided={(message, approved) => {
             refresh();
-            if (approved) notify(message);
+            if (approved) notify(message, false, true);
             if (!panel.current) {
               if (remembered.picked?.id === picked.id) {
                 remembered.picked = undefined;
@@ -790,7 +791,7 @@ function ReviewDetail({
         ? `Your corrections are saved. Approve to publish them. ${error}`
         : String(error);
       setDecisionError(message);
-      notify(message, true);
+      notify(message, true, true);
     } finally {
       setBusy(false);
     }
@@ -810,7 +811,7 @@ function ReviewDetail({
         setReply("");
       }
     } catch (error) {
-      notify(String(error), true);
+      notify(String(error), true, true);
     } finally {
       setSending(false);
     }
@@ -912,14 +913,14 @@ function ReviewDetail({
             : submission.client?.kind === "app" &&
               submission.client.name &&
               ` · via ${submission.client.name}`}
-        </p>
-        {decisionLabel(submission.status) && (
           {playback?.matched && (
             <>
               <br />
               Matched on Spotify by ISRC {playback.isrc}
             </>
           )}
+        </p>
+        {decisionLabel(submission.status) && (
           <p className="submission-status" data-decision={submission.status}>
             {[
               decisionLabel(submission.status),
@@ -1211,8 +1212,8 @@ function ReviewDetail({
               </div>
             </>
           )}
-          <textarea
-            ref={noteField}
+          <EmojiField
+            fieldRef={noteField}
             value={note}
             placeholder={
               outcome === "request-changes"
@@ -1221,8 +1222,8 @@ function ReviewDetail({
             }
             aria-label="Decision note"
             maxLength={NOTE_LIMIT}
-            onChange={(event) => {
-              updateDecision({ note: event.target.value });
+            onText={(note) => {
+              updateDecision({ note });
               setQuoteTooLong(false);
             }}
             onDragOver={(event) => {
