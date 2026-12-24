@@ -309,15 +309,20 @@ pub fn clear_song_sources() -> Result<()> {
 /// Asks one lyrics source by name; shared by the threads asking each.
 pub type SourceFetch = Arc<dyn Fn(&str) -> Result<Lyrics> + Send + Sync>;
 
-/// Queries every enabled source at once, then picks in the chosen order: the
-/// first timed result wins, by line or by word; otherwise the first plain
-/// one. Once a preferred source (Lyssna, Apple) has lyrics, LRCLIB is not
-/// consulted, and Apple Music timed by line gives way to word-synced
-/// lrc.red (see `settle`).
-pub fn fetch_best(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
+/// Shown line-synced lyrics while word-synced ones may still come, and asked
+/// with `None` as the wait goes on; `false` ends the wait.
+pub type Watch<'a> = &'a mut dyn FnMut(Option<&Lyrics>) -> bool;
+
+/// How long line-synced lyrics wait for another source's word sync. Answers
+/// after that are saved, so the song has them next time.
+const WORD_WAIT: Duration = Duration::from_secs(5);
+
+/// Queries every enabled source at once and takes the best timing any has:
+/// word by word, then by line, then plain. The chosen order settles ties.
+pub fn fetch_best(sources: &[String], fetch: SourceFetch, watch: Watch) -> Result<Lyrics> {
     // Answers arrive as each source replies. A pick is made once every
     // source ahead of it has answered, so a slow source further down never
-    // holds back lyrics already found; it finishes on its own.
+    // holds back word-synced lyrics; it finishes on its own.
     let (sender, answers) = std::sync::mpsc::channel();
     for (index, source) in sources.iter().enumerate() {
         let (sender, fetch, source) = (sender.clone(), fetch.clone(), source.clone());
@@ -329,25 +334,45 @@ pub fn fetch_best(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
     }
     drop(sender);
     let mut results: Vec<Option<Result<Lyrics>>> = sources.iter().map(|_| None).collect();
-    while let Ok((index, result)) = answers.recv() {
-        results[index] = Some(result);
-        if let Some(pick) = early_pick(sources, &results) {
-            return Ok(pick);
+    let mut shown: Option<std::time::Instant> = None;
+    loop {
+        match answers.recv_timeout(Duration::from_millis(100)) {
+            Ok((index, result)) => results[index] = Some(result),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if let Some(pick) = settled(sources, &results, 3) {
+            return Ok(pick.clone());
+        }
+        if results.iter().all(Option::is_some) {
+            break;
+        }
+        match shown {
+            Some(since) if since.elapsed() >= WORD_WAIT || !watch(None) => break,
+            Some(_) => {}
+            None => {
+                if let Some(pick) = settled(sources, &results, 2) {
+                    if !watch(Some(pick)) {
+                        break;
+                    }
+                    shown = Some(std::time::Instant::now());
+                }
+            }
         }
     }
     pick_best(sources, &results)
 }
 
-/// Checks local cached sources sequentially on the caller's thread without
-/// spawning OS threads, returning as soon as an early pick is settled.
+/// Checks saved answers one after another on the caller's thread, stopping at
+/// the first word-synced one.
 pub fn fetch_best_local(sources: &[String], fetch: SourceFetch) -> Result<Lyrics> {
     let mut results: Vec<Option<Result<Lyrics>>> = sources.iter().map(|_| None).collect();
     for (index, source) in sources.iter().enumerate() {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(source)))
             .unwrap_or_else(|_| Err(anyhow!("Lyrics source failed")));
         results[index] = Some(result);
-        if let Some(pick) = early_pick(sources, &results) {
-            return Ok(pick);
+        if let Some(pick) = settled(sources, &results, 3) {
+            return Ok(pick.clone());
         }
     }
     pick_best(sources, &results)
@@ -379,9 +404,7 @@ fn pick_best_timing(sources: &[String], results: Vec<Option<Result<Lyrics>>>) ->
     for (source, result) in sources.iter().zip(results) {
         match result {
             Some(Ok(lyrics)) if lyrics.instrumental && source == "lyssna" => return Ok(lyrics),
-            Some(Ok(lyrics)) if !lyrics.instrumental && usable(source, &lyrics) => {
-                found.push(lyrics)
-            }
+            Some(Ok(lyrics)) if !lyrics.instrumental && quality(&lyrics) > 0 => found.push(lyrics),
             Some(Err(error)) if unreachable(&error) => failure = Some(error.to_string()),
             _ => {}
         }
@@ -396,117 +419,52 @@ fn pick_best_timing(sources: &[String], results: Vec<Option<Result<Lyrics>>>) ->
     }
 }
 
-/// Whether the source is one whose lyrics stop LRCLIB counting.
-fn preferred_source(source: &str) -> bool {
-    matches!(source, "lyssna" | "apple")
-}
-
-/// Timed lyrics, by line or by word, rank alike, so the source order
-/// decides between them; plain lyrics rank below.
-fn rank(lyrics: &Lyrics) -> u8 {
-    quality(lyrics).min(2)
-}
-
-fn usable(_source: &str, lyrics: &Lyrics) -> bool {
-    rank(lyrics) > 0
-}
-
-/// The usable lyrics a source answered with: `None` while it hasn't
-/// answered, `Some(None)` when it had none.
-fn answer<'a>(
-    sources: &[String],
-    results: &'a [Option<Result<Lyrics>>],
-    source: &str,
-) -> Option<Option<&'a Lyrics>> {
-    let index = sources.iter().position(|known| known == source)?;
-    let result = results[index].as_ref()?;
-    Some(result.as_ref().ok().filter(|lyrics| usable(source, lyrics)))
-}
-
-/// Apple Music timed only by line gives way to word-synced lrc.red,
-/// wherever lrc.red is listed. `None` while its answer is still to come.
-fn settle<'a>(
-    sources: &[String],
-    results: &'a [Option<Result<Lyrics>>],
-    source: &str,
-    pick: &'a Lyrics,
-) -> Option<&'a Lyrics> {
-    let other = match source {
-        "apple" if quality(pick) < 3 => "lrcred",
-        _ => return Some(pick),
-    };
-    if !sources.iter().any(|known| known == other) {
-        return Some(pick);
+/// How a source's lyrics rank. Only Lyssna's word that a song is
+/// instrumental outranks another source's lyrics.
+fn rank(source: &str, lyrics: &Lyrics) -> u8 {
+    if lyrics.instrumental && source != "lyssna" {
+        1
+    } else {
+        quality(lyrics)
     }
-    Some(match answer(sources, results, other)? {
-        Some(lyrics) if quality(lyrics) == 3 => lyrics,
-        _ => pick,
-    })
 }
 
-/// The first timed pick in order, once every answer it depends on is in.
-fn early_pick(sources: &[String], results: &[Option<Result<Lyrics>>]) -> Option<Lyrics> {
-    let mut best: Option<(&str, &Lyrics)> = None;
-    let mut preferred = false;
+/// The first answer in order ranked `least` or higher, once every source
+/// ahead of it has answered.
+fn settled<'a>(
+    sources: &[String],
+    results: &'a [Option<Result<Lyrics>>],
+    least: u8,
+) -> Option<&'a Lyrics> {
     for (source, result) in sources.iter().zip(results) {
-        if preferred && source == "lrclib" {
-            continue;
-        }
-        // An earlier source has not answered yet.
-        let result = result.as_ref()?;
-        let Ok(lyrics) = result else { continue };
-        if !usable(source, lyrics) {
-            continue;
-        }
-        if preferred_source(source) {
-            preferred = true;
-        }
-        let score = rank(lyrics);
-        if best.is_none_or(|(_, known)| score > rank(known)) {
-            best = Some((source, lyrics));
-        }
-        if score == 2
-            && let Some((source, pick)) = best
+        if let Ok(lyrics) = result.as_ref()?
+            && rank(source, lyrics) >= least
         {
-            return settle(sources, results, source, pick).cloned();
+            return Some(lyrics);
         }
     }
     None
 }
 
-/// The pick once every source has answered.
+/// The best of the sources that answered.
 fn pick_best(sources: &[String], results: &[Option<Result<Lyrics>>]) -> Result<Lyrics> {
-    let mut best: Option<(&str, &Lyrics)> = None;
+    let mut best: Option<(u8, &Lyrics)> = None;
     let mut failure: Option<String> = None;
-    let mut preferred = false;
     for (source, result) in sources.iter().zip(results) {
-        if preferred && source == "lrclib" {
-            continue;
-        }
-        let lyrics = match result {
-            Some(Ok(lyrics)) => lyrics,
-            Some(Err(error)) => {
-                // Only an unreachable source is worth reporting; the rest
-                // simply had no lyrics.
-                if unreachable(error) {
-                    failure = Some(error.to_string());
+        match result {
+            Some(Ok(lyrics)) => {
+                let score = rank(source, lyrics);
+                if score > best.map_or(0, |(known, _)| known) {
+                    best = Some((score, lyrics));
                 }
-                continue;
             }
-            None => continue,
-        };
-        if !usable(source, lyrics) {
-            continue;
-        }
-        if preferred_source(source) {
-            preferred = true;
-        }
-        if best.is_none_or(|(_, known)| rank(lyrics) > rank(known)) {
-            best = Some((source, lyrics));
+            // Only an unreachable source is worth reporting; the rest
+            // simply had no lyrics.
+            Some(Err(error)) if unreachable(error) => failure = Some(error.to_string()),
+            _ => {}
         }
     }
-    best.and_then(|(source, pick)| settle(sources, results, source, pick))
-        .cloned()
+    best.map(|(_, lyrics)| lyrics.clone())
         .ok_or_else(|| match failure {
             Some(message) => Unreachable(message).into(),
             None => anyhow!(NO_LYRICS),
@@ -1033,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn first_timed_source_in_order_wins() {
+    fn the_best_timing_wins_and_order_settles_ties() {
         let order: Vec<String> = ["lyssna", "apple", "lrclib"].map(String::from).to_vec();
         let pick = |lyssna: Lyrics, apple: Lyrics| {
             fetch_best(
@@ -1041,26 +999,32 @@ mod tests {
                 Arc::new(move |source: &str| match source {
                     "lyssna" => Ok(lyssna.clone()),
                     "apple" => Ok(apple.clone()),
-                    _ => Ok(timed(true, true)),
+                    _ => Ok(by_line("lrclib")),
                 }),
+                &mut |_| true,
             )
             .unwrap()
         };
-        // Line-synced Lyssna, listed first, beats word-synced Apple Music.
-        assert!(
-            pick(timed(false, true), timed(true, true)).lines[0]
-                .words
-                .is_empty()
+        let instrumental = |source: &str| Lyrics {
+            instrumental: true,
+            source: source.into(),
+            ..Lyrics::default()
+        };
+        let (word, line) = (|id| gapped(id, 0), by_line);
+        assert_eq!(pick(line("lyssna"), word("apple")).source, "apple");
+        assert_eq!(pick(word("lyssna"), word("apple")).source, "lyssna");
+        assert_eq!(pick(line("lyssna"), line("apple")).source, "lyssna");
+        assert_eq!(
+            pick(timed(false, false), Lyrics::default()).source,
+            "lrclib"
         );
-        // Timed Apple Music beats plain Lyssna.
-        assert!(pick(timed(false, false), timed(true, true)).synced);
-        // A preferred source's answer stops LRCLIB being used.
-        assert!(
-            pick(timed(false, true), Lyrics::default()).lines[0]
-                .words
-                .is_empty()
+        assert!(pick(instrumental("lyssna"), word("apple")).instrumental);
+        assert_eq!(pick(line("lyssna"), instrumental("apple")).source, "lyssna");
+        let failing = fetch_best(
+            &order,
+            Arc::new(|_: &str| Err(anyhow!("down"))),
+            &mut |_| true,
         );
-        let failing = fetch_best(&order, Arc::new(|_: &str| Err(anyhow!("down"))));
         assert!(failing.is_err());
     }
 
@@ -1076,6 +1040,7 @@ mod tests {
                 }
                 Ok(timed(true, true))
             }),
+            &mut |_| true,
         )
         .unwrap();
         assert!(!pick.lines[0].words.is_empty());
@@ -1106,9 +1071,13 @@ mod tests {
     #[test]
     fn missing_lyrics_differ_from_unreachable_sources() {
         let order: Vec<String> = ["lrcred", "apple"].map(String::from).to_vec();
-        let missing = fetch_best(&order, Arc::new(|_: &str| Err(anyhow!("No match"))))
-            .err()
-            .unwrap();
+        let missing = fetch_best(
+            &order,
+            Arc::new(|_: &str| Err(anyhow!("No match"))),
+            &mut |_| true,
+        )
+        .err()
+        .unwrap();
         assert_eq!(missing.to_string(), NO_LYRICS);
         assert!(!unreachable(&missing));
         let offline = fetch_best(
@@ -1117,6 +1086,7 @@ mod tests {
                 "lrcred" => Err(Unreachable("lrc.red is unreachable".into()).into()),
                 _ => Err(anyhow!("No match")),
             }),
+            &mut |_| true,
         )
         .err()
         .unwrap();
@@ -1130,35 +1100,26 @@ mod tests {
         lyrics
     }
 
-    fn pick_between(order: &[&str], apple: Lyrics, lrc_red: Lyrics) -> String {
-        let order: Vec<String> = order.iter().map(|id| (*id).to_owned()).collect();
-        fetch_best(
-            &order,
-            Arc::new(move |source: &str| match source {
-                "apple" => Ok(apple.clone()),
-                "lrcred" => Ok(lrc_red.clone()),
-                _ => Ok(by_line(source)),
-            }),
-        )
-        .unwrap()
-        .source
-    }
-
     #[test]
-    fn line_synced_apple_gives_way_to_word_synced_lrc_red() {
-        let order = ["apple", "spotify", "lrcred"];
-        assert_eq!(
-            pick_between(&order, gapped("apple", 0), gapped("lrcred", 0)),
-            "apple"
-        );
-        assert_eq!(
-            pick_between(&order, by_line("apple"), gapped("lrcred", 0)),
-            "lrcred"
-        );
-        assert_eq!(
-            pick_between(&order, by_line("apple"), by_line("lrcred")),
-            "apple"
-        );
+    fn line_synced_lyrics_show_while_a_word_sync_is_awaited() {
+        let order = ["apple", "lrcred"].map(String::from);
+        let fetch: SourceFetch = Arc::new(|source: &str| {
+            if source == "lrcred" {
+                std::thread::sleep(Duration::from_millis(400));
+                return Ok(gapped(source, 0));
+            }
+            Ok(by_line(source))
+        });
+        let mut shown = Vec::new();
+        let pick = fetch_best(&order, fetch.clone(), &mut |lyrics| {
+            shown.extend(lyrics.map(|lyrics| lyrics.source.clone()));
+            true
+        });
+        assert_eq!(pick.unwrap().source, "lrcred");
+        assert_eq!(shown, ["apple"]);
+        // A newer song ends the wait with what there is.
+        let pick = fetch_best(&order, fetch, &mut |lyrics| lyrics.is_some());
+        assert_eq!(pick.unwrap().source, "apple");
     }
 
     #[test]
@@ -1174,7 +1135,7 @@ mod tests {
     }
 
     #[test]
-    fn apple_never_replaces_lyssna_lyrics() {
+    fn apple_never_replaces_word_synced_lyssna_lyrics() {
         let order: Vec<String> = ["lyssna", "apple"].map(String::from).to_vec();
         let started = std::time::Instant::now();
         let pick = fetch_best(
@@ -1185,6 +1146,7 @@ mod tests {
                 }
                 Ok(gapped(source, 0))
             }),
+            &mut |_| true,
         )
         .unwrap();
         assert_eq!(pick.source, "lyssna");

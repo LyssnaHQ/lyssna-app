@@ -422,7 +422,18 @@ pub fn fetch(
     track: &Track,
     native: &crate::native::NativeControls,
 ) -> Result<Lyrics> {
-    fetch_from(client, track, native, true)
+    fetch_watched(client, track, native, &mut |_| true)
+}
+
+/// `fetch`, telling `watch` of lyrics worth showing while better ones may
+/// still come.
+pub fn fetch_watched(
+    client: &Client,
+    track: &Track,
+    native: &crate::native::NativeControls,
+    watch: crate::lyric_sources::Watch,
+) -> Result<Lyrics> {
+    fetch_from(client, track, native, true, watch)
 }
 
 /// The best lyrics already on disk, in the chosen source order, without any
@@ -432,7 +443,7 @@ pub fn cached(
     track: &Track,
     native: &crate::native::NativeControls,
 ) -> Option<Lyrics> {
-    fetch_from(client, track, native, false).ok()
+    fetch_from(client, track, native, false, &mut |_| true).ok()
 }
 
 fn fetch_from(
@@ -440,6 +451,7 @@ fn fetch_from(
     track: &Track,
     native: &crate::native::NativeControls,
     network: bool,
+    watch: crate::lyric_sources::Watch,
 ) -> Result<Lyrics> {
     let root = data_dir()?.join("lyrics");
     let key = track_key(track);
@@ -471,6 +483,7 @@ fn fetch_from(
         root,
         key,
         SourcePick::Shown { network },
+        watch,
     )
 }
 
@@ -489,6 +502,7 @@ pub fn from_sources(
         root,
         track_key(track),
         SourcePick::BestTiming,
+        &mut |_| true,
     )
 }
 
@@ -521,6 +535,7 @@ pub fn apple_songwriters(
                 root.join("lyrics"),
                 track_key(track),
                 SourcePick::Apple,
+                &mut |_| true,
             )
         })
         .map(|lyrics| lyrics.songwriters)
@@ -534,6 +549,7 @@ fn fetch_sources(
     root: std::path::PathBuf,
     key: String,
     pick: SourcePick,
+    watch: crate::lyric_sources::Watch,
 ) -> Result<Lyrics> {
     let network = match pick {
         SourcePick::Shown { network } => network,
@@ -643,9 +659,9 @@ fn fetch_sources(
                 });
         return crate::lyric_sources::fetch_best_timing(&order, fetch);
     }
-    let pick_sources = |order: &[String]| {
+    let mut pick_sources = |order: &[String]| {
         if network {
-            crate::lyric_sources::fetch_best(order, fetch.clone())
+            crate::lyric_sources::fetch_best(order, fetch.clone(), &mut *watch)
         } else {
             crate::lyric_sources::fetch_best_local(order, fetch.clone())
         }

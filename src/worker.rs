@@ -526,16 +526,20 @@ impl Worker {
             // The song whose saved lyrics are showing: a failed refresh
             // must not replace them with an error.
             let mut showing_cached = None;
+            // How well timed those are: a refresh only shows better ones early.
+            let mut showing_quality = 0;
             // Commands read ahead while checking for a newer song.
             let mut pending = std::collections::VecDeque::new();
             while let Some(command) = pending.pop_front().or_else(|| receive_lyrics.recv().ok()) {
                 let (track, result) = match command {
                     LyricCommand::Cached(track) => {
                         showing_cached = None;
+                        showing_quality = 0;
                         let Some(found) = lyrics::cached(&client, &track, &lyric_native) else {
                             continue;
                         };
                         showing_cached = Some(track.uri.clone());
+                        showing_quality = crate::lyric_sources::quality(&found);
                         (track, Ok(found))
                     }
                     LyricCommand::ImportText {
@@ -572,7 +576,22 @@ impl Worker {
                             uri.clone_from(&track.uri);
                             apple_retries = 0;
                         }
-                        let result = lyrics::fetch(&client, &track, &lyric_native);
+                        let result =
+                            lyrics::fetch_watched(&client, &track, &lyric_native, &mut |found| {
+                                if let Some(found) = found
+                                    && crate::lyric_sources::quality(found) > showing_quality
+                                {
+                                    let _ = send_lyrics.send(LyricEvent {
+                                        uri: track.uri.clone(),
+                                        result: Ok(found.clone()),
+                                    });
+                                    lyric_context.request_repaint();
+                                }
+                                pending.extend(receive_lyrics.try_iter());
+                                !pending
+                                    .iter()
+                                    .any(|command| matches!(command, LyricCommand::Fetch(..)))
+                            });
                         if !result
                             .as_ref()
                             .is_ok_and(|found| found.source == "apple_music")

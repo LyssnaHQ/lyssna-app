@@ -1650,7 +1650,7 @@ export function SettingsWindow({
       key="sources"
       stacked
       label="Lyric sources"
-      help="Tried top to bottom until one has lyrics for the song."
+      help="The best timing wins; your order settles ties."
       keywords="sources priority order lrclib lrc.red ai syncs unison better lyrics"
     >
       <ol className="lyric-sources">
@@ -1725,9 +1725,8 @@ export function SettingsWindow({
         <span className="lyric-source-name">
           <strong>Source priority</strong>
           <small>
-            Lyssna uses the first available source. Disabled sources are
-            skipped. Word-synced lrc.red can take precedence over line-synced
-            Apple Music.
+            Word-synced lyrics come first, then line-synced, then plain.
+            Sources with the same timing follow your order.
           </small>
         </span>
         <button
