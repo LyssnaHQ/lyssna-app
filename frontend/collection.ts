@@ -12,8 +12,13 @@ export interface SongFilters {
 }
 /** Spotify can play it, or it is a local song found on this computer. */
 export function playable(track: Track) {
-  return (!track.is_local || !!track.on_disk) && !track.unavailable;
+  return (
+    !!track.stand_in ||
+    ((!track.is_local || !!track.on_disk) && !track.unavailable)
+  );
 }
+/** What plays for a row: the song, or the local file standing in for it. */
+export const playedUri = (track: Track) => track.stand_in?.uri ?? track.uri;
 export function collectionQueue(
   tracks: Track[],
   selected: Track,
@@ -31,7 +36,7 @@ export function collectionQueue(
     .map((track, position) => ({ track, position }))
     .filter(({ track }) => playable(track));
   return {
-    uris: rows.map(({ track }) => track.uri),
+    uris: rows.map(({ track }) => playedUri(track)),
     offset: rows.findIndex(({ position }) => position === clicked),
   };
 }

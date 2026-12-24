@@ -7960,6 +7960,26 @@ async fn local_track_isrc(track: Track) -> Option<String> {
     .ok()
     .flatten()
 }
+/// Local files that can play in place of songs Spotify won't.
+#[tauri::command]
+async fn stand_ins(
+    tracks: Vec<Track>,
+    state: State<'_, Desktop>,
+) -> std::result::Result<HashMap<String, Track>, String> {
+    if tracks.len() > LISTED_CONTEXT_LIMIT {
+        return Err("Too many songs at once".into());
+    }
+    let files = crate::local_files::tracks();
+    if files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let controls = signed_in_controls(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::stand_ins::find(&tracks, &files, |uri| controls.stand_in_isrc(uri))
+    })
+    .await
+    .map_err(|_| "Local Files are unavailable".to_owned())
+}
 /// The recording's ISRC: its own tag, Spotify's, or a confident match.
 #[tauri::command]
 async fn track_isrc(
@@ -14037,6 +14057,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             set_lyrics_song_source,
             local_track_isrc,
             track_isrc,
+            stand_ins,
             release_fields,
             local_match_isrc,
             local_suggest_isrc,

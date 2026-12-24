@@ -2696,6 +2696,112 @@ test("the song menu copies an ISRC and works with arrow keys", async ({
   );
 });
 
+test("a local file plays in place of a song Spotify can't", async ({
+  page,
+}) => {
+  await startClient(page);
+  const id = "4123456789abcdefghijkl";
+  await page.evaluate((id) => {
+    const test = (window as any).__clientTest;
+    const song = (uri: string, name: string, extra = {}) => ({
+      id: uri.split(":")[2],
+      uri,
+      name,
+      artists: [{ name: "Juice WRLD" }],
+      album: { name: "Goodbye & Good Riddance", images: [], artists: [] },
+      duration_ms: 239_836,
+      is_local: false,
+      ...extra,
+    });
+    const file = song(
+      "spotify:local:Juice+WRLD::Lucid+Dreams:239",
+      "Lucid Dreams",
+      { id: null, is_local: true, on_disk: true },
+    );
+    test.answers = {
+      ...test.answers,
+      stand_ins: { "spotify:track:gone": file },
+    };
+    (window as any).__songs = [
+      song("spotify:track:here", "Robbery"),
+      song("spotify:track:gone", "Lucid Dreams", { unavailable: true }),
+      song("spotify:track:lost", "Wasted", { unavailable: true }),
+    ];
+    test.emit({
+      type: "library",
+      playlists: [
+        {
+          id,
+          name: "Late Night Drive",
+          images: [],
+          owner: { id: "test-user" },
+          collaborative: false,
+        },
+      ],
+    });
+  }, id);
+  await page
+    .getByRole("button", { name: /Late Night Drive/ })
+    .first()
+    .click();
+  // The stand-in host sends its own pages first.
+  await expect(page.locator(".track-row")).toHaveCount(150);
+  await page.evaluate((id) => {
+    const test = (window as any).__clientTest;
+    const generation = test.commands
+      .filter((entry: any) => entry.command === "browse")
+      .at(-1)?.args.generation;
+    test.emit({
+      type: "tracks",
+      key: `playlist:${id}`,
+      generation,
+      offset: 0,
+      tracks: (window as any).__songs,
+      more: false,
+    });
+  }, id);
+  const rows = page.locator(".track-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1)).toHaveAttribute(
+    "title",
+    "Plays from your Local Files",
+  );
+  await expect(rows.nth(1)).not.toHaveClass(/unavailable/);
+  await expect(rows.nth(2)).toHaveClass(/unavailable/);
+  await rows.nth(1).locator(".track-name").click();
+  const request = (await commandArgs(page, "player")).at(-1)?.request;
+  expect(request).toMatchObject({
+    command: "play_uris",
+    context: `spotify:playlist:${id}`,
+    uris: ["spotify:track:here", "spotify:local:Juice+WRLD::Lucid+Dreams:239"],
+    offset: 1,
+  });
+});
+
+test("dragging a heading moves a playlist's column and it stays there", async ({
+  page,
+}) => {
+  await startClient(page);
+  const head = page.locator(".track-table-head");
+  const left = (name: string) =>
+    head
+      .getByText(name, { exact: true })
+      .evaluate((node) => node.getBoundingClientRect().left);
+  expect(await left("Album")).toBeLessThan(await left("Date added"));
+  const album = head.locator(".movable-column", { hasText: "Album" });
+  const added = head.locator(".movable-column", { hasText: "Date added" });
+  await added.dragTo(album, { targetPosition: { x: 4, y: 8 } });
+  expect(await left("Date added")).toBeLessThan(await left("Album"));
+  const link = page.locator(".track-row .album-link").first();
+  expect(
+    await link.evaluate((node) => node.getBoundingClientRect().left),
+  ).toBeCloseTo(await album.evaluate((n) => n.getBoundingClientRect().left), 0);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.reload();
+  await expect(head).toBeVisible();
+  expect(await left("Date added")).toBeLessThan(await left("Album"));
+});
+
 test("Add to playlist searches past the chosen folders, which can be paused", async ({
   page,
 }) => {

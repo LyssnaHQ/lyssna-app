@@ -985,6 +985,8 @@ async function invoke(command: string, args: any = {}) {
       return;
     case "release_fields":
       return [];
+    case "stand_ins":
+      return {};
     case "track_isrc":
       return args.track?.isrc ?? null;
     case "local_track_isrc":

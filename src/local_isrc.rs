@@ -41,7 +41,7 @@ pub fn normalize(value: &str) -> Option<String> {
     .then_some(code)
 }
 
-fn comparable(text: &str) -> String {
+pub(crate) fn comparable(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

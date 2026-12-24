@@ -120,6 +120,8 @@ import { Logo, MicLoader } from "./brand";
 import { playingRoute } from "./playing-context";
 import { keys, shortcutFor, type Shortcut } from "./shortcuts";
 import { LegalLinks } from "./app-links";
+import { usePlaylistColumns } from "./playlist-columns";
+import { useStandIns } from "./stand-ins";
 import { menuArrows } from "./menu-keys";
 import { Welcome } from "./welcome";
 import { ShortcutsDialog } from "./shortcuts-dialog";
@@ -266,6 +268,7 @@ import {
   headerSorts,
   type SortColumn,
   playable,
+  playedUri,
 } from "./collection";
 import {
   albumKind,
@@ -3041,6 +3044,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         (likedRoute && hasTrackPlays)) &&
       !state.tracks.some((track) => !!track.added_at)
     );
+  const columns = usePlaylistColumns(
+    ["album", ...(dated ? ["added" as const] : []), ...(showPlays ? ["plays" as const] : [])],
+    !!collection && !entity?.artist,
+  );
   const filtering = !!(
     songQuery.trim() ||
     songAge ||
@@ -3091,16 +3098,24 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       shuffleSeed,
     ],
   );
+  const standIns = useStandIns(
+    pageTracks,
+    collection && !localRoute && state.native_ready,
+  );
   const displayTracks = useMemo(
     () =>
-      offline
-        ? pageTracks.map((track) =>
-            !track.is_local && !downloads.songs.has(track.uri)
+      offline || standIns.size
+        ? pageTracks.map((track) => {
+            const stand_in = track.unavailable && standIns.get(track.uri);
+            if (stand_in) return { ...track, stand_in };
+            return offline &&
+              !track.is_local &&
+              !downloads.songs.has(track.uri)
               ? { ...track, unavailable: true }
-              : track,
-          )
+              : track;
+          })
         : pageTracks,
-    [offline, pageTracks, downloads.songs],
+    [offline, pageTracks, downloads.songs, standIns],
   );
   const playingRow = useRef<PlayingRow | undefined>(undefined);
   const [pickedRow, setPickedRow] = useState(0);
@@ -3127,17 +3142,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       const current = stateRef.current;
       const complete = current.browse_info?.album
         ? { ...track, album: current.browse_info.album }
-        : track;
+        : (track.stand_in ?? track);
       const repeated =
         collection &&
         index !== undefined &&
         displayTracks.some(
           (item, row) => row !== index && item.uri === track.uri,
         );
+      const uri = playedUri(track);
+      // Spotify's own playlist would skip songs that a local file replaces.
+      const replaced = displayTracks.some((item) => item.stand_in);
       playingRow.current =
         index === undefined
           ? undefined
-          : { route: current.route, uri: track.uri, track, index };
+          : { route: current.route, uri, track, index };
       setPickedRow((count) => count + 1);
       // Random is already shuffled: playing it shuffled again would not
       // follow the order shown.
@@ -3149,7 +3167,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         play({ command: "shuffle", enabled: false });
       if (
         current.route.startsWith("album:") ||
-        (current.route.startsWith("playlist:") && !filtering && !repeated)
+        (current.route.startsWith("playlist:") &&
+          !filtering &&
+          !repeated &&
+          !replaced)
       )
         play({
           command: "play_context",
@@ -3173,7 +3194,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 : {}),
             track: complete,
           });
-        else play({ command: "play", uri: track.uri, track: complete });
+        else play({ command: "play", uri, track: complete });
       }
     },
     [play, collection, likedRoute, displayTracks, filtering, songSort],
@@ -5878,7 +5899,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                     <>
                       <div
                         ref={trackTable}
-                        className={`track-table ${showPlays ? "collection-table" : ""} ${dated ? "dated-table" : ""} ${entity?.album ? "album-table" : ""} ${compactSongs ? "compact" : ""}`}
+                        className={`track-table ${showPlays ? "collection-table" : ""} ${dated ? "dated-table" : ""} ${entity?.album ? "album-table" : ""} ${compactSongs ? "compact" : ""} ${columns.movable ? "ordered-columns" : ""}`}
+                        style={columns.style}
                       >
                         <div className="track-table-head">
                           <span>#</span>
@@ -5890,7 +5912,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                           ) : (
                             <span>{headerSort("title", "Title")}</span>
                           )}
-                          <span>
+                          <span {...columns.heading("album")}>
                             {entity?.artist
                               ? "Streams"
                               : entity?.album
@@ -5898,9 +5920,13 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                                 : headerSort("album", "Album")}
                           </span>
                           {dated && (
-                            <span>{headerSort("added", "Date added")}</span>
+                            <span {...columns.heading("added")}>
+                              {headerSort("added", "Date added")}
+                            </span>
                           )}
-                          {showPlays && <span>Plays</span>}
+                          {showPlays && (
+                            <span {...columns.heading("plays")}>Plays</span>
+                          )}
                           <span>
                             {headerSort(
                               "duration",
@@ -5921,20 +5947,22 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                           .map((track, offset) => {
                             const index = rows.start + offset;
                             const current =
-                              track.uri === playingUri &&
+                              playedUri(track) === playingUri &&
                               (playingIndex ?? index) === index;
                             return (
                               <div
                                 title={
                                   notDownloaded(track)
                                     ? "Not downloaded. Connect to the internet to play it."
-                                    : track.unavailable
-                                      ? "This song is not available on Spotify"
+                                    : track.stand_in
+                                      ? "Plays from your Local Files"
+                                      : track.unavailable
+                                        ? "This song is not available on Spotify"
                                       : undefined
                                 }
                                 aria-selected={selected.has(track.uri)}
                                 data-uri={track.uri}
-                                className={`track-row ${current ? "playing" : ""} ${selected.has(track.uri) ? "selected" : ""} ${track.unavailable ? "unavailable" : ""} ${reorderable && dropAt === index ? "drop-before" : ""} ${reorderable && dropAt === displayTracks.length && index === displayTracks.length - 1 ? "drop-after" : ""}`}
+                                className={`track-row ${current ? "playing" : ""} ${selected.has(track.uri) ? "selected" : ""} ${track.unavailable && !track.stand_in ? "unavailable" : ""} ${reorderable && dropAt === index ? "drop-before" : ""} ${reorderable && dropAt === displayTracks.length && index === displayTracks.length - 1 ? "drop-after" : ""}`}
                                 key={`${track.uri}-${index}`}
                                 draggable={reorderable}
                                 onDragStart={(event) => {
@@ -6041,7 +6069,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                                   </span>
                                   <button
                                     className="row-play"
-                                    disabled={track.unavailable}
+                                    disabled={!playable(track)}
                                     title={
                                       current && state.playback.is_playing
                                         ? "Pause"
@@ -7009,8 +7037,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 ListMusic,
                 () => {
                   for (const track of songMenu.tracks ?? [songMenu.track])
-                    if (!track.unavailable)
-                      play({ command: "enqueue", uri: track.uri });
+                    if (playable(track))
+                      play({ command: "enqueue", uri: playedUri(track) });
                 },
               ],
               ...(jam

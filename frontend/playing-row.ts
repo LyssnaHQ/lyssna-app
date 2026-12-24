@@ -1,4 +1,4 @@
-import { playable } from "./collection";
+import { playable, playedUri } from "./collection";
 import type { Track } from "./types";
 
 /** Which copy of a repeated song is playing. */
@@ -12,7 +12,9 @@ export interface PlayingRow {
 function locate(row: PlayingRow, tracks: Track[]) {
   const index = tracks.indexOf(row.track);
   if (index >= 0) return index;
-  return tracks[row.index]?.uri === row.uri ? row.index : -1;
+  return tracks[row.index] && playedUri(tracks[row.index]) === row.uri
+    ? row.index
+    : -1;
 }
 
 function neighbour(tracks: Track[], from: number, step: 1 | -1) {
@@ -39,10 +41,10 @@ export function followPlaying(
     index,
   });
   if (row?.uri === uri && from >= 0) return at(from);
-  const first = tracks.findIndex((track) => track.uri === uri);
+  const first = tracks.findIndex((track) => playedUri(track) === uri);
   const kept = row?.uri === uri || row?.route === route ? row : undefined;
   if (first < 0) return { row: kept };
-  if (!tracks.some((track, index) => index > first && track.uri === uri))
+  if (!tracks.some((track, index) => index > first && playedUri(track) === uri))
     return row?.uri === uri && row.route !== route
       ? { row, index: first }
       : at(first);
@@ -50,7 +52,7 @@ export function followPlaying(
   if (from >= 0 && inOrder)
     for (const step of [1, -1] as const) {
       const index = neighbour(tracks, from, step);
-      if (tracks[index]?.uri === uri) return at(index);
+      if (tracks[index] && playedUri(tracks[index]) === uri) return at(index);
     }
   return {};
 }

@@ -265,6 +265,48 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Dragging a heading reorders a playlist's middle columns. */
+.movable-column {
+  position: relative;
+  cursor: grab;
+}
+.movable-column.dragged {
+  opacity: 0.4;
+}
+.movable-column:is(.drop-before, .drop-after)::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: -7px;
+  width: 2px;
+  border-radius: 1px;
+  background: #1ed760;
+}
+.movable-column.drop-after::after {
+  left: auto;
+  right: -7px;
+}
+@media (min-width: 1251px) {
+  .ordered-columns :is(.track-row, .track-table-head) {
+    grid-template-columns: 32px minmax(180px, 6fr) var(--columns) 96px;
+  }
+  .ordered-columns :is(.album-link, .track-table-head > :nth-child(3)) {
+    order: var(--album-order);
+  }
+  .ordered-columns.dated-table
+    :is(.track-added, .track-table-head > :nth-child(4)) {
+    order: var(--added-order);
+  }
+  .ordered-columns .track-streams,
+  .ordered-columns.dated-table .track-table-head > :nth-child(5):not(:last-child),
+  .ordered-columns:not(.dated-table) .track-table-head > :nth-child(4):not(:last-child) {
+    order: var(--plays-order);
+  }
+  .ordered-columns :is(.row-end, .track-table-head > :last-child) {
+    order: 9;
+  }
+}
 /* Spotify's album grid: the duration column flexes, which sets Plays
    in from the edge rather than beside the duration. */
 .album-table .track-row,

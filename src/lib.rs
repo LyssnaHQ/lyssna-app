@@ -87,6 +87,7 @@ mod soloist_capture;
 pub mod soloist_link;
 pub mod song_analysis;
 pub mod spotify;
+mod stand_ins;
 mod time_stretch;
 pub mod track_facts;
 pub mod translate;

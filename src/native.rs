@@ -896,6 +896,25 @@ impl NativeControls {
         let message = librespot_protocol::metadata::Track::parse_from_bytes(&bytes)?;
         Ok(track_isrcs(&message))
     }
+    /// The ISRC a local file must share to stand in for a song. Songs for
+    /// adults only have none, so nothing replaces them.
+    pub fn stand_in_isrc(&self, uri: &str) -> Result<Option<String>> {
+        use protobuf::Message;
+        let bytes = self.metadata(
+            uri,
+            librespot_protocol::extension_kind::ExtensionKind::TRACK_V4,
+        )?;
+        let track = librespot_protocol::metadata::Track::parse_from_bytes(&bytes)?;
+        let adults_only = track
+            .content_rating
+            .iter()
+            .flat_map(|rating| &rating.tag)
+            .any(|age| age.parse::<u8>().is_ok_and(|age| age >= 18));
+        Ok(track_isrcs(&track)
+            .into_iter()
+            .next()
+            .filter(|_| !adults_only))
+    }
     pub fn release_fields(&self, uri: &str) -> Result<Vec<crate::release_meta::Field>> {
         use librespot_protocol::{extension_kind::ExtensionKind, metadata};
         use protobuf::Message;

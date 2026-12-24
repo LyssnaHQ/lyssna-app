@@ -86,6 +86,8 @@ export interface Track {
   played_context?: string;
   /** Spotify cannot play it for this account; shown dimmed, never started. */
   unavailable?: boolean;
+  /** The listener's own file of the recording, playing in its place. */
+  stand_in?: Track;
   provider?: ProviderId;
   ytm_video_type?:
     | "UNKNOWN"
