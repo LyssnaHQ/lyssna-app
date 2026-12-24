@@ -13735,6 +13735,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .initialization_script_for_all_frames(YOUTUBE_EMBED_STYLE)
                     .build()?;
             }
+            crate::lyssna_presence::start();
             // Installed copies open `lyssna://` links; a debug build from
             // `target` would take them from the installed one.
             #[cfg(windows)]
@@ -14138,6 +14139,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             && let Some(state) = app.try_state::<Desktop>()
         {
             state.stop();
+            crate::lyssna_presence::leave();
         }
     });
     Ok(())
