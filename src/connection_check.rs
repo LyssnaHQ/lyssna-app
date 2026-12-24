@@ -2,6 +2,10 @@
 //! when one part of the app works and another does not.
 
 use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -11,7 +15,11 @@ use serde::Serialize;
 
 use crate::lyssna_account::{API, keyed};
 
-const TIMEOUT: Duration = Duration::from_secs(8);
+const TIMEOUT: Duration = Duration::from_secs(4);
+/// The account check can queue behind every other request waiting for a fresh
+/// sign-in token, for minutes when the API hangs.
+const CHECK_LIMIT: Duration = Duration::from_secs(5);
+static ACCOUNT_CHECK_WAITING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,23 +66,7 @@ const CHECKS: [(&str, &str, Check); 7] = [
 ];
 
 pub fn run(client: &Client) -> Report {
-    let mut probes: Vec<Probe> = thread::scope(|scope| {
-        let handles: Vec<_> = CHECKS
-            .iter()
-            .map(|&(id, label, check)| scope.spawn(move || check(client, probe(id, label))))
-            .collect();
-        handles
-            .into_iter()
-            .zip(CHECKS)
-            .map(|(handle, (id, label, _))| {
-                handle.join().unwrap_or_else(|_| Probe {
-                    health: Health::Down,
-                    detail: "The check crashed".into(),
-                    ..probe(id, label)
-                })
-            })
-            .collect()
-    });
+    let mut probes = run_checks(client, &CHECKS, CHECK_LIMIT);
     probes.extend(web_api_cooldown());
     Report {
         checked_at: SystemTime::now()
@@ -86,6 +78,42 @@ pub fn run(client: &Client) -> Report {
         arch: std::env::consts::ARCH,
         probes,
     }
+}
+
+/// Reports a check that outlasts `limit` as timed out and leaves it behind.
+fn run_checks(
+    client: &Client,
+    checks: &[(&'static str, &'static str, Check)],
+    limit: Duration,
+) -> Vec<Probe> {
+    let started = Instant::now();
+    let waiting: Vec<_> = checks
+        .iter()
+        .map(|&(id, label, check)| {
+            let (sender, receiver) = mpsc::channel();
+            let client = client.clone();
+            thread::spawn(move || {
+                let _ = sender.send(check(&client, probe(id, label)));
+            });
+            (id, label, receiver)
+        })
+        .collect();
+    waiting
+        .into_iter()
+        .map(|(id, label, receiver)| {
+            receiver
+                .recv_timeout(limit.saturating_sub(started.elapsed()))
+                .unwrap_or_else(|error| Probe {
+                    health: Health::Down,
+                    detail: match error {
+                        RecvTimeoutError::Timeout => "Timed out",
+                        RecvTimeoutError::Disconnected => "The check crashed",
+                    }
+                    .into(),
+                    ..probe(id, label)
+                })
+        })
+        .collect()
 }
 
 pub fn ping(client: &Client) -> Probe {
@@ -234,8 +262,14 @@ fn lyssna_account(client: &Client, mut probe: Probe) -> Probe {
         probe.detail = "Not signed in".into();
         return probe;
     }
+    if ACCOUNT_CHECK_WAITING.swap(true, Ordering::AcqRel) {
+        probe.health = Health::Down;
+        probe.detail = "Timed out".into();
+        return probe;
+    }
     let started = Instant::now();
     let result = crate::lyssna_account::account(client);
+    ACCOUNT_CHECK_WAITING.store(false, Ordering::Release);
     probe.latency_ms = Some(started.elapsed().as_millis() as u64);
     match result {
         Ok(Some(account)) => {
@@ -341,6 +375,30 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), CHECKS.len());
+    }
+
+    #[test]
+    fn a_stuck_check_never_holds_up_the_report() {
+        fn stuck(_: &Client, probe: Probe) -> Probe {
+            thread::sleep(Duration::from_secs(5));
+            probe
+        }
+        fn quick(_: &Client, probe: Probe) -> Probe {
+            Probe {
+                health: Health::Ok,
+                ..probe
+            }
+        }
+        let started = Instant::now();
+        let probes = run_checks(
+            &Client::new(),
+            &[("stuck", "Stuck", stuck), ("quick", "Quick", quick)],
+            Duration::from_millis(500),
+        );
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert_eq!(probes[0].health, Health::Down);
+        assert_eq!(probes[0].detail, "Timed out");
+        assert_eq!(probes[1].health, Health::Ok);
     }
 
     #[test]
