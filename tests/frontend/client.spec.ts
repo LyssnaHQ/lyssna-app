@@ -22309,6 +22309,61 @@ test("TTML Creator keeps a held word lit under the next one", async ({
   ]);
 });
 
+test("TTML Creator keeps new timings when storage was full of drafts", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await expect(creator.locator(".ttml-line").first()).toBeVisible();
+  await page.evaluate(() => {
+    const word = { text: "word", joined: false, start: 1000, end: 2000 };
+    const old = JSON.stringify({
+      text: "word",
+      lines: Array.from({ length: 200 }, () => ({
+        background: false,
+        opposite: false,
+        units: Array.from({ length: 8 }, () => word),
+      })),
+    });
+    const fill = (text: string, name: string) => {
+      try {
+        for (let index = 0; ; index++)
+          localStorage.setItem(`${name}${index}`, text);
+      } catch {
+        // Full.
+      }
+    };
+    fill(old, "lyssna.ttml-draft.spotify:track:old");
+    fill("x".repeat(500), "filler");
+  });
+  await creator.getByLabel("Lyric file to import").setInputFiles({
+    name: "timed.qrc",
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      `[10000,60000]${Array.from({ length: 60 }, (_, at) => `word${at} (${10000 + at * 1000},900)`).join("")}`,
+    ),
+  });
+  const progress = creator.locator(".ttml-progress");
+  await expect(progress).toHaveText("60/60 timed");
+  await creator.locator(".ttml-song").hover();
+  const toggle = page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true });
+  await toggle.click();
+  await expect(creator).toHaveCount(0);
+  await toggle.click();
+  await expect(progress).toHaveText("60/60 timed");
+  expect(
+    await page.evaluate(
+      () =>
+        Object.keys(localStorage).filter((key) =>
+          key.startsWith("lyssna.ttml-draft.spotify:track:old"),
+        ).length,
+    ),
+  ).toBeGreaterThan(20);
+});
+
 test("TTML Creator jumps to a problem while the song plays", async ({
   page,
 }) => {

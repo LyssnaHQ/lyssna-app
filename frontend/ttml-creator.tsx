@@ -307,6 +307,7 @@ import {
   listDrafts,
   listVersions,
   loadDraft,
+  packDrafts,
   newVersionDue,
   savedLabel,
   writeDraft,
@@ -1502,13 +1503,32 @@ export function TtmlCreator({
     timer: number;
   } | null>(null);
   const lastSavedStamp = useRef(0);
+  const saveFailed = useRef(false);
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const saveDraft = useCallback(
+    (uri: string, draft: Parameters<typeof writeDraft>[1]) => {
+      const failed = !writeDraft(uri, draft);
+      if (failed && !saveFailed.current)
+        notifyRef.current(
+          "Lyssna's storage is full, so this draft isn't being saved. Export it before you leave.",
+          true,
+        );
+      saveFailed.current = failed;
+    },
+    [],
+  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => packDrafts(track?.uri), 2000);
+    return () => window.clearTimeout(timer);
+  }, [track?.uri]);
   const flushDraft = useCallback(() => {
     const pending = pendingDraft.current;
     if (!pending) return;
     window.clearTimeout(pending.timer);
     pendingDraft.current = null;
-    writeDraft(pending.uri, pending.payload);
-  }, []);
+    saveDraft(pending.uri, pending.payload);
+  }, [saveDraft]);
   useEffect(() => {
     window.addEventListener("pagehide", flushDraft);
     return () => {
@@ -1614,7 +1634,7 @@ export function TtmlCreator({
     const uri = track.uri;
     const timer = window.setTimeout(() => {
       pendingDraft.current = null;
-      writeDraft(uri, payload);
+      saveDraft(uri, payload);
       snapshot(false);
     }, 400);
     pendingDraft.current = { uri, payload, timer };

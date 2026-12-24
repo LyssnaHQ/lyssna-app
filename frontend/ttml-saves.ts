@@ -1,5 +1,6 @@
 import type { CreatorLine, MetaEntry } from "./ttml-creator-model";
 import type { DraftAssist } from "./ttml-assist";
+import { isPacked, packText, unpackText } from "./pack-text";
 import type { AppleOriginal, Track } from "./types";
 
 // Like amll-ttml-tool's autosave: the latest state per song plus a few dated
@@ -71,15 +72,16 @@ function writeStorage(key: string, value: string | null) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
+    return true;
   } catch {
-    // Private storage is a convenience; the draft still lives in memory.
+    return false;
   }
 }
 
 export function parseDraft(raw: string | null): Draft | null {
   if (!raw) return null;
   try {
-    const draft = JSON.parse(raw) as Draft;
+    const draft = JSON.parse(unpackText(raw)) as Draft;
     return Array.isArray(draft.lines) && typeof draft.text === "string"
       ? draft
       : null;
@@ -91,8 +93,46 @@ export function parseDraft(raw: string | null): Draft | null {
 export const loadDraft = (uri: string) =>
   parseDraft(readStorage(DRAFT_PREFIX + uri));
 
+/** Drafts share about five million characters of storage with everything
+ *  else the app remembers. */
+export const PLAIN_DRAFT_LIMIT = 1_500_000;
+
+/** Packs the drafts of songs other than `uri` once they take up much room, or
+ *  whenever `now` is set. Each stays readable, at a fraction of the size. */
+export function packDrafts(uri?: string, now = false) {
+  try {
+    const plain: string[] = [];
+    let size = 0;
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(DRAFT_PREFIX) || key === DRAFT_PREFIX + uri)
+        continue;
+      const value = localStorage.getItem(key);
+      if (!value || isPacked(value)) continue;
+      plain.push(key);
+      size += value.length;
+    }
+    if (!now && size < PLAIN_DRAFT_LIMIT) return;
+    for (const key of plain) {
+      const value = localStorage.getItem(key);
+      if (!value) continue;
+      const packed = packText(value);
+      if (packed.length < value.length && unpackText(packed) === value)
+        writeStorage(key, packed);
+    }
+  } catch {
+    // The drafts stay as they were.
+  }
+}
+
+/** Whether the draft was really saved. */
 export function writeDraft(uri: string, draft: Draft | null) {
-  writeStorage(DRAFT_PREFIX + uri, draft ? JSON.stringify(draft) : null);
+  const key = DRAFT_PREFIX + uri;
+  if (!draft) return writeStorage(key, null);
+  const value = JSON.stringify(draft);
+  if (writeStorage(key, value)) return true;
+  packDrafts(uri, true);
+  return writeStorage(key, value) || writeStorage(key, packText(value));
 }
 
 /** Turns drafts of a decided submission back into ordinary ones. */
