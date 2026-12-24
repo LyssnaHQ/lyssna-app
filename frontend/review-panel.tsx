@@ -309,7 +309,9 @@ export function ReviewPanel({
                   <span>{label}</span>
                   {count > 0 && (
                     <small>
-                      <span>{count > 99 ? "99+" : count}</span>
+                      <span data-count={count}>
+                        {count > 99 ? "99+" : count}
+                      </span>
                     </small>
                   )}
                 </button>

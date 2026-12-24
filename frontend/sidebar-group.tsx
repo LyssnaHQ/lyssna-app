@@ -46,7 +46,7 @@ export function SidebarGroup({
         <span>{title}</span>
         {count !== undefined && (
           <small className={urgent && count ? "urgent" : undefined}>
-            <span>{count}</span>
+            <span data-count={count}>{count}</span>
           </small>
         )}
       </button>

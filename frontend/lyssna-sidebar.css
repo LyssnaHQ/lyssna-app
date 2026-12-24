@@ -77,6 +77,11 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+/* The flag of a lone 1 leaves it left of the middle. */
+.review-panel small > span[data-count="1"] {
+  position: relative;
+  left: 0.5px;
+}
 .sidebar-tabs small,
 .sidebar-group-head small.urgent {
   color: #000;
