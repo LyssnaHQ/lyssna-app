@@ -671,10 +671,15 @@
   border: 1px solid #ffffff59;
   background: #ffffff0d;
 }
-/* Only the active or hovered line offers it, unless it holds typing. */
-.ttml-card:not(.current, .empty, :hover)
-  .ttml-chip-add:placeholder-shown:not(:focus) {
+/* Only the hovered line offers it, unless it holds typing. */
+.ttml-card:not(.empty, :hover) .ttml-chip-add:placeholder-shown:not(:focus) {
   display: none;
+}
+/* Without a pointer to hover, the active line offers it. */
+@media (hover: none) {
+  .ttml-creator .ttml-card.current .ttml-chip-add:placeholder-shown {
+    display: block;
+  }
 }
 .ttml-chip-edit {
   border: 1px solid #ffffff59;
@@ -928,7 +933,10 @@
   background: #fff;
 }
 .ttml-creator button.ttml-line-select {
-  flex: 1 0 16px;
+  /* Takes only leftover room: the margin cancels the gap, so a full row
+     never pushes it onto an empty row of its own. */
+  flex: 1 0 0;
+  margin-inline-start: -2px;
   align-self: stretch;
   min-height: 30px;
   padding: 0;

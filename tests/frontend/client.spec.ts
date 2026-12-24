@@ -24130,6 +24130,7 @@ test("TTML Creator waits to fix a line until its words are typed", async ({
     .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const words = creator.locator(".ttml-card").first().locator(".ttml-word");
+  await creator.locator(".ttml-card").first().hover();
   await creator.getByRole("textbox", { name: "Add words to line 1" }).focus();
   await page.evaluate(() => ((window as any).__go = true));
   await expect(creator.locator(".format-check")).toBeVisible();
@@ -24190,6 +24191,7 @@ for (const [style, first, typed] of [
     await expect.poll(() => words(0)).toContain(first);
     // Words added by hand have no time, so Lyssna's own check never sees them.
     const box = creator.getByRole("textbox", { name: "Add words to line 1" });
+    await creator.locator(".ttml-card").first().hover();
     await box.fill("'Cause I know");
     await box.press("Enter");
     await expect.poll(() => words(0)).toContain(`${first} ${typed}`);
@@ -27070,7 +27072,7 @@ test("TTML Creator walkthrough opens once, waits for tried keys and reopens from
   await expect(tour).toHaveCount(0);
 });
 
-test("TTML Creator offers Type word here on the active or hovered line", async ({
+test("TTML Creator offers Type word here only on the hovered line", async ({
   page,
 }) => {
   await startClient(page);
@@ -27089,6 +27091,29 @@ test("TTML Creator offers Type word here on the active or hovered line", async (
   const first = creator.locator(".ttml-card").nth(0);
   const second = creator.locator(".ttml-card").nth(1);
   const add = first.getByPlaceholder("Type word here");
+  await page.mouse.move(0, 0);
+  await expect(first).toHaveClass(/current/);
+  await expect(add).toBeHidden();
+  // However full a row is, no empty row opens under it.
+  const emptyRows = await first
+    .locator(".ttml-cells")
+    .evaluate((cells: HTMLElement) => {
+      const select = cells.querySelector(".ttml-line-select")!;
+      const last = [...cells.querySelectorAll(".ttml-unit")].at(-1)!;
+      let empty = 0;
+      for (let width = 200; width <= 700; width++) {
+        cells.style.width = `${width}px`;
+        if (
+          select.getBoundingClientRect().top >=
+          last.getBoundingClientRect().bottom
+        )
+          empty++;
+      }
+      cells.style.width = "";
+      return empty;
+    });
+  expect(emptyRows).toBe(0);
+  await first.locator(".ttml-card-number").hover();
   await expect(add).toBeVisible();
   await expect(second.getByPlaceholder("Type word here")).toBeHidden();
   await second.locator(".ttml-card-number").hover();
@@ -27097,7 +27122,7 @@ test("TTML Creator offers Type word here on the active or hovered line", async (
   await expect(second).toHaveClass(/current/);
   await expect(first).not.toHaveClass(/current/);
   await page.mouse.move(0, 0);
-  await expect(second.getByPlaceholder("Type word here")).toBeVisible();
+  await expect(second.getByPlaceholder("Type word here")).toBeHidden();
   await first.locator(".ttml-card-number").click();
   const words = first.locator(".ttml-word");
   const units = first.locator(".ttml-unit");
@@ -27128,7 +27153,7 @@ test("TTML Creator offers Type word here on the active or hovered line", async (
   await expect(blankAdd).toBeFocused();
   await blankAdd.fill("fresh");
   await blankAdd.press("Enter");
-  await expect(blank.locator(".ttml-word")).toHaveText(["fresh"]);
+  await expect(blank.locator(".ttml-word")).toHaveText(["Fresh"]);
   // Undo and Backspace reach the creator from an empty new line.
   const lines = await creator.locator(".ttml-card").count();
   await blank.getByRole("button", { name: "Add line below" }).click();
@@ -27865,24 +27890,26 @@ test("clicking away from Type word here leaves the box", async ({ page }) => {
     .getByTitle("TTML Creator", { exact: true })
     .click();
   const creator = page.getByRole("region", { name: "TTML Creator" });
-  const box = creator.locator(".ttml-chip-add:visible").first();
-  const card = box.locator(
-    "xpath=ancestor::*[contains(@class,'ttml-line')][1]",
-  );
+  const card = creator.locator(".ttml-card").first();
+  const box = card.locator(".ttml-chip-add");
+  await card.hover();
   await box.click();
   await expect(box).toBeFocused();
   await card.locator(".ttml-unit").first().click();
   await expect(box).not.toBeFocused();
+  await card.hover();
   await box.click();
   await expect(box).toBeFocused();
   const edge = (await card.boundingBox())!;
   await page.mouse.click(edge.x + edge.width - 12, edge.y + edge.height / 2);
   await expect(box).not.toBeFocused();
+  await card.hover();
   await box.click();
   await expect(box).toBeFocused();
   await page.getByRole("slider", { name: "Song position" }).click();
   await expect(box).not.toBeFocused();
   await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  await card.hover();
   await box.click();
   await expect(box).toBeFocused();
   await page
@@ -28269,6 +28296,7 @@ test("TTML Creator stays on words being worked on while the song plays", async (
   await expect(first).toBeInViewport();
 
   await page.keyboard.press("Escape");
+  await first.hover();
   await first.locator(".ttml-chip-add").focus();
   await play(75_500);
   await expect(playing).not.toHaveAttribute("data-line", "20");
