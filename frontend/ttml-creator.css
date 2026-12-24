@@ -155,35 +155,58 @@
   display: contents;
 }
 .ttml-pins {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 6px;
-  max-width: 420px;
 }
 .ttml-pins button {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  height: 28px;
+  gap: 9px;
+  min-width: 0;
+  height: 36px;
   padding: 0 11px;
-  border: 1px solid #ffffff1f;
-  border-radius: 999px;
-  background: transparent;
-  color: #ffffff80;
-  font-size: 12px;
+  border: 1px solid light-dark(#00000014, #ffffff14);
+  border-radius: 8px;
+  background: light-dark(#0000000a, #ffffff0f);
+  color: light-dark(#000, #fff);
+  font-size: 12.5px;
+  text-align: left;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
-.ttml-pins button span {
+.ttml-pins svg {
+  flex: none;
+}
+.ttml-pins span {
+  flex: 1;
+  min-width: 0;
+  overflow-x: clip;
   line-height: 1;
   text-box: trim-both cap alphabetic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ttml-pins .ttml-pin-mark {
+  color: var(--green, #1ed760);
+  fill: currentColor;
 }
 .ttml-pins button:hover {
-  border-color: #ffffff4d;
-  color: #fff;
+  background: light-dark(#00000014, #ffffff1f);
 }
-.ttml-pins button[aria-pressed="true"] {
-  border-color: transparent;
-  background: #ffffff24;
-  color: #fff;
+.ttml-pins button[aria-pressed="false"] {
+  border-style: dashed;
+  background: transparent;
+  color: light-dark(#00000080, #ffffff73);
+}
+.ttml-pins button[aria-pressed="false"] .ttml-pin-mark {
+  color: inherit;
+  fill: none;
+}
+.ttml-pins button[aria-pressed="false"]:hover {
+  background: light-dark(#0000000a, #ffffff0a);
+  color: light-dark(#000, #fff);
 }
 .ttml-hint,
 .ttml-issues {

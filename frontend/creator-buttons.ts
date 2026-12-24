@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 export const CREATOR_BUTTONS = [
   [
     "files",
-    "File buttons",
+    "Files",
     [
       ["saves", "Saves"],
       ["metadata", "Metadata"],
@@ -18,7 +18,7 @@ export const CREATOR_BUTTONS = [
   ],
   [
     "timing",
-    "Timing buttons",
+    "Timing",
     [
       ["calibrate", "Calibrate"],
       ["romanization", "Romanization"],
@@ -31,7 +31,7 @@ export const CREATOR_BUTTONS = [
   ],
   [
     "editing",
-    "Editing buttons",
+    "Editing",
     [
       ["preview", "Show preview"],
       ["seed", "Start from current lyrics"],
@@ -46,7 +46,7 @@ export const CREATOR_BUTTONS = [
   ],
   [
     "spectrogram",
-    "Spectrogram buttons",
+    "Spectrogram",
     [
       ["everyLine", "Show every line"],
       ["follow", "Follow playback"],

@@ -4,6 +4,7 @@ import {
   type CreatorAutomation,
   type CreatorAutomations,
 } from "./creator-automations";
+import { ButtonPins } from "./button-pins";
 import { CREATOR_BUTTONS, type CreatorButton } from "./creator-buttons";
 import {
   type CSSProperties,
@@ -257,6 +258,16 @@ const ICONS = {
   Moving: Move,
   Speed: Gauge,
   Editing: Keyboard,
+};
+
+const pinnedCount = (
+  buttons: readonly (readonly [CreatorButton, string])[],
+  unpinned: ReadonlySet<CreatorButton>,
+) => {
+  const shown = buttons.filter(([id]) => !unpinned.has(id)).length;
+  return shown === buttons.length
+    ? "All shown"
+    : `${shown} of ${buttons.length} shown`;
 };
 
 export function CreatorSettingsDialog({
@@ -650,26 +661,17 @@ export function CreatorSettingsDialog({
       CREATOR_BUTTONS.map(([group, title, buttons]) => (
         <SettingRow
           key={`creator-buttons-${group}`}
+          stacked
           label={title}
-          help={
-            group === "files"
-              ? "Turn off buttons you don't use; Show all brings them back."
-              : undefined
-          }
+          help={pinnedCount(buttons, unpinned)}
           keywords={`pin unpin hide toolbar ${buttons.map(([, label]) => label).join(" ")}`}
         >
-          <span className="ttml-pins" role="group" aria-label={title}>
-            {buttons.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={!unpinned.has(id)}
-                onClick={() => onPin([id], unpinned.has(id))}
-              >
-                <span>{label}</span>
-              </button>
-            ))}
-          </span>
+          <ButtonPins
+            label={title}
+            buttons={buttons}
+            unpinned={unpinned}
+            onPin={onPin}
+          />
         </SettingRow>
       )),
     ],
