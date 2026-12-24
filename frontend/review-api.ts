@@ -415,6 +415,8 @@ export interface ReviewPlayback {
   isrc?: string;
   /** Metadata lookup for reviews that predate the recording's ISRC link. */
   spotifyUri?: string;
+  /** Spotify's song was found by its ISRC, not linked by the submitter. */
+  matched?: boolean;
   offsetMs?: number;
 }
 
@@ -431,7 +433,7 @@ export async function reviewPlayback(
   const { isrc, spotifyUri } = recording;
   if (provider === "spotify") {
     const uri = spotifyUri ?? (await reviewSong(submission, recording))?.uri;
-    return uri ? { uri, isrc } : undefined;
+    return uri ? { uri, isrc, matched: !spotifyUri && !!isrc } : undefined;
   }
   const target = isrc ? { isrc } : { spotifyUri };
   const linked = [

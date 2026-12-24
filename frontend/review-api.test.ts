@@ -82,6 +82,7 @@ describe("reviewPlayback", () => {
     await expect(reviewPlayback(pending, "spotify")).resolves.toEqual({
       uri: spotifyUri,
       isrc,
+      matched: true,
     });
     expect(rpc).toHaveBeenNthCalledWith(2, "resolve_track", {
       isrc,

@@ -913,6 +913,12 @@ function ReviewDetail({
               ` · via ${submission.client.name}`}
         </p>
         {decisionLabel(submission.status) && (
+          {playback?.matched && (
+            <>
+              <br />
+              Matched on Spotify by ISRC {playback.isrc}
+            </>
+          )}
           <p className="submission-status" data-decision={submission.status}>
             {[
               decisionLabel(submission.status),

@@ -8296,7 +8296,7 @@ fn spotify_by_isrc(
                 (0, _) | (_, 0) => 0,
                 (found, wanted) => found.abs_diff(wanted),
             };
-            results
+            let matches = results
                 .tracks
                 .into_iter()
                 .filter(|found| spotify_track_id(&found.uri).is_some() && apart(found) <= 5_000)
@@ -8308,8 +8308,30 @@ fn spotify_by_isrc(
                         .iter()
                         .any(|isrc| crate::local_isrc::normalize(isrc).as_ref() == Some(&code))
                 })
-                .min_by_key(apart)
+                .collect();
+            closest_playable(Some(controls), matches, duration_ms)
         })
+}
+
+/// Spotify often lists one recording on several releases, some of them gone or
+/// closed to this account.
+fn closest_playable(
+    controls: Option<&native::NativeControls>,
+    mut tracks: Vec<Track>,
+    duration_ms: u64,
+) -> Option<Track> {
+    if duration_ms > 0 {
+        tracks.sort_by_key(|track| track.duration_ms.abs_diff(duration_ms));
+    }
+    let plays = |track: &Track| {
+        controls.is_some_and(|controls| matches!(controls.restriction(&track.uri), Ok(None)))
+    };
+    let at = if tracks.len() > 1 {
+        tracks.iter().take(5).position(plays).unwrap_or(0)
+    } else {
+        0
+    };
+    (at < tracks.len()).then(|| tracks.swap_remove(at))
 }
 
 // The creator re-checks the draft after each edit; the recording's ISRCs
@@ -12663,14 +12685,13 @@ async fn resolve_track(
             }
         }
         let isrc = isrc.context("No ISRC available for this song")?;
-        crate::local_isrc::spotify_catalogue(&client, &isrc)
+        let found = crate::local_isrc::spotify_catalogue(&client, &isrc)
             .unwrap_or_default()
             .into_iter()
             .filter(|entry| entry.isrcs.contains(&isrc))
-            .min_by_key(|entry| {
-                duration_ms.map_or(0, |duration| entry.track.duration_ms.abs_diff(duration))
-            })
             .map(|entry| entry.track)
+            .collect::<Vec<_>>();
+        closest_playable(controls.as_ref(), found, duration_ms.unwrap_or_default())
             .or_else(|| {
                 spotify_by_isrc(
                     controls.as_ref()?,
