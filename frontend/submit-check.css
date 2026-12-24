@@ -1,44 +1,221 @@
-.submit-check {
+.ttml-dialog.submit-check {
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 64px));
   grid-template-rows: auto minmax(0, 1fr) auto;
-  max-height: calc(100vh - 64px);
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.submit-check > header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid #ffffff0f;
+}
+.submit-check-title {
+  display: grid;
+  gap: 9px;
+}
+.submit-check-title :is(h3, p) {
+  margin: 0;
+  overflow: hidden;
+  /* Room for descenders, which the trimmed box would cut off. */
+  padding-block: 5px;
+  margin-block: -5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.submit-check-title h3 {
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+.submit-check-title p {
+  color: var(--muted);
+  font-size: 13px;
 }
 .submit-check-body {
   display: grid;
   align-content: start;
-  gap: 18px;
+  gap: 22px;
+  padding: 18px 22px 22px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
 }
-.submit-check-body section,
-.submit-check-body details {
+.submit-check > footer {
+  padding: 14px 22px;
+  border-top: 1px solid #ffffff0f;
+}
+.submit-check-body section {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
-.submit-check-body details[open] > summary {
-  margin-bottom: 8px;
-}
-.submit-check-body h4,
-.submit-check-body p {
+.submit-check-body :is(h4, h5, p) {
   margin: 0;
 }
 .submit-check-body h4 {
   font-size: 14px;
 }
-.submit-check-body p,
-.submit-check-body summary {
+.submit-check-body h5 {
+  color: #f3f3f3;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.submit-check-body p {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.5;
 }
+.submit-check-card {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid #ffffff12;
+  border-radius: 12px;
+  background: #ffffff08;
+}
+.submit-check-credit {
+  gap: 12px;
+}
+.submit-check-share {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 4px;
+}
+.submit-check-share b {
+  color: #f3f3f3;
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-box: trim-both cap alphabetic;
+}
+.submit-check-share > span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.submit-check-share em {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  height: 26px;
+  margin-left: auto;
+  padding: 0 10px;
+  border-radius: 13px;
+  color: #1ed760;
+  background: #1ed7601f;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 700;
+}
+.submit-check-share em.down {
+  color: #ff8a80;
+  background: #ff8a801f;
+}
+.submit-check-share em span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.submit-check-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #ffffff1a;
+}
+.submit-check-bar i {
+  background: #1ed76073;
+}
+.submit-check-bar i.up {
+  background: #1ed760;
+}
+.submit-check-bar i.down {
+  background: #ff8a8080;
+}
 .submit-check-body summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: fit-content;
+  padding: 6px 0;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
   cursor: pointer;
 }
-.submit-check-body details > p + p {
-  margin-top: 6px;
-}
-.submit-check-body p strong {
+.submit-check-body summary:hover {
   color: #f3f3f3;
+}
+.submit-check-body summary span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.submit-check-body summary svg {
+  transition: transform 0.15s;
+}
+.submit-check-body details[open] > summary {
+  margin-bottom: 8px;
+}
+.submit-check-body details[open] > summary svg {
+  transform: rotate(180deg);
+}
+.submit-check-why {
+  display: grid;
+  gap: 10px;
+}
+.submit-check-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px 20px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.submit-check-items li {
+  display: grid;
+  gap: 2px;
+}
+.submit-check-items strong {
+  color: #f3f3f3;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.submit-check-items small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.submit-check-notes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  list-style: none;
+}
+.submit-check-note {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #ffffff08;
+}
+.submit-check-note.loading,
+.submit-check-credit.loading .submit-check-bar {
+  animation: submit-check-wait 1.4s ease-in-out infinite alternate;
+}
+@keyframes submit-check-wait {
+  to {
+    opacity: 0.5;
+  }
+}
+.reduce-motion .submit-check-note.loading,
+.reduce-motion .submit-check-credit.loading .submit-check-bar {
+  animation: none;
 }
 .submit-check-counts {
   display: flex;

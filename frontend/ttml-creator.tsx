@@ -7556,6 +7556,9 @@ export function TtmlCreator({
       {checkingUpload && (
         <SubmitCheck
           title={`Submit ${checkingUpload.upload.track.name}`}
+          artist={checkingUpload.upload.track.artists
+            .map((artist) => artist.name)
+            .join(", ")}
           label={formatCheck.advisory ? "Submit anyway" : "Submit"}
           xml={checkingUpload.upload.ttml}
           baseline={() => submitBaseline(checkingUpload)}

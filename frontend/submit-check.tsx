@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Send } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Send, X } from "lucide-react";
 import { dismissOnBackdrop } from "./backdrop";
 import {
   compareSyncs,
@@ -10,6 +10,13 @@ import {
   type SyncDiff,
   type SyncRow,
 } from "./sync-diff";
+import {
+  capital,
+  plain,
+  reducedGroups,
+  summaryParts,
+  type CreditRow,
+} from "./credit-breakdown";
 import { formatTime } from "./ttml-creator-model";
 import type { Line, Lyrics } from "./types";
 import "./submit-check.css";
@@ -20,14 +27,7 @@ export interface CreditEstimate {
   change: { share: number };
   basis: "served" | "apple_music" | "none";
   summary: Record<string, number>;
-  breakdown?: {
-    label: string;
-    reason?: string;
-    withheld: number;
-    credited: number;
-    full: number;
-    verified: boolean;
-  }[];
+  breakdown?: CreditRow[];
   verification: { status: string; no_match?: string[]; unverified?: string[] };
   notes?: string[];
 }
@@ -45,8 +45,6 @@ const within = <T,>(answer: Promise<T>, ms: number) =>
     answer.then(resolve, reject).finally(() => window.clearTimeout(timer));
   });
 const number = (value: number) => Number(value.toFixed(2));
-const plain = (names: string[]) =>
-  names.map((name) => name.replace(/_/g, " ")).join(", ");
 const readable = (value: CreditEstimate) =>
   !!value?.summary &&
   !!value.verification &&
@@ -64,6 +62,7 @@ type Loaded<T> =
 
 export function SubmitCheck({
   title,
+  artist,
   label,
   xml,
   baseline,
@@ -73,6 +72,7 @@ export function SubmitCheck({
   onSubmit,
 }: {
   title: string;
+  artist: string;
   label: string;
   xml: string;
   baseline: () => Promise<SubmitBaseline | undefined>;
@@ -142,10 +142,26 @@ export function SubmitCheck({
           onCancel();
         }}
       >
-        <h3>{title}</h3>
+        <header>
+          <span className="ttml-meta-icon">
+            <Send size={18} />
+          </span>
+          <div className="submit-check-title">
+            <h3 title={title}>{title}</h3>
+            {artist && <p title={artist}>{artist}</p>}
+          </div>
+          <button
+            type="button"
+            className="ttml-meta-close"
+            aria-label="Close"
+            onClick={onCancel}
+          >
+            <X size={16} />
+          </button>
+        </header>
         <div className="submit-check-body">
           {diff.state === "loading" ? (
-            <p className="submit-check-note" role="status">
+            <p className="submit-check-note loading" role="status">
               Comparing with the last version…
             </p>
           ) : diff.state === "failed" ? (
@@ -156,9 +172,17 @@ export function SubmitCheck({
             diff.value && <Changes {...diff.value} />
           )}
           {credit.state === "loading" ? (
-            <p className="submit-check-note" role="status">
-              Estimating your credit…
-            </p>
+            <section>
+              <h4>Your estimated credit</h4>
+              <div className="submit-check-card submit-check-credit loading">
+                <div className="submit-check-share">
+                  <b aria-hidden="true">–%</b>
+                  <span role="status">Estimating your credit…</span>
+                </div>
+                <div className="submit-check-bar" />
+                <p>This only takes a moment.</p>
+              </div>
+            </section>
           ) : credit.state === "failed" ? (
             <p className="submit-check-note" role="status">
               {credit.why ?? "Couldn't estimate your credit."}
@@ -167,7 +191,7 @@ export function SubmitCheck({
             credit.value && <Credit estimate={credit.value} />
           )}
         </div>
-        <div className="ttml-dialog-row end">
+        <footer className="ttml-dialog-row end">
           <button type="button" onClick={onCancel}>
             <span>Cancel</span>
           </button>
@@ -180,7 +204,7 @@ export function SubmitCheck({
             <Send size={15} />
             <span>{label}</span>
           </button>
-        </div>
+        </footer>
       </div>
     </div>
   );
@@ -231,7 +255,7 @@ function Changes({
             ))}
           </ul>
           <details>
-            <summary>Show each line</summary>
+            <Summary>Show each line</Summary>
             {runs.map((run, at) =>
               Array.isArray(run) ? (
                 <p className="submit-check-same" key={at}>
@@ -348,86 +372,122 @@ function Side({
   );
 }
 
+function Summary({ children }: { children: string }) {
+  return (
+    <summary>
+      <span>{children}</span>
+      <ChevronDown size={15} />
+    </summary>
+  );
+}
+
 const BASIS = {
   served: "Compared with the approved lyrics.",
   apple_music: "Compared with Apple Music.",
   none: "First sync for this song.",
 };
 
+function Item({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <li>
+      <strong>{title}</strong>
+      <small>{children}</small>
+    </li>
+  );
+}
+
 function Credit({ estimate }: { estimate: CreditEstimate }) {
   const { current, estimated, change, verification, summary, basis } = estimate;
   const approximate = ["unavailable", "nothing_to_compare"].includes(
     verification.status,
   );
-  const reduced = (estimate.breakdown ?? []).filter((row) => row.withheld > 0);
-  const others = Object.entries(summary).filter(
-    ([key, count]) => count && !/^(sections|syllables)_/.test(key),
-  );
+  const parts = summaryParts(summary);
+  const reduced = reducedGroups(estimate.breakdown ?? []);
+  const kept = Math.min(current.share, estimated.share);
   return (
     <section aria-label="Your estimated credit">
       <h4>Your estimated credit{approximate && " (approximate)"}</h4>
-      <ul className="submit-check-counts">
-        <li>
-          <span>
-            Now <b>{number(current.share)}%</b>
-          </span>
-        </li>
-        <li>
-          <span>
-            Once approved <b>{number(estimated.share)}%</b>
-          </span>
-        </li>
-        <li>
-          <span>
-            Change{" "}
-            <b>
-              {change.share > 0 && "+"}
-              {number(change.share)}
-            </b>
-          </span>
-        </li>
-      </ul>
-      <p>
-        {BASIS[basis]}
-        {approximate &&
-          " Genius couldn't be checked, so your share may drop when you submit."}
-      </p>
-      <details>
-        <summary>How this was worked out</summary>
+      <div className="submit-check-card submit-check-credit">
+        <div className="submit-check-share">
+          <b>{number(estimated.share)}%</b>
+          <span>once approved</span>
+          {change.share !== 0 && (
+            <em className={change.share < 0 ? "down" : undefined}>
+              <span>
+                {change.share > 0 && "+"}
+                {number(change.share)}
+              </span>
+            </em>
+          )}
+        </div>
+        <div className="submit-check-bar" aria-hidden="true">
+          <i style={{ width: `${kept}%` }} />
+          <i
+            className={change.share < 0 ? "down" : "up"}
+            style={{ width: `${Math.abs(estimated.share - current.share)}%` }}
+          />
+        </div>
         <p>
-          Syllables: {summary.syllables_manual ?? 0} timed by hand,{" "}
-          {summary.syllables_auto_timed ?? 0} automatic. Sections:{" "}
-          {summary.sections_manual ?? 0} by hand,{" "}
-          {summary.sections_imported ?? 0} imported.
+          Now {number(current.share)}%. {BASIS[basis]}
+          {approximate &&
+            " Genius couldn't be checked, so your share may drop when you submit."}
         </p>
-        {others.length > 0 && (
-          <p>
-            {others
-              .map(([key, count]) => `${plain([key])} ${count}`)
-              .join(", ")}
-          </p>
-        )}
-        {!!verification.no_match?.length && (
-          <p>
-            Lyssna found no sign of these imports in the file:{" "}
-            {plain(verification.no_match)}.
-          </p>
-        )}
-        {!!verification.unverified?.length && (
-          <p>Reported by the editor only: {plain(verification.unverified)}.</p>
-        )}
-        {reduced.map((row, at) => (
-          <p key={at}>
-            <strong>{row.label}</strong> {number(row.credited)} of{" "}
-            {number(row.full)} counted.{" "}
-            {row.verified ? "Checked by Lyssna." : "Reported by the editor."}{" "}
-            {row.reason}
-          </p>
-        ))}
-        {estimate.notes?.map((note, at) => (
-          <p key={`note-${at}`}>{note}</p>
-        ))}
-        <p>Fixing imported words and retiming by ear count in full.</p>
+      </div>
+      <details>
+        <Summary>How this was worked out</Summary>
+        <div className="submit-check-why">
+          {parts.length > 0 && (
+            <div className="submit-check-card">
+              <h5>What you're adding</h5>
+              <ul className="submit-check-items">
+                {parts.map(([title, detail]) => (
+                  <Item key={title} title={title}>
+                    {detail}
+                  </Item>
+                ))}
+              </ul>
+            </div>
+          )}
+          {reduced.map((group, at) => (
+            <div className="submit-check-card" key={at}>
+              <h5>{group.title}</h5>
+              <p>
+                {group.reason && `${group.reason} `}
+                {group.verified
+                  ? "Checked by Lyssna."
+                  : "Reported by the editor."}
+              </p>
+              <ul className="submit-check-items">
+                {group.rows.map((row) => (
+                  <Item key={row.title} title={row.title}>
+                    {number(row.credited)} of {number(row.full)} counted
+                  </Item>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {!!verification.no_match?.length && (
+            <div className="submit-check-card">
+              <h5>Imports not found in the file</h5>
+              <p>{capital(plain(verification.no_match))}</p>
+            </div>
+          )}
+          {!!verification.unverified?.length && (
+            <div className="submit-check-card">
+              <h5>Reported by the editor only</h5>
+              <p>{capital(plain(verification.unverified))}</p>
+            </div>
+          )}
+          <div className="submit-check-card">
+            <h5>Good to know</h5>
+            <ul className="submit-check-notes">
+              {estimate.notes?.map((note, at) => (
+                <li key={at}>{note}</li>
+              ))}
+              <li>Fixing imported words and retiming by ear count in full.</li>
+            </ul>
+          </div>
+        </div>
       </details>
     </section>
   );
