@@ -21655,6 +21655,19 @@ test("a reviewer restores a line from an earlier version", async ({ page }) => {
   await panel.getByRole("button", { name: /@newcomer/ }).click();
   await expect(panel).toContainText("via lyssna.org");
   await expect(panel).toContainText("Sent version 2");
+  const offsets = await panel
+    .locator(".review-thread-message.bare")
+    .first()
+    .evaluate((row) => {
+      const middle = (element: Element) => {
+        const box = element.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      const avatar = middle(row.querySelector(".review-thread-avatar")!);
+      const byline = middle(row.querySelector(".review-thread-byline")!);
+      return Math.abs(byline - avatar);
+    });
+  expect(offsets).toBeLessThan(0.6);
   await panel.getByRole("button", { name: /^Compare with/ }).click();
   await panel.getByRole("menuitemradio", { name: /^Version 1/ }).click();
   const changes = panel.locator(".version-changes li");

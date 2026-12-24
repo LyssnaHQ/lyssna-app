@@ -176,7 +176,7 @@ export function ReviewThread({
               return (
                 <li
                   key={key}
-                  className="review-thread-message"
+                  className={`review-thread-message${body ? "" : " bare"}`}
                   ref={key === `comment:${sentId}` ? sentMessage : undefined}
                 >
                   <span className="review-thread-avatar" aria-hidden="true">

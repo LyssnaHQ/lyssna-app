@@ -555,6 +555,16 @@
   gap: 9px;
   padding-block: 8px;
 }
+.review-thread-message.bare {
+  align-items: center;
+}
+.review-thread-message.bare .review-thread-byline {
+  row-gap: 8px;
+}
+.review-thread-message.bare .review-thread-byline > * {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
 .review-thread-message + .review-thread-message {
   border-top: 1px solid var(--line);
 }
