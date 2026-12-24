@@ -21444,9 +21444,6 @@ test("the Lyssna sidebar lists wanted songs and claims them", async ({
   await expect(panel.getByRole("listitem")).toContainText("Sent 2h ago");
   await panel.getByRole("tab", { name: "Wanted" }).click();
   await expect(panel).toContainText("12 requests · 48 listeners");
-  await expect(
-    panel.getByRole("button", { name: "High quality" }),
-  ).toHaveCount(0);
   await panel.getByRole("button", { name: "Claim Lucid Dreams" }).click();
   const claims = panel.getByRole("region", { name: "Your claims" });
   await expect(claims).toContainText("23h left");
@@ -21467,7 +21464,13 @@ test("the Lyssna sidebar lists wanted songs and claims them", async ({
   await expect(panel.getByRole("alert")).toHaveText(
     "Paste a link to a song on Spotify.",
   );
-  await panel.getByRole("button", { name: "Line sync" }).click();
+  await panel.getByRole("button", { name: "Show: Requested" }).click();
+  const kinds = panel.getByRole("menuitemradio");
+  await expect(kinds).toHaveCount(4);
+  await page.keyboard.press("ArrowDown");
+  await expect(kinds.nth(1)).toBeFocused();
+  await kinds.filter({ hasText: "Line sync" }).click();
+  await expect(kinds).toHaveCount(0);
   await expect(panel).toContainText("No songs here right now.");
 });
 

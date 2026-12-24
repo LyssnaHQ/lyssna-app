@@ -27,12 +27,11 @@
     .review-choice,
     .review-outcomes,
     .review-lock,
-    .wanted-link,
-    .wanted-pools
+    .wanted-link
   )
   button
   > span,
-.review-panel .sidebar-text-button > span,
+.review-panel :is(.sidebar-text-button, .wanted-kind-button) > span,
 .review-panel small > span:only-child,
 .review-holder > span:last-child,
 .review-history-filters label > span,
@@ -50,6 +49,7 @@
   margin: 0 12px;
 }
 .review-panel .review-lanes.sidebar-tabs button {
+  flex: 1 0 auto;
   justify-content: center;
   min-height: 38px;
   padding: 0 6px;
@@ -312,21 +312,73 @@
 .review-panel .wanted-link button {
   justify-content: center;
 }
-.wanted-pools {
+.wanted-kind {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin-inline: 10px;
 }
-.review-panel .wanted-pools button {
-  min-height: 30px;
-  padding: 0 11px;
-  border-radius: 15px;
+.review-panel .wanted-kind-button {
+  gap: 5px;
+  min-height: 34px;
+  margin-inline-start: -8px;
+  padding: 0 8px;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
 }
-.review-panel .wanted-pools button[aria-pressed="true"] {
-  color: light-dark(#fff, #000);
-  background: light-dark(#161616, #f3f3f3);
+.wanted-kind-button svg {
+  color: var(--review-muted);
+  transition: transform 0.15s;
 }
+.wanted-kind-button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.wanted-kind > small {
+  color: var(--review-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.wanted-kind .wanted-kind-menu {
+  inset: calc(100% + 4px) -2px auto;
+  width: auto;
+  min-width: 0;
+  max-height: none;
+}
+.review-panel .wanted-kind-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 9px 10px;
+  border-radius: 6px;
+  background: transparent;
+  text-align: start;
+}
+.review-panel .wanted-kind-menu button:is(:hover, :focus-visible) {
+  background: var(--review-hover);
+}
+.wanted-kind-menu button > svg {
+  flex: none;
+  color: var(--review-accent);
+}
+.wanted-kind-menu button > span {
+  display: grid;
+  gap: 2px;
+}
+.wanted-kind-menu strong {
+  font-size: 14px;
+}
+.wanted-kind-menu small {
+  color: var(--review-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
 .wanted-pages {
   display: flex;
   align-items: center;
@@ -533,11 +585,10 @@
 }
 @container review (max-width: 330px) {
   .review-panel .sidebar-tabs button {
-    gap: 4px;
-    padding-inline: 3px;
+    gap: 3px;
+    padding-inline: 2px;
     font-size: 12px;
   }
-}
   .review-lanes.sidebar-tabs {
     margin-inline: 4px;
   }
@@ -547,3 +598,4 @@
     padding: 0 4px;
     font-size: 10px;
   }
+}

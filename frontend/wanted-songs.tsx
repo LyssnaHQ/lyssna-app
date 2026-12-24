@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookmarkCheck,
   BookmarkPlus,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Link2,
@@ -40,10 +42,10 @@ interface WantedPage {
 }
 
 const POOLS: [string, string][] = [
-  ["Requested", "Songs people asked for that have no lyrics yet."],
+  ["Requested", "People asked for these and they have no lyrics."],
   ["No timing", "Apple Music has no timed lyrics for these."],
   ["Line sync", "Apple Music only times these line by line."],
-  ["Word sync", "Apple Music times each word. A better sync is still welcome."],
+  ["Word sync", "Apple Music times each word, but yours can be better."],
   ["High quality", "Word syncs reviewers marked as good enough."],
 ];
 const MARKED = 4;
@@ -77,6 +79,108 @@ const change = (
     path: `/v1/sync-queue/${path}`,
     body,
   });
+
+/** Picks which kind of wanted song is listed. */
+function WantedKind({
+  choice,
+  total,
+  canMark,
+  onChoice,
+}: {
+  choice: number;
+  total?: number;
+  /** Reviewers also see what they marked as good enough. */
+  canMark: boolean;
+  onChoice: (at: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    root.current
+      ?.querySelector<HTMLElement>('[aria-checked="true"]')
+      ?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus({ preventScroll: true });
+  };
+  const [name, about] = POOLS[choice];
+  return (
+    <div
+      className="wanted-kind"
+      ref={root}
+      onKeyDown={(event) => {
+        if (!open) return;
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          return close();
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        const rows = [
+          ...root.current!.querySelectorAll<HTMLElement>(
+            '[role="menuitemradio"]',
+          ),
+        ];
+        const at = rows.indexOf(document.activeElement as HTMLElement);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        rows[(at + step + rows.length) % rows.length].focus();
+      }}
+    >
+      <button
+        type="button"
+        ref={button}
+        className="wanted-kind-button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Show: ${name}`}
+        title={about}
+        onClick={() => setOpen(!open)}
+      >
+        <span>{name}</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </button>
+      {total !== undefined && (
+        <small>
+          <span>{plural(total, "song")}</span>
+        </small>
+      )}
+      {open && (
+        <div className="sort-menu wanted-kind-menu" role="menu">
+          {POOLS.map(
+            ([name, about], at) =>
+              (at !== MARKED || canMark || choice === MARKED) && (
+                <button
+                  type="button"
+                  key={name}
+                  role="menuitemradio"
+                  aria-checked={choice === at}
+                  aria-label={name}
+                  onClick={() => {
+                    close();
+                    if (choice !== at) onChoice(at);
+                  }}
+                >
+                  <span>
+                    <strong>{name}</strong>
+                    <small>{about}</small>
+                  </span>
+                  {choice === at && <Check size={16} aria-hidden="true" />}
+                </button>
+              ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Songs that still need lyrics, and the ones this person has claimed. */
 export function WantedSongs({
@@ -255,25 +359,29 @@ export function WantedSongs({
             }}
           />
         </label>
-        <button
-          type="submit"
-          disabled={busy || !link.trim()}
-          title="Ask someone to sync this song"
-        >
-          <span>Ask for lyrics</span>
-        </button>
-        <button
-          type="button"
-          disabled={busy || !link.trim() || !me || full}
-          title={
-            full
-              ? "You can't claim any more songs yet"
-              : "Keep this song for yourself for 24 hours"
-          }
-          onClick={() => void fromLink("claim")}
-        >
-          <span>Claim it</span>
-        </button>
+        {link.trim() && (
+          <>
+            <button
+              type="submit"
+              disabled={busy}
+              title="Ask someone to sync this song"
+            >
+              <span>Ask for lyrics</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy || !me || full}
+              title={
+                full
+                  ? "You can't claim any more songs yet"
+                  : "Keep this song for yourself for 24 hours"
+              }
+              onClick={() => void fromLink("claim")}
+            >
+              <span>Claim it</span>
+            </button>
+          </>
+        )}
       </form>
       {notice && (
         <p className="review-empty" role="status">
@@ -285,27 +393,16 @@ export function WantedSongs({
           {error || loadError}
         </p>
       )}
-      <div className="wanted-pools" role="group" aria-label="Kind of song">
-        {POOLS.map(
-          ([name], at) =>
-            (at !== MARKED || me?.can_mark || choice === MARKED) && (
-              <button
-                type="button"
-                key={name}
-                aria-pressed={choice === at}
-                onClick={() => {
-                  if (choice === at) return;
-                  setChoice(at);
-                  setOffset(0);
-                  setData((old) => old && { ...old, pools: [] });
-                }}
-              >
-                <span>{name}</span>
-              </button>
-            ),
-        )}
-      </div>
-      <p className="review-empty">{POOLS[choice][1]}</p>
+      <WantedKind
+        choice={choice}
+        total={page?.total}
+        canMark={!!me?.can_mark}
+        onChoice={(at) => {
+          setChoice(at);
+          setOffset(0);
+          setData((old) => old && { ...old, pools: [] });
+        }}
+      />
       {!page && loading && <SongSkeleton rows={6} />}
       {!!page?.items.length && (
         <ul className="review-list" aria-busy={loading}>
