@@ -14095,6 +14095,8 @@ test("animator presets import Spicy Lyrics share codes into Custom tuning", asyn
   await expect(preset).toHaveValue("Lyssna");
   await expect(preset.locator("option")).toHaveText([
     "Lyssna (Default)",
+    "Apple Music Style",
+    "Bouncy Lyrics",
     "Lyssna (Legacy)",
     "Custom",
   ]);
