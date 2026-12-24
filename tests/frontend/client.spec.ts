@@ -30744,3 +30744,57 @@ test("full screen without artwork hides the song title with the cover", async ({
   await expect(page.locator(".lyrics-title")).toBeHidden();
   await expect(page.locator(".lyrics-artists")).toBeHidden();
 });
+
+test("TTML Creator spectrogram picks, merges and opens options for words", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await creator.getByLabel("Lyric file to import").setInputFiles({
+    name: "song.qrc",
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      "[300,2700]one (300,500)two (800,700)three (1500,1000)",
+    ),
+  });
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  await panel.getByRole("button", { name: "Follow playback" }).click();
+  await panel.locator(".ttml-spectrum-plot").hover();
+  for (let turn = 0; turn < 6; turn++) await page.mouse.wheel(0, -2000);
+  const words = panel.locator(".ttml-spectrum-word");
+  const picked = panel.locator(".ttml-spectrum-word.selected");
+  await expect(words).toHaveCount(3);
+  await words.nth(0).click();
+  await expect(picked).toHaveCount(0);
+  await words.nth(1).click({ modifiers: ["Control"] });
+  await expect(picked).toHaveCount(2);
+  await words.nth(1).click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Word actions" });
+  await expect(
+    menu.getByRole("menuitem", { name: "Remove spaces" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await words.nth(2).click({ button: "right", modifiers: ["Shift"] });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  expect(await commandArgs(page, "play_clip")).toHaveLength(0);
+  await words.nth(0).click();
+  await words.nth(1).click({ modifiers: ["Control"] });
+  await words.nth(1).dblclick({ modifiers: ["Shift"] });
+  await expect(words).toHaveCount(2);
+  await expect(words.nth(0)).toHaveAttribute("title", /^one two /);
+  const plot = (await panel.locator(".ttml-spectrum-plot").boundingBox())!;
+  await page.mouse.click(plot.x + plot.width - 20, plot.y + plot.height - 20, {
+    button: "right",
+  });
+  await expect
+    .poll(async () =>
+      (await commandArgs(page, "player")).map((args: any) =>
+        args.request.command,
+      ),
+    )
+    .toEqual(expect.arrayContaining(["seek", "play"]));
+});

@@ -2492,6 +2492,10 @@
   z-index: 2;
   background: #ffffff0f;
 }
+.ttml-spectrum-word.selected {
+  background: #1ed76026;
+  box-shadow: inset 0 0 0 1px #1ed76099;
+}
 .ttml-spectrum-word.current {
   z-index: 1;
   background: #1ed76033;

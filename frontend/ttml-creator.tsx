@@ -4014,6 +4014,48 @@ export function TtmlCreator({
       shownVolume,
     ],
   );
+  const spectrumActions = useRef({
+    word: (
+      _kind: "click" | "double" | "menu",
+      _event: ReactMouseEvent,
+      _at: Cursor,
+    ) => {},
+    playFrom: (_ms: number) => {},
+  });
+  spectrumActions.current = {
+    word: (kind, event, at) => {
+      if (kind === "double") {
+        mergePicked(event, at);
+      } else if (kind === "menu") {
+        if (event.shiftKey || (group.length > 1 && inGroup(at)))
+          openMenu(event, at);
+        else playUnit(at);
+      } else if (!clickPick(event, at)) {
+        setGroup((old) => (old.length ? [] : old));
+        setSpaces((old) => (old.length ? [] : old));
+        setPicked((old) => (old.size ? new Set() : old));
+        setCursor(at);
+      }
+    },
+    playFrom: (ms) => {
+      clipAsked.current++;
+      setClipping(null);
+      seekTimeline(ms);
+      if (!isPlaying) onToggle();
+    },
+  };
+  const onSpectrumWord = useCallback(
+    (
+      kind: "click" | "double" | "menu",
+      event: ReactMouseEvent,
+      at: Cursor,
+    ) => spectrumActions.current.word(kind, event, at),
+    [],
+  );
+  const onPlayFrom = useCallback(
+    (ms: number) => spectrumActions.current.playFrom(ms),
+    [],
+  );
   useEffect(() => {
     if (!state.playback.is_playing || local) return;
     clipAsked.current++;
@@ -7126,10 +7168,12 @@ export function TtmlCreator({
           lines={lines}
           cursor={cursor}
           picked={picked}
+          group={group}
           onSeek={seekTimeline}
           onLines={setLines}
           onCursor={setCursor}
-          onPlayUnit={playUnit}
+          onWord={onSpectrumWord}
+          onPlayFrom={onPlayFrom}
           beat={beat}
           onBeat={setBeat}
           divide={divide}

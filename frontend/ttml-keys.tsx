@@ -200,6 +200,11 @@ const editTips = (replayOnDoubleClick: boolean): [string, ReactNode][] => [
   ["Split, replace, join or move a word", <em>Right-click</em>],
   ["Play only that word", <em>Right-click spectrogram</em>],
   [
+    "Word options on the spectrogram",
+    [...caps("Shift"), plus, <em key="r">right-click</em>],
+  ],
+  ["Play from there", <em>Right-click empty spectrogram</em>],
+  [
     "Edit the selected word",
     [...caps("F2"), or, ...caps(MODIFIER), plus, ...caps("E")],
   ],

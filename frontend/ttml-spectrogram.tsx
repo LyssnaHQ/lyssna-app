@@ -591,17 +591,24 @@ const SpectrogramStage = memo(function SpectrogramStage({
   zoom,
   bands,
   segments,
+  selected,
   onSelectWord,
   onGrab,
-  onPlayUnit,
+  onWord,
 }: {
   windowLeft: number;
   zoom: number;
   bands: BandItem[];
   segments: SegmentItem[];
+  selected: ReadonlySet<string>;
   onSelectWord: (event: React.PointerEvent, at: Cursor, whole: boolean) => void;
   onGrab: (event: React.PointerEvent, at: Cursor, edge: Drag["edge"]) => void;
-  onPlayUnit: (at: Cursor) => void;
+  onWord: (
+    kind: "click" | "double" | "menu",
+    event: React.MouseEvent,
+    at: Cursor,
+    whole: boolean,
+  ) => void;
 }) {
   const ms = (time: number) => (time / 1000) * zoom;
   return (
@@ -619,7 +626,7 @@ const SpectrogramStage = memo(function SpectrogramStage({
       {segments.map((segment) => (
         <div
           key={segment.key}
-          className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${segment.current ? " current" : ""}${segment.roman ? " has-roman" : ""}`}
+          className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${selected.has(segment.key) ? " selected" : ""}${segment.current ? " current" : ""}${segment.roman ? " has-roman" : ""}`}
           style={
             {
               left: ms(segment.start) - windowLeft,
@@ -631,10 +638,14 @@ const SpectrogramStage = memo(function SpectrogramStage({
           onPointerDown={(event) =>
             onSelectWord(event, segment.at, segment.whole)
           }
+          onClick={(event) => onWord("click", event, segment.at, segment.whole)}
+          onDoubleClick={(event) =>
+            onWord("double", event, segment.at, segment.whole)
+          }
           onContextMenu={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            onPlayUnit(segment.at);
+            onWord("menu", event, segment.at, segment.whole);
           }}
         >
           <div className="ttml-spectrum-head">
@@ -680,10 +691,12 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   lines,
   cursor,
   picked,
+  group,
   onSeek,
   onLines,
   onCursor,
-  onPlayUnit,
+  onWord,
+  onPlayFrom,
   beat,
   onBeat,
   divide,
@@ -707,10 +720,17 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   lines: CreatorLine[];
   cursor: Cursor;
   picked: ReadonlySet<number>;
+  /** Words picked with Ctrl or Shift. */
+  group: Cursor[];
   onSeek: (ms: number) => void;
   onLines: (lines: CreatorLine[]) => void;
   onCursor: (at: Cursor) => void;
-  onPlayUnit: (at: Cursor) => void;
+  onWord: (
+    kind: "click" | "double" | "menu",
+    event: React.MouseEvent,
+    at: Cursor,
+  ) => void;
+  onPlayFrom: (ms: number) => void;
   beat?: Beat;
   onBeat: (beat: Beat | undefined) => void;
   divide: number;
@@ -1731,7 +1751,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     position,
     onLines,
     onCursor,
-    onPlayUnit,
+    onWord,
     beat,
     divide,
     snap,
@@ -1746,7 +1766,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     position,
     onLines,
     onCursor,
-    onPlayUnit,
+    onWord,
     beat,
     divide,
     snap,
@@ -1755,11 +1775,14 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     duration,
     pitchScale,
   };
+  // A drag ends with a click of its own, which mustn't pick the word.
+  const dragMoved = useRef(false);
   const grab = useCallback(
     (event: React.PointerEvent, at: Cursor, edge: Drag["edge"]) => {
       if (event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
+      dragMoved.current = false;
       const from =
         dragging.current.lines[at.line]?.units[at.unit]?.[
           edge === "end" ? "end" : "start"
@@ -1778,14 +1801,28 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const selectWord = useCallback(
     (event: React.PointerEvent, at: Cursor, whole: boolean) => {
       event.stopPropagation();
-      dragging.current.onCursor(at);
+      if (whole || !(event.shiftKey || event.ctrlKey || event.metaKey))
+        dragging.current.onCursor(at);
       if (!whole) grab(event, at, "word");
     },
     [grab],
   );
-  const playUnitStable = useCallback((at: Cursor) => {
-    dragging.current.onPlayUnit(at);
-  }, []);
+  const wordAction = useCallback(
+    (
+      kind: "click" | "double" | "menu",
+      event: React.MouseEvent,
+      at: Cursor,
+      whole: boolean,
+    ) => {
+      if (kind !== "menu" && (whole || dragMoved.current)) return;
+      dragging.current.onWord(kind, event, at);
+    },
+    [],
+  );
+  const selected = useMemo(
+    () => new Set(group.map(({ line, unit }) => `${line}:${unit}`)),
+    [group],
+  );
   useEffect(() => {
     if (!drag) return;
     let latest: CreatorLine[] | null = null;
@@ -1809,6 +1846,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       const shift = event.clientX - drag.x;
       if (!moved && Math.abs(shift) < 3) return;
       moved = true;
+      dragMoved.current = true;
       let time = drag.from + (shift / zoom) * 1000;
       if (event.shiftKey) {
         // Shift places the edge freely.
@@ -2117,7 +2155,10 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
             hoverRef.current = null;
             syncHover(scrollRef.current, live.current.zoom);
           }}
-          onContextMenu={(event) => event.preventDefault()}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            onPlayFrom(timeAt(event.clientX));
+          }}
         >
           <div
             className="ttml-spectrum-ruler"
@@ -2142,9 +2183,10 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
                 zoom={zoom}
                 bands={bands}
                 segments={segments}
+                selected={selected}
                 onSelectWord={selectWord}
                 onGrab={grab}
-                onPlayUnit={playUnitStable}
+                onWord={wordAction}
               />
             </div>
             <div
