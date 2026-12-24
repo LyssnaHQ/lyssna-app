@@ -23156,6 +23156,61 @@ test("TTML Creator shows what changed and the credit before submitting", async (
   expect(estimates.at(-1).ttml).toBe(sent.ttml);
 });
 
+test("a first upload says it can't be taken back before it is sent", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await page.evaluate(() => {
+    (window as any).__lyssnaAccount = { id: "me", role: "uploader" };
+    (window as any).__lyssnaReview = ({ path }: any) =>
+      path === "/v1/me/submissions?limit=1" ? [] : null;
+  });
+  await openTtmlCreator(page);
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await creator
+    .getByRole("button", { name: "Start from current lyrics" })
+    .click();
+  await creator.getByRole("button", { name: "Submit to Lyssna" }).click();
+  const check = page.getByRole("dialog", { name: "Review before submitting" });
+  await expect(
+    check.getByRole("region", { name: "Before your first upload" }),
+  ).toContainText("can't remove your lyrics");
+  expect(await commandArgs(page, "lyssna_submit")).toEqual([]);
+  await check.getByRole("button", { name: "Agree and submit" }).click();
+  await expect
+    .poll(async () => (await commandArgs(page, "lyssna_submit")).length)
+    .toBe(1);
+});
+
+test("Load TTML asks before a first upload", async ({ page }) => {
+  await startClient(page);
+  await page.evaluate(() => {
+    (window as any).__lyssnaAccount = { id: "me", role: "uploader" };
+    (window as any).__lyssnaReview = ({ path }: any) =>
+      path === "/v1/me/submissions?limit=1" ? [] : null;
+  });
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.locator(".lyrics-page").hover();
+  await page.getByTitle("Load TTML", { exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: /Submit to Lyssna/ }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "song.ttml",
+    mimeType: "application/xml",
+    buffer: Buffer.from("<tt/>"),
+  });
+  const notice = page.getByRole("dialog", { name: "Before your first upload" });
+  await expect(notice).toContainText("can't remove your lyrics");
+  expect(await commandArgs(page, "lyssna_submit")).toEqual([]);
+  await notice.getByRole("button", { name: "Agree and upload" }).click();
+  await expect
+    .poll(async () => (await commandArgs(page, "lyssna_submit")).length)
+    .toBe(1);
+});
+
 test("TTML Creator closes to the lyrics after an upload goes live", async ({
   page,
 }) => {

@@ -2,6 +2,11 @@ import { clippedTitle } from "./clipped-title";
 import { dismissOnBackdrop } from "./backdrop";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BulkTtml, type BulkFile, type BulkLyric } from "./bulk-ttml";
+import {
+  isFirstUpload,
+  openUploadTerms,
+  UPLOAD_NOTICE,
+} from "./first-upload";
 import type { Track } from "./types";
 import { RecordingMatch, useLocalIsrc } from "./recording-match";
 import {
@@ -37,6 +42,7 @@ const TITLES = {
   load: "Load TTML",
   database: "TTML Database",
   bulk: "Bulk Load",
+  notice: "Before your first upload",
 } as const;
 
 const MODES: { mode: LoadMode; title: string; detail: string }[] = [
@@ -109,7 +115,8 @@ export function LoadTtml({
     (localTrack && !localIsrc
       ? "Match this local file to its recording first"
       : null);
-  const [view, setView] = useState<"load" | "database" | "bulk">(initialView);
+  const [view, setView] = useState<keyof typeof TITLES>(initialView);
+  const [firstFile, setFirstFile] = useState<File>();
   const [bulkFiles, setBulkFiles] = useState<BulkFile[]>([]);
   const [bulkResults, setBulkResults] = useState<BulkLyric[] | null>(null);
   const many = useRef<HTMLInputElement>(null);
@@ -142,6 +149,26 @@ export function LoadTtml({
       live = false;
     };
   }, [view, listSaved, attempt]);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const send = async (file: File, agreed = false) => {
+    setBusy(true);
+    try {
+      const first = !agreed && (await isFirstUpload());
+      if (!live.current) return;
+      if (first) {
+        setFirstFile(file);
+        setView("notice");
+      } else await onSubmit(file);
+    } finally {
+      setBusy(false);
+    }
+  };
   const pick = (mode: LoadMode) => {
     if (busy) return;
     pending.current = mode;
@@ -165,7 +192,27 @@ export function LoadTtml({
             <X size={20} />
           </button>
         </header>
-        {view === "load" ? (
+        {view === "notice" ? (
+          <div className="load-ttml-body load-ttml-notice">
+            <p>{UPLOAD_NOTICE}</p>
+            <div className="load-ttml-actions">
+              <button onClick={openUploadTerms}>
+                <BookOpen size={14} />
+                <span>Read the Lyssna terms</span>
+              </button>
+              <button disabled={busy} onClick={() => setView("load")}>
+                <span>Cancel</span>
+              </button>
+              <button
+                disabled={busy || !firstFile}
+                onClick={() => firstFile && void send(firstFile, true)}
+              >
+                <Send size={14} />
+                <span>Agree and upload</span>
+              </button>
+            </div>
+          </div>
+        ) : view === "load" ? (
           <div className="load-ttml-body">
             <div className="load-ttml-row">
               <p>For: {song}</p>
@@ -313,8 +360,7 @@ export function LoadTtml({
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (!file) return;
-                setBusy(true);
-                void onSubmit(file).finally(() => setBusy(false));
+                void send(file);
               }}
             />
             <input

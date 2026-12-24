@@ -1920,6 +1920,21 @@ small {
 .load-ttml-actions {
   flex-wrap: wrap;
 }
+.load-ttml-notice p {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.load-ttml-notice .load-ttml-actions {
+  justify-content: flex-end;
+}
+.load-ttml-notice .load-ttml-actions button:first-child {
+  margin-right: auto;
+}
+.load-ttml-notice .load-ttml-actions span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
 .load-ttml-match {
   display: grid;
   gap: 12px;

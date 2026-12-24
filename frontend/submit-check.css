@@ -77,6 +77,20 @@
   border-radius: 12px;
   background: #ffffff08;
 }
+.submit-check-first {
+  border-color: #1ed76059;
+}
+.submit-check-first button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin-top: 8px;
+}
+.submit-check-first button span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
 .submit-check-credit {
   gap: 12px;
 }

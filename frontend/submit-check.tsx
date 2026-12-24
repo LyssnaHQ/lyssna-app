@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Send, X } from "lucide-react";
+import { ChevronDown, ExternalLink, Send, X } from "lucide-react";
 import { dismissOnBackdrop } from "./backdrop";
 import {
   compareSyncs,
@@ -17,6 +17,7 @@ import {
   summaryParts,
   type CreditRow,
 } from "./credit-breakdown";
+import { isFirstUpload, openUploadTerms, UPLOAD_NOTICE } from "./first-upload";
 import { formatTime } from "./ttml-creator-model";
 import type { Line, Lyrics } from "./types";
 import "./submit-check.css";
@@ -129,6 +130,24 @@ export function SubmitCheck({
       live = false;
     };
   }, [xml]);
+  const [first, setFirst] = useState<boolean>();
+  const asked = useRef<Promise<boolean>>(undefined);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    asked.current = isFirstUpload();
+    void asked.current.then((value) => live.current && setFirst(value));
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const submit = async () => {
+    // Pressed before the answer: a first upload shows the notice instead.
+    if (first === undefined && (await asked.current)) return;
+    if (!live.current) return;
+    live.current = false;
+    onSubmit();
+  };
   return (
     <div className="ttml-dialog-backdrop" {...dismissOnBackdrop(onCancel)}>
       <div
@@ -160,6 +179,18 @@ export function SubmitCheck({
           </button>
         </header>
         <div className="submit-check-body">
+          {first && (
+            <section aria-label="Before your first upload">
+              <div className="submit-check-card submit-check-first">
+                <h5>Before your first upload</h5>
+                <p>{UPLOAD_NOTICE}</p>
+                <button type="button" onClick={openUploadTerms}>
+                  <ExternalLink size={14} />
+                  <span>Read the Lyssna terms</span>
+                </button>
+              </div>
+            </section>
+          )}
           {diff.state === "loading" ? (
             <p className="submit-check-note loading" role="status">
               Comparing with the last version…
@@ -199,10 +230,10 @@ export function SubmitCheck({
             type="button"
             className="primary"
             autoFocus
-            onClick={onSubmit}
+            onClick={() => void submit()}
           >
             <Send size={15} />
-            <span>{label}</span>
+            <span>{first ? "Agree and submit" : label}</span>
           </button>
         </footer>
       </div>
