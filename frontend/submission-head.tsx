@@ -10,7 +10,7 @@ export const openSubmissionSite = (id: string) =>
     url: `https://lyssna.org/submission?id=${encodeURIComponent(id)}`,
   }).catch(() => {});
 
-/** The top of an open submission: the way back, then its song. */
+/** The top of an open submission: the way back and its song in one row. */
 export function SubmissionHead({
   id,
   title,
@@ -55,7 +55,47 @@ export function SubmissionHead({
         >
           <ArrowLeft size={17} />
         </button>
-        <span className="submission-bar-space" />
+        <div
+          className="submission-song"
+          onContextMenu={(event) => {
+            if (!track || !onMenu) return;
+            event.preventDefault();
+            onMenu(track, event.clientX, event.clientY);
+          }}
+        >
+          <button
+            type="button"
+            className="submission-cover"
+            aria-label={`Open ${track?.album.name ?? title}`}
+            disabled={!album}
+            onClick={() => onOpen(`album:${album}`)}
+          >
+            <Cover images={track?.album.images ?? []} />
+          </button>
+          <div>
+            <h3 title={title}>{title}</h3>
+            {track && (
+              <p>
+                {track.artists.map((artist, index) => (
+                  <span key={artist.id ?? index}>
+                    {index > 0 && ", "}
+                    {artist.id ? (
+                      <button
+                        type="button"
+                        className="submission-artist"
+                        onClick={() => onOpen(`artist:${artist.id}`)}
+                      >
+                        {artist.name}
+                      </button>
+                    ) : (
+                      artist.name
+                    )}
+                  </span>
+                ))}
+              </p>
+            )}
+          </div>
+        </div>
         {actions}
         {siteLink && (
           <button
@@ -89,48 +129,7 @@ export function SubmissionHead({
           <X size={17} />
         </button>
       </header>
-      <div
-        className="submission-song"
-        onContextMenu={(event) => {
-          if (!track || !onMenu) return;
-          event.preventDefault();
-          onMenu(track, event.clientX, event.clientY);
-        }}
-      >
-        <button
-          type="button"
-          className="submission-cover"
-          aria-label={`Open ${track?.album.name ?? title}`}
-          disabled={!album}
-          onClick={() => onOpen(`album:${album}`)}
-        >
-          <Cover images={track?.album.images ?? []} />
-        </button>
-        <div>
-          <h3>{title}</h3>
-          {track && (
-            <p>
-              {track.artists.map((artist, index) => (
-                <span key={artist.id ?? index}>
-                  {index > 0 && ", "}
-                  {artist.id ? (
-                    <button
-                      type="button"
-                      className="submission-artist"
-                      onClick={() => onOpen(`artist:${artist.id}`)}
-                    >
-                      {artist.name}
-                    </button>
-                  ) : (
-                    artist.name
-                  )}
-                </span>
-              ))}
-            </p>
-          )}
-          {children}
-        </div>
-      </div>
+      {children && <div className="submission-about">{children}</div>}
     </>
   );
 }

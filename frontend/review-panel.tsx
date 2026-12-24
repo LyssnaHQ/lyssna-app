@@ -957,10 +957,10 @@ function ReviewDetail({
           · {tierName(submission.submitter_tier)} ·{" "}
           {ago(submission.submitted_at)}
           {submission.client?.kind === "web"
-            ? " · via lyssna.org"
+            ? " via lyssna.org"
             : submission.client?.kind === "app" &&
               submission.client.name &&
-              ` · via ${submission.client.name}`}
+              ` via ${submission.client.name}`}
           {playback?.matched && (
             <>
               <br />

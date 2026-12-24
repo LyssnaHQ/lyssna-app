@@ -411,49 +411,56 @@
 
 .review-panel .submission-bar {
   gap: 2px;
-  min-height: 48px;
+  min-height: 60px;
   padding: 0 10px;
-}
-.submission-bar-space {
-  flex: 1;
 }
 .submission-song {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  flex: 1;
+  grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
-  gap: 14px;
+  gap: 10px;
+  min-width: 0;
+  margin-inline: 4px 8px;
 }
 .submission-song > div {
   display: grid;
-  gap: 4px;
+  gap: 2px;
+  /* The font draws its capitals above the middle of their lines. */
+  padding-top: 3px;
 }
-.submission-song :is(h3, p) {
+.submission-song :is(h3, p),
+.submission-about p {
   margin: 0;
 }
-.submission-song h3 {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.submission-song :is(h3, p) {
   overflow: hidden;
-  font-size: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.submission-song h3 {
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.25;
-  overflow-wrap: anywhere;
 }
 .submission-song p {
   color: var(--review-muted);
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.4;
 }
-.submission-song p.review-meta {
+.submission-about {
+  display: grid;
+  gap: 4px;
+  color: var(--review-muted);
   font-size: 12px;
+  line-height: 1.4;
 }
 .review-panel .submission-cover {
-  width: 72px;
-  height: 72px;
+  width: 40px;
+  height: 40px;
   min-height: 0;
   padding: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   overflow: hidden;
   opacity: 1;
 }
