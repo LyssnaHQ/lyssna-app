@@ -4,7 +4,7 @@
 
 # Lyssna
 
-**Made by Lyssners. For Lyssners.**
+**Made by Lyssners, for Lyssners**
 
 [![Release](https://img.shields.io/badge/release-0.2.0-1ed760?style=for-the-badge)](#get-started)
 [![Windows · macOS](https://img.shields.io/badge/Windows%20%C2%B7%20macOS-2b2b2b?style=for-the-badge)](#build-from-source)
