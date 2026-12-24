@@ -345,8 +345,6 @@ export interface Settings {
   download_quality?: AudioQuality;
   crossfade_picked?: boolean;
   soloist?: boolean;
-  lyrics_discord_usernames?: boolean;
-  discord_lookup_url?: string;
   audio_output?: string | null;
   folders: Folder[];
   spotify_plus?: SpotifyPlus;
@@ -473,8 +471,6 @@ export interface LyssnaReviewer {
 export interface Contributor {
   id: string;
   username: string;
-  /** Discord username from the public profile, if it differs. */
-  discord?: string;
   url?: string;
   avatar?: string;
   hasProfileBanner?: boolean;

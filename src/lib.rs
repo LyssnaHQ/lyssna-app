@@ -26,7 +26,6 @@ mod data_reset;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 mod diagnostic_log;
-pub mod discord;
 pub mod dj;
 mod effects;
 pub mod genius;

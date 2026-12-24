@@ -6656,23 +6656,6 @@ fn ttml_presence(
     Ok(())
 }
 #[tauri::command]
-async fn discord_username(
-    id: String,
-    state: State<'_, Desktop>,
-) -> std::result::Result<Option<String>, String> {
-    let endpoint = state
-        .0
-        .snapshot
-        .lock()
-        .map_err(|_| "Settings unavailable".to_owned())?
-        .settings
-        .discord_lookup_url
-        .clone();
-    tauri::async_runtime::spawn_blocking(move || crate::discord::username(&endpoint, &id))
-        .await
-        .map_err(|_| "Discord lookup worker unavailable".to_owned())
-}
-#[tauri::command]
 fn audio_levels() -> [u8; 3] {
     crate::audio::levels()
 }
@@ -14052,7 +14035,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             unison_play,
             bulk_lyrics,
             attach_lyrics,
-            discord_username,
             ttml_presence,
             track_spectrogram,
             track_onsets,

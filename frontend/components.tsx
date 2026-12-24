@@ -114,7 +114,7 @@ import { HighlighterWords, markerColour } from "./highlighter";
 import { appleWordTiming, LyricWord } from "./lyric-word";
 import { presetOf } from "./animator-tuning";
 import { LyricCountdown } from "./lyric-countdown";
-import { DISCORD_INVITE, useDiscordUsername } from "./discord";
+import { DISCORD_INVITE } from "./discord";
 import { lyricOffset } from "./lyric-offset";
 import {
   lineDirection,
@@ -1589,11 +1589,7 @@ export function LyricsDisplay({
             {writerCredits}
             {footerMode === "off" && (
               <div className={upNext ? "lyric-credits-row" : undefined}>
-                <LyricCredits
-                  lyrics={lyrics}
-                  expanded
-                  discord={settings.lyrics_discord_usernames !== false}
-                />
+                <LyricCredits lyrics={lyrics} expanded />
                 {upNext}
               </div>
             )}
@@ -1617,11 +1613,7 @@ export function LyricsDisplay({
         >
           {footerMode === "full" && writerCredits}
           <div className={upNext ? "lyric-credits-row" : undefined}>
-            <LyricCredits
-              lyrics={lyrics}
-              expanded
-              discord={settings.lyrics_discord_usernames !== false}
-            />
+            <LyricCredits lyrics={lyrics} expanded />
             {upNext}
           </div>
         </div>
@@ -1845,32 +1837,11 @@ export function lyricSourceName(source: string): string {
 const LyricCredits = memo(function LyricCredits({
   lyrics,
   expanded = false,
-  discord = true,
 }: {
   lyrics: Lyrics;
   expanded?: boolean;
-  /** Name people by Discord username when their profile gave one. */
-  discord?: boolean;
 }) {
-  const lookup = discord && lyrics.source === "spicy_lyrics";
-  const makerName = useDiscordUsername(lyrics.attribution?.maker?.id, lookup);
-  const uploaderName = useDiscordUsername(
-    lyrics.attribution?.uploader?.id,
-    lookup,
-  );
-  const nameOf = (person: Contributor) => {
-    const found = discord
-      ? (person === lyrics.attribution?.maker
-          ? makerName
-          : person === lyrics.attribution?.uploader
-            ? uploaderName
-            : undefined) || person.discord
-      : undefined;
-    // A name that only recases the username keeps the casing it was given.
-    if (found && found.toLowerCase() === person.username?.toLowerCase())
-      return person.username;
-    return found || person.username || person.id;
-  };
+  const nameOf = (person: Contributor) => person.username || person.id;
   const source = lyricSourceName(lyrics.source);
   const openCreator = useCreatorProfile();
   // Spicy Lyrics' developer terms require every community credit to link
@@ -3547,13 +3518,7 @@ function SongLyricsPage({
                           : (track.songwriters ?? [])
                       }
                     />
-                    <LyricCredits
-                      lyrics={lyrics}
-                      expanded
-                      discord={
-                        state.settings.lyrics_discord_usernames !== false
-                      }
-                    />
+                    <LyricCredits lyrics={lyrics} expanded />
                     {upNextCard}
                   </>
                 }

@@ -5689,14 +5689,10 @@ test("the credits offer the song's other sync", async ({ page }) => {
   await expect(credits).not.toContainText("sync available");
 });
 
-test("community credits show the Discord username looked up by ID", async ({
+test("community credits name the people the lyrics gave on their own line", async ({
   page,
 }) => {
   await startClient(page);
-  await page.evaluate(() => {
-    const test = (window as any).__clientTest;
-    test.answers = { ...test.answers, discord_username: "real_uploader" };
-  });
   await page.getByTitle("Lyrics", { exact: true }).click();
   const show = (uploader: string) =>
     page.evaluate(
@@ -5738,7 +5734,7 @@ test("community credits show the Discord username looked up by ID", async ({
     );
   await show("155149108183695360");
   const credits = page.locator(".lyrics-page .lyric-source.expanded");
-  await expect(credits).toContainText("Uploaded by @real_uploader");
+  await expect(credits).toContainText("Uploaded by @Display Name");
   // The people sit on their own line under the provider.
   const spicyLead = (await credits.locator(".community-lead").boundingBox())!;
   const spicyPeople = (await credits
@@ -5747,36 +5743,15 @@ test("community credits show the Discord username looked up by ID", async ({
   expect(spicyPeople.y).toBeGreaterThanOrEqual(
     spicyLead.y + spicyLead.height - 1,
   );
-  // No name and no lookable ID falls back to the ID itself.
+  // No name falls back to the ID itself.
   await expect(credits).toContainText("Made by @2");
-  const asked = await page.evaluate(() =>
-    (window as any).__clientTest.commands
-      .filter((entry: any) => entry.command === "discord_username")
-      .map((entry: any) => entry.args.id),
-  );
-  expect(asked.length).toBeGreaterThan(0);
-  expect(new Set(asked)).toEqual(new Set(["155149108183695360"]));
-  // A failed lookup keeps the name the lyrics gave.
-  await page.evaluate(() => {
-    (window as any).__clientTest.answers.discord_username = null;
-  });
-  await show("155149108183695361");
-  await expect(credits).toContainText("Uploaded by @Display Name");
-  // Turning the option off shows the lyrics' own name.
-  await page.evaluate(() => {
-    (window as any).__clientTest.answers.discord_username = "real_uploader";
-  });
-  await show("155149108183695360");
-  await expect(credits).toContainText("Uploaded by @real_uploader");
-  await page.evaluate(
-    (settings) =>
-      (window as any).__clientTest.emit({
-        type: "settings",
-        settings: { ...settings, lyrics_discord_usernames: false },
-      }),
-    emptyState.settings,
-  );
-  await expect(credits).toContainText("Uploaded by @Display Name");
+  expect(
+    await page.evaluate(() =>
+      (window as any).__clientTest.commands.some((entry: any) =>
+        entry.command.includes("discord"),
+      ),
+    ),
+  ).toBe(false);
 });
 
 test("background-only vocals keep the main line anchored; long breaks show dots", async ({

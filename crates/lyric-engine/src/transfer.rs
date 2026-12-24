@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 pub const TRANSFER_LIMIT: usize = 100 * 1024 * 1024;
 
-const DIRECT_FIELDS: [(&str, &str); 38] = [
+const DIRECT_FIELDS: [(&str, &str); 36] = [
     ("playbackOffset", "lyric_offset_ms"),
     ("animationFpsCap", "animation_fps_cap"),
     ("animationFpsCapEnabled", "animation_fps_cap_enabled"),
@@ -37,8 +37,6 @@ const DIRECT_FIELDS: [(&str, &str); 38] = [
     ("rememberSettingsMenuLocation", "settings_remember_place"),
     ("developerMode", "developer_mode"),
     ("allowHidingSettings", "settings_allow_hiding"),
-    ("discordCreditUsernames", "lyrics_discord_usernames"),
-    ("discordLookupEndpoint", "discord_lookup_url"),
     ("externalCinemaLyricsAllowed", "cinema_lyrics"),
     ("ttmlMakerMode", "ttml_creator"),
     ("experiment:lyricsSkeleton", "lyrics_skeleton"),

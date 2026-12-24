@@ -162,10 +162,6 @@ pub struct Contributor {
     #[serde(default)]
     pub id: String,
     pub username: String,
-    /// Discord username from the person's public profile, when the lyrics
-    /// metadata named them by display name instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discord: Option<String>,
     pub url: Option<String>,
     pub avatar: Option<String>,
     #[serde(default, rename = "hasProfileBanner")]

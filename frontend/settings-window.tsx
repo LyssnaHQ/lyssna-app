@@ -1178,12 +1178,6 @@ export function SettingsWindow({
       "While you scroll through lyrics, show a button that returns to the current line.",
       "scroll return follow current line button arrow",
     ),
-    flag(
-      "lyrics_discord_usernames",
-      "Discord usernames in credits",
-      "Credit makers by Discord username. Looks up their Discord ID on an unofficial third-party service.",
-      "discord username display name community credits maker uploader",
-    ),
     <SettingRow
       key="lyrics_sections"
       label="Sections and singers"
@@ -2785,11 +2779,7 @@ export function SettingsWindow({
     [
       "Lyrics",
       "Credits",
-      rowsFor(
-        "pinned-footer",
-        "lyrics_credits_follow",
-        "lyrics_discord_usernames",
-      ),
+      rowsFor("pinned-footer", "lyrics_credits_follow"),
     ],
     [
       "Lyrics",

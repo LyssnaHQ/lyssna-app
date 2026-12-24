@@ -70,8 +70,6 @@ Spotify credentials stay on your computer in Windows Credential Manager on Windo
 
 Depending on the source, that is the track ID, the song's ISRC, or its title, artist, album and length. **Settings > Sources** lists what each one receives, and you can turn any of them off. Answers are cached on disk for three days, separately for each source; **Settings > Storage** clears them.
 
-Community credits show the maker's Discord username by looking up their Discord ID on an unofficial third-party service. Turn off **Discord usernames in credits** in Settings to stop this.
-
 Self-hosted lyrics deployments can still be provisioned through standard input. That legacy mode asks for explicit consent before it sends a short-lived Spotify access token to the configured host, and it never sends refresh tokens or client secrets:
 
 ```powershell
