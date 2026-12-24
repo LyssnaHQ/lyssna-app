@@ -243,6 +243,7 @@ pub fn resolve_song_voices(lines: &[LineVoiceInput]) -> Vec<LineVoice> {
         rgb
     };
 
+    let mut named: Vec<String> = Vec::new();
     for line in lines {
         let Some(section) = line.section.as_deref() else {
             continue;
@@ -259,12 +260,23 @@ pub fn resolve_song_voices(lines: &[LineVoiceInput]) -> Vec<LineVoice> {
         let voices = voices_of(singer);
         for voice in &voices {
             color_of(voice);
+            if !named.contains(voice) {
+                named.push(voice.clone());
+            }
         }
         if let Some(together) = together_name(&voices) {
             color_of(&together);
         }
     }
 
+    // One singer throughout has nobody to be told apart from, so the lyrics
+    // stay white unless the song gives that singer a colour.
+    let lone = named.first().is_some_and(|first| {
+        let key = voice_key(first);
+        artist_names(first).len() <= 1
+            && !custom.contains_key(&key)
+            && named.iter().all(|voice| voice_key(voice) == key)
+    });
     let mut current_rgbs: Option<Vec<String>> = None;
     let mut out = Vec::with_capacity(lines.len());
 
@@ -273,7 +285,19 @@ pub fn resolve_song_voices(lines: &[LineVoiceInput]) -> Vec<LineVoice> {
         if line.section.as_deref().is_some_and(|s| !s.is_empty()) {
             let singer = line.section_singer.as_deref().unwrap_or("").trim();
             let parts = heading_parts(singer);
-            if !parts.is_empty() {
+            if lone && !parts.is_empty() {
+                heading_voices = Some(
+                    parts
+                        .into_iter()
+                        .map(|part| HeadingVoice {
+                            name: part.name,
+                            rgb: "255 255 255".to_owned(),
+                            before: part.before,
+                        })
+                        .collect(),
+                );
+                current_rgbs = None;
+            } else if !parts.is_empty() {
                 let part_names: Vec<String> = parts.iter().map(|p| p.name.clone()).collect();
                 let together = together_name(&part_names);
                 let together_rgb = together.as_deref().map(&mut color_of);
@@ -412,6 +436,36 @@ mod tests {
         assert_eq!(rgbs[0], plain[0].voice_rgbs.clone().unwrap()[0]);
         assert_eq!(rgbs[1], "88 199 255");
         assert_eq!(custom[1].line_rgb.as_deref(), Some("88 199 255"));
+    }
+
+    #[test]
+    fn a_lone_singer_stays_white_unless_given_a_colour() {
+        let song = [
+            line(Some("Verse"), Some("Aiko"), None),
+            line(None, None, None),
+            line(Some("Chorus"), Some("aiko"), None),
+        ];
+        for voice in resolve_song_voices(&song) {
+            assert!(voice.line_rgb.is_none() && voice.voice_rgbs.is_none());
+            assert!(
+                voice
+                    .heading_voices
+                    .iter()
+                    .flatten()
+                    .all(|each| each.rgb == "255 255 255")
+            );
+        }
+        let mut chosen = song.clone();
+        chosen[0].voice_colors = vec![("Aiko".into(), "#58C7FF".into())];
+        assert_eq!(
+            resolve_song_voices(&chosen)[1].line_rgb.as_deref(),
+            Some("88 199 255")
+        );
+        let pair = [
+            line(Some("Verse"), Some("Aiko"), None),
+            line(Some("Chorus"), Some("Mira"), None),
+        ];
+        assert!(resolve_song_voices(&pair)[0].line_rgb.is_some());
     }
 
     #[test]

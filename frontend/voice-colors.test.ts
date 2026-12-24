@@ -111,6 +111,15 @@ describe("resolveSongVoices", () => {
     expect(wordVoiceRgb({}, resolved[0].voiceRgbs)).toBeUndefined();
   });
 
+  it("leaves a song with one singer white", () => {
+    const resolved = resolveSongVoices([
+      line({ section: "Verse 1", section_singer: "Kai West" }),
+      line({}),
+    ]);
+    expect(resolved[0].headingVoices?.[0].rgb).toBe("255 255 255");
+    expect(resolved.every((entry) => entry.lineRgb === undefined)).toBe(true);
+  });
+
   it("leaves songs without section singers uncoloured", () => {
     const resolved = resolveSongVoices([
       line({ section: "Verse 1" }),
