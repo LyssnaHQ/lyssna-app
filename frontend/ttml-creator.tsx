@@ -358,7 +358,6 @@ import {
 } from "./creator-readings";
 import { useEmDash } from "./em-dash";
 import { usePinnedButtons, type CreatorButton } from "./creator-buttons";
-import { OffsetCalibration } from "./offset-calibration";
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
   dismissSuggestions,
@@ -793,7 +792,6 @@ export function TtmlCreator({
     () => Number(readStorage(OFFSET_KEY)) || 0,
   );
   const [offsetText, setOffsetText] = useState(() => String(offset));
-  const [calibrating, setCalibrating] = useState(false);
   const [touring, setTouring] = useState(false);
   const [unpinned, pinButtons] = usePinnedButtons();
   const [showsAll, setShowsAll] = useState(false);
@@ -6478,13 +6476,6 @@ export function TtmlCreator({
                 />
                 ms
               </label>
-              <button
-                hidden={off("calibrate")}
-                onClick={() => setCalibrating(true)}
-                title="Tap along to a beat to find your offset"
-              >
-                Calibrate
-              </button>
               <label
                 hidden={off("romanization")}
                 className="ttml-roman-view"
@@ -7789,20 +7780,6 @@ export function TtmlCreator({
         />
       )}
       {savesDialog}
-      {calibrating && (
-        <OffsetCalibration
-          tapKey={keys.next}
-          onStart={() => {
-            if (isPlaying) onToggle();
-          }}
-          onApply={(value) => {
-            setOffset(value);
-            setOffsetText(String(value));
-            writeStorage(OFFSET_KEY, String(value));
-          }}
-          onClose={() => setCalibrating(false)}
-        />
-      )}
       {checkingUpload && (
         <SubmitCheck
           title={`Submit ${checkingUpload.upload.track.name}`}
