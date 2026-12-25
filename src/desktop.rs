@@ -6436,6 +6436,18 @@ fn send_to_jam(
         json!({"type":"notice","message":message,"error":true}),
     );
 }
+/// Runs `work` again on the new connection when Spotify closed the one it
+/// started on.
+fn on_session<T>(
+    controls: &NativeControls,
+    work: impl Fn(&librespot_core::Session) -> Result<T>,
+) -> Result<T> {
+    let session = controls.session()?;
+    match work(&session) {
+        Err(_) if session.is_invalid() => work(&controls.session()?),
+        done => done,
+    }
+}
 #[tauri::command]
 async fn track_waveform(
     uri: String,
@@ -6474,14 +6486,15 @@ async fn track_waveform(
     }
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let session = controls.session()?;
-        crate::waveform::track_peaks(&session, &uri, buckets)
-            .map(|peaks| peaks.to_vec())
-            .inspect_err(|failure| {
-                if !crate::waveform::is_audio_key_refusal(failure) {
-                    crate::native::diagnostic(&format!("waveform {uri} failed: {failure:#}"));
-                }
-            })
+        on_session(&controls, |session| {
+            crate::waveform::track_peaks(session, &uri, buckets)
+        })
+        .map(|peaks| peaks.to_vec())
+        .inspect_err(|failure| {
+            if !crate::waveform::is_audio_key_refusal(failure) {
+                crate::native::diagnostic(&format!("waveform {uri} failed: {failure:#}"));
+            }
+        })
     })
     .await
     .map_err(|_| "Waveform worker unavailable".to_owned())?
@@ -6822,18 +6835,14 @@ async fn track_spectrogram(
     }
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        controls
-            .session()
-            .and_then(|session| {
-                crate::waveform::track_spectrogram(
-                    &session, &uri, from_ms, to_ms, columns, rows, scales,
-                )
-            })
-            .inspect_err(|failure| {
-                if !crate::waveform::is_audio_key_refusal(failure) {
-                    crate::native::diagnostic(&format!("spectrogram {uri} failed: {failure:#}"));
-                }
-            })
+        on_session(&controls, |session| {
+            crate::waveform::track_spectrogram(session, &uri, from_ms, to_ms, columns, rows, scales)
+        })
+        .inspect_err(|failure| {
+            if !crate::waveform::is_audio_key_refusal(failure) {
+                crate::native::diagnostic(&format!("spectrogram {uri} failed: {failure:#}"));
+            }
+        })
     })
     .await
     .map_err(|_| "Spectrogram worker unavailable".to_owned())?
@@ -6891,7 +6900,9 @@ async fn track_onsets(
             Some(pcm) => {
                 crate::waveform::with_pcm!(&pcm, |stereo| crate::waveform::pcm_onsets(stereo))
             }
-            None => crate::waveform::track_onsets(&controls.session()?, &uri)?,
+            None => on_session(&controls, |session| {
+                crate::waveform::track_onsets(session, &uri)
+            })?,
         };
         Ok::<_, anyhow::Error>(TrackOnsets {
             onsets: onsets
@@ -6934,10 +6945,9 @@ async fn play_clip(
             let (pcm, output) = match file {
                 Some(file) => file,
                 None => (
-                    crate::waveform::Pcm::Decoded(crate::waveform::track_pcm(
-                        &controls.session()?,
-                        &uri,
-                    )?),
+                    crate::waveform::Pcm::Decoded(on_session(&controls, |session| {
+                        crate::waveform::track_pcm(session, &uri)
+                    })?),
                     controls.audio_buffer()?,
                 ),
             };
@@ -7192,10 +7202,9 @@ async fn creator_play(
         let (pcm, output) = match file {
             Some(file) => file,
             None => (
-                crate::waveform::Pcm::Decoded(crate::waveform::track_pcm(
-                    &controls.session()?,
-                    &uri,
-                )?),
+                crate::waveform::Pcm::Decoded(on_session(&controls, |session| {
+                    crate::waveform::track_pcm(session, &uri)
+                })?),
                 controls.audio_buffer()?,
             ),
         };

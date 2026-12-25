@@ -27736,6 +27736,29 @@ test("TTML Creator split dialog forgets a remembered split", async ({
   ).toBe('{"line":[2]}');
 });
 
+test("TTML Creator draws the spectrogram once a dropped connection is back", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openTtmlCreator(page);
+  await page.evaluate(() => {
+    const host = (window as any).__clientTest;
+    const from = Date.now();
+    host.answers = Object.defineProperty({}, "track_spectrogram", {
+      configurable: true,
+      get() {
+        if (Date.now() - from > 1000) delete host.answers.track_spectrogram;
+        throw new Error("Internal error { channel closed }");
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const empty = page.locator(".ttml-spectrum-empty");
+  await expect(empty).toHaveText("Drawing the spectrogram…");
+  await expect(empty).toHaveCount(0, { timeout: 12_000 });
+});
+
 test("TTML Creator times whole lines in Line mode", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page, false);

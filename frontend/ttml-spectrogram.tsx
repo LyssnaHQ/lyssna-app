@@ -680,6 +680,8 @@ const SpectrogramStage = memo(function SpectrogramStage({
   );
 });
 
+const RETRIES = 4;
+
 interface Drag {
   at: Cursor;
   /** A line timed as a whole. */
@@ -871,6 +873,19 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const [preview, setPreview] = useState<CreatorLine[] | null>(null);
   const [loaded, setLoaded] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const failures = useRef(0);
+  const retry = useRef<number | undefined>(undefined);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  useEffect(
+    () => () => {
+      window.clearTimeout(retry.current);
+      retry.current = undefined;
+      failures.current = 0;
+    },
+    [source],
+  );
   const area = useRef<HTMLDivElement>(null);
   const areaRectRef = useRef<DOMRect | null>(null);
   const plotCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -1610,10 +1625,24 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
               covered ? `${source}|${index}${scaleTag}` : undefined,
               detail,
             );
+            failures.current = 0;
             setLoaded((count) => count + 1);
           }
         })
-        .catch(() => setFailed(source))
+        .catch(() => {
+          // Spotify can drop the connection as a song starts, failing every
+          // part asked for at once.
+          if (sourceRef.current !== source || retry.current !== undefined)
+            return;
+          if (failures.current >= RETRIES) return setFailed(source);
+          retry.current = window.setTimeout(
+            () => {
+              retry.current = undefined;
+              setAttempt((count) => count + 1);
+            },
+            1500 * 2 ** failures.current++,
+          );
+        })
         .finally(() => asked.delete(key));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1626,6 +1655,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     detail,
     width,
     failed,
+    attempt,
     pitchScale,
     volumeScale,
     scaleTag,
