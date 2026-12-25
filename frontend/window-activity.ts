@@ -26,9 +26,9 @@ export function onWindowActivity(listener: () => void) {
   };
 }
 
-/** Ambience frame rate: full while focused, reduced in the background. */
+/** Ambience frame rate, under the frame rate settings. */
 export const ambienceFps = (activity: WindowActivity) =>
-  activity.minimized ? 0 : cappedFps(activity.focused ? 30 : 12);
+  activity.minimized ? 0 : cappedFps(60);
 
 /**
  * Longest side of the ambience canvas, in pixels. The canvas is blurred and

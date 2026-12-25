@@ -119,7 +119,11 @@ export const Ambience = memo(function Ambience({
       performance.now() < settle;
     const tick = (time: number) => {
       if (!allowed() && !settling()) return;
-      if (time - last >= 1000 / Math.max(1, ambienceFps(windowActivity()))) {
+      // A 60 Hz display's frames can arrive a hair early.
+      if (
+        time - last >=
+        1000 / Math.max(1, ambienceFps(windowActivity())) - 1
+      ) {
         engine.renderFrame();
         last = time;
       }
@@ -229,8 +233,8 @@ export const Ambience = memo(function Ambience({
           // Canvases are 9:16; keep that shape in the colour map.
           sampleWidth: 72,
           sampleHeight: 128,
-          // Background windows sample fewer frames, as they draw fewer.
-          frameRate: Math.max(1, ambienceFps(windowActivity())),
+          // Canvases run at 24 to 30 fps, so faster sampling adds nothing.
+          frameRate: Math.min(30, Math.max(1, ambienceFps(windowActivity()))),
           // Fast cuts ease in instead of flashing across the panel.
           smoothing: 100,
           onError: () => {
@@ -270,7 +274,7 @@ export const Ambience = memo(function Ambience({
         engine.loadVideo(video, {
           sampleWidth: 96,
           sampleHeight: 96,
-          frameRate: Math.max(1, ambienceFps(windowActivity())),
+          frameRate: Math.min(30, Math.max(1, ambienceFps(windowActivity()))),
           smoothing: 100,
           onError: fail,
         });
