@@ -68,6 +68,7 @@
   "lyrics_background_brightness": 100,
   "lyrics_pinned_footer": "no_writers",
   "lyrics_escape_exits": false,
+  "lyrics_escape_to_cinema": false,
   "lyrics_animator": {
     "preset": "Lyssna",
     "detail": "Basic",

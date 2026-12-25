@@ -1620,20 +1620,28 @@ export function SettingsWindow({
     <SettingRow
       key="escape"
       label="Escape key function"
-      help="What Escape does on the lyrics page: leave full screen only, or leave the lyrics too."
-      keywords="escape key esc exit fullscreen full screen lyrics close"
+      help="Where Escape takes you from full screen lyrics."
+      keywords="escape key esc exit fullscreen full screen cinema lyrics close"
     >
       <select
         className="settings-select"
         aria-label="Escape key function"
-        value={settings.lyrics_escape_exits ? "fully" : "fullscreen"}
+        value={
+          settings.lyrics_escape_exits
+            ? "fully"
+            : settings.lyrics_escape_to_cinema && !__LYSSNA_WEB__
+              ? "cinema"
+              : "fullscreen"
+        }
         onChange={(event) =>
           onSettings({
             lyrics_escape_exits: event.target.value === "fully",
+            lyrics_escape_to_cinema: event.target.value === "cinema",
           })
         }
       >
         <option value="fullscreen">Exit full screen</option>
+        {!__LYSSNA_WEB__ && <option value="cinema">Exit to Cinema</option>}
         <option value="fully">Exit fully</option>
       </select>
     </SettingRow>,

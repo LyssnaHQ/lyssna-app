@@ -303,6 +303,7 @@ export interface Settings {
   fullscreen_volume?: "off" | "left" | "right" | "below";
   fullscreen_animate_close?: boolean;
   lyrics_escape_exits?: boolean;
+  lyrics_escape_to_cinema?: boolean;
   lyrics_source_order?: string[];
   lrcred_allow_ai_syncs?: boolean;
   lyrics_display_uncurated?: boolean;

@@ -32763,6 +32763,28 @@ test("saved lyrics can be cleared for the playing song only", async ({
   });
 });
 
+test("Escape can go from full screen to Cinema", async ({ page }) => {
+  await startClient(page);
+  await showLyrics(page);
+  await openSettings(page, "Views");
+  await page
+    .getByLabel("Escape key function", { exact: true })
+    .selectOption({ label: "Exit to Cinema" });
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("dialog", { name: "Lyssna settings" }),
+  ).toHaveCount(0);
+  const app = page.locator(".application");
+  await page.keyboard.press("F11");
+  await expect(app).toHaveClass(/immersive/);
+  await expect(app).not.toHaveClass(/windowed/);
+  await page.keyboard.press("Escape");
+  await expect(app).toHaveClass(/immersive windowed/);
+  await page.keyboard.press("Escape");
+  await expect(app).not.toHaveClass(/immersive|windowed/);
+  await expect(page.locator(".lyrics-page")).toBeVisible();
+});
+
 test("Cinema mode fills the window, keeps its buttons and leaves on Escape", async ({
   page,
 }) => {

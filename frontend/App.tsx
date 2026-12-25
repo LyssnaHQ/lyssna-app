@@ -2680,6 +2680,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     // out of full screen, unless a dialog, menu or text field has Escape.
     // Checked while capturing, before a dialog's own Escape removes it.
     const exitFully = !!state.settings.lyrics_escape_exits;
+    const toCinema =
+      !!state.settings.lyrics_escape_to_cinema &&
+      !exitFully &&
+      !__LYSSNA_WEB__;
     const handler = (event: KeyboardEvent) => {
       if (event.key === "F12" && state.settings.developer_mode) {
         event.preventDefault();
@@ -2700,6 +2704,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         (event.key === "Escape" && immersive)
       ) {
         event.preventDefault();
+        if (event.key === "Escape" && toCinema) {
+          // Held down, Escape would pass straight through Cinema.
+          if (!event.repeat) void fullscreen(!windowed, "cinema");
+          return;
+        }
         void fullscreen(
           event.key === "Escape" ? false : undefined,
           event.shiftKey && !__LYSSNA_WEB__ ? "cinema" : "display",
@@ -2730,6 +2739,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     center,
     state.settings.fullscreen_f_shortcut,
     state.settings.lyrics_escape_exits,
+    state.settings.lyrics_escape_to_cinema,
     state.settings.developer_mode,
   ]);
   const playlist = state.playlists.find(
