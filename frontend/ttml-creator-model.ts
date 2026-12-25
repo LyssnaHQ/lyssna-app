@@ -1451,14 +1451,7 @@ export function editUnit(
     ? [unit]
     : punctuationOnly
     ? [{ ...unit, text: parts[0].text }]
-    : parts.map(
-        (part, index): CreatorUnit => ({
-          text: part.text,
-          joined: index === 0 ? unit.joined : part.joined,
-          ...(index === 0 && unit.explicitSpace && { explicitSpace: true }),
-          ...(parts.length === 1 && { start: unit.start, end: unit.end }),
-        }),
-      );
+    : divided(unit, parts);
   const after = line.units.slice(at.unit + 1);
   if (separateNext)
     after[0] = { ...after[0], joined: false, explicitSpace: true };

@@ -838,9 +838,13 @@ describe("TTML Creator card editing", () => {
     let lines = timeAll("one two");
     lines = editUnit(lines, { line: 0, unit: 1 }, "too");
     expect(lines[0].units[1]).toMatchObject({ text: "too", start: 1400 });
+    const { start, end } = lines[0].units[1];
     lines = editUnit(lines, { line: 0, unit: 1 }, "t|o o");
     expect(words(lines)).toEqual(["one t|o o"]);
-    expect(lines[0].units[1].start).toBeUndefined();
+    // The new pieces share the word's own time.
+    expect(lines[0].units[1].start).toBe(start);
+    expect(lines[0].units[2].start).toBe(lines[0].units[1].end);
+    expect(lines[0].units[3].end).toBe(end);
     lines = editUnit(lines, { line: 0, unit: 0 }, "");
     expect(words(lines)).toEqual(["t|o o"]);
     expect(editUnit(parseText("x"), { line: 0, unit: 0 }, " ")).toEqual([]);
