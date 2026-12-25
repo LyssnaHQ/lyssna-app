@@ -280,6 +280,8 @@ export interface Settings {
   lyrics_early_scroll?: boolean;
   lyrics_follow_button?: boolean;
   lyrics_smooth_scroll?: boolean;
+  /** After a seek, the Now Playing card jumps to the line; off glides. */
+  lyrics_compact_snap?: boolean;
   /** Early scroll lead in milliseconds, 0 to 800; 250 unless chosen. */
   lyrics_early_scroll_ms?: number;
   /** Lyric clicks seek 300 ms early, ahead of a device's seek fade-in. */

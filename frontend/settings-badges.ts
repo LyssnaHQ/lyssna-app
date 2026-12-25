@@ -21,6 +21,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   lyrics_new_year_firework_volume: { revision: 5, label: "Updated" },
   lyrics_new_year_lower_music: { revision: 3, label: "Updated" },
   lyrics_new_year_every_midnight: { revision: 2, label: "Updated" },
+  lyrics_compact_snap: { revision: 1 },
   experimental_word_sync: { revision: 1, label: "Updated" },
   split_existing_words: { revision: 1 },
   show_connection_status: { revision: 1 },

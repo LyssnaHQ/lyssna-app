@@ -375,6 +375,8 @@ pub struct Settings {
     pub lyrics_follow_button: bool,
     /// Lyrics follow the song on a spring; off uses plain smooth scrolling.
     pub lyrics_smooth_scroll: bool,
+    /// After a seek, the Now Playing card jumps to the line; off glides there.
+    pub lyrics_compact_snap: bool,
     /// How far ahead Early scroll moves, in milliseconds: 0 to 800.
     pub lyrics_early_scroll_ms: u16,
     /// Clicking a lyric seeks 300 ms before it, covering the fade-in some
@@ -599,6 +601,7 @@ impl Default for Settings {
             lyrics_early_scroll: true,
             lyrics_follow_button: true,
             lyrics_smooth_scroll: true,
+            lyrics_compact_snap: false,
             lyrics_early_scroll_ms: 200,
             lyrics_seek_compensation: true,
             lyrics_hide_year: false,
@@ -1166,6 +1169,7 @@ mod tests {
         assert!(older.glass_seek);
         assert!(older.lyrics_keep_overlaps);
         assert!(older.lyrics_smooth_scroll);
+        assert!(!older.lyrics_compact_snap);
         assert!(older.lyrics_no_lyrics_notice);
         assert!(older.lyrics_sections);
         assert_eq!(older.fullscreen_always_show, FullscreenAlwaysShow::None);

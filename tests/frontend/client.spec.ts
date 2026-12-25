@@ -4140,6 +4140,65 @@ test("Home shelves keep header, player and DJ inside the window", async ({
   await page.screenshot({ path: "target/diagnostics/home-layout-fixed.png" });
 });
 
+test("the Now Playing card blurs far lines, and glides or snaps after a seek", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const scroller = page.locator(".now-playing .lyric-preview .lyric-scroll");
+  await expect(scroller).toBeVisible();
+  const seekTo = (position: number) =>
+    page.evaluate(
+      ({ uri, position }) =>
+        (window as any).__clientTest.emit({
+          type: "native_position",
+          uri,
+          position_ms: position,
+          playing: false,
+          observed_at: Date.now(),
+        }),
+      { uri: "spotify:track:0123456789abcdefghijkl", position },
+    );
+  /** How many different places the card draws while a seek settles. */
+  const places = async (position: number) => {
+    await scroller.evaluate((element) => {
+      const seen = new Set<number>();
+      (window as any).__places = seen;
+      const end = performance.now() + 900;
+      const look = () => {
+        seen.add(Math.round(element.scrollTop));
+        if (performance.now() < end) requestAnimationFrame(look);
+      };
+      look();
+    });
+    await seekTo(position);
+    await page.waitForTimeout(1000);
+    return page.evaluate(() => (window as any).__places.size as number);
+  };
+  await page.waitForTimeout(600);
+  expect(await places(20_500)).toBeGreaterThan(4);
+  const blurs = await scroller
+    .locator(".lyric-line")
+    .evaluateAll((lines) =>
+      lines.map((line) =>
+        parseFloat((line as HTMLElement).style.getPropertyValue("--blur")),
+      ),
+    );
+  const active = blurs.indexOf(0);
+  expect(blurs[active + 1]).toBeCloseTo(0.78, 1);
+  expect(blurs[active + 3]).toBeGreaterThan(blurs[active + 1]);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_compact_snap: true },
+      }),
+    emptyState.settings,
+  );
+  await page.waitForTimeout(300);
+  expect(await places(80_500)).toBeLessThanOrEqual(2);
+});
+
 test("imported lyrics keep artwork and ambience in place, without a duplicate preview", async ({
   page,
 }) => {

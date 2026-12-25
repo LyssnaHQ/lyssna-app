@@ -57,6 +57,7 @@
   "lyrics_early_scroll": true,
   "lyrics_follow_button": true,
   "lyrics_smooth_scroll": true,
+  "lyrics_compact_snap": false,
   "lyrics_early_scroll_ms": 200,
   "lyrics_seek_compensation": true,
   "lyrics_year_position": "left",

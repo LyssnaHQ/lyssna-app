@@ -1281,6 +1281,7 @@ export function LyricsDisplay({
       if (
         reworded ||
         !placed.current ||
+        (compact && settings.lyrics_compact_snap && jumped.current) ||
         performance.now() - placedAt.current < 400
       ) {
         if (!placed.current) placedAt.current = performance.now();
@@ -1359,6 +1360,7 @@ export function LyricsDisplay({
     settings.lyrics_translations,
     settings.lyrics_minimal,
     settings.lyrics_smooth_scroll,
+    settings.lyrics_compact_snap,
     footerMode,
     gap?.start,
   ]);
