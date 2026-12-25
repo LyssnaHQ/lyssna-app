@@ -23178,6 +23178,9 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
     await expect(creator.locator(".ttml-time")).toHaveText(
       `00:0${Math.floor(time / 1000)}.${String(time % 1000).padStart(3, "0")}`,
     );
+    // Taps stay on the lead, so the backing vocal is picked by hand.
+    if (time === 4600)
+      await creator.getByRole("button", { name: "ooh", exact: true }).click();
     await page.keyboard.press(key);
   }
   await expect(creator.locator(".ttml-progress")).toHaveText("4/4 timed");
