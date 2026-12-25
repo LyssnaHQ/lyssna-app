@@ -3275,16 +3275,19 @@ export function TtmlCreator({
   }, [lines, coloured]);
   const voiceStyle = (rgb?: string) =>
     rgb ? ({ "--voice-rgb": rgb } as CSSProperties) : undefined;
-  const wordRgb = (at: Cursor) => {
-    const { lineRgb, voiceRgbs } = voiceColours[at.line] ?? {};
-    if (!voiceRgbs) return lineRgb;
-    const own = unitVoices[at.line]?.[at.unit] ?? -1;
-    return own === TOGETHER
-      ? voiceRgbs.at(-1)
-      : own >= 0
-        ? voiceRgbs[own]
-        : lineRgb;
-  };
+  const wordRgb = useCallback(
+    (at: Cursor) => {
+      const { lineRgb, voiceRgbs } = voiceColours[at.line] ?? {};
+      if (!voiceRgbs) return lineRgb;
+      const own = unitVoices[at.line]?.[at.unit] ?? -1;
+      return own === TOGETHER
+        ? voiceRgbs.at(-1)
+        : own >= 0
+          ? voiceRgbs[own]
+          : lineRgb;
+    },
+    [voiceColours, unitVoices],
+  );
   const knownArtists = () =>
     songArtists(lines, track?.artists.map((artist) => artist.name) ?? []);
   // Only the section's own singers, tucked into a side menu.
@@ -7383,6 +7386,7 @@ export function TtmlCreator({
           group={group}
           romanView={romanView}
           readings={readings}
+          wordRgb={wordRgb}
           onSeek={seekTimeline}
           onLines={setLines}
           onCursor={setCursor}

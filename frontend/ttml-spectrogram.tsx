@@ -582,6 +582,7 @@ interface SegmentItem {
   chosen: boolean;
   current: boolean;
   whole: boolean;
+  rgb?: string;
 }
 
 interface VisibleTile {
@@ -630,12 +631,13 @@ const SpectrogramStage = memo(function SpectrogramStage({
       {segments.map((segment) => (
         <div
           key={segment.key}
-          className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${selected.has(segment.key) ? " selected" : ""}${segment.current ? " current" : ""}${segment.roman ? " has-roman" : ""}`}
+          className={`ttml-spectrum-word ${segment.kind}${segment.whole ? " whole" : ""}${segment.chosen ? " chosen" : ""}${selected.has(segment.key) ? " selected" : ""}${segment.current ? " current" : ""}${segment.roman ? " has-roman" : ""}${segment.rgb ? " voiced" : ""}`}
           style={
             {
               left: ms(segment.start) - windowLeft,
               width: Math.max(1, ms(segment.end) - ms(segment.start)),
               "--lane": segment.lane,
+              ...(segment.rgb && { "--voice-rgb": segment.rgb }),
             } as React.CSSProperties
           }
           title={`${segment.text} ${formatTime(segment.start)} – ${formatTime(segment.end)}`}
@@ -698,6 +700,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   group,
   romanView,
   readings,
+  wordRgb,
   onSeek,
   onLines,
   onCursor,
@@ -733,6 +736,8 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   group: Cursor[];
   romanView: RomanView;
   readings?: string[][];
+  /** A word's singer colour; the line's own for unit -1. */
+  wordRgb: (at: Cursor) => string | undefined;
   onSeek: (ms: number) => void;
   onLines: (lines: CreatorLine[]) => void;
   onCursor: (at: Cursor) => void;
@@ -2004,6 +2009,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
                   chosen,
                   current: false,
                   whole: true,
+                  rgb: wordRgb({ line: lineIndex, unit: -1 }),
                 },
               ]
             : [];
@@ -2037,6 +2043,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
                   current:
                     lineIndex === cursor.line && unitIndex === cursor.unit,
                   whole: false,
+                  rgb: wordRgb({ line: lineIndex, unit: unitIndex }),
                 },
               ],
         );
@@ -2050,6 +2057,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       picked,
       romanView,
       readings,
+      wordRgb,
       fromMs,
       toMs,
     ],

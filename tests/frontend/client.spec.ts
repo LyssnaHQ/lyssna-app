@@ -26122,6 +26122,14 @@ test("TTML Creator spectrogram gives each vocal its own header row", async ({
       ].join(String.fromCharCode(10)),
     ),
   });
+  await creator.locator(".ttml-line").first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Start a section here…" }).click();
+  const section = page.getByRole("form", { name: "Edit song section" });
+  await section.getByRole("combobox", { name: "Section name" }).fill("Verse");
+  const adder = section.getByRole("combobox", { name: "Add singer" });
+  await adder.fill("Juice WRLD, Marshmello");
+  await adder.press("Enter");
+  await section.getByRole("button", { name: "Save section" }).click();
   await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
   const panel = page.getByRole("region", { name: "Spectrogram" });
   await panel.getByRole("button", { name: "Follow playback" }).click();
@@ -26132,6 +26140,13 @@ test("TTML Creator spectrogram gives each vocal its own header row", async ({
   await expect(word("two")).toHaveClass(/\bmain\b/);
   await expect(word("over")).toHaveClass(/\boverlap\b/);
   await expect(word("ooh")).toHaveClass(/\bbackground\b/);
+  // Words wear their singer's colour, as in the lines below.
+  const sung = await creator
+    .locator(".ttml-word.voiced", { hasText: "two" })
+    .evaluate((element) => getComputedStyle(element).color);
+  expect(sung).not.toBe("rgb(255, 255, 255)");
+  await expect(word("two")).toHaveCSS("color", sung);
+  await expect(word("ooh")).toHaveCSS("color", "rgb(211, 234, 255)");
   const head = async (text: string) =>
     (await word(text).locator(".ttml-spectrum-head").boundingBox())!;
   const column = async (text: string) => (await word(text).boundingBox())!;

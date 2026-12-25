@@ -508,7 +508,7 @@
   min-width: 5ch;
   max-width: min(32ch, 100%);
   min-height: 0;
-  padding: 3px 2px 1px;
+  padding: 3px 24px 1px 2px;
   border: 0;
   background: transparent;
   font-size: 13px;
@@ -2504,6 +2504,19 @@
     inset 0 0 0 1px #6cb6ff99,
     inset 0 -3px 0 #6cb6ff;
 }
+/* Backing vocals keep their own blue. */
+.ttml-spectrum-word.voiced:not(.background) {
+  color: rgb(var(--voice-rgb));
+  box-shadow:
+    inset 2px 0 0 rgb(var(--voice-rgb) / 0.7),
+    inset -1px 0 0 rgb(var(--voice-rgb) / 0.45);
+}
+.ttml-spectrum-word.voiced:not(.background) .ttml-spectrum-head {
+  background: #0d0d14cc;
+  box-shadow:
+    inset 0 0 0 1px rgb(var(--voice-rgb) / 0.35),
+    inset 0 -3px 0 rgb(var(--voice-rgb) / 0.8);
+}
 .ttml-spectrum-word.whole {
   cursor: pointer;
 }
@@ -2531,11 +2544,13 @@
   z-index: 2;
   background: #ffffff0f;
 }
-.ttml-spectrum-word.selected {
+.ttml-spectrum-word.selected,
+.ttml-spectrum-word.voiced.selected:not(.background) {
   background: #1ed76026;
   box-shadow: inset 0 0 0 1px #1ed76099;
 }
-.ttml-spectrum-word.current {
+.ttml-spectrum-word.current,
+.ttml-spectrum-word.voiced.current:not(.background) {
   z-index: 1;
   background: #1ed76033;
   box-shadow:
