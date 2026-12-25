@@ -22,7 +22,7 @@ import {
   type CreatorUnit,
   type GeniusChanges,
   romajiSyllables,
-  wordBounds,
+  splitDetails,
 } from "./ttml-creator-model";
 
 export interface MenuAction {
@@ -229,7 +229,7 @@ export function WordMenu({
         aria-label={label}
         style={place}
       >
-        {groups.map((group, index) => (
+        {groups.filter((group) => group.length).map((group, index) => (
           <div key={index} className="ttml-menu-group">
             <MenuItems
               actions={group}
@@ -645,6 +645,7 @@ function SharedSplit({
 }
 
 export function SplitDialog({
+  adjust = false,
   units,
   index,
   learned,
@@ -653,6 +654,8 @@ export function SplitDialog({
   onClose,
   onForget,
 }: {
+  /** Moves the cuts of the whole, already split word. */
+  adjust?: boolean;
   units: CreatorUnit[];
   index: number;
   learned: LearnedSplits;
@@ -663,13 +666,11 @@ export function SplitDialog({
   /** Drops the remembered split for this word. */
   onForget?: (key: string) => void;
 }) {
-  const unit = units[index];
+  const details = splitDetails(units, index);
+  const { start, end } = details;
+  const whole = details.word.text;
+  const unit = adjust ? details.word : units[index];
   const word = unit.text;
-  const { start, end } = wordBounds(units, index);
-  const whole = units
-    .slice(start, end)
-    .map((part) => part.text)
-    .join("");
   const sharedKey = sharedWord(learnedKey(whole));
   const canShare =
     moderator &&
@@ -682,7 +683,7 @@ export function SplitDialog({
   const [full, setFull] = useState(() => suggestSplit(word, learned));
   const suggestion = fitSplitToTiming(word, full, unit);
   const [offsets, setOffsets] = useState<Set<number>>(
-    () => new Set(suggestion),
+    () => new Set(adjust ? details.cuts : suggestion),
   );
   const [options, setOptions] = useState(() =>
     loadChoices(SPLIT_KEY, {
@@ -694,6 +695,10 @@ export function SplitDialog({
   const suggested =
     offsets.size === suggestion.length &&
     suggestion.every((at) => offsets.has(at));
+  const unchanged =
+    offsets.size === details.cuts.length &&
+    details.cuts.every((at) => offsets.has(at));
+  const title = adjust ? "Adjust split" : "Split word";
   const update = (patch: Partial<typeof options>) =>
     setOptions((current) => ({ ...current, ...patch }));
   const confirm = () => {
@@ -702,7 +707,7 @@ export function SplitDialog({
     onConfirm({
       offsets: list,
       automatic: suggested ? full : undefined,
-      applyAll: options.applyAll,
+      applyAll: !adjust && options.applyAll,
       ignoreCase: options.ignoreCase,
       learned: options.remember
         ? learnFrom(word, suggested ? full : list)
@@ -726,7 +731,7 @@ export function SplitDialog({
         className="ttml-dialog ttml-word-split"
         role="dialog"
         aria-label={
-          canShare && shared ? "Shared syllable dictionary" : "Split word"
+          canShare && shared ? "Shared syllable dictionary" : title
         }
         onClick={(event) => event.stopPropagation()}
       >
@@ -736,7 +741,7 @@ export function SplitDialog({
             initial={shared}
             onBack={() => setShared(undefined)}
             onSaved={() => {
-              if (end - start !== 1 || remembered) return;
+              if (adjust || end - start !== 1 || remembered) return;
               const next = suggestSplit(word, {});
               setFull(next);
               setOffsets(new Set(fitSplitToTiming(word, next, unit)));
@@ -744,14 +749,16 @@ export function SplitDialog({
           />
         ) : (
           <>
-            <h3>Split word</h3>
+            <h3>{title}</h3>
             <p className="ttml-dialog-note">
               <Info size={16} />
-              {suggestion.length < full.length
-                ? suggestion.length
-                  ? "Fewer splits are suggested to fit this word's timing. You can adjust the split points."
-                  : "This word is too quick for an automatic split. You can still split it manually."
-                : "After splitting, the new syllables evenly divide the original word's start and end time."}
+              {adjust
+                ? "Moving a split keeps the timing. Adding or removing one shares out the time around it."
+                : suggestion.length < full.length
+                  ? suggestion.length
+                    ? "Fewer splits are suggested to fit this word's timing. You can adjust the split points."
+                    : "This word is too quick for an automatic split. You can still split it manually."
+                  : "After splitting, the new syllables evenly divide the original word's start and end time."}
             </p>
             <SplitPoints word={word} cuts={offsets} onChange={setOffsets} />
             <div className="ttml-dialog-row end">
@@ -761,7 +768,7 @@ export function SplitDialog({
                   onClick={() => {
                     let at = 0;
                     const cuts =
-                      end - start === 1
+                      adjust || end - start === 1
                         ? suggested
                           ? full
                           : [...offsets].sort((a, b) => a - b)
@@ -804,16 +811,20 @@ export function SplitDialog({
                 </button>
               )}
             </div>
-            <label className="ttml-check">
-              <input
-                type="checkbox"
-                checked={options.applyAll}
-                onChange={(event) => update({ applyAll: event.target.checked })}
-              />
-              {suggested
-                ? "Split all identical words using each word's timing"
-                : "Apply this split to all identical words"}
-            </label>
+            {!adjust && (
+              <label className="ttml-check">
+                <input
+                  type="checkbox"
+                  checked={options.applyAll}
+                  onChange={(event) =>
+                    update({ applyAll: event.target.checked })
+                  }
+                />
+                {suggested
+                  ? "Split all identical words using each word's timing"
+                  : "Apply this split to all identical words"}
+              </label>
+            )}
             <label className="ttml-check">
               <input
                 type="checkbox"
@@ -824,22 +835,24 @@ export function SplitDialog({
                 ? "Remember the full split for slower words"
                 : "Remember this split"}
             </label>
-            <label className={`ttml-check${options.applyAll ? "" : " off"}`}>
-              <input
-                type="checkbox"
-                checked={options.ignoreCase}
-                disabled={!options.applyAll}
-                onChange={(event) =>
-                  update({ ignoreCase: event.target.checked })
-                }
-              />
-              Ignore case
-            </label>
+            {!adjust && (
+              <label className={`ttml-check${options.applyAll ? "" : " off"}`}>
+                <input
+                  type="checkbox"
+                  checked={options.ignoreCase}
+                  disabled={!options.applyAll}
+                  onChange={(event) =>
+                    update({ ignoreCase: event.target.checked })
+                  }
+                />
+                Ignore case
+              </label>
+            )}
             <div className="ttml-dialog-row end">
               <button onClick={onClose}>Cancel</button>
               <button
                 className="primary"
-                disabled={!offsets.size}
+                disabled={adjust ? unchanged : !offsets.size}
                 onClick={confirm}
               >
                 Confirm

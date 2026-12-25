@@ -102,6 +102,7 @@ import {
   mergeNext,
   splitMatching,
   splitUnit,
+  adjustSplit,
   toLyrics,
   toText,
   toTtml,
@@ -1313,6 +1314,55 @@ describe("TTML Creator word menu", () => {
       [50, undefined],
       [undefined, undefined],
     ]);
+  });
+
+  it("moves the cuts of a split word without retiming the rest", () => {
+    const at = { line: 0, unit: 1 };
+    const lines = timeAll("beau|ti|ful day");
+    const pieces = (offsets: number[]) =>
+      adjustSplit(lines, at, offsets)[0].units.map((unit) => [
+        unit.text,
+        unit.joined,
+        unit.start,
+        unit.end,
+      ]);
+    const day = ["day", false, 2200, 2600];
+    // Moved: every piece keeps its own time.
+    expect(pieces([3, 6])).toEqual([
+      ["bea", false, 1000, 1400],
+      ["uti", true, 1400, 1800],
+      ["ful", true, 1800, 2200],
+      day,
+    ]);
+    // Added: only the piece it cuts shares its time out.
+    expect(pieces([2, 4, 6])).toEqual([
+      ["be", false, 1000, 1200],
+      ["au", true, 1200, 1400],
+      ["ti", true, 1400, 1800],
+      ["ful", true, 1800, 2200],
+      day,
+    ]);
+    // Removed: the two pieces beside it become one.
+    expect(pieces([4])).toEqual([
+      ["beau", false, 1000, 1400],
+      ["tiful", true, 1400, 2200],
+      day,
+    ]);
+    expect(pieces([])).toEqual([["beautiful", false, 1000, 2200], day]);
+  });
+
+  it("keeps readings when a split word is cut again", () => {
+    const lines = timeAll("ko|ko|ro");
+    lines[0].units = lines[0].units.map((unit, index) => ({
+      ...unit,
+      roman: ["ka", "ki", "ku"][index],
+    }));
+    const read = (offsets: number[]) =>
+      adjustSplit(lines, { line: 0, unit: 0 }, offsets)[0].units.map(
+        (unit) => unit.roman,
+      );
+    expect(read([2, 3])).toEqual(["ka", "ki", "ku"]);
+    expect(read([2])).toEqual(["ka", "ki|ku"]);
   });
 
   it("splits every matching word, optionally ignoring case", () => {

@@ -202,6 +202,7 @@ import {
   splitMatching,
   replaceMatching,
   splitUnit,
+  adjustSplit,
   timed,
   toText,
   toTtml,
@@ -2749,7 +2750,9 @@ export function TtmlCreator({
       singers: singerBoxes(lines[sectionStart(lines, line)]?.singer),
       colors: voicePalette(lines),
     });
-  const [splitting, setSplitting] = useState<Cursor | null>(null);
+  const [splitting, setSplitting] = useState<
+    (Cursor & { adjust?: boolean }) | null
+  >(null);
   const [splittingReading, setSplittingReading] = useState<Cursor | null>(null);
   const [replacing, setReplacing] = useState<Cursor | null>(null);
   const openMenu = (event: ReactMouseEvent, at: Cursor) => {
@@ -3598,6 +3601,18 @@ export function TtmlCreator({
     return [
       ...commentActions(at.line, at.unit),
       [
+        ...playheadActions(at.line),
+      ],
+      [
+        ...(unit.joined || line.units[at.unit + 1]?.joined
+          ? [
+              {
+                label: "Adjust split…",
+                icon: Scissors,
+                run: () => setSplitting({ ...at, adjust: true }),
+              },
+            ]
+          : []),
         {
           label: "Split word…",
           icon: Scissors,
@@ -3738,7 +3753,10 @@ export function TtmlCreator({
       replaceMatching(lines, unit.text, choice.value, choice.matchCase),
     );
   };
-  const confirmSplit = (at: Cursor, choice: SplitChoice) => {
+  const confirmSplit = (
+    at: Cursor & { adjust?: boolean },
+    choice: SplitChoice,
+  ) => {
     const unit = lines[at.line]?.units[at.unit];
     setSplitting(null);
     if (!unit) return;
@@ -3746,6 +3764,15 @@ export function TtmlCreator({
       const next = { ...learned, [choice.learned.key]: choice.learned.offsets };
       setLearned(next);
       writeStorage(SPLITS_KEY, JSON.stringify(next));
+    }
+    if (choice.automatic) record(["auto_split"]);
+    if (at.adjust) {
+      const first = wordBounds(lines[at.line].units, at.unit).start;
+      restructure(adjustSplit(lines, at, choice.offsets));
+      setCursor({ line: at.line, unit: first });
+      setGroup([]);
+      setSpaces([]);
+      return;
     }
     restructure(
       choice.applyAll
@@ -3767,7 +3794,6 @@ export function TtmlCreator({
           )
         : splitUnit(lines, at, cutAt(unit.text, choice.offsets)),
     );
-    if (choice.automatic) record(["auto_split"]);
   };
   const seedBlocked =
     state.lyrics && !canSeed(state.lyrics)
@@ -7551,6 +7577,7 @@ export function TtmlCreator({
       )}
       {splitting && lines[splitting.line]?.units[splitting.unit] && (
         <SplitDialog
+          adjust={splitting.adjust}
           units={lines[splitting.line].units}
           index={splitting.unit}
           learned={learned}

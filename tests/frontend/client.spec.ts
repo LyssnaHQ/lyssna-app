@@ -27726,6 +27726,62 @@ test("TTML Creator split dialog forgets a remembered split", async ({
   ).toBe('{"line":[2]}');
 });
 
+test("TTML Creator adjusts a split word and moves lines to the playhead", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openTtmlCreator(page);
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  await creator.getByLabel("Lyric file to import").setInputFiles({
+    name: "song.lys",
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      [
+        "[4]beau(4000,400)ti(4400,400)ful (4800,400)day(5200,400)",
+        "[4]next (6000,500)line(6500,500)",
+      ].join(String.fromCharCode(10)),
+    ),
+  });
+  const cards = creator.locator(".ttml-card");
+  const word = (text: string) =>
+    cards.first().getByRole("button", { name: text, exact: true });
+  await word("ti").click({ button: "right" });
+  await page
+    .getByRole("menu", { name: "Word actions" })
+    .getByRole("menuitem", { name: "Adjust split…" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Adjust split" });
+  const cut = (letter: number) =>
+    dialog.getByRole("button", { name: `Split before letter ${letter}` });
+  const confirm = dialog.getByRole("button", { name: "Confirm" });
+  await expect(cut(5)).toHaveAttribute("aria-pressed", "true");
+  await expect(cut(7)).toHaveAttribute("aria-pressed", "true");
+  await expect(confirm).toBeDisabled();
+  await dialog.screenshot({ path: "target/diagnostics/adjust-split.png" });
+  await cut(5).click();
+  await cut(4).click();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(cards.first().locator(".ttml-word")).toHaveText([
+    "bea",
+    "uti",
+    "ful",
+    "day",
+  ]);
+  // The first line's start moves to where the song is paused, at 3 seconds.
+  await cards.first().locator(".ttml-card-number").click();
+  await cards
+    .nth(1)
+    .locator(".ttml-card-number")
+    .click({ modifiers: ["Shift"] });
+  await creator
+    .getByRole("toolbar", { name: "Selected lines" })
+    .getByRole("button", { name: "Move to playhead" })
+    .click();
+  await expect(creator.locator(".ttml-pill").first()).toHaveText("00:03.000");
+});
+
 test("TTML Creator lets moderators edit the shared syllable dictionary", async ({
   page,
 }) => {

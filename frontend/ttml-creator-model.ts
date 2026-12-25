@@ -2016,11 +2016,7 @@ export const duplicateLine = (lines: CreatorLine[], index: number) =>
  * the first one's start to the second one's end. Separate words keep a space
  * between them.
  */
-export function mergeNext(lines: CreatorLine[], at: Cursor): CreatorLine[] {
-  const line = lines[at.line];
-  const first = line?.units[at.unit];
-  const second = line?.units[at.unit + 1];
-  if (!first || !second) return lines;
+function mergeUnits(first: CreatorUnit, second: CreatorUnit): CreatorUnit {
   const firstParts = romanParts(first);
   const secondParts = romanParts(second);
   const roman = [...firstParts, ...secondParts].join("|");
@@ -2031,9 +2027,10 @@ export function mergeNext(lines: CreatorLine[], at: Cursor): CreatorLine[] {
       .slice(1)
       .map((_, index) => second.romanStarts?.[index] ?? null),
   ];
-  const merged: CreatorUnit = {
+  return {
     text: first.text + (second.joined ? "" : " ") + second.text,
     joined: first.joined,
+    ...(first.explicitSpace && { explicitSpace: true }),
     ...(roman && { roman }),
     ...(romanStarts.some((start) => start !== null) && { romanStarts }),
     ...(roman && first.romanAuto && second.romanAuto && { romanAuto: true }),
@@ -2046,6 +2043,14 @@ export function mergeNext(lines: CreatorLine[], at: Cursor): CreatorLine[] {
     }),
     ...(first.sungBy && { sungBy: first.sungBy }),
   };
+}
+
+export function mergeNext(lines: CreatorLine[], at: Cursor): CreatorLine[] {
+  const line = lines[at.line];
+  const first = line?.units[at.unit];
+  const second = line?.units[at.unit + 1];
+  if (!first || !second) return lines;
+  const merged = mergeUnits(first, second);
   return lines.map((each, index) =>
     index === at.line
       ? {
@@ -2361,6 +2366,81 @@ export function wordBounds(units: CreatorUnit[], index: number) {
   let end = index + 1;
   while (end < units.length && units[end].joined) end++;
   return { start, end };
+}
+
+/** The whole word `index` belongs to, and where it is cut now. */
+export function splitDetails(units: CreatorUnit[], index: number) {
+  const { start, end } = wordBounds(units, index);
+  const pieces = units.slice(start, end);
+  let offset = 0;
+  const cuts = pieces
+    .slice(0, -1)
+    .map((piece) => (offset += Array.from(piece.text).length));
+  return { start, end, pieces, cuts, word: pieces.reduce(mergeUnits) };
+}
+
+/** Cuts an already split word at `offsets` instead. The same number of pieces
+ *  keep their times; one added or removed shares out only the time between
+ *  the cuts around it that stayed. */
+export function adjustSplit(
+  lines: CreatorLine[],
+  at: Cursor,
+  offsets: number[],
+): CreatorLine[] {
+  const line = lines[at.line];
+  if (!line?.units[at.unit]) return lines;
+  const { start, end, pieces, cuts, word } = splitDetails(line.units, at.unit);
+  const parts = cutAt(word.text, offsets);
+  const adjusted: CreatorUnit[] = [];
+  let from = 0;
+  let next = 0;
+  for (let i = 0; i < pieces.length; i++) {
+    const stop =
+      parts.length === pieces.length
+        ? i
+        : i === pieces.length - 1
+          ? parts.length - 1
+          : offsets.indexOf(cuts[i]);
+    if (stop < 0) continue;
+    const old = pieces.slice(from, i + 1);
+    const texts = parts.slice(next, stop + 1);
+    if (old.length === texts.length)
+      adjusted.push(...old.map((unit, j) => ({ ...unit, text: texts[j] })));
+    else {
+      const merged = old.reduce(mergeUnits);
+      const readings = romanParts(merged);
+      let first = 0;
+      for (const [j, piece] of divided(merged, texts).entries()) {
+        const limit = Math.round((readings.length * (j + 1)) / texts.length);
+        adjusted.push(
+          limit > first
+            ? {
+                ...piece,
+                roman: readings.slice(first, limit).join("|"),
+                romanAuto: merged.romanAuto,
+                romanSpaced: first === 0 ? merged.romanSpaced : false,
+                romanStarts: merged.romanStarts?.slice(first, limit - 1),
+              }
+            : piece,
+        );
+        first = Math.max(first, limit);
+      }
+    }
+    from = i + 1;
+    next = stop + 1;
+  }
+  return lines.map((each, index) =>
+    index === at.line
+      ? {
+          ...each,
+          units: [
+            ...each.units.slice(0, start),
+            ...adjusted,
+            ...each.units.slice(end),
+          ],
+        }
+      : each,
+  );
 }
 
 const capitalised = (unit?: CreatorUnit) =>
