@@ -1542,12 +1542,16 @@ export function LyricsDisplay({
               lyricTime < song.vocalEnd(index));
           const past = !playing && scrollTime >= song.vocalEnd(index);
           const distance = Math.abs(index - primary);
+          const blur =
+            !lyrics.synced || playing
+              ? 0
+              : lineBlur(distance) * (compact ? 0.625 : 1);
           return (
             <Fragment key={`${line.start_ms}-${index}`}>
               {showSections && line.section && (
                 <SectionHeading
                   line={line}
-                  blur={compact || playing ? 0 : lineBlur(distance)}
+                  blur={blur}
                   voices={voice?.headingVoices}
                 />
               )}
@@ -1558,7 +1562,7 @@ export function LyricsDisplay({
                 playing={playing}
                 past={past}
                 voiceTail={past && distance <= 3}
-                blur={compact || playing ? 0 : lineBlur(distance)}
+                blur={blur}
                 synced={lyrics.synced}
                 highlighter={highlighter}
                 appleStyle={appleStyle}
