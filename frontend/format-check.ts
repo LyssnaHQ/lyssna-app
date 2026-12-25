@@ -608,16 +608,19 @@ export function inSongCase(
 }
 
 /** A check leaves out words without a time, so what looks like a line's
- *  opening word may not be. A song all in one case has no opening capital
- *  to misplace: any of its words may change. */
-function misplacedCapital(
+ *  opening word, or a hyphen left at its end, may not be. A song all in one
+ *  case has no opening capital to misplace: any of its words may change. */
+function needsWholeLine(
   check: FormatCheck,
   issue: FormatIssue,
   before: CreatorLine[],
   after: CreatorLine[],
 ) {
-  if (issue.rule !== "line_capital" && issue.rule !== "all_caps") return false;
-  if ((check.capitalisation?.style ?? "normal") !== "normal") return false;
+  const dashes = issue.rule === "dashes";
+  if (!dashes && issue.rule !== "line_capital" && issue.rule !== "all_caps")
+    return false;
+  if (!dashes && (check.capitalisation?.style ?? "normal") !== "normal")
+    return false;
   return after.some((line, index) => {
     const was = before[index];
     if (line === was) return false;
@@ -656,7 +659,7 @@ export function autoFix(
     if (
       !edited ||
       edited === next ||
-      misplacedCapital(check, issue, next, edited)
+      needsWholeLine(check, issue, next, edited)
     )
       continue;
     next = edited;

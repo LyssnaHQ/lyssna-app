@@ -388,6 +388,33 @@ describe("problem kinds", () => {
       ]);
     });
 
+    it("waits for the whole line before changing its dashes", () => {
+      const row = (units: CreatorLine["units"]): CreatorLine => ({
+        background: false,
+        opposite: false,
+        units,
+      });
+      const start = { text: "beau-", joined: false, start: 0, end: 200 };
+      const report: FormatCheck = {
+        ...splitCheck,
+        lines: [
+          {
+            index: 0,
+            begin_ms: 0,
+            text: "beau-",
+            spans: [{ start: 0, end: 5 }],
+            background: [],
+          },
+        ],
+        issues: [at({ rule: "dashes", start: 4, end: 5, suggestion: "—" })],
+      };
+      const rest = { text: "tiful", joined: true };
+      expect(autoFix([row([start, rest])], report).fixed).toBe(0);
+      expect(autoFix([row([start])], report).lines[0].units[0].text).toBe(
+        "beau—",
+      );
+    });
+
     it("fixes every clear suggestion when asked for all of them", () => {
       const spelled = at({
         rule: "spelling",
