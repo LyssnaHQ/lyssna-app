@@ -30,6 +30,16 @@ cargo build --release --locked --bin lyssna --bin lyssna-release
 
 Use `publish` in place of `prepare` to upload. `setup-keys` is for initial maintainer provisioning; it preserves existing credentials. `sync-github` sends those credentials directly to the repository's Actions secret store.
 
+## Publish an Android version
+
+Lyssna for Android has its own version numbers and channel, `channels/stable/lyssna-android-arm64.json`. Build the APK with the release keystore as described in the lyssna-android README, then run:
+
+```powershell
+cargo run --release --bin lyssna-release -- prepare-android 0.2.0 ..\lyssna-android\build\tweak\Lyssna-0.2.0.apk ..\lyssna-android\release-notes\0.2.0.md 9.2.4.2659 first.webp second.webp
+```
+
+The last version is the Spotify release inside the APK. Up to six WebP screenshots appear above the notes in the app's update sheet; the signed manifest fixes their hashes. The command refuses an APK signed with the Android debug key, because Android only installs an update signed with the same key as the installed app. Use `publish-android` to upload. It keeps the newest five Android versions, found from the release notes beside the given file. <https://updates.lyssna.org/latest/Lyssna.apk> serves the current one.
+
 ## Service checks
 
 ```powershell

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -77,6 +78,12 @@ pub struct Manifest {
     pub sha256: String,
     pub size: u64,
     pub notes: String,
+    /// The Spotify version inside an Android release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spotify: Option<String>,
+    /// Screenshots for an Android release's notes, by file name, with their hashes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub images: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -734,6 +741,8 @@ mod tests {
             sha256: "a".repeat(64),
             size: 10,
             notes: "Release notes".into(),
+            spotify: None,
+            images: BTreeMap::new(),
         }
     }
 
