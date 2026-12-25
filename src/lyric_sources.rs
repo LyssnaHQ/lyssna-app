@@ -991,21 +991,21 @@ mod tests {
             ]
         );
         configure(
-            &["lrclib".into(), "spicy".into(), "apple".into()],
+            &["lrclib".into(), "musixmatch".into(), "apple".into()],
             &["apple".into()],
             false,
             false,
         );
         assert_eq!(enabled()[..2], ["lyssna", "lrclib"]);
-        assert!(!enabled().contains(&"spicy".to_owned()));
+        assert!(!enabled().contains(&"musixmatch".to_owned()));
         assert!(!enabled().contains(&"apple".to_owned()));
     }
 
     #[test]
     fn new_sources_start_in_the_forks_default_state() {
-        let mut disabled = vec!["netease".to_owned(), "spicy".to_owned()];
+        let mut disabled = vec!["netease".to_owned(), "musixmatch".to_owned()];
         let order = migrate(
-            &["spicy".into(), "apple".into(), "netease".into()],
+            &["musixmatch".into(), "apple".into(), "netease".into()],
             &mut disabled,
         );
         assert_eq!(

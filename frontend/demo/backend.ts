@@ -358,7 +358,7 @@ function snapshot(): Snapshot {
     local_device_name: "Lyssna",
     provider_configured: true,
     provider_builtin: true,
-    provider_kind: "spicy",
+    provider_kind: "legacy",
     can_follow: true,
     canvas_url: current.canvas,
     // Both services signed in, so the top bar shows its service switch.

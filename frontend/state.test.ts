@@ -171,7 +171,7 @@ describe("asynchronous playback and browsing", () => {
         ...emptyState,
         provider_builtin: true,
         provider_configured: true,
-        provider_kind: "spicy",
+        provider_kind: "legacy",
       },
     });
     const signedOut = reducer(loaded, { type: "signed_out" });
@@ -182,7 +182,7 @@ describe("asynchronous playback and browsing", () => {
     });
     expect(signedIn.provider_builtin).toBe(true);
     expect(signedIn.provider_configured).toBe(true);
-    expect(signedIn.provider_kind).toBe("spicy");
+    expect(signedIn.provider_kind).toBe("legacy");
     expect(signedOut.profile).toBeUndefined();
     expect(signedOut.playlists).toEqual([]);
   });

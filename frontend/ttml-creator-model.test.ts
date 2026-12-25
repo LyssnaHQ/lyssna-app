@@ -284,7 +284,7 @@ describe("TTML Creator model", () => {
     expect(toTtml(timeAll("[Chorus]\nthree"), meta)).not.toContain("lyssna");
   });
 
-  it("never marks sung lines Instrumental, which Spicy Lyrics would drop", () => {
+  it("never marks sung lines Instrumental", () => {
     const ttml = toTtml(timeAll("[Instrumental]\nhum hmm\n[Chorus]\nla"), meta);
     expect(ttml).not.toContain("Instrumental");
     expect(ttml).toContain('itunes:songPart="Chorus"');
@@ -1897,11 +1897,11 @@ describe("canSeed", () => {
     expect(canSeed(lyrics("apple_music", true))).toBe(true);
   });
 
-  it("keeps other Apple Music and Spicy Lyrics out", () => {
+  it("keeps other Apple Music and Unison out", () => {
     expect(canSeed(lyrics("apple_music"))).toBe(false);
     expect(canSeed(lyrics("aml"))).toBe(false);
-    expect(canSeed(lyrics("spicy_lyrics"))).toBe(false);
-    expect(canSeed(lyrics("spicy_lyrics", true))).toBe(false);
+    expect(canSeed(lyrics("Unison"))).toBe(false);
+    expect(canSeed(lyrics("Unison", true))).toBe(false);
   });
 });
 

@@ -18,7 +18,7 @@ import {
 import type { Line } from "./types";
 // Measured from the supplied recording. Each dot's turn lasts about 7.2 s;
 // size is normalized to a dormant dot and rise is in pixels at a 60 px lyric
-// size (lift is in lyric sizes, as in Spicy Lyrics).
+// size (lift is in lyric sizes).
 it.each([
   [1000, 0.54, 1.12, 5.8],
   [2000, 0.69, 1.26, 10.5],

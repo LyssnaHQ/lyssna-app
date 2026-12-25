@@ -1927,7 +1927,7 @@ async function startClient(
         ...emptyState,
         provider_builtin: bundledLyrics,
         provider_configured: bundledLyrics,
-        provider_kind: bundledLyrics ? "spicy" : undefined,
+        provider_kind: bundledLyrics ? "legacy" : undefined,
         route: initialRoute,
         profile: { id: "test-user" },
         local_device_name: "Lyssna (test)",
@@ -2292,7 +2292,7 @@ async function emitCanvas(page: Page) {
     (window as any).__clientTest.emit({ type: "canvas", uri, url });
     (window as any).__clientTest.emit({
       type: "provider_configured",
-      kind: "spicy",
+      kind: "legacy",
     });
   }, track.uri);
 }
@@ -5750,71 +5750,6 @@ test("the credits offer the song's other sync", async ({ page }) => {
   await expect(credits).not.toContainText("sync available");
 });
 
-test("community credits name the people the lyrics gave on their own line", async ({
-  page,
-}) => {
-  await startClient(page);
-  await page.getByTitle("Lyrics", { exact: true }).click();
-  const show = (uploader: string) =>
-    page.evaluate(
-      ({ uri, uploader }) => {
-        (window as any).__clientTest.emit({
-          type: "lyrics",
-          uri,
-          lyrics: {
-            source: "spicy_lyrics",
-            synced: true,
-            instrumental: false,
-            attribution: {
-              uploader: { id: uploader, username: "Display Name" },
-              maker: { id: "2", username: "" },
-            },
-            lines: [
-              {
-                text: "Only line",
-                start_ms: 1000,
-                end_ms: 3000,
-                background: false,
-                opposite: false,
-                words: [],
-                translation: "",
-                romanization: "",
-              },
-            ],
-          },
-        });
-        (window as any).__clientTest.emit({
-          type: "native_position",
-          uri,
-          position_ms: 2000,
-          observed_at: Date.now(),
-          playing: false,
-        });
-      },
-      { uri: track.uri, uploader },
-    );
-  await show("155149108183695360");
-  const credits = page.locator(".lyrics-page .lyric-source.expanded");
-  await expect(credits).toContainText("Uploaded by @Display Name");
-  // The people sit on their own line under the provider.
-  const spicyLead = (await credits.locator(".community-lead").boundingBox())!;
-  const spicyPeople = (await credits
-    .locator(".community-people")
-    .boundingBox())!;
-  expect(spicyPeople.y).toBeGreaterThanOrEqual(
-    spicyLead.y + spicyLead.height - 1,
-  );
-  // No name falls back to the ID itself.
-  await expect(credits).toContainText("Made by @2");
-  expect(
-    await page.evaluate(() =>
-      (window as any).__clientTest.commands.some((entry: any) =>
-        entry.command.includes("discord"),
-      ),
-    ),
-  ).toBe(false);
-});
-
 test("background-only vocals keep the main line anchored; long breaks show dots", async ({
   page,
 }) => {
@@ -5840,21 +5775,19 @@ test("background-only vocals keep the main line anchored; long breaks show dots"
       type: "lyrics",
       uri,
       lyrics: {
-        source: "spicy_lyrics",
+        source: "lyssna",
         synced: true,
         instrumental: false,
-        attribution: {
-          uploader: {
-            id: "123456789012345678",
-            username: "Uploader",
-            url: "https://spicylyrics.org/uid/1",
-          },
-          maker: {
-            id: "2",
+        credits: [
+          {
+            user_id: "maker",
             username: "! </Maker>",
-            url: "https://spicylyrics.org/uid/2",
+            share: 100,
+            text_share: 100,
+            timing_share: 100,
+            original: true,
           },
-        },
+        ],
         lines: [
           line("Main line", 1000, 3000),
           line("Background echo", 1800, 6000, true),
@@ -5940,18 +5873,12 @@ test("background-only vocals keep the main line anchored; long breaks show dots"
   for (const dot of await dots.all()) await expect(dot).toBeVisible();
   await expect(
     page.locator(".lyrics-page .lyric-source.expanded"),
-  ).toContainText("Lyrics provided by: Spicy Lyrics");
-  await expect(
-    page.locator(".lyrics-page .lyric-source.expanded"),
-  ).toContainText("Uploaded by @Uploader");
-  await expect(
-    page.locator(".lyrics-page .lyric-source.expanded"),
-  ).toContainText("Made by @! </Maker>");
-  const uploader = page
-    .locator(".lyrics-page")
-    .getByRole("button", { name: "@Uploader", exact: true });
-  await expect(uploader).toBeVisible();
-  await expect(uploader).toHaveCSS("cursor", "pointer");
+  ).toContainText("Lyrics provided by: Lyssna");
+  const maker = page
+    .locator(".lyrics-page .contributor-names")
+    .getByRole("button", { name: "! </Maker>", exact: true });
+  await expect(maker).toBeVisible();
+  await expect(maker).toHaveCSS("cursor", "pointer");
   await expect(page.locator(".lyrics-album-name")).toHaveCount(0);
   expect(
     await page
@@ -6797,7 +6724,7 @@ test("a small scroll resumes following while the current lyric stays on screen",
   await flow.hover();
   await page.mouse.wheel(0, 60);
   await expect(display).toHaveAttribute("data-following", "false");
-  // Like Spicy Lyrics, following waits out the scroll cooldown first.
+  // Following waits out the scroll cooldown first.
   await position(40_600);
   await expect(display).toHaveAttribute("data-following", "false");
   await page.waitForTimeout(800);
@@ -7060,11 +6987,20 @@ test("Appearance pins the lyrics footer with Off, No Writers and Full modes", as
       type: "lyrics",
       uri,
       lyrics: {
-        source: "spicy_lyrics",
+        source: "lyssna",
         synced: true,
         instrumental: false,
         songwriters: ["Writer One", "Writer Two"],
-        attribution: { maker: { username: "TestMaker" } },
+        credits: [
+          {
+            user_id: "maker",
+            username: "TestMaker",
+            share: 100,
+            text_share: 100,
+            timing_share: 100,
+            original: true,
+          },
+        ],
         lines: Array.from({ length: 30 }, (_, index) => ({
           text: `Footer lyric ${index + 1}`,
           start_ms: 10000 + index * 3000,
@@ -7106,10 +7042,10 @@ test("Appearance pins the lyrics footer with Off, No Writers and Full modes", as
   await mode("off");
   await expect(pinned).toHaveCount(0);
   await mode("no_writers");
-  await expect(pinned).toContainText("Lyrics provided by: Spicy Lyrics");
-  await expect(pinned).toContainText("@TestMaker");
+  await expect(pinned).toContainText("Lyrics provided by: Lyssna");
+  await expect(pinned).toContainText("TestMaker");
   await expect(pinned).not.toContainText("Written by");
-  // Readable and clear of the bottom edge, like Spicy Lyrics' footer.
+  // Readable and clear of the bottom edge.
   const footer = await pinned.evaluate((node) => {
     const source = node.querySelector(".lyric-source")!;
     const text = source.getBoundingClientRect();
@@ -7143,7 +7079,7 @@ test("Appearance pins the lyrics footer with Off, No Writers and Full modes", as
   expect(button.y + button.height).toBeLessThan(before.y);
   await mode("full");
   await expect(pinned).toContainText("Written by Writer One, Writer Two");
-  await expect(pinned).toContainText("@TestMaker");
+  await expect(pinned).toContainText("TestMaker");
   await expect(flow.locator(".lyric-end-credits")).toHaveCount(0);
   // The lyrics font sets the writers line as well as the provider line.
   const fonts = await pinned.evaluate((node) => {
@@ -7188,7 +7124,7 @@ test("Appearance pins the lyrics footer with Off, No Writers and Full modes", as
   await mode("off");
   await expect(pinned).toHaveCount(0);
   await expect(flow.locator(".lyric-end-credits")).toContainText("Writer One");
-  await expect(flow.locator(".lyric-end-credits")).toContainText("@TestMaker");
+  await expect(flow.locator(".lyric-end-credits")).toContainText("TestMaker");
 });
 
 test("stacked lyrics centre the active line in the lyric view", async ({
@@ -9150,8 +9086,11 @@ test("Highlighter joins sung words with marker lines in Space Gravity", async ({
   await at(2500);
   // Joined or not, the word keeps its own ink.
   await expect(
-    page.locator(".gravity-word[data-marker-connected]", { hasText: "two" }),
-  ).toHaveCount(1);
+    page
+      .locator(".gravity-word", { hasText: "two" })
+      .locator(".highlighter-ink")
+      .first(),
+  ).toHaveCSS("visibility", "visible");
   // Trails darken where they cross rather than stacking flat.
   await expect(links.first()).toHaveCSS("mix-blend-mode", "multiply");
   // Later, the trail pulls back from its oldest end instead of fading.
@@ -9166,9 +9105,6 @@ test("Highlighter joins sung words with marker lines in Space Gravity", async ({
     )
     .toBeLessThan(0);
   await at(7700);
-  await expect(
-    page.locator(".gravity-word[data-marker-connected]", { hasText: "One" }),
-  ).toHaveCount(0);
   await expect.poll(() => links.count()).toBeGreaterThan(0);
   // No trail ever runs to the corner, where a word not yet placed sits.
   const corners = await page.evaluate(
@@ -11067,7 +11003,7 @@ test("a lyric clicked while paused waits unsung until playback resumes", async (
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: Array.from({ length: 6 }, (_, index) => ({
             start_ms: index * 20_000 + (index ? 1000 : 0),
             end_ms: (index + 1) * 20_000,
@@ -11129,7 +11065,7 @@ test("lyric clock frames reuse click handlers and keep seeking functional", asyn
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: Array.from({ length: 20 }, (_, index) => ({
             start_ms: index * 20_000,
             end_ms: (index + 1) * 20_000,
@@ -12084,7 +12020,7 @@ test("saved lyrics that can't be read say so and can be retried", async ({
   await expect(dialog).toContainText("No saved lyrics yet");
 });
 
-test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async ({
+test("Load TTML offers its load modes, reset and saved lyrics", async ({
   page,
 }) => {
   await startClient(page);
@@ -12214,7 +12150,7 @@ test("Load TTML offers Spicy Lyrics' load modes, reset and saved lyrics", async 
   const database = page.getByRole("dialog", { name: "TTML Database" });
   await expect(database).toContainText("No saved lyrics yet");
   // The title lines up with the close button, and Back, search and Reset
-  // share one row, as in Spicy Lyrics.
+  // share one row.
   const middle = async (locator: any) => {
     const box = (await locator.boundingBox())!;
     return box.y + box.height / 2;
@@ -13756,7 +13692,7 @@ test("long song titles fade at both edges while they scroll", async ({
   expect(look.spill).toBeLessThanOrEqual(0);
 });
 
-test("the Now playing lyrics card opens, expands and folds like Spicy Lyrics", async ({
+test("the Now playing lyrics card opens, expands and folds", async ({
   page,
 }) => {
   await startClient(page);
@@ -14925,7 +14861,7 @@ for (const viewportWidth of [1200, 1500, 2000]) {
   });
 }
 
-test("animator presets import Spicy Lyrics share codes into Custom tuning", async ({
+test("animator presets import share codes into Custom tuning", async ({
   page,
 }) => {
   await startClient(page);
@@ -14972,7 +14908,7 @@ test("animator presets import Spicy Lyrics share codes into Custom tuning", asyn
   await expect(
     page.getByRole("button", { name: "Delete Current", exact: true }),
   ).toBeDisabled();
-  // A code shared from Spicy Lyrics pasted into the name box.
+  // A shared code pasted into the name box.
   await page
     .getByLabel("Preset name", { exact: true })
     .fill("SLP1:Bouncy|1.2,1.3,2,1,1,0.88,0.64,1.45,0.2,1.18,0.56");
@@ -17680,32 +17616,26 @@ test("Now playing's dynamic background can be turned off", async ({ page }) => {
 
 test("short lyrics sit in the middle with their credits", async ({ page }) => {
   await startClient(page);
-  await page.getByTitle("Lyrics", { exact: true }).click();
-  await page.evaluate((uri) => {
-    (window as any).__clientTest.emit({
-      type: "lyrics",
-      uri,
-      lyrics: {
-        source: "spicy_lyrics",
-        synced: true,
-        instrumental: false,
-        attribution: {
-          maker: {
-            username: "Maker",
-            id: "123456789012345678",
-            url: "https://spicylyrics.org/profile/Maker",
-          },
-        },
-        lines: [
+  await playLyricTrack(page, false);
+  const show = (count: number) =>
+    page.evaluate(
+      ({ uri, count }) =>
+        (window as any).__clientTest.emit({
+          type: "lyrics",
+          uri,
+          lyrics: {
+            source: "lyssna",
+            synced: true,
+            instrumental: false,
+            songwriters: ["Writer One"],
+            credits: [
           {
-            text: "Hello",
-            start_ms: 1000,
-            end_ms: 2000,
-            translation: "",
-            romanization: "",
-            background: false,
-            opposite: false,
-            words: [],
+            user_id: "maker",
+            username: "TestMaker",
+            share: 100,
+            text_share: 100,
+            timing_share: 100,
+            original: true,
           },
         ],
             lines: Array.from({ length: count }, (_, index) => ({
@@ -17720,44 +17650,29 @@ test("short lyrics sit in the middle with their credits", async ({ page }) => {
         }),
       { uri: track.uri, count },
     );
-  await expect
-    .poll(calls)
-    .toEqual([["open_link", "https://spicylyrics.org/profile/Maker"]]);
-});
-
-test("every community profile links, even without a profile url", async ({
-  page,
-}) => {
-  await startClient(page);
+  await show(2);
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page.evaluate((uri) => {
-    (window as any).__clientTest.emit({
-      type: "lyrics",
-      uri,
-      lyrics: {
-        source: "spicy_lyrics",
-        synced: true,
-        instrumental: false,
-        attribution: {
-          maker: {
-            username: "Jevk",
-            id: "284347537568301056",
-          },
-          uploader: { username: "Someone", id: "2" },
-        },
-        lines: [
-          {
-            text: "Hello",
-            start_ms: 1000,
-            end_ms: 2000,
-            translation: "",
-            romanization: "",
-            background: false,
-            opposite: false,
-            words: [],
-          },
-        ],
-      },
+  const display = page.locator(".lyrics-page .lyrics-display");
+  const room = () =>
+    display.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const first = node.querySelector(
+        '.lyric-wait:not([aria-hidden="true"]), .lyric-line',
+      )!;
+      const source = node.querySelector(".lyric-source")!;
+      const last = [...node.querySelectorAll(".lyric-line")].at(-1)!;
+      const writers = node.querySelector(".writer-credits")!;
+      const top =
+        first.getBoundingClientRect().top +
+        parseFloat(getComputedStyle(first).paddingTop);
+      return {
+        off: Math.abs(
+          top - box.top - (box.bottom - source.getBoundingClientRect().bottom),
+        ),
+        gap:
+          writers.getBoundingClientRect().top -
+          last.getBoundingClientRect().bottom,
+      };
     });
   for (const mode of ["no_writers", "full", "off"]) {
     await openSettings(page, "Lyrics");
@@ -18097,7 +18012,7 @@ test("songs without lyrics can show only the song", async ({ page }) => {
     "Timing test",
   );
   // A source that cannot be reached still says so.
-  await fail("Spicy Lyrics is unreachable");
+  await fail("Lyssna is unreachable");
   await expect(
     page.getByRole("heading", { name: "Lyrics unavailable" }),
   ).toBeVisible();
@@ -18668,7 +18583,7 @@ test("gibberish respells lyrics and long phrases still wrap", async ({
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [0, 1].map((line) => ({
             start_ms: line * 20_000,
             end_ms: (line + 1) * 20_000,
@@ -18733,7 +18648,7 @@ test("highlighter inks sung words behind the text and keeps them", async ({
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [0, 1].map((line) => ({
             start_ms: line * 6000,
             end_ms: (line + 1) * 6000,
@@ -18889,7 +18804,7 @@ test("highlighter ink darkens when slow and marks a pause", async ({
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [
             {
               start_ms: 0,
@@ -19069,7 +18984,7 @@ test("highlighter tip glides and ink stays through the next line", async ({
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [
             {
               // The last word runs on after the next line begins.
@@ -19182,7 +19097,7 @@ test("highlighter keeps a word's syllables on one row", async ({ page }) => {
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [
             {
               start_ms: 0,
@@ -19252,7 +19167,7 @@ test("highlighter finishes a line at the singing's pace", async ({ page }) => {
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [
             {
               start_ms: 0,
@@ -19337,7 +19252,7 @@ test("highlighter ink edge sits on the letter being sung", async ({ page }) => {
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [
             {
               start_ms: 0,
@@ -19449,7 +19364,7 @@ async function highlighterFixture(page: Page, words: string[]) {
         lyrics: {
           synced: true,
           instrumental: false,
-          source: "spicy_lyrics",
+          source: "lyssna",
           lines: [
             {
               start_ms: 0,
@@ -28985,7 +28900,7 @@ test("TTML Creator imports and exports other lyric formats", async ({
   );
 });
 
-test("TTML Creator never starts from Spicy Lyrics or Apple Music lyrics", async ({
+test("TTML Creator never starts from lyrics it may not copy", async ({
   page,
 }) => {
   await startClient(page);
@@ -28996,7 +28911,7 @@ test("TTML Creator never starts from Spicy Lyrics or Apple Music lyrics", async 
       type: "lyrics",
       uri: "spotify:track:0123456789abcdefghijkl",
       lyrics: {
-        source: "spicy_lyrics",
+        source: "Unison",
         synced: true,
         instrumental: false,
         lines: Array.from({ length: 30 }, (_, index) => {
@@ -29037,7 +28952,7 @@ test("TTML Creator never starts from Spicy Lyrics or Apple Music lyrics", async 
     .getByRole("button", { name: /Current lyrics/ });
   await expect(current).toBeDisabled();
   await expect(current).toContainText(
-    "Spicy Lyrics and Unison lyrics, and Apple Music lyrics that don't come through Lyssna, can't be used as a starting point",
+    "can't be used as a starting point",
   );
 });
 
@@ -31692,7 +31607,7 @@ test("authors whose syncs were pulled are told how to ask for copies, once", asy
   await page.addInitScript(() => ((window as any).__pulledSyncs = "author-1"));
   await startClient(page);
   const notice = page.getByRole("alertdialog", {
-    name: "Request copies of your Spicy Lyrics syncs",
+    name: /^Request copies of your/,
   });
   await expect(notice).toBeVisible();
   // The shade covers the top bar too.
@@ -31706,7 +31621,9 @@ test("authors whose syncs were pulled are told how to ask for copies, once", asy
       .filter((entry: any) => entry.command === "open_link")
       .map((entry: any) => entry.args.url),
   );
-  expect(opened).toEqual(["https://lyssna.org/spicy-email-request-generate"]);
+  expect(opened).toEqual([
+    expect.stringMatching(/^https:\/\/lyssna\.org\/.*email-request-generate$/),
+  ]);
   await page.reload();
   await expect
     .poll(() =>

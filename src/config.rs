@@ -1029,7 +1029,7 @@ mod tests {
     #[test]
     fn older_settings_take_the_new_source_layout_once() {
         let mut old: Settings = serde_json::from_str(
-            r#"{"lyrics_source_order":["spotify","spicy"],"lyrics_sources_disabled":["spicy"]}"#,
+            r#"{"lyrics_source_order":["spotify","musixmatch"],"lyrics_sources_disabled":["musixmatch"]}"#,
         )
         .unwrap();
         old.adopt_source_layout();
@@ -1160,7 +1160,7 @@ mod tests {
     }
 
     #[test]
-    fn lyrics_options_default_like_spicy_lyrics_and_stay_in_range() {
+    fn lyrics_options_start_at_their_defaults_and_stay_in_range() {
         let older: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(older.lyrics_early_scroll_ms, 200);
         assert!(older.lyrics_early_scroll);
