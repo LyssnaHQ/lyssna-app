@@ -424,7 +424,7 @@ struct Revision {
 
 /// The lyrics' contributors are accounts only. When they don't add up to the whole song, the rest
 /// is a sync that came from outside Lyssna: Apple Music's, when the revision shown was made from
-/// one it synced word by word and some of that timing is left. Line-by-line Apple lyrics are only
+/// one it synced word by word and at least half of that is left. Line-by-line Apple lyrics are only
 /// the starting point, never credited.
 fn apple_credit(client: &Client, lyrics: &Lyrics, revision: &str) -> Option<Credit> {
     let song = lyrics.song_id.as_deref()?;
@@ -491,16 +491,19 @@ fn missing_songwriters(client: &Client, lyrics: &Lyrics) -> Vec<String> {
     names
 }
 
-/// Apple Music's share: what the accounts leave over, when any of the timing is.
+/// Apple Music's share: what the accounts leave over, when that is at least half of the lyrics and
+/// any of the timing.
 fn apple_music_credit(credits: &[Credit]) -> Option<Credit> {
     let rest = |part: fn(&Credit) -> f64| {
         (100.0 - credits.iter().map(part).sum::<f64>()).clamp(0.0, 100.0)
     };
     let timing_share = rest(|credit| credit.timing_share);
+    let share = rest(|credit| credit.share);
     // Each account's share is rounded to two decimals.
-    (timing_share > credits.len() as f64 * 0.005 + 1e-8).then(|| Credit {
+    let rounding = credits.len() as f64 * 0.005 + 1e-8;
+    (share + rounding >= 50.0 && timing_share > rounding).then(|| Credit {
         username: Some("Apple Music".into()),
-        share: rest(|credit| credit.share),
+        share,
         text_share: rest(|credit| credit.text_share),
         timing_share,
         original: true,
@@ -1078,6 +1081,13 @@ mod tests {
             ..person
         };
         assert!(apple_music_credit(&[whole]).is_none());
+        let half = |share| Credit {
+            share,
+            timing_share: 30.0,
+            ..Credit::default()
+        };
+        assert!(apple_music_credit(&[half(50.0)]).is_some());
+        assert!(apple_music_credit(&[half(51.0)]).is_none());
     }
 
     use super::*;

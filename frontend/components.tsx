@@ -1904,9 +1904,12 @@ const LyricCredits = memo(function LyricCredits({
       </button>
     </span>
   );
-  if (lyrics.source === "lyssna" && lyrics.credits?.length) {
+  const credits = lyrics.credits?.filter(
+    (person) => person.source !== "apple_music" || person.share >= 50,
+  );
+  if (lyrics.source === "lyssna" && credits?.length) {
     // Lyrics that are mostly Apple Music's original sync credit Apple Music first.
-    const top = lyrics.credits.reduce((best, person) =>
+    const top = credits.reduce((best, person) =>
       person.share > best.share ? person : best,
     );
     const provider =
@@ -1917,7 +1920,7 @@ const LyricCredits = memo(function LyricCredits({
       >
         <span className="community-lead">Lyrics provided by: {provider}</span>
         <LyssnaContributors
-          credits={lyrics.credits}
+          credits={credits}
           reviewers={lyrics.reviewers}
           song={lyrics.song_id}
         />
