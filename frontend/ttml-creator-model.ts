@@ -3017,17 +3017,19 @@ export function toTtml(
     const together = togetherOf(voices);
     const known = (sungBy?: string) =>
       !!sungBy && (voices.includes(sungBy) || sungBy === together);
-    const lineVoice =
+    // A line naming no voice is the section's first singer's. In the file a
+    // backing vocal naming none is its lead line's, and a word is its line's.
+    const voiceOf = (line: CreatorLine) =>
       voices.length > 1
-        ? known(first.sungBy)
-          ? first.sungBy
+        ? known(line.sungBy)
+          ? line.sungBy
           : voices[0]
         : undefined;
-    // A word or backing vocal another voice sings names its own voice.
-    const own = (sungBy?: string) =>
-      voices.length > 1 && known(sungBy) && sungBy !== lineVoice
-        ? sungBy
-        : undefined;
+    const lineVoice = voiceOf(first);
+    const wordVoice =
+      (voice?: string) =>
+      ({ sungBy }: CreatorUnit) =>
+        voice && known(sungBy) && sungBy !== voice ? sungBy : undefined;
     const standaloneBackground = !paragraph.lead;
     if (!lineTimingOnly(first) && hasWordRoman(first))
       readings.push(
@@ -3036,7 +3038,7 @@ export function toTtml(
     const lead =
       (lineTimingOnly(first)
         ? escape(textOf(first))
-        : spans(first, false, (unit) => own(unit.sungBy))) + extras(first);
+        : spans(first, false, wordVoice(lineVoice))) + extras(first);
     // Readers that follow TTML styling get each line's direction. Lyssna's
     // own players tell it from the script unless it was set by hand.
     const direction = creatorDirection(first);
@@ -3046,16 +3048,12 @@ export function toTtml(
       ? paragraph.backgrounds
           .map((line) => {
             const span = lineSpan(line, true)!;
-            const voice = own(line.sungBy);
+            const voice = voiceOf(line);
             const ownDirection = creatorDirection(line);
             const text = lineTimingOnly(line)
               ? escape(textOf(line))
-              : spans(line, false, (unit) =>
-                  unit.sungBy && unit.sungBy !== line.sungBy
-                    ? own(unit.sungBy)
-                    : undefined,
-                );
-            return `<span ttm:role="x-bg" begin="${formatTime(span.start)}" end="${formatTime(span.end)}"${voice ? ` lyssna:voice="${escape(voice)}"` : ""}${ownDirection !== direction ? ` tts:direction="${ownDirection}"` : ""}>${text}</span>`;
+              : spans(line, false, wordVoice(voice));
+            return `<span ttm:role="x-bg" begin="${formatTime(span.start)}" end="${formatTime(span.end)}"${voice && voice !== lineVoice ? ` lyssna:voice="${escape(voice)}"` : ""}${ownDirection !== direction ? ` tts:direction="${ownDirection}"` : ""}>${text}</span>`;
           })
           .join("")
       : "";

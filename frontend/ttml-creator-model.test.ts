@@ -1709,6 +1709,24 @@ describe("voices in a section that names several singers", () => {
     expect(ttml).not.toContain("ttm:name");
   });
 
+  it("names the first singer's backing vocal under another's line", () => {
+    const [lead, backing] = lines;
+    const sung = [
+      { ...lead, sungBy: "Juice WRLD" },
+      {
+        ...backing,
+        units: [unit("Go", 1000), { ...unit("on", 1500), sungBy: "Juice WRLD" }],
+      },
+    ];
+    const ttml = toTtml(sung, meta);
+    expect(ttml).toContain(
+      '<span ttm:role="x-bg" begin="00:01.000" end="00:02.000" lyssna:voice="The Kid LAROI">',
+    );
+    expect(ttml).toContain('lyssna:voice="Juice WRLD">on</span>');
+    const both = toTtml([sung[0], { ...backing, sungBy: "Juice WRLD" }], meta);
+    expect(both.match(/lyssna:voice=/g)).toHaveLength(1);
+  });
+
   it("sings lines and words together without listing the group", async () => {
     const {
       TOGETHER,
