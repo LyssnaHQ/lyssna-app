@@ -673,7 +673,7 @@ export const HighlighterWords = memo(function HighlighterWords({
         if (fills[index] === value) return;
         fills[index] = value;
         span.style.setProperty("--ink", `${value}`);
-        if (floating || span.hasAttribute("data-sync-layer"))
+        if (span.hasAttribute("data-sync-layer"))
           span.style.setProperty("--sync-ink", `${(value * 100).toFixed(2)}%`);
       });
     };

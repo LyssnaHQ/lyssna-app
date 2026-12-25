@@ -9145,6 +9145,7 @@ test("Highlighter joins sung words with marker lines in Space Gravity", async ({
   await at(1950);
   await expect(links).toHaveCount(1);
   await at(2500);
+  // Joined or not, the word keeps its own ink.
   await expect(
     page.locator(".gravity-word[data-marker-connected]", { hasText: "two" }),
   ).toHaveCount(1);
@@ -9161,7 +9162,6 @@ test("Highlighter joins sung words with marker lines in Space Gravity", async ({
         ),
     )
     .toBeLessThan(0);
-  // Once retracted, it is gone, and "One" no longer carries it.
   await at(7700);
   await expect(
     page.locator(".gravity-word[data-marker-connected]", { hasText: "One" }),

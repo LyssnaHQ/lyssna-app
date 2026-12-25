@@ -399,7 +399,6 @@ const sheets = new WeakMap<
   SVGSVGElement,
   {
     links: Map<string, TrailLink>;
-    connected: Set<string>;
   }
 >();
 
@@ -549,7 +548,7 @@ function drawLinks(
 ) {
   let state = sheets.get(sheet);
   if (!state)
-    sheets.set(sheet, (state = { links: new Map(), connected: new Set() }));
+    sheets.set(sheet, (state = { links: new Map() }));
   const poses = new Map<string, TrailPose>();
   const pose = (key: string) => {
     const cached = poses.get(key);
@@ -583,7 +582,6 @@ function drawLinks(
   }
 
   const drawn = new Map<string, TrailLink>();
-  const connected = new Set<string>();
   for (const [head, first] of next) {
     if (incoming.has(head)) continue;
     const run: { link: TrailLink; reveal: number }[] = [];
@@ -618,8 +616,9 @@ function drawLinks(
           joinsNext ? 0.5 : throughWord,
         );
         geometry += `L${coordinates(tip)}`;
-        connected.add(link.to.key);
       }
+      // The word keeps its own ink over the trail, so a link coming or going
+      // never changes the stroke's shape.
       paintPass(sheet, link, geometry, Math.min(a.band, b.band) * width, trim);
       drawn.set(link.from.key, link);
     }
@@ -629,16 +628,6 @@ function drawLinks(
     if (!drawn.has(key)) link.path?.remove();
   }
   state.links = drawn;
-  for (const key of state.connected) {
-    if (!connected.has(key))
-      elements.get(key)?.removeAttribute("data-marker-connected");
-  }
-  for (const key of connected) {
-    const word = elements.get(key);
-    if (word && !word.hasAttribute("data-marker-connected"))
-      word.setAttribute("data-marker-connected", "");
-  }
-  state.connected = connected;
 }
 
 /** One floating word. Memoised: while a song plays only the words whose
@@ -860,10 +849,6 @@ export function SpaceGravityLyrics({
     bounceWords,
   };
   const links = useRef<SVGSVGElement>(null);
-  useLayoutEffect(() => {
-    for (const word of elements.current.values())
-      word.removeAttribute("data-marker-connected");
-  }, [highlighter, signature]);
   // A stable seek handler, so floating words skip re-rendering.
   const seekTo = useRef(onSeek);
   seekTo.current = onSeek;
@@ -1138,7 +1123,7 @@ export function SpaceGravityLyrics({
   return (
     <div
       data-animator={presetOf(tuning)}
-      className={`gravity-lyrics space-gravity ${highlighter ? "highlighter" : ""} ${highlighter && linkWidth > 0 ? "linked" : ""}`}
+      className={`gravity-lyrics space-gravity ${highlighter ? "highlighter" : ""}`}
       style={
         highlighter
           ? ({ "--highlighter-ink": highlighter } as CSSProperties)
