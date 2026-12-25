@@ -989,7 +989,7 @@ describe("TTML Creator card editing", () => {
     const all = replaceMatching(lines, "Hey", "Oh", false);
     expect(words(all)).toEqual(["Oh Oh you", "Oh Oh"]);
     expect(all[0].units[1].start).toBe(lines[0].units[1].start);
-    expect(words(replaceMatching(lines, "hey", "", false))).toEqual(["you"]);
+    expect(words(replaceMatching(lines, "hey", "", false))).toEqual(["You"]);
   });
 
   it("makes a new line a background vocal when background words fill it", () => {
@@ -1646,6 +1646,20 @@ describe("TTML Creator line selection", () => {
 });
 
 describe("TTML Creator deleting", () => {
+  it("passes a line's capital to the word that opens it next", () => {
+    const first = { line: 0, unit: 0 };
+    const after = (text: string) => [
+      toText(editUnit(parseText(text), first, "")),
+      toText(deletePicked(parseText(text), [first], [])),
+    ];
+    expect(after("And then we go")).toEqual(["Then we go", "Then we go"]);
+    expect(after("and then")).toEqual(["then", "then"]);
+    const [, middle] = [0, 1].map((unit) =>
+      toText(editUnit(parseText("And then we"), { line: 0, unit }, "")),
+    );
+    expect(middle).toBe("And we");
+  });
+
   it("lets the next syllable start the word when the first one goes", () => {
     const lines = parseText("go ev|er");
     const units = editUnit(lines, { line: 0, unit: 1 }, "")[0].units;

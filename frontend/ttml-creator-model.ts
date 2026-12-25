@@ -1475,6 +1475,7 @@ export function editUnit(
     after[0] = { ...after[0], joined: false };
   const units = [...line.units.slice(0, at.unit), ...replaced, ...after];
   if (units[0]?.joined) units[0] = { ...units[0], joined: false };
+  if (at.unit === 0 && !replaced.length) keepCapital(line.units, units);
   return units.length
     ? lines.map((each, index) =>
         index === at.line
@@ -2130,6 +2131,7 @@ export function deletePicked(
       emptied.add(index);
       return line;
     }
+    if (gone.has(line.units[0])) keepCapital(line.units, units);
     const next: CreatorLine = { ...rest, units };
     const trailing = gaps.some(
       (gap) => gap.line === index && gap.unit === line.units.length,
@@ -2358,6 +2360,11 @@ function cased(unit: CreatorUnit, upper: boolean): CreatorUnit {
   return text === unit.text ? unit : { ...unit, text };
 }
 
+/** The word now opening a line takes the capital its first word had. */
+function keepCapital(before: CreatorUnit[], units: CreatorUnit[]) {
+  if (units.length && capitalised(before[0])) units[0] = cased(units[0], true);
+}
+
 /**
  * Keeps sentence case after `moved` words land at `at` in `units`, a line
  * that was `before`. Lines written in lower case stay that way.
@@ -2377,8 +2384,7 @@ function recase(
       units[0] = cased(units[0], true);
       units[moved.length] = cased(displaced, false);
     }
-  } else if (lost && units.length && capitalised(before[0]))
-    units[0] = cased(units[0], true);
+  } else if (lost) keepCapital(before, units);
   if (at >= 0)
     moved.forEach((each, index) => {
       const spot = at + index;
