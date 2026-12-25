@@ -2643,11 +2643,10 @@ export function TtmlCreator({
         `Not a Genius section, so left out: ${[...new Set(unknown)].slice(0, 3).join(", ")}`,
         true,
       );
-    let parsed = keepTimings(
-      lines,
-      parseText(text, { bareSections: text !== toText(lines) }),
-      geniusText.current,
-    );
+    const bareSections = text !== toText(lines);
+    let parsed = geniusText.current
+      ? keepTimings(lines, parseText(text, { bareSections }), true)
+      : parseText(text, { bareSections, previous: lines });
     geniusText.current = false;
     const source = geniusSource.current;
     geniusSource.current = undefined;

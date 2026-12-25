@@ -444,10 +444,37 @@ function enclosed(text: string) {
   return true;
 }
 
+function textUnits(body: string, whole = false): CreatorUnit[] {
+  const units: CreatorUnit[] = [];
+  for (const word of body.split(/\s+/)) {
+    const written = word.split("|").filter(Boolean);
+    const pieces = whole
+      ? written
+      : written.flatMap(symbolPieces).flatMap(repeatedPieces);
+    pieces.forEach((text, index) =>
+      units.push({
+        text,
+        joined:
+          units.length > 0 &&
+          (index > 0 || (!whole && runsOn(units[units.length - 1].text))),
+      }),
+    );
+  }
+  return units;
+}
+
 export function parseText(
   text: string,
-  { bareSections = false } = {},
+  {
+    bareSections = false,
+    previous,
+  }: {
+    bareSections?: boolean;
+    /** The draft this text was written from, whose timings carry over. */
+    previous?: CreatorLine[];
+  } = {},
 ): CreatorLine[] {
+  const editing = !!previous?.length;
   const lines: CreatorLine[] = [];
   const rows = text.split(/\r?\n/);
   // A name on the last line has nothing below it to head.
@@ -471,29 +498,16 @@ export function parseText(
       background = true;
       body = body.slice(1, -1).trim();
     }
-    const units: CreatorUnit[] = [];
-    for (const word of body.split(/\s+/)) {
-      word
-        .split("|")
-        .filter(Boolean)
-        .flatMap(symbolPieces)
-        .flatMap(repeatedPieces)
-        .forEach((text, index) =>
-          units.push({
-            text,
-            joined:
-              units.length > 0 &&
-              (index > 0 || runsOn(units[units.length - 1].text)),
-          }),
-        );
-    }
+    // Each "|" stands where a timing already starts, so a timed piece that
+    // would normally split further has to come back whole.
+    const units = textUnits(body, editing);
     if (units.length) {
       lines.push({ units, background, opposite, ...section });
       section = undefined;
     }
   }
   if (section) lines.push(emptySection(section));
-  return lines;
+  return previous && editing ? editedLines(previous, lines) : lines;
 }
 
 /** "eigh-" runs straight on into the next word, with no space. */
@@ -546,6 +560,144 @@ export function toText(lines: CreatorLine[]): string {
 
 const shape = (line: CreatorLine) =>
   line.units.map((unit) => `${unit.joined ? "|" : " "}${unit.text}`).join("");
+
+const spelling = (units: CreatorUnit[]) =>
+  units.map((unit) => unit.text).join("");
+
+/** `line` retyped from `before`: words left alone keep all they had, and a
+ *  word respelled in place keeps its time. */
+function editedLine(before: CreatorLine, line: CreatorLine): CreatorLine {
+  const old = before.units;
+  const now = line.units;
+  const key = ({ text }: CreatorUnit) => {
+    const plain = text.normalize("NFC").toLowerCase();
+    return plain.replace(/\p{P}/gu, "") || plain;
+  };
+  const limit = Math.min(old.length, now.length);
+  let head = 0;
+  while (head < limit && key(old[head]) === key(now[head])) head++;
+  let tail = 0;
+  while (
+    tail < limit - head &&
+    key(old[old.length - 1 - tail]) === key(now[now.length - 1 - tail])
+  )
+    tail++;
+  const was = old.slice(head, old.length - tail);
+  const typed = now.slice(head, now.length - tail);
+  const respaced = spelling(was) === spelling(typed);
+  // Nothing of the line is left, so its times belong to other words.
+  if (!head && !tail && !respaced)
+    return { ...line, units: textUnits(shape(line).trim()) };
+  const kept = (unit: CreatorUnit, { text, joined }: CreatorUnit) => {
+    const { explicitSpace, ...rest } = unit;
+    return {
+      ...rest,
+      text,
+      joined,
+      ...(explicitSpace && !joined && { explicitSpace }),
+    };
+  };
+  const fresh = ({ text, joined }: CreatorUnit) =>
+    textUnits(text).map((part, index) => (index ? part : { ...part, joined }));
+  let middle: CreatorUnit[];
+  if (respaced && was.length === 1)
+    middle = divided({ ...was[0], joined: typed[0].joined }, typed);
+  else if (respaced && typed.length === 1)
+    middle = [
+      {
+        ...typed[0],
+        start: was[0].start,
+        end: was[was.length - 1].end,
+        ...(was[0].sungBy && { sungBy: was[0].sungBy }),
+      },
+    ];
+  else
+    middle = typed.flatMap((unit, index) => {
+      if (was.length !== typed.length) return fresh(unit);
+      if (key(was[index]) === key(unit)) return [kept(was[index], unit)];
+      return divided({ ...was[index], joined: unit.joined }, fresh(unit));
+    });
+  const units = [
+    ...now.slice(0, head).map((unit, index) => kept(old[index], unit)),
+    ...middle,
+    ...now
+      .slice(now.length - tail)
+      .map((unit, index) => kept(old[old.length - tail + index], unit)),
+  ];
+  const { romanization, ...rest } = withoutSection(before);
+  const reworded = spelling(old) !== spelling(units);
+  return {
+    ...rest,
+    ...(romanization && !reworded && { romanization }),
+    ...line,
+    units,
+  };
+}
+
+/** Carries timings from the draft to its retyped text. */
+function editedLines(
+  previous: CreatorLine[],
+  next: CreatorLine[],
+): CreatorLine[] {
+  const keys = previous.map(shape);
+  const typed = next.map(shape);
+  const matches: (number | undefined)[] = next.map(() => undefined);
+  const used = new Set<number>();
+  const match = (index: number, from: number) => {
+    matches[index] = from;
+    used.add(from);
+  };
+  // Lines unchanged from the top and bottom are settled first, so editing
+  // one of several repeated lines leaves the others with their own times.
+  const limit = Math.min(previous.length, next.length);
+  let head = 0;
+  while (head < limit && keys[head] === typed[head]) {
+    match(head, head);
+    head++;
+  }
+  for (let tail = 1; tail <= limit - head; tail++) {
+    if (keys[keys.length - tail] !== typed[typed.length - tail]) break;
+    match(next.length - tail, previous.length - tail);
+  }
+  if (previous.length === next.length)
+    typed.forEach((text, index) => {
+      if (keys[index] === text) match(index, index);
+    });
+  const pool = new Map<string, number[]>();
+  keys.forEach((text, index) => {
+    if (used.has(index)) return;
+    const same = pool.get(text);
+    if (same) same.push(index);
+    else pool.set(text, [index]);
+  });
+  typed.forEach((text, index) => {
+    const from = matches[index] ?? pool.get(text)?.shift();
+    if (from !== undefined) match(index, from);
+  });
+  // A run of retyped lines between two settled ones pairs up in order.
+  for (let from = 0; from < next.length; from++) {
+    if (matches[from] !== undefined) continue;
+    let to = from;
+    while (to < next.length && matches[to] === undefined) to++;
+    const first = from ? matches[from - 1]! + 1 : 0;
+    const end = to < next.length ? matches[to]! : previous.length;
+    if (end - first === to - from)
+      for (let index = from; index < to; index++) {
+        const source = first + index - from;
+        if (!used.has(source)) match(index, source);
+      }
+    from = to;
+  }
+  return next.map((line, index) => {
+    const from = matches[index];
+    if (from === undefined)
+      return { ...line, units: textUnits(shape(line).trim()) };
+    const before = previous[from];
+    return keys[from] === typed[index]
+      ? { ...withoutSection(before), ...line, units: before.units }
+      : editedLine(before, line);
+  });
+}
 
 export function keepTimings(
   previous: CreatorLine[],
@@ -1479,14 +1631,21 @@ export const dropTrailingSpace = (lines: CreatorLine[], lineIndex: number) =>
     return rest;
   });
 
-function divided(unit: CreatorUnit, parts: string[]): CreatorUnit[] {
+/** Shares a word's time evenly between `parts`. Plain strings are syllables
+ *  of one word; units say for themselves whether they join the one before. */
+function divided(
+  unit: CreatorUnit,
+  parts: (string | CreatorUnit)[],
+): CreatorUnit[] {
   const { start, end } = unit;
   const total = parts.length;
   let before = 0;
-  return parts.map((text, index) => {
+  return parts.map((part, index) => {
+    const { text, joined } =
+      typeof part === "string" ? { text: part, joined: true } : part;
     const piece: CreatorUnit = {
       text,
-      joined: index ? true : unit.joined,
+      joined: index ? joined : unit.joined,
       ...(!index && unit.explicitSpace && { explicitSpace: true }),
       ...(unit.sungBy && { sungBy: unit.sungBy }),
     };

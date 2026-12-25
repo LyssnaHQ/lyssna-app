@@ -427,6 +427,98 @@ describe("TTML Creator model", () => {
     expect(edited[1].units[0].start).toBeUndefined();
   });
 
+  describe("retyping lyrics as text", () => {
+    const retype = (lines: CreatorLine[], change: (text: string) => string) =>
+      parseText(change(toText(lines)), { previous: lines });
+    const times = (line: CreatorLine) =>
+      line.units.map((each) => [
+        `${each.joined ? "|" : ""}${each.text}`,
+        each.start,
+        each.end,
+      ]);
+
+    it("keeps every other word's time when one is added, fixed or removed", () => {
+      const lines = timeAll("hello wrold again");
+      const [one, two, three] = times(lines[0]);
+      const line = (change: (text: string) => string) =>
+        times(retype(lines, change)[0]);
+      expect(line((text) => text.replace("wrold", "world"))).toEqual([
+        one,
+        ["world", two[1], two[2]],
+        three,
+      ]);
+      expect(line((text) => text.replace("hello", "Hello,"))).toEqual([
+        ["Hello,", one[1], one[2]],
+        two,
+        three,
+      ]);
+      expect(line((text) => text.replace("wrold", "big wrold"))).toEqual([
+        one,
+        ["big", undefined, undefined],
+        two,
+        three,
+      ]);
+      expect(line((text) => text.replace("wrold ", ""))).toEqual([one, three]);
+    });
+
+    it("shares a word's time when it is split and joins it when merged", () => {
+      const lines = timeAll("hello world");
+      const split = retype(lines, (text) => text.replace("hello", "hel|lo"));
+      expect(times(split[0]).slice(0, 2)).toEqual([
+        ["hel", 1000, 1200],
+        ["|lo", 1200, 1400],
+      ]);
+      const merged = retype(split, (text) => text.replace("|", ""));
+      expect(times(merged[0])).toEqual(times(lines[0]));
+    });
+
+    it("leaves the other repeats of an edited line alone", () => {
+      const lines = timeAll("la la\nla la\nla la");
+      const edited = retype(lines, (text) => text.replace("la la", "la oh"));
+      expect(edited.slice(1).map(times)).toEqual(lines.slice(1).map(times));
+      expect(times(edited[0])[0]).toEqual(times(lines[0])[0]);
+      const added = retype(lines, (text) => `new line\n${text}`);
+      expect(added.slice(1).map(times)).toEqual(lines.map(times));
+      expect(added[0].units[0].start).toBeUndefined();
+    });
+
+    it("drops the times of a line replaced outright", () => {
+      const lines = timeAll("keep me\nold words\nkeep you");
+      const edited = retype(lines, (text) =>
+        text.replace("old words", "something else"),
+      );
+      expect(edited[1].units.map((each) => each.start)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      expect(times(edited[2])).toEqual(times(lines[2]));
+    });
+
+    it("keeps a timed piece whole when it would normally split", () => {
+      const lines = timeAll("word again");
+      lines[0].units[0] = { ...lines[0].units[0], text: "사랑해" };
+      const edited = retype(lines, (text) => text.replace("again", "now"));
+      expect(edited[0].units[0]).toMatchObject({ text: "사랑해", start: 1000 });
+    });
+
+    it("keeps the singer, translation and line time of an edited line", () => {
+      const [line] = parseText("one two three");
+      const lines: CreatorLine[] = [
+        {
+          ...line,
+          sungBy: "Ann",
+          translation: "uno",
+          lineTiming: { start: 5, end: 900 },
+        },
+      ];
+      expect(retype(lines, (text) => text.replace("two", "too"))[0]).toMatchObject({
+        sungBy: "Ann",
+        translation: "uno",
+        lineTiming: { start: 5, end: 900 },
+      });
+    });
+  });
+
   it.each(["hello world", "a|b"])(
     "keeps a single timed unit holding %j through a text round trip",
     (text) => {
