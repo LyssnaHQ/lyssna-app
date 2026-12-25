@@ -161,15 +161,17 @@ export async function acknowledgeEvery(
     );
 }
 
-export async function acknowledgeNotifications(ids: readonly string[]) {
+export async function acknowledgeNotifications(ids: readonly string[] | "all") {
   const owner = account;
-  const selected = new Set(ids);
+  const everything = ids === "all";
+  const selected = new Set(everything ? [] : ids);
   const unread = snapshot.entries
     .filter((entry) => !entry.read && selected.has(entry.id))
     .map((entry) => entry.id);
   // Someone else's notifications stay as they left them, and the API reads an
-  // empty list as "mark everything read".
-  if (!owner || !unread.length || actingAs()) return;
+  // empty list as "mark everything read", so only "all" may send one.
+  if (!owner || actingAs()) return;
+  if (everything ? !snapshot.unread : !unread.length) return;
   await rpc("lyssna_review", {
     method: "post",
     path: "/v1/me/notifications/read",
@@ -180,10 +182,12 @@ export async function acknowledgeNotifications(ids: readonly string[]) {
   inFlight = undefined;
   changedAt = Date.now();
   const entries = snapshot.entries.map((entry) =>
-    selected.has(entry.id) ? { ...entry, read: true } : entry,
+    everything || selected.has(entry.id) ? { ...entry, read: true } : entry,
   );
   const left = countUnread(entries);
-  const total = Math.max(left, snapshot.unread - unread.length);
+  const total = everything
+    ? 0
+    : Math.max(left, snapshot.unread - unread.length);
   publish({
     entries,
     unread: total,

@@ -22029,6 +22029,42 @@ test("older unread notifications load and are counted", async ({ page }) => {
   await expect
     .poll(() => page.evaluate(() => (window as any).__acknowledged.length))
     .toBe(203);
+  // An empty list marks the whole account read, so only this button sends one.
+  await page.evaluate(() => {
+    const host = window as any;
+    const review = host.__lyssnaReview;
+    host.__acknowledged = undefined;
+    host.__lyssnaReview = (call: any) => {
+      if (call.method === "post") {
+        host.__acknowledged = call.body.ids;
+        return null;
+      }
+      return call.path === "/v1/me/notifications?limit=200"
+        ? {
+            entries: [
+              {
+                id: "changes",
+                kind: "submission.changes_requested",
+                payload: { submission_id: "s9", song: "Song 9" },
+                read: false,
+                created_at: "2026-12-02T10:00:00Z",
+              },
+            ],
+            unread: 60,
+          }
+        : review(call);
+    };
+  });
+  await panel.getByRole("button", { name: /^Refresh/ }).click();
+  await panel
+    .getByRole("button", { name: "Mark all notifications as read" })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__acknowledged))
+    .toEqual([]);
+  await expect(
+    panel.getByRole("button", { name: "Mark all notifications as read" }),
+  ).toHaveCount(0);
   await expect(
     panel.getByRole("tab", { name: "Your syncs", exact: true }),
   ).toBeVisible();

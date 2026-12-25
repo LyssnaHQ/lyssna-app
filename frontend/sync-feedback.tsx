@@ -406,7 +406,7 @@ export function SyncFeedback({
   };
 
   const acknowledge = async (
-    which: string[] | ((entry: LyssnaNotification) => boolean),
+    which: "all" | string[] | ((entry: LyssnaNotification) => boolean),
   ) => {
     if (acknowledging || !which.length) return;
     setAcknowledging(true);
@@ -421,22 +421,6 @@ export function SyncFeedback({
     }
   };
 
-  // A change request stays unread until the lyrics are resent, and reviewer
-  // notices clear once the review opens.
-  const canMarkRead = (entry: LyssnaNotification) => {
-    if (isReviewerNotification(entry)) return false;
-    const id = entry.payload?.submission_id;
-    const submission =
-      id && detail?.submission.id === id
-        ? detail.submission
-        : id
-          ? list?.owned.get(id)
-          : undefined;
-    return (
-      entry.kind !== "submission.changes_requested" &&
-      submission?.status !== "changes_requested"
-    );
-  };
   const loadOlder = async () => {
     if (acknowledging) return;
     setAcknowledging(true);
@@ -449,12 +433,10 @@ export function SyncFeedback({
     }
   };
   const unread = entries.filter((entry) => !entry.read);
+  const canMarkRead = !acting;
   const detailUnread = detailId
     ? unread
-        .filter(
-          (entry) =>
-            entry.payload?.submission_id === detailId && canMarkRead(entry),
-        )
+        .filter((entry) => entry.payload?.submission_id === detailId)
         .map((entry) => entry.id)
     : [];
   const unreadSubmissions = new Set(
@@ -464,7 +446,6 @@ export function SyncFeedback({
   );
   const isApproval = (entry: LyssnaNotification) =>
     entry.kind === "submission.approved" &&
-    canMarkRead(entry) &&
     notificationSection(entry, list) === "approved";
   const [openingReview, setOpeningReview] = useState<string>();
   const openReview = async (id: string) => {
@@ -611,7 +592,7 @@ export function SyncFeedback({
         ) : (
           <div>{content}</div>
         )}
-        {canMarkRead(entry) && (
+        {canMarkRead && (
           <button
             type="button"
             className="review-icon"
@@ -682,6 +663,7 @@ export function SyncFeedback({
           onOpen={onOpen}
           onMenu={(track, x, y) => onMenu({ track }, x, y)}
           actions={
+            canMarkRead &&
             !!detailUnread.length && (
               <button
                 type="button"
@@ -780,6 +762,17 @@ export function SyncFeedback({
     );
   return (
     <div className="sidebar-tab" hidden={!active}>
+      {canMarkRead && unread.length > 0 && (
+        <button
+          type="button"
+          className="sidebar-text-button"
+          aria-label="Mark all notifications as read"
+          disabled={acknowledging || loading}
+          onClick={() => void acknowledge("all")}
+        >
+          <CheckCheck size={15} /> <span>Mark all as read</span>
+        </button>
+      )}
       {SECTIONS.map(([section, label]) => {
         const pending =
           section === "waiting"
@@ -791,7 +784,8 @@ export function SyncFeedback({
         const rows =
           pending.length +
           (section === "waiting" ? waiting.length : submissions.length);
-        const markAll = section === "approved" && unread.some(isApproval);
+        const markAll =
+          canMarkRead && section === "approved" && unread.some(isApproval);
         if (!rows && !markAll) return null;
         return (
           <SidebarGroup
@@ -811,7 +805,7 @@ export function SyncFeedback({
                   void acknowledge((entry) => !entry.read && isApproval(entry))
                 }
               >
-                <CheckCheck size={15} /> <span>Mark all as read</span>
+                <CheckCheck size={15} /> <span>Mark approvals as read</span>
               </button>
             )}
             <ul className="review-list">
