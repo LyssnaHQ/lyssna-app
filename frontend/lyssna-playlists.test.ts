@@ -1,14 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   choosePlaylistSongs,
   parsePlaylistId,
   playlistDue,
+  readPlaylist,
+  reconnectPlaylists,
   reviewedSongs,
+  setSpotifyLibrary,
+  unlinkPlaylist,
   withSubmissions,
   type Contribution,
   type PlaylistPreferences,
 } from "./lyssna-playlists";
 import type { ReviewSubmission } from "./review-api";
+import type { Playlist } from "./types";
 
 const track = (letter: string) => letter.repeat(22);
 const song = (
@@ -163,6 +168,58 @@ describe("Lyssna playlists", () => {
     expect(
       playlistDue("submissions", { ...prefs, id: undefined }, at),
     ).toBeUndefined();
+  });
+
+  describe("reconnecting", () => {
+    const account = { id: "me", username: "ada", role: "user" };
+    const playlist = (letter: string, name: string, owner = "spot") =>
+      ({ id: track(letter), name, owner: { id: owner } }) as Playlist;
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    afterEach(() => {
+      stored.clear();
+      setSpotifyLibrary();
+    });
+
+    it("links a playlist that already has the name", () => {
+      setSpotifyLibrary("spot", [
+        playlist("a", "ada's Lyssna Submissions"),
+        playlist("b", "Ada\u2019s lyssna contributions"),
+        playlist("c", "ada's Lyssna Reviewed"),
+      ]);
+      reconnectPlaylists(account);
+      expect(readPlaylist("me", "submissions")).toMatchObject({
+        id: track("a"),
+        name: "ada's Lyssna Submissions",
+      });
+      expect(readPlaylist("me", "contributions")).toMatchObject({
+        id: track("b"),
+        name: null,
+      });
+      expect(readPlaylist("me", "reviewed").id).toBeUndefined();
+      reconnectPlaylists({ ...account, role: "reviewer" });
+      expect(readPlaylist("me", "reviewed").id).toBe(track("c"));
+    });
+
+    it("leaves unlinked, shared and ambiguous playlists alone", () => {
+      setSpotifyLibrary("spot", [
+        playlist("a", "ada's Lyssna Submissions"),
+        playlist("b", "ada's Lyssna Contributions"),
+        playlist("c", "ada's Lyssna Contributions"),
+      ]);
+      unlinkPlaylist("me", "submissions");
+      reconnectPlaylists(account);
+      expect(readPlaylist("me", "submissions").id).toBeUndefined();
+      expect(readPlaylist("me", "contributions").id).toBeUndefined();
+      setSpotifyLibrary("spot", [
+        playlist("b", "ada's Lyssna Contributions", "someone"),
+      ]);
+      reconnectPlaylists(account);
+      expect(readPlaylist("me", "contributions").id).toBeUndefined();
+    });
   });
 
   it("reads playlist links, URIs and IDs", () => {

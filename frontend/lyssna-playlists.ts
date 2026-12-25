@@ -365,6 +365,26 @@ export function setSpotifyLibrary(
   changed();
 }
 
+/** Kinds never set up here that one playlist in the library is already named
+ *  for. Unlinking keeps a record, so those stay unlinked. */
+export function reconnectPlaylists(account: PlaylistAccount) {
+  const kinds = Object.keys(PLAYLIST_KINDS) as PlaylistKind[];
+  const used = new Set(kinds.map((kind) => readPlaylist(account.id, kind).id));
+  for (const kind of kinds) {
+    const key = storageKey(account.id, kind);
+    if (withReviews(kind) && !canReview(account.role)) continue;
+    if (localStorage.getItem(key) !== null || running.has(key)) continue;
+    const matches = matchingPlaylists(account.username, kind);
+    if (matches.length !== 1 || used.has(matches[0].id)) continue;
+    const name = lyssnaPlaylistName(account.username, kind);
+    save(account.id, kind, {
+      id: matches[0].id,
+      name: matches[0].name === name ? name : null,
+      lastRun: Date.now(),
+    });
+  }
+}
+
 /** Playlists of the listener's own that already carry the Lyssna name. */
 export function matchingPlaylists(username: string, kind: PlaylistKind) {
   const normal = (name: string) =>
@@ -655,6 +675,7 @@ export function startLyssnaPlaylists() {
   let stopped = false;
   let checking = false;
   let again = false;
+  let searched: { place?: string; library?: Playlist[] } = {};
   const check = async () => {
     window.clearTimeout(timer);
     if (checking) {
@@ -666,6 +687,19 @@ export function startLyssnaPlaylists() {
       if (!spotify || actingAs() || !navigator.onLine) return;
       const id = await cachedLyssnaAccountId();
       if (!id || stopped) return;
+      const place = `${id} ${spotify}`;
+      if (
+        library.length &&
+        (searched.place !== place || searched.library !== library)
+      ) {
+        const checked = library;
+        const account = await rpc<PlaylistAccount | null>("lyssna_account");
+        if (stopped || actingAs() || account?.id !== id) return;
+        if (library === checked && `${id} ${spotify}` === place) {
+          searched = { place, library };
+          reconnectPlaylists(account);
+        }
+      }
       let next = Infinity;
       for (const kind of kinds) {
         if (playlistRunning(id, kind)) continue;

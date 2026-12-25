@@ -6,7 +6,7 @@ const LIFETIME = 24 * 60 * 60 * 1000;
 // Named by a setting row's key. Raise the revision to tag a row again.
 const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   lyssna: { revision: 1, label: "Updated" },
-  "lyssna-playlists": { revision: 1 },
+  "lyssna-playlists": { revision: 2, label: "Updated" },
   "playlist-folders-on": { revision: 1 },
   lyrics_snowfall: { revision: 1, label: "Updated" },
   lyrics_snow_density: { revision: 1 },
