@@ -1,6 +1,6 @@
 // @ts-check
 
-const artifact = /^releases\/\d+\.\d+\.\d+\/(windows-x86_64\/(lyssna\.exe|spotiflex\.exe|source\.zip)|macos-universal\/Lyssna\.app\.zip|linux-x86_64\/(Lyssna\.AppImage|lyssna\.deb|lyssna\.tar\.gz))$/;
+const artifact = /^releases\/\d+\.\d+\.\d+\/(windows-x86_64\/(lyssna\.exe|spotiflex\.exe|source\.zip)|macos-universal\/Lyssna\.app\.zip|linux-x86_64\/(Lyssna\.AppImage|lyssna\.deb|lyssna\.tar\.gz)|android-arm64\/(Lyssna\.apk|notes-\d{1,2}\.webp))$/;
 // Copies from before the rename read the old channel and only accept spotiflex.exe.
 const channels = new Map([
   ["channels/stable/lyssna-windows-x86_64.json", { target: "windows-x86_64", file: "lyssna.exe" }],
@@ -9,6 +9,7 @@ const channels = new Map([
   ["channels/stable/lyssna-linux-x86_64.json", { target: "linux-x86_64", file: "Lyssna.AppImage" }],
   ["channels/stable/lyssna-linux-x86_64-deb.json", { target: "linux-x86_64", file: "lyssna.deb" }],
   ["channels/stable/lyssna-linux-x86_64-tar.json", { target: "linux-x86_64", file: "lyssna.tar.gz" }],
+  ["channels/stable/lyssna-android-arm64.json", { target: "android-arm64", file: "Lyssna.apk" }],
 ]);
 
 const windows = { channel: "channels/stable/lyssna-windows-x86_64.json", filename: "lyssna_setup.exe", type: "application/octet-stream" };
@@ -16,6 +17,7 @@ const macos = { channel: "channels/stable/lyssna-macos-universal.json", filename
 const linuxAppImage = { channel: "channels/stable/lyssna-linux-x86_64.json", filename: "Lyssna.AppImage", type: "application/octet-stream" };
 const linuxDeb = { channel: "channels/stable/lyssna-linux-x86_64-deb.json", filename: "lyssna.deb", type: "application/vnd.debian.binary-package" };
 const linuxTar = { channel: "channels/stable/lyssna-linux-x86_64-tar.json", filename: "lyssna.tar.gz", type: "application/gzip" };
+const android = { channel: "channels/stable/lyssna-android-arm64.json", filename: "Lyssna.apk", type: "application/vnd.android.package-archive" };
 // Fixed links that always download the current stable release. The
 // lyssna.exe paths stay for links already shared.
 const latest = new Map([
@@ -31,16 +33,18 @@ const latest = new Map([
   ["lyssna.deb", linuxDeb],
   ["latest/lyssna.tar.gz", linuxTar],
   ["lyssna.tar.gz", linuxTar],
+  ["latest/Lyssna.apk", android],
+  ["Lyssna.apk", android],
 ]);
 
-// Installed Windows copies fetch the versioned exe to update themselves; every
+// Installed Windows and Android copies fetch their versioned file to update themselves; every
 // other full download is someone getting Lyssna.
 /** @param {string} key */
 function downloadKind(key) {
   const [, version, target, file] = key.split("/");
-  if (file === "source.zip") return null;
-  const platform = target === "macos-universal" ? "macos" : target === "linux-x86_64" ? "linux" : "windows";
-  return { version, platform, kind: platform === "windows" ? "update" : "download" };
+  if (file === "source.zip" || file.endsWith(".webp")) return null;
+  const platform = target === "macos-universal" ? "macos" : target === "linux-x86_64" ? "linux" : target === "android-arm64" ? "android" : "windows";
+  return { version, platform, kind: platform === "windows" || platform === "android" ? "update" : "download" };
 }
 
 /** @param {Env & { STATS?: D1Database }} env @param {ExecutionContext | undefined} ctx @param {{ version: string, platform: string, kind: string } | null} entry */
@@ -125,7 +129,11 @@ async function publish(request, env, key) {
         ? "application/vnd.debian.binary-package"
         : key.endsWith(".tar.gz")
           ? "application/gzip"
-          : "application/octet-stream";
+          : key.endsWith(".apk")
+            ? "application/vnd.android.package-archive"
+            : key.endsWith(".webp")
+              ? "image/webp"
+              : "application/octet-stream";
     const stored = await env.RELEASES.put(key, request.body, { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" } });
     if (!stored) return new Response("Version already exists", { status: 409 });
   }

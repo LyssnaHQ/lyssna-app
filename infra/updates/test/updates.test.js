@@ -181,6 +181,29 @@ test("Linux releases use their own AppImage, deb and tarball channels and fixed 
   }
 });
 
+test("Android releases use their own channel, fixed link and screenshots", async () => {
+  const { put, request, envelope } = setup();
+  const channel = "channels/stable/lyssna-android-arm64.json";
+  const apk = "releases/0.2.0/android-arm64/Lyssna.apk";
+  const image = "releases/0.2.0/android-arm64/notes-1.webp";
+  const release = (artifact, target = "android-arm64") => envelope({ version: "0.2.0", target, artifact, size: 3, sha256: "a".repeat(64), notes: "", spotify: "9.2.4.2659", images: [] });
+  assert.equal((await request("latest/Lyssna.apk")).status, 404);
+  assert.equal((await put(apk, "apk")).status, 201);
+  assert.equal((await put(image, "webp")).status, 201);
+  assert.equal((await put("releases/0.2.0/android-arm64/other.apk", "apk")).status, 404);
+  assert.equal((await put("releases/0.2.0/android-arm64/notes-1.png", "png")).status, 404);
+  assert.equal((await put(channel, release(image))).status, 400);
+  assert.equal((await put(channel, release(apk, "windows-x86_64"))).status, 400);
+  assert.equal((await put(channel, release(apk))).status, 201);
+  assert.equal((await request(image)).headers.get("Content-Type"), "image/webp");
+  for (const path of ["latest/Lyssna.apk", "Lyssna.apk"]) {
+    const response = await request(path);
+    assert.equal(await response.text(), "apk");
+    assert.equal(response.headers.get("Content-Type"), "application/vnd.android.package-archive");
+    assert.equal(response.headers.get("Content-Disposition"), 'attachment; filename="Lyssna.apk"');
+  }
+});
+
 test("a fixed link serves nothing when the channel's signature fails", async () => {
   const { objects, put, request, envelope } = setup();
   await put("releases/0.4.0/windows-x86_64/lyssna.exe", "first");
