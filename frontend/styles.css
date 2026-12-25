@@ -3904,15 +3904,19 @@ small {
 .lyric-scroll::-webkit-scrollbar {
   display: none;
 }
-/* Writers stay at the bottom when the whole song fits without scrolling. */
-.lyric-scroll:has(> .lyric-writers-end) {
+/* A song that fits without scrolling leaves room over: the lyrics page
+   centres the lyrics in it, the card keeps the writers at the bottom. */
+.lyric-scroll:has(> .lyric-end-space, > .lyric-writers-end) {
   display: flex;
   flex-direction: column;
 }
-.lyric-scroll:has(> .lyric-writers-end) > * {
+.lyric-scroll:has(> .lyric-end-space, > .lyric-writers-end) > * {
   flex-shrink: 0;
 }
-.lyric-writers-end {
+.lyric-end-space {
+  flex-grow: 1;
+}
+.compact .lyric-writers-end {
   margin-top: auto;
 }
 .lyric-scroll[data-at-end="true"],

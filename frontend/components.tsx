@@ -815,6 +815,46 @@ export function LyricsDisplay({
   const pinnedFooter = settings.lyrics_pinned_footer ?? "no_writers";
   const footerMode =
     compact && pinnedFooter === "off" ? "no_writers" : pinnedFooter;
+  const leadSpace = useRef<HTMLDivElement>(null);
+  const endSpace = useRef<HTMLDivElement>(null);
+  const pinnedCredits = useRef<HTMLDivElement>(null);
+  const centresShort = !compact && !lyrics.instrumental;
+  useLayoutEffect(() => {
+    const lead = leadSpace.current;
+    const space = endSpace.current;
+    const pinned = pinnedCredits.current;
+    const credits = pinned ?? space?.previousElementSibling;
+    if (!centresShort || !lead || !space || !credits) return;
+    // Opposite margins move the rows without changing the room left over,
+    // which is zero as soon as the lyrics scroll.
+    const observer = new ResizeObserver(() => {
+      const gap = space.offsetHeight;
+      let shift = 0;
+      if (gap > 0) {
+        const first = lead.parentElement?.querySelector(
+          '.lyric-section, .lyric-line, .lyric-wait:not([aria-hidden="true"])',
+        );
+        const style = first && getComputedStyle(first);
+        const above =
+          lead.offsetHeight +
+          (style ? parseFloat(style.marginTop) + parseFloat(style.paddingTop) : 0);
+        const below = gap + parseFloat(getComputedStyle(credits).paddingBottom);
+        shift = Math.min(gap, (below - above) / 2);
+      }
+      lead.style.marginBottom = shift ? `${shift}px` : "";
+      space.style.marginTop = shift ? `${-shift}px` : "";
+      if (pinned) pinned.style.translate = gap > 0 ? `0 ${shift - gap}px` : "";
+    });
+    observer.observe(space);
+    observer.observe(lead);
+    observer.observe(credits, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      lead.style.removeProperty("margin-bottom");
+      space.style.removeProperty("margin-top");
+      pinned?.style.removeProperty("translate");
+    };
+  }, [centresShort, footerMode, lyrics, settings.lyrics_sections]);
   const writerNames = lyrics.songwriters?.length ? lyrics.songwriters : writers;
   const writerCredits = <WriterCredits names={writerNames} />;
   // As in Spicy Lyrics, browsing ends on its own once the user stops
@@ -1533,7 +1573,7 @@ export function LyricsDisplay({
             browse();
         }}
       >
-        <div className="lyric-spacer" />
+        <div ref={leadSpace} className="lyric-spacer" />
         {gaps.has(-1) && waitingDots(gaps.get(-1)!)}
         {lyrics.lines.map((line, index) => {
           const voice = songVoices?.[index];
@@ -1603,6 +1643,9 @@ export function LyricsDisplay({
             )}
           </div>
         )}
+        {centresShort && (
+          <div ref={endSpace} className="lyric-end-space" aria-hidden="true" />
+        )}
       </div>
       {!compact && (
         <OverlayScrollbar
@@ -1615,6 +1658,7 @@ export function LyricsDisplay({
       )}
       {footerMode !== "off" && (
         <div
+          ref={pinnedCredits}
           className="lyric-end-credits lyric-pinned-footer"
           role="region"
           aria-label="Pinned lyrics footer"

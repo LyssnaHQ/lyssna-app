@@ -5859,6 +5859,9 @@ test("background-only vocals keep the main line anchored; long breaks show dots"
           line("Main line", 1000, 3000),
           line("Background echo", 1800, 6000, true),
           line("Next main line", 10000, 12000),
+          ...Array.from({ length: 12 }, (_, index) =>
+            line(`Later line ${index + 1}`, 12000 + index * 2000, 14000 + index * 2000),
+          ),
         ],
       },
     });
@@ -17675,7 +17678,7 @@ test("Now playing's dynamic background can be turned off", async ({ page }) => {
   await expect(panel.locator(".ambience")).toHaveCount(0);
 });
 
-test("community profiles open in the browser by default", async ({ page }) => {
+test("short lyrics sit in the middle with their credits", async ({ page }) => {
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
   await page.evaluate((uri) => {
@@ -17705,17 +17708,17 @@ test("community profiles open in the browser by default", async ({ page }) => {
             words: [],
           },
         ],
-      },
-    });
-  }, track.uri);
-  await page.getByRole("button", { name: "@Maker", exact: true }).click();
-  const calls = () =>
-    page.evaluate(() =>
-      (window as any).__clientTest.commands
-        .filter((call: any) =>
-          ["open_link", "open_creator_profile"].includes(call.command),
-        )
-        .map((call: any) => [call.command, call.args?.url ?? null]),
+            lines: Array.from({ length: count }, (_, index) => ({
+              text: `Short lyric ${index + 1}`,
+              start_ms: 10000 + index * 3000,
+              end_ms: 13000 + index * 3000,
+              words: [],
+              background: false,
+              opposite: false,
+            })),
+          },
+        }),
+      { uri: track.uri, count },
     );
   await expect
     .poll(calls)
@@ -17756,22 +17759,28 @@ test("every community profile links, even without a profile url", async ({
         ],
       },
     });
-  }, track.uri);
-  await expect(
-    page.getByRole("button", { name: "@Someone", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "@Jevk", exact: true }).click();
-  const calls = () =>
-    page.evaluate(() =>
-      (window as any).__clientTest.commands
-        .filter((call: any) =>
-          ["open_link", "open_creator_profile"].includes(call.command),
-        )
-        .map((call: any) => [call.command, call.args?.url ?? null]),
-    );
-  await expect
-    .poll(calls)
-    .toEqual([["open_link", "https://spicylyrics.org/Jevk"]]);
+  for (const mode of ["no_writers", "full", "off"]) {
+    await openSettings(page, "Lyrics");
+    await page
+      .getByRole("dialog", { name: "Lyssna settings" })
+      .getByLabel("Pinned Lyrics Footer", { exact: true })
+      .selectOption(mode);
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await room()).off).toBeLessThan(4);
+    const { gap } = await room();
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(80);
+    await page.screenshot({ path: `target/diagnostics/short-${mode}.png` });
+  }
+  await show(30);
+  await expect(display.locator(".lyric-end-space")).toHaveJSProperty(
+    "offsetHeight",
+    0,
+  );
+  await expect(display.locator(".lyric-spacer")).toHaveCSS(
+    "margin-bottom",
+    "0px",
+  );
 });
 
 test("Escape can leave the lyrics page as well as full screen", async ({
