@@ -1680,7 +1680,12 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
             plain && is_id(id)
         }
         (ReviewMethod::Put, ["v1", "admin", "syllables", "words", word]) => {
-            plain && (1..=40).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_lowercase())
+            // Lowercase letters, with single straight apostrophes between them.
+            plain
+                && word.len() <= 40
+                && word
+                    .split('\'')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase()))
         }
         // Percent-encoded: 200 characters of up to four bytes each.
         (ReviewMethod::Put | ReviewMethod::Delete, ["v1", "voice-colors", name]) => {
@@ -2422,7 +2427,11 @@ mod tests {
             ReviewMethod::Put,
             "/v1/admin/syllables/words/Beautiful"
         ));
-        assert!(!ok(ReviewMethod::Put, "/v1/admin/syllables/words/don%27t"));
+        assert!(ok(ReviewMethod::Put, "/v1/admin/syllables/words/don't"));
+        for word in ["don%27t", "'cause", "goin'", "don''t", ""] {
+            let path = format!("/v1/admin/syllables/words/{word}");
+            assert!(!ok(ReviewMethod::Put, &path), "{word}");
+        }
         assert!(!ok(
             ReviewMethod::Get,
             "/v1/admin/syllables/words/beautiful"

@@ -131,3 +131,13 @@ it("updates splits from compatible guides without replacing personal choices", (
   expect(split("Whatever")).toEqual(["Wh", "atever"]);
   installGuide(data);
 });
+
+it("finds shared words with either kind of apostrophe", () => {
+  installGuide({
+    ...data,
+    version: "apostrophes",
+    dictionary: { ...data.dictionary, "something's": 4 },
+  });
+  expect(suggestSplit("something's", {})).toEqual([4]);
+  expect(suggestSplit("Something’s", {})).toEqual([4]);
+});

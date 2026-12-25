@@ -65,8 +65,12 @@ function speechSplit(word: string): string[] {
   return merged;
 }
 
+/** The shared dictionary writes every apostrophe straight. */
+export const sharedWord = (word: string) =>
+  word.toLowerCase().replace(/[‘’]/g, "'");
+
 function dictionarySplit(word: string): string[] | null {
-  const key = word.toLowerCase();
+  const key = sharedWord(word);
   if (guide.singleSound.test(key)) return [word];
   const dictionary = guide.dictionary;
   let entry = dictionary.get(key);

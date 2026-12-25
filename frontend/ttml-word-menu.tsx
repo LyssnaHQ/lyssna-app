@@ -13,6 +13,7 @@ import {
   type LearnedSplits,
   cutAt,
   learnedKey,
+  sharedWord,
   fitSplitToTiming,
   learnFrom,
   suggestSplit,
@@ -669,8 +670,11 @@ export function SplitDialog({
     .slice(start, end)
     .map((part) => part.text)
     .join("");
-  const sharedKey = learnedKey(whole);
-  const canShare = moderator && /^[a-z]{1,40}$/.test(sharedKey);
+  const sharedKey = sharedWord(learnedKey(whole));
+  const canShare =
+    moderator &&
+    sharedKey.length <= 40 &&
+    /^[a-z]+(?:'[a-z]+)*$/.test(sharedKey);
   const [shared, setShared] = useState<number[]>();
   const [remembered, setRemembered] = useState(
     () => !!onForget && learnedKey(word) in learned,
