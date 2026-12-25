@@ -135,9 +135,11 @@ function timeAll(text: string) {
   let lines = markStart(parseText(text), { line: 0, unit: 0 }, 1000);
   let cursor = { line: 0, unit: 0 };
   let time = 1400;
-  while (nextCursor(lines, cursor)) {
-    ({ lines, cursor } = markNext(lines, cursor, time));
-    time += 400;
+  // Every word in reading order, backing vocals included.
+  for (let next = nextCursor(lines, cursor); next; time += 400) {
+    lines = markStart(markEnd(lines, cursor, time).lines, next, time);
+    cursor = next;
+    next = nextCursor(lines, cursor);
   }
   return markEnd(lines, cursor, time).lines;
 }
@@ -283,6 +285,24 @@ describe("TTML Creator model", () => {
     expect(ttml).not.toContain("Instrumental");
     expect(ttml).toContain('itunes:songPart="Chorus"');
     expect(ttml.match(/<p /g)).toHaveLength(2);
+  });
+
+  it("keeps tapping the lead or the backing vocals, never both", () => {
+    const lines = parseText("one\n(ooh)\ntwo\n(aah)");
+    const lead = markNext(lines, { line: 0, unit: 0 }, 500);
+    expect(lead.cursor).toEqual({ line: 2, unit: 0 });
+    expect(lead.lines[2].units[0].start).toBe(500);
+    expect(lead.lines[1].units[0].start).toBeUndefined();
+    const last = { line: 2, unit: 0 };
+    expect(markNext(lead.lines, last, 900).cursor).toEqual(last);
+    expect(markEnd(lines, { line: 1, unit: 0 }, 700).cursor).toEqual({
+      line: 3,
+      unit: 0,
+    });
+    expect(nextCursor(lines, { line: 0, unit: 0 })).toEqual({
+      line: 1,
+      unit: 0,
+    });
   });
 
   it("lands a tap on the earlier line still being timed", () => {

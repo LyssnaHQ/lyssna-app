@@ -1098,7 +1098,12 @@ export function progress(lines: CreatorLine[]) {
   return { done: done + lineTimed, total: total + lineTimed, lineTimed };
 }
 
-export function nextCursor(lines: CreatorLine[], at: Cursor): Cursor | null {
+/** `samePart` skips from lead line to lead line, or backing to backing. */
+export function nextCursor(
+  lines: CreatorLine[],
+  at: Cursor,
+  samePart = false,
+): Cursor | null {
   const unit = lines[at.line]?.units[at.unit];
   const part = at.part ?? 0;
   if (unit && part + 1 < romanParts(unit).length)
@@ -1106,7 +1111,11 @@ export function nextCursor(lines: CreatorLine[], at: Cursor): Cursor | null {
   if (at.unit + 1 < (lines[at.line]?.units.length ?? 0))
     return { line: at.line, unit: at.unit + 1 };
   for (let line = at.line + 1; line < lines.length; line++)
-    if (lines[line].units.length) return { line, unit: 0 };
+    if (
+      lines[line].units.length &&
+      (!samePart || lines[line].background === lines[at.line]?.background)
+    )
+      return { line, unit: 0 };
   return null;
 }
 
@@ -1238,12 +1247,12 @@ export function markEnd(
         ...(part === 0 && unit.start === undefined && { start: time }),
         ...startPiece(unit, part + 1, time),
       }),
-      cursor: nextCursor(lines, at) ?? at,
+      cursor: nextCursor(lines, at, true) ?? at,
     };
   const start = Math.min(unit.start ?? time, time);
   return {
     lines: patch(lines, at, { start, end: time }),
-    cursor: nextCursor(lines, at) ?? at,
+    cursor: nextCursor(lines, at, true) ?? at,
   };
 }
 
@@ -1262,6 +1271,7 @@ export function timingCursor(
   );
   if (!known.length || time >= Math.min(...known)) return at;
   for (let line = at.line - 1; line >= 0; line--) {
+    if (lines[line].background !== lines[at.line].background) continue;
     const units = lines[line].units;
     let last = -1;
     units.forEach((unit, index) => {
@@ -1285,7 +1295,7 @@ export function markNext(
   time: number,
 ): { lines: CreatorLine[]; cursor: Cursor } {
   const ended = markEnd(lines, at, time);
-  const next = nextCursor(lines, at);
+  const next = nextCursor(lines, at, true);
   if (!next) return ended;
   return { lines: markStart(ended.lines, next, time), cursor: next };
 }
