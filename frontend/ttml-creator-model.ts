@@ -1705,6 +1705,25 @@ export function splitMatching(
   }));
 }
 
+/** Words the source timed as one, each with an even share of the time. */
+function separateWords(unit: CreatorUnit, learned: LearnedSplits) {
+  const words = unit.text.trim().split(/\s+/u);
+  if (
+    words.length < 2 ||
+    unit.roman ||
+    Array.isArray(learned[learnedKey(unit.text)]) ||
+    words.some((word) => !/[\p{L}\p{N}]/u.test(word)) ||
+    (unit.start !== undefined &&
+      unit.end !== undefined &&
+      unit.end - unit.start < words.length)
+  )
+    return [unit];
+  return divided(
+    unit,
+    words.map((text) => ({ text, joined: false })),
+  );
+}
+
 /**
  * Splits every word into syllables. A word already partly split keeps its
  * beats and only gains cuts inside them; one with a remembered split or a
@@ -1716,11 +1735,12 @@ export function splitAllWords(
 ): CreatorLine[] {
   let changed = false;
   const next = lines.map((line) => {
-    let lineChanged = false;
+    const separate = line.units.flatMap((unit) => separateWords(unit, learned));
+    let lineChanged = separate.length !== line.units.length;
     const units: CreatorUnit[] = [];
-    for (let first = 0, end; first < line.units.length; first = end) {
-      end = wordBounds(line.units, first).end;
-      const word = line.units.slice(first, end);
+    for (let first = 0, end; first < separate.length; first = end) {
+      end = wordBounds(separate, first).end;
+      const word = separate.slice(first, end);
       const text = word.map((unit) => unit.text).join("");
       const partial = word.length > 1;
       const saved = partial && Array.isArray(learned[learnedKey(text)]);

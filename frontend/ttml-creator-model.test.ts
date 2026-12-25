@@ -1645,6 +1645,33 @@ describe("TTML Creator line selection", () => {
   });
 });
 
+describe("words the source timed together", () => {
+  const timed = (text: string, end: number, extra = {}): CreatorLine[] => [
+    {
+      units: [{ text, joined: false, start: 0, end, ...extra }],
+      background: false,
+      opposite: false,
+    },
+  ];
+
+  it("separates them before splitting syllables", () => {
+    const [line] = splitAllWords(timed("so good", 800, { sungBy: "Ann" }), {});
+    expect(line.units).toEqual([
+      { text: "so", joined: false, start: 0, end: 400, sungBy: "Ann" },
+      { text: "good", joined: false, start: 400, end: 800, sungBy: "Ann" },
+    ]);
+  });
+
+  it("leaves readings, loose symbols and very short times alone", () => {
+    for (const lines of [
+      timed("so good", 800, { roman: "so gud" }),
+      timed("so -", 800),
+      timed("so good", 1),
+    ])
+      expect(splitAllWords(lines, {})).toBe(lines);
+  });
+});
+
 describe("TTML Creator deleting", () => {
   it("passes a line's capital to the word that opens it next", () => {
     const first = { line: 0, unit: 0 };
