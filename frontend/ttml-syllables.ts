@@ -2,7 +2,7 @@
 // (AGPL-3.0): its dictionary, a speech-based fallback, and remembered splits.
 import nlp from "compromise/tokenize";
 import nlpSpeech from "compromise-speech";
-import { guide } from "./syllable-guide";
+import { syllableGuide } from "./syllable-guide";
 
 const speech = nlp.extend(nlpSpeech as never);
 const EDGE = /^[\p{P}\p{S}]$/u;
@@ -71,10 +71,10 @@ export const sharedWord = (word: string) =>
 
 function dictionarySplit(word: string): string[] | null {
   const key = sharedWord(word);
-  if (guide.singleSound.test(key)) return [word];
-  const dictionary = guide.dictionary;
+  if (syllableGuide().singleSound.test(key)) return [word];
+  const dictionary = syllableGuide().dictionary;
   let entry = dictionary.get(key);
-  for (const { suffix, replace } of guide.fallbacks) {
+  for (const { suffix, replace } of syllableGuide().fallbacks) {
     if (entry !== undefined) break;
     if (key.endsWith(suffix))
       entry = dictionary.get(key.slice(0, -suffix.length) + replace);
@@ -146,7 +146,8 @@ export function correctedSplit(
   const text = parts.join("");
   const { word, start, end } = core(text);
   const saved = learned[learnedKey(text)];
-  if (!Array.isArray(saved) && guide.singleSound.test(word)) return [text];
+  if (!Array.isArray(saved) && syllableGuide().singleSound.test(word))
+    return [text];
   const known = Array.isArray(saved) ? undefined : dictionarySplit(word);
   const rule = known ? boundariesFromParts(known) : saved;
   if (!Array.isArray(rule)) return speechCorrection(text, word, start, parts);
@@ -191,7 +192,7 @@ export function correctIng(
   previous: Timing & { text: string },
   suffix: Timing & { text: string },
 ) {
-  if (!guide.ingSuffix.test(suffix.text)) return;
+  if (!syllableGuide().ingSuffix.test(suffix.text)) return;
   // Y at the end of an English stem usually carries the vowel sound.
   const consonant = /[b-df-hj-np-tv-xz]$/i.exec(previous.text)?.[0];
   const stem = previous.text.slice(0, -1);
@@ -202,13 +203,18 @@ export function correctIng(
     previous.end ?? Infinity,
     suffix.start ?? Infinity,
   );
-  const shift = Math.max(0, Math.min(guide.ingShift, firstEdge - earliest));
+  const shift = Math.max(
+    0,
+    Math.min(syllableGuide().ingShift, firstEdge - earliest),
+  );
   return { stem, consonant, shift };
 }
 function pieceLimit(timing?: Timing) {
   if (timing?.start === undefined || timing.end === undefined) return Infinity;
   const duration = timing.end - timing.start;
-  return duration < guide.minSplit ? 1 : Math.floor(duration / guide.minPiece);
+  return duration < syllableGuide().minSplit
+    ? 1
+    : Math.floor(duration / syllableGuide().minPiece);
 }
 
 /** Choose existing boundaries near evenly spaced positions, ignoring
@@ -232,7 +238,8 @@ export function fitSplitToTiming(
     for (let j = next; j <= limit; j++) {
       const at = offsets[j];
       const distance =
-        Math.abs(at - target) - (chars[at - 1] === "-" ? guide.hyphenBonus : 0);
+        Math.abs(at - target) -
+        (chars[at - 1] === "-" ? syllableGuide().hyphenBonus : 0);
       if (distance < score) {
         best = j;
         score = distance;
@@ -289,7 +296,7 @@ export function refineBeats(
       Math.abs(cuts[next + 1] - edge) < Math.abs(cuts[next] - edge)
     )
       next++;
-    if (Math.abs(cuts[next] - edge) > guide.alignTolerance) return;
+    if (Math.abs(cuts[next] - edge) > syllableGuide().alignTolerance) return;
     edges.push(cuts[next++]);
   }
   const result = cutAt(parts.join(""), edges).map((text, index) => {
@@ -315,14 +322,14 @@ function initialCuts(word: string): number[] | undefined {
 
   if (!/^[a-z\d]+$/i.test(base)) return;
   const letters = base.replace(/\d+/g, "");
-  if (!letters.length || letters.length > guide.maxLetters) return;
+  if (!letters.length || letters.length > syllableGuide().maxLetters) return;
   if (letters.length > 1) {
     const known = dictionarySplit(letters);
     if (known) {
       if (known.length !== letters.length) return;
     } else if (
-      !guide.initials.test(letters) ||
-      guide.notInitials.test(letters)
+      !syllableGuide().initials.test(letters) ||
+      syllableGuide().notInitials.test(letters)
     ) {
       return;
     }

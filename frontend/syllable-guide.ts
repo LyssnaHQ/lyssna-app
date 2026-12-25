@@ -1,7 +1,4 @@
-import { rpc } from "./bridge";
-// Offline snapshot from Lyssna Lyrics (lyssna-lyrics-api guide 8584aa1e64bbe160).
-// Dictionary derived from amll-dev/amll-editor via spicylyrics/ttml-tool (AGPL-3.0).
-import bootstrap from "./syllable-guide.en.json?raw";
+import { cachedGuide } from "./cached-guide";
 
 type Entry = number | number[];
 type Pattern = { source: string; flags: string };
@@ -28,18 +25,18 @@ interface GuideData {
 }
 
 // Before the first download, speech and personal splits still work.
-export let guide = {
+const EMPTY = {
   version: "",
   dictionary: new Map<string, Entry>(),
   singleSound: /(?!)/,
-  initials: /(?!)/,
+  initials: /^[B-DF-HJ-NP-TV-XZ]{2,6}$/,
   notInitials: /(?!)/,
-  ingSuffix: /(?!)/,
-  maxLetters: 0,
+  ingSuffix: /^in(?:gs?|['’])\p{P}*$/iu,
+  maxLetters: 8,
   fallbacks: [] as GuideData["rules"]["fallbacks"],
   minPiece: 120,
   minSplit: 240,
-  hyphenBonus: 0,
+  hyphenBonus: 2,
   ingShift: 50,
   alignTolerance: 1,
 };
@@ -50,7 +47,7 @@ function pattern({ source, flags }: Pattern) {
   return new RegExp(source, flags);
 }
 
-export function installGuide(data: GuideData) {
+function compile(data: GuideData): typeof EMPTY {
   const { rules, speech, version } = data;
   // Guides from before these limits shipped use the old fixed ones.
   const { ing_shift_ms = 50, alignment_tolerance_chars = 1 } = rules;
@@ -71,13 +68,13 @@ export function installGuide(data: GuideData) {
       (f) => typeof f.suffix === "string" && typeof f.replace === "string",
     )
   )
-    return false;
+    throw new Error("Unsupported syllable guide");
   const dictionary = new Map(Object.entries(data.dictionary));
   if (
     !dictionary.size ||
     (data.count !== undefined && data.count !== dictionary.size)
   )
-    return false;
+    throw new Error("Unsupported syllable guide");
   for (const [word, value] of dictionary) {
     if (value === 0) continue;
     const lengths = Array.isArray(value) ? value : [value];
@@ -86,9 +83,9 @@ export function installGuide(data: GuideData) {
       !lengths.every((n) => Number.isInteger(n) && n > 0) ||
       lengths.reduce((sum, n) => sum + n, 0) >= word.length
     )
-      return false;
+      throw new Error("Invalid syllable entry");
   }
-  guide = {
+  return {
     version,
     dictionary,
     singleSound: pattern(rules.single_sound),
@@ -103,39 +100,11 @@ export function installGuide(data: GuideData) {
     ingShift: ing_shift_ms,
     alignTolerance: alignment_tolerance_chars,
   };
-  return true;
 }
 
-installGuide(JSON.parse(bootstrap));
-
-const key = "lyssna.syllables.en";
-let etag = "";
-let refreshing = false;
-let cacheRead = false;
-export async function refreshGuide(version?: string) {
-  if (refreshing || (version && version === guide.version)) return;
-  refreshing = true;
-  if (!cacheRead) {
-    cacheRead = true;
-    try {
-      const cached = JSON.parse(localStorage.getItem(key) ?? "null");
-      if (cached && installGuide(cached.data)) etag = cached.etag;
-    } catch {
-      /* Ignore an unreadable cache. */
-    }
-  }
-  try {
-    const result = await rpc<[string, string] | null>("lyssna_syllables", {
-      etag: etag || null,
-    });
-    if (!result) return;
-    const data = JSON.parse(result[1]);
-    if (!installGuide(data)) return;
-    etag = result[0];
-    localStorage.setItem(key, JSON.stringify({ etag, data }));
-  } catch {
-    // Offline, unsupported guide or storage full. Keep the last working guide.
-  } finally {
-    refreshing = false;
-  }
-}
+export const {
+  get: syllableGuide,
+  install: installGuide,
+  refresh: refreshGuide,
+  subscribe: subscribeGuide,
+} = cachedGuide("lyssna_syllables", "lyssna.syllables.en", EMPTY, compile);

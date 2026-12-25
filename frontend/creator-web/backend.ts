@@ -6,6 +6,7 @@ import { GENIUS_SIGN_IN } from "../genius";
 import { emptyState } from "../state";
 import type { Playback, Profile, Snapshot, Track } from "../types";
 import { engine } from "./engine";
+import { fetchGuide } from "./guides";
 import { romanizeLines } from "./romanize";
 import { fill, google, pairLines } from "./translate";
 
@@ -588,12 +589,8 @@ const recordingOf = (song?: Track) =>
   matched && matched.uri === (song ?? track)?.uri
     ? matched.isrcs[0]
     : undefined;
-function lookupQuery(
-  asked?: Track,
-  link?: LinkedPage,
-): Record<string, string> {
-  if (link)
-    return "url" in link ? { url: link.url } : { id: String(link.id) };
+function lookupQuery(asked?: Track, link?: LinkedPage): Record<string, string> {
+  if (link) return "url" in link ? { url: link.url } : { id: String(link.id) };
   const isrc = recordingOf(asked);
   return { ...songQuery(asked), ...(isrc && { isrc }) };
 }
@@ -1006,14 +1003,10 @@ async function invoke(command: string, args: any = {}) {
         args.assist,
         command === "lyssna_credit_preview",
       );
-    case "lyssna_syllables": {
-      const response = await fetch(API + "/v1/syllables/en", {
-        headers: args.etag ? { "If-None-Match": String(args.etag) } : {},
-      });
-      if (response.status === 304) return null;
-      if (!response.ok) throw new Error("Cannot load syllable guide");
-      return [response.headers.get("etag") ?? "", await response.text()];
-    }
+    case "lyssna_syllables":
+      return fetchGuide("syllables", args.etag);
+    case "lyssna_capitals":
+      return fetchGuide("capitals", args.etag);
     case "lyssna_format_check":
       return formatCheck(args.track, String(args.ttml ?? ""), args.format);
     case "lyssna_sign_out":

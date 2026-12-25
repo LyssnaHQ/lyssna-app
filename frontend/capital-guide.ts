@@ -1,6 +1,4 @@
-import { rpc } from "./bridge";
-// Offline snapshot of GET /v1/capitals/en. Corrections belong on the API.
-import bootstrap from "./capital-guide.en.json?raw";
+import { cachedGuide } from "./cached-guide";
 
 interface GuideData {
   format: number;
@@ -18,7 +16,21 @@ interface GuideData {
   };
 }
 
-function compile(guide: GuideData) {
+// Before the first download, sentences still get their capitals; names don't.
+const EMPTY = {
+  version: "",
+  terms: {} as Record<string, string>,
+  ambiguous: {} as Record<string, string>,
+  pattern: /[\p{L}\p{N}][\p{L}\p{M}\p{N}'’]*/gu,
+  fold: (text: string) => text.toLowerCase().replace(/[‘’]/g, "'"),
+  apostrophes: "'’",
+  possessives: [] as string[],
+  maxWords: 1,
+};
+Object.setPrototypeOf(EMPTY.terms, null);
+Object.setPrototypeOf(EMPTY.ambiguous, null);
+
+function compile(guide: GuideData): typeof EMPTY {
   const { version, terms, ambiguous, rules } = guide;
   const { token, normalize, apostrophes, possessives, max_words } = rules;
   if (
@@ -63,42 +75,9 @@ function compile(guide: GuideData) {
   };
 }
 
-const key = "lyssna.capitals.en";
-let active: ReturnType<typeof compile> | undefined;
-let etag = "";
-
-export function capitalGuide() {
-  if (!active) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) ?? "null");
-      if (saved) {
-        active = compile(saved.data);
-        etag = saved.etag;
-      }
-    } catch {
-      /* Fall back to the snapshot. */
-    }
-    active ??= compile(JSON.parse(bootstrap));
-  }
-  return active;
-}
-
-let refreshed = false;
-/** Fetches a newer guide once per run. */
-export async function refreshCapitals() {
-  if (refreshed) return;
-  refreshed = true;
-  capitalGuide();
-  try {
-    const result = await rpc<[string, string] | null>("lyssna_capitals", {
-      etag: etag || null,
-    });
-    if (!result) return;
-    const data = JSON.parse(result[1]);
-    active = compile(data);
-    etag = result[0];
-    localStorage.setItem(key, JSON.stringify({ etag, data }));
-  } catch {
-    /* Keep the last working guide. */
-  }
-}
+export const {
+  get: capitalGuide,
+  install: installCapitals,
+  refresh: refreshCapitals,
+  subscribe: subscribeCapitals,
+} = cachedGuide("lyssna_capitals", "lyssna.capitals.en", EMPTY, compile);

@@ -1,6 +1,7 @@
 // A stand-in for the desktop backend, so the real interface runs in a web
 // page as the website's live demo. It plays one song's clip and answers the
 // interface the way the desktop app would.
+import { fetchGuide } from "../creator-web/guides";
 import { emptyState } from "../state";
 import type { Playback, Snapshot } from "../types";
 // The lyrics and display settings the video was recorded with.
@@ -40,7 +41,8 @@ function loadVolume() {
     const saved = localStorage.getItem(VOLUME_KEY);
     if (saved !== null) {
       const value = Number(saved);
-      if (Number.isFinite(value)) return Math.max(0, Math.min(100, Math.round(value)));
+      if (Number.isFinite(value))
+        return Math.max(0, Math.min(100, Math.round(value)));
     }
   } catch {}
   return 13;
@@ -55,7 +57,14 @@ function saveVolume(percent: number) {
 const gain = (percent: number) => (percent / 100) * 0.2;
 let volume = loadVolume();
 audio.volume = gain(volume);
-let output: { context: AudioContext; level: GainNode; analyser: AnalyserNode; bins: Float32Array<ArrayBuffer> } | undefined;
+let output:
+  | {
+      context: AudioContext;
+      level: GainNode;
+      analyser: AnalyserNode;
+      bins: Float32Array<ArrayBuffer>;
+    }
+  | undefined;
 
 function setLevel() {
   if (output) output.level.gain.value = gain(volume);
@@ -76,7 +85,12 @@ async function connectOutput() {
   const level = context.createGain();
   source.connect(analyser);
   source.connect(level).connect(context.destination);
-  output = { context, level, analyser, bins: new Float32Array(analyser.frequencyBinCount) };
+  output = {
+    context,
+    level,
+    analyser,
+    bins: new Float32Array(analyser.frequencyBinCount),
+  };
   audio.volume = 1;
   setLevel();
 }
@@ -94,7 +108,10 @@ function spectrum() {
   const edge = (at: number) => low * (high / low) ** (at / SPECTRUM_BARS);
   for (let index = 0; index < SPECTRUM_BARS; index++) {
     const from = Math.max(1, Math.floor(edge(index) / hzPerBin));
-    const to = Math.min(bins.length, Math.max(from + 1, Math.ceil(edge(index + 1) / hzPerBin)));
+    const to = Math.min(
+      bins.length,
+      Math.max(from + 1, Math.ceil(edge(index + 1) / hzPerBin)),
+    );
     let peak = -Infinity;
     for (let bin = from; bin < to; bin++) peak = Math.max(peak, bins[bin]);
     const db = peak + 3 * Math.log2(edge(index) / low);
@@ -411,6 +428,10 @@ async function invoke(
   options?: { headers: Record<string, string> },
 ) {
   switch (command) {
+    case "lyssna_syllables":
+      return fetchGuide("syllables", args.etag);
+    case "lyssna_capitals":
+      return fetchGuide("capitals", args.etag);
     case "plugin:window|is_fullscreen":
       return fullscreen;
     case "window_fullscreen":
@@ -447,7 +468,9 @@ async function invoke(
         }
         emit({
           type: "saved_many",
-          items: { [current.track.uri]: savedByUri.get(current.track.uri) ?? false },
+          items: {
+            [current.track.uri]: savedByUri.get(current.track.uri) ?? false,
+          },
         });
       }, 0);
       return snapshot();

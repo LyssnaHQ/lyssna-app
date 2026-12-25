@@ -268,7 +268,7 @@ import {
   timingAssistanceKey,
 } from "./timing-assistance";
 import { createPortal } from "react-dom";
-import { guide, refreshGuide } from "./syllable-guide";
+import { refreshGuide, syllableGuide } from "./syllable-guide";
 import { rpc } from "./bridge";
 import { CreatorSyncLock, SyncButton, useCreatorSync } from "./creator-sync";
 import { askSignIn } from "./sign-in-request";
@@ -747,14 +747,14 @@ export function TtmlCreator({
   /** Shows the review queue in the right sidebar. */
   onReview?: () => void;
 }) {
-  const [guideReady, setGuideReady] = useState(!!guide.version);
+  const [guideReady, setGuideReady] = useState(!!syllableGuide().version);
   useEffect(() => {
     // Give the first download a chance before automatically seeding a draft.
     // A slow or unavailable guide must never hold the editor open indefinitely.
     const ready = () => setGuideReady(true);
-    const timer = window.setTimeout(ready, 1500);
+    const timer = window.setTimeout(ready, 4000);
     void refreshGuide().finally(ready);
-    if (guide.version) ready();
+    if (syllableGuide().version) ready();
     return () => clearTimeout(timer);
   }, []);
   const playing = state.playback.item;
@@ -3849,7 +3849,13 @@ export function TtmlCreator({
       `Moved ${next.length - lines.length} bracketed ${next.length - lines.length === 1 ? "part" : "parts"} to background lines.`,
     );
   };
+  // Splits made before the first download rest on speech rules alone.
+  const unsure = () =>
+    syllableGuide().version
+      ? ""
+      : " Lyssna's syllable dictionary hasn't loaded yet, so check them.";
   const splitAll = () => {
+    void refreshGuide();
     const next = splitAllWords(lines, learned);
     if (next === lines) {
       notify("No words to split into syllables.");
@@ -3861,10 +3867,11 @@ export function TtmlCreator({
     restructure(next);
     record(["auto_split"]);
     notify(
-      `Split words into ${added} more ${added === 1 ? "syllable" : "syllables"}. ${MODIFIER}+Z undoes it.`,
+      `Split words into ${added} more ${added === 1 ? "syllable" : "syllables"}. ${MODIFIER}+Z undoes it.${unsure()}`,
     );
   };
   const fixDraftSplits = () => {
+    void refreshGuide();
     const fixed = fixSplits(lines, learned);
     if (!fixed.count) {
       notify("No splits to fix.");
@@ -3872,7 +3879,7 @@ export function TtmlCreator({
     }
     restructure(fixed.lines);
     notify(
-      `Fixed splits in ${fixed.count} ${fixed.count === 1 ? "word" : "words"}. ${MODIFIER}+Z undoes it.`,
+      `Fixed splits in ${fixed.count} ${fixed.count === 1 ? "word" : "words"}. ${MODIFIER}+Z undoes it.${unsure()}`,
     );
   };
   const splitAllButton = (

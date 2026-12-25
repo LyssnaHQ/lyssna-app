@@ -18616,6 +18616,75 @@ test("gibberish respells lyrics and long phrases still wrap", async ({
   }
 });
 
+test("sentence case picks up names once the shared list downloads", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__presetAnswers = {
+      lyssna_capitals: [
+        "tag",
+        JSON.stringify({
+          format: 1,
+          language: "en",
+          version: "1",
+          count: 1,
+          terms: { oslo: "Oslo" },
+          ambiguous: {},
+          rules: {
+            token: { source: "[\\p{L}\\p{N}]+", flags: "u" },
+            normalize: "NFC",
+            apostrophes: "",
+            possessives: [],
+            max_words: 1,
+          },
+        }),
+      ],
+    };
+  });
+  await startClient(page);
+  await openSettings(page, "Effects");
+  await page
+    .getByLabel("Unique word filters", { exact: true })
+    .selectOption("sentence");
+  await showLyrics(page);
+  await page.evaluate(
+    ({ track, playback }) => {
+      const { emit } = (window as any).__clientTest;
+      emit({
+        type: "playback",
+        playback: { ...playback, item: track, progress_ms: 0 },
+        observed_at: Date.now(),
+        changed: false,
+      });
+      emit({
+        type: "lyrics",
+        uri: track.uri,
+        lyrics: {
+          synced: false,
+          instrumental: false,
+          source: "lyssna",
+          lines: [
+            {
+              start_ms: 0,
+              end_ms: 0,
+              text: "meet me in oslo",
+              translation: "",
+              romanization: "",
+              background: false,
+              opposite: false,
+              words: [],
+            },
+          ],
+        },
+      });
+    },
+    { track, playback: emptyState.playback },
+  );
+  await expect(page.locator(".lyrics-page .lyric-line").first()).toHaveText(
+    "Meet me in Oslo",
+  );
+});
+
 test("highlighter inks sung words behind the text and keeps them", async ({
   page,
 }) => {

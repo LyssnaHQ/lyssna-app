@@ -8,7 +8,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { rpc } from "./bridge";
-import { guide } from "./syllable-guide";
+import { syllableGuide } from "./syllable-guide";
 import {
   type LearnedSplits,
   cutAt,
@@ -536,7 +536,7 @@ function SharedSplit({
     word,
     [...cuts].sort((a, b) => a - b),
   );
-  const entry = guide.dictionary.get(word);
+  const entry = syllableGuide().dictionary.get(word);
   let at = 0;
   const current =
     entry === undefined
@@ -559,7 +559,7 @@ function SharedSplit({
       });
       // Use the acknowledged edit while the next guide version propagates.
       const lengths = parts.slice(0, -1).map((part) => part.length);
-      guide.dictionary.set(
+      syllableGuide().dictionary.set(
         word,
         lengths.length > 1 ? lengths : (lengths[0] ?? 0),
       );
@@ -601,7 +601,9 @@ function SharedSplit({
             <span>
               {current
                 ? `Current split: ${current.join("/")}`
-                : "No shared entry"}
+                : syllableGuide().version
+                  ? "No shared entry"
+                  : "Couldn't load the shared dictionary"}
             </span>
             <button
               type="button"

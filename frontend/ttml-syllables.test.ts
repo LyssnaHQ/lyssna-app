@@ -122,12 +122,12 @@ describe("symbol splitting", () => {
 });
 
 it("updates splits from compatible guides without replacing personal choices", () => {
-  expect(installGuide({ ...data, dictionary: { whatever: 2 } })).toBe(true);
+  installGuide({ ...data, dictionary: { whatever: 2 } });
   expect(split("Whatever")).toEqual(["Wh", "atever"]);
   expect(split("Whatever", { whatever: [3] })).toEqual(["Wha", "tever"]);
-  expect(installGuide({ ...data, format: 2 })).toBe(false);
-  expect(installGuide({ ...data, count: 1e6 })).toBe(false);
-  expect(installGuide({ ...data, dictionary: { hey: 3 } })).toBe(false);
+  expect(() => installGuide({ ...data, format: 2 })).toThrow();
+  expect(() => installGuide({ ...data, count: 1e6 })).toThrow();
+  expect(() => installGuide({ ...data, dictionary: { hey: 3 } })).toThrow();
   expect(split("Whatever")).toEqual(["Wh", "atever"]);
   installGuide(data);
 });

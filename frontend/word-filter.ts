@@ -1,4 +1,5 @@
 import type { Line, Lyrics } from "./types";
+import { capitalGuide } from "./capital-guide";
 import { needsSentenceCase, sentenceCaseLine } from "./sentence-case";
 import { gibberishLine, gibberishSyllables } from "./gibberish";
 
@@ -21,6 +22,8 @@ const filtered = {
   upper: new WeakMap<Lyrics, Lyrics>(),
 };
 
+let capitals = "";
+
 /** A line respelled as gibberish: timed words are respelled together so
  *  phrases join, and the line text follows them. */
 function gibberish(line: Line): Line {
@@ -40,6 +43,10 @@ export function filterWords<T extends Lyrics | null | undefined>(
   filter: WordFilter = "off",
 ): T {
   if (!lyrics || filter === "off" || !(filter in filtered)) return lyrics;
+  if (filter === "sentence" && capitals !== capitalGuide().version) {
+    capitals = capitalGuide().version;
+    filtered.sentence = new WeakMap();
+  }
   const cache = filtered[filter];
   let result = cache.get(lyrics);
   if (!result) {

@@ -1,6 +1,31 @@
 import { describe, expect, it } from "vitest";
+import { installCapitals } from "./capital-guide";
 import type { Line, Lyrics } from "./types";
 import { filterWords } from "./word-filter";
+
+const token =
+  "[\\p{L}\\p{N}](?:[\\p{L}\\p{M}\\p{N}'’.-]*[\\p{L}\\p{M}\\p{N}])?";
+const names = {
+  format: 1,
+  language: "en",
+  version: "fixture",
+  count: 5,
+  terms: {
+    i: "I",
+    "new york": "New York",
+    monday: "Monday",
+    paris: "Paris",
+  },
+  ambiguous: { may: "May" },
+  rules: {
+    token: { source: token, flags: "u" },
+    normalize: "NFC",
+    apostrophes: "’",
+    possessives: ["'s"],
+    max_words: 5,
+  },
+};
+installCapitals(names);
 
 const song = (...texts: string[]) =>
   ({
@@ -24,6 +49,18 @@ describe("sentence case", () => {
     expect(styled("Walking Down The Empty Road")).toEqual([
       "Walking down the empty road",
     ]);
+  });
+  it("restyles a song when a newer name list arrives", () => {
+    const lyrics = song("hello oslo");
+    expect(filterWords(lyrics, "sentence").lines[0].text).toBe("Hello oslo");
+    installCapitals({
+      ...names,
+      version: "newer",
+      count: 6,
+      terms: { ...names.terms, oslo: "Oslo" },
+    });
+    expect(filterWords(lyrics, "sentence").lines[0].text).toBe("Hello Oslo");
+    installCapitals(names);
   });
   it("leaves songs with their own capitals, and section names", () => {
     const cased = song("Hello there", "How are you");

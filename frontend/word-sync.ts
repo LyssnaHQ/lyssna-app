@@ -2,7 +2,7 @@ import type { Line, Lyrics, Settings, Word } from "./types";
 import * as engine from "./lyric-engine";
 import { wordGroups } from "./lyric-motion";
 import type { SongAnalysis } from "./song-analysis";
-import { guide } from "./syllable-guide";
+import { syllableGuide } from "./syllable-guide";
 import {
   correctedSplit,
   correctIng,
@@ -101,7 +101,7 @@ function splitPlaybackWords(lyrics: Lyrics): Lyrics {
     const start = word.start_ms;
     const end = group.at(-1)!.end_ms;
     if (
-      !(end - start >= guide.minSplit) ||
+      !(end - start >= syllableGuide().minSplit) ||
       group.some(
         (part, i) =>
           part.sung_by !== word.sung_by ||
@@ -258,7 +258,7 @@ export function displayLyrics<T extends Lyrics | null | undefined>(
     shown.durationMs !== timingDuration ||
     shown.syllables !== syllables ||
     shown.analysis !== analysis ||
-    (syllables !== "off" && shown.version !== guide.version)
+    (syllables !== "off" && shown.version !== syllableGuide().version)
   ) {
     const timed = through((json) =>
       engine.wordSyncDisplay(
@@ -271,7 +271,7 @@ export function displayLyrics<T extends Lyrics | null | undefined>(
       durationMs: timingDuration,
       syllables,
       analysis,
-      version: guide.version,
+      version: syllableGuide().version,
       lyrics: syllables === "off" ? timed : playbackSyllables(timed, syllables),
     };
     cache.set(lyrics, shown);

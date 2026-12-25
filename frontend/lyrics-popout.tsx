@@ -30,6 +30,7 @@ import { romanizeFor, useRomanization } from "./romanization";
 import { useTimingAnalysis } from "./song-analysis";
 import { rainbowMode } from "./rainbow-text";
 import { useTranslations } from "./translations";
+import { useLyricGuides } from "./lyric-guides";
 import { filterWords } from "./word-filter";
 import { emptyState, formatTime } from "./state";
 import type { PlayerRequest } from "./types";
@@ -71,6 +72,7 @@ export function LyricsPopout() {
   }, [track?.name]);
   // Re-render when romanized lyrics finish converting.
   useRomanization();
+  useLyricGuides(state.settings);
   const analysis = useTimingAnalysis(state.lyrics, track, state.settings);
   const shown =
     state.lyrics &&
