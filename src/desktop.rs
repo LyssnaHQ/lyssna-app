@@ -9481,6 +9481,10 @@ async fn audio_outputs(state: State<'_, Desktop>) -> std::result::Result<Vec<Str
         .map_err(error)
 }
 #[tauri::command]
+fn default_settings() -> Settings {
+    Settings::default()
+}
+#[tauri::command]
 fn save_settings(
     settings: Settings,
     state: State<'_, Desktop>,
@@ -13735,6 +13739,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             test_audio_output,
             refresh,
             save_item,
+            default_settings,
             save_settings,
             export_settings_transfer,
             import_settings_transfer,

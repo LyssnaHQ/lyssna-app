@@ -57,8 +57,11 @@ export function watchActingAs() {
   };
 }
 
-export const useActingAs = () =>
-  useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, actingAs);
+export function onActingAs(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export const useActingAs = () => useSyncExternalStore(onActingAs, actingAs);

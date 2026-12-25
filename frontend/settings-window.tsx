@@ -89,6 +89,7 @@ import { CREDITS, Credits, PEOPLE } from "./credits";
 import { FontSettings } from "./custom-fonts";
 import { DEFAULT_MARKER, MARKER_COLOURS } from "./highlighter";
 import { OffsetSetting } from "./lyric-offset";
+import { CloudSettingsRow } from "./cloud-settings-row";
 import { LyssnaAccount, type Account } from "./lyssna-account";
 import { LyssnaPlaylistSettings } from "./lyssna-playlist-settings";
 import { WinterGimmickSetting } from "./seasonal-admin";
@@ -118,6 +119,7 @@ import { WORD_FILTERS } from "./word-filter";
 import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
 import { downloadText, fileTime } from "./transfer-format";
+import { useCloudSettings } from "./cloud-settings";
 import { queueDataReset, resetSettings } from "./settings-reset";
 
 /** Default source order; LRCLIB starts off. */
@@ -596,6 +598,7 @@ export function SettingsWindow({
   useEffect(() => {
     if (resetOpen) cancelReset.current?.focus();
   }, [resetOpen]);
+  const cloud = useCloudSettings();
   const reset = async (allData: boolean) => {
     setResetting(true);
     setResetError(false);
@@ -603,7 +606,11 @@ export function SettingsWindow({
       if (allData) return await queueDataReset(settings);
       await resetSettings(settings);
       setResetOpen(false);
-      onNotice("Settings reset to defaults.");
+      onNotice(
+        cloud.account
+          ? "Settings reset to defaults. Settings sync is off."
+          : "Settings reset to defaults.",
+      );
     } catch {
       setResetError(true);
     } finally {
@@ -2178,6 +2185,9 @@ export function SettingsWindow({
           signInRequested={lyssnaSignIn}
           onSignInRequestHandled={() => setLyssnaSignIn(false)}
         />,
+        lyssna && cloud.running ? (
+          <CloudSettingsRow key="cloud-settings" account={lyssna.id} />
+        ) : null,
         lyssna && onPlaylist ? (
           <LyssnaPlaylistSettings
             key="lyssna-playlists"

@@ -21677,6 +21677,152 @@ test("signing in to Lyssna as a moderator sees the review queue at once", async 
   await expect(button).toHaveCount(0);
 });
 
+test("settings sync with the Lyssna account both ways", async ({ page }) => {
+  const defaults = JSON.parse(
+    readFileSync("frontend/demo/settings.json", "utf8"),
+  );
+  await page.addInitScript((defaults) => {
+    const host = window as any;
+    host.__presetAnswers = { default_settings: defaults };
+    host.__lyssnaAccount = {
+      id: "me",
+      username: "listener",
+      role: "user",
+      reputation: 0,
+      tier_name: "New",
+      email_verified: true,
+    };
+    const cloud = JSON.parse(
+      sessionStorage.getItem("cloud") ?? '{"rev":0,"settings":{}}',
+    );
+    host.__cloud = cloud;
+    host.__patches = [];
+    const merge = (target: any, patch: any) => {
+      for (const [key, value] of Object.entries(patch))
+        if (value === null) delete target[key];
+        else if (typeof value === "object" && !Array.isArray(value))
+          merge((target[key] ??= {}), value);
+        else target[key] = value;
+    };
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (path !== "/v1/me/settings") return [];
+      if (method === "patch") {
+        host.__patches.push(structuredClone(body));
+        if ("lyric_size" in body)
+          throw "lyric_size: must be at most 10";
+        merge(cloud.settings, body);
+        cloud.rev++;
+      }
+      return structuredClone(cloud);
+    };
+  }, defaults);
+  await startClient(page);
+  await openSettings(page);
+  const toggle = page.getByRole("switch", { name: "Sync settings" });
+  await toggle.click();
+  const status = page.getByRole("status").filter({ hasText: "Synced at" });
+  await expect(status).toBeVisible();
+  const patches = () => page.evaluate(() => (window as any).__patches);
+  await expect.poll(async () => (await patches()).length).toBeGreaterThan(0);
+  // A refused setting stays here and the rest still goes up.
+  const uploaded = await page.evaluate(() => (window as any).__cloud.settings);
+  expect(uploaded.creator.automation_start).toBe("always");
+  expect(uploaded).not.toHaveProperty("lyric_size");
+  expect(uploaded).not.toHaveProperty("client_id");
+
+  const before = (await patches()).length;
+  await page.evaluate(() =>
+    localStorage.setItem("lyssna.ttml-auto-sections", "0"),
+  );
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect.poll(async () => (await patches()).slice(before)).toEqual([
+    { creator: { automations: { sections: false } } },
+  ]);
+
+  // Another device's change arrives over the stream.
+  await expect(status).toBeVisible();
+  await page.evaluate(() => {
+    const host = window as any;
+    host.__cloud.settings.settings_allow_hiding = true;
+    host.__cloud.settings.creator.metronome = true;
+    host.__cloud.rev++;
+    const { args } = host.__clientTest.commands.findLast(
+      ({ command, args }: any) =>
+        command === "lyssna_review_watch" &&
+        args.path === "/v1/me/sync/events",
+    );
+    host.__clientTest.emit({
+      type: "review_event",
+      stream: args.stream,
+      event: "settings",
+      data: { rev: host.__cloud.rev },
+    });
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands.findLast(
+            ({ command }: any) => command === "save_settings",
+          )?.args.settings.settings_allow_hiding,
+      ),
+    )
+    .toBe(true);
+  expect(
+    await page.evaluate(() => localStorage.getItem("lyssna.ttml-metronome")),
+  ).toBe("true");
+  const after = (await patches()).length;
+  await page.waitForTimeout(1500);
+  expect((await patches()).length).toBe(after);
+});
+
+test("turning on settings sync asks which settings to keep", async ({
+  page,
+}) => {
+  const defaults = JSON.parse(
+    readFileSync("frontend/demo/settings.json", "utf8"),
+  );
+  await page.addInitScript((defaults) => {
+    const host = window as any;
+    host.__presetAnswers = { default_settings: defaults };
+    host.__lyssnaAccount = {
+      id: "me",
+      username: "listener",
+      role: "user",
+      reputation: 0,
+      tier_name: "New",
+      email_verified: true,
+    };
+    host.__patches = [];
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (path !== "/v1/me/settings") return [];
+      if (method === "patch") host.__patches.push(body);
+      return { rev: 4, settings: { settings_allow_hiding: true } };
+    };
+  }, defaults);
+  await startClient(page);
+  await openSettings(page);
+  const toggle = page.getByRole("switch", { name: "Sync settings" });
+  await toggle.click();
+  const choice = page.getByRole("group", { name: "Settings to keep" });
+  await expect(choice).toBeVisible();
+  await choice.getByRole("button", { name: "Cancel" }).click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await choice.getByRole("button", { name: "Use cloud settings" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Synced at" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => ({
+      patches: (window as any).__patches.length,
+      hiding: (window as any).__clientTest.commands.findLast(
+        ({ command }: any) => command === "save_settings",
+      )?.args.settings.settings_allow_hiding,
+    })),
+  ).toEqual({ patches: 0, hiding: true });
+});
+
 test("reviewers ignore submissions for good with a reason", async ({
   page,
 }) => {

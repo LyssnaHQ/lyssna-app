@@ -1548,6 +1548,7 @@ pub enum ReviewMethod {
     Get,
     Post,
     Put,
+    Patch,
     Delete,
 }
 
@@ -1646,6 +1647,7 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
             })
         }
         (ReviewMethod::Post, ["v1", "me", "notifications", "read"]) => plain,
+        (ReviewMethod::Get | ReviewMethod::Patch, ["v1", "me", "settings"]) => plain,
         (ReviewMethod::Get, ["v1", "users", id]) => plain && is_id(id),
         (ReviewMethod::Get, ["v1", "users", id, "contributions"]) => {
             is_id(id) && query.iter().all(|(key, value)| page_parameter(key, value))
@@ -1731,6 +1733,7 @@ pub fn review(
             ReviewMethod::Get => client.get(url.clone()),
             ReviewMethod::Post => client.post(url.clone()).json(body),
             ReviewMethod::Put => client.put(url.clone()).json(body),
+            ReviewMethod::Patch => client.patch(url.clone()).json(body),
             ReviewMethod::Delete => client.delete(url.clone()),
         })
     };
@@ -1792,7 +1795,7 @@ fn review_stream(path: &str) -> Result<Url> {
     );
     let parts: Vec<&str> = url.path().trim_start_matches('/').split('/').collect();
     let allowed = match parts.as_slice() {
-        ["v1", "queue" | "sync-queue", "events"] => true,
+        ["v1", "queue" | "sync-queue", "events"] | ["v1", "me", "sync", "events"] => true,
         ["v1", "submissions", id, "review-lock", "events"] => is_id(id),
         _ => false,
     };
@@ -2356,6 +2359,11 @@ mod tests {
             ReviewMethod::Delete,
             &format!("/v1/submissions/{id}/comments")
         ));
+        assert!(ok(ReviewMethod::Get, "/v1/me/settings"));
+        assert!(ok(ReviewMethod::Patch, "/v1/me/settings"));
+        assert!(!ok(ReviewMethod::Get, "/v1/me/settings?user=me"));
+        assert!(!ok(ReviewMethod::Delete, "/v1/me/settings"));
+        assert!(!ok(ReviewMethod::Patch, "/v1/me"));
         assert!(!ok(ReviewMethod::Get, "/v1/queue?lane=links"));
         assert!(ok(
             ReviewMethod::Get,
@@ -2488,6 +2496,7 @@ mod tests {
         assert!(review_stream("/v1/queue/events").is_ok());
         assert!(review_stream("/v1/sync-queue/events").is_ok());
         assert!(review_stream(&format!("/v1/submissions/{id}/review-lock/events")).is_ok());
+        assert!(review_stream("/v1/me/sync/events").is_ok());
         assert!(review_stream("/v1/queue/events?x=1").is_err());
         assert!(review_stream("/v1/imports/x/events").is_err());
         assert!(review_stream("/v1/submissions/nope/review-lock/events").is_err());

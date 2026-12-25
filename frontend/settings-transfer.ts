@@ -1,4 +1,5 @@
 import { rpc } from "./bridge";
+import { CLOUD_SETTINGS_KEY } from "./cloud-settings";
 import { PINNABLE_PICKERS } from "./quick-effects";
 import { PINNABLE_EFFECTS } from "./toolbar-icons";
 import type { Settings } from "./types";
@@ -10,7 +11,7 @@ function windowPreferences(): Record<string, string> {
   const preferences: Record<string, string> = {};
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
-    if (key?.startsWith("lyssna.")) preferences[key] = localStorage.getItem(key)!;
+    if (key?.startsWith("lyssna.") && key !== CLOUD_SETTINGS_KEY) preferences[key] = localStorage.getItem(key)!;
   }
   return preferences;
 }
@@ -55,7 +56,7 @@ export function prepareStandaloneImport(file: SettingsTransfer) {
 export async function importStandaloneSettings(plan: ReturnType<typeof prepareStandaloneImport>, current: Settings): Promise<string> {
   const previous = windowPreferences();
   const incoming = plan.file.standalone?.storage ?? {};
-  const changed = Object.keys(incoming);
+  const changed = Object.keys(incoming).filter((key) => key !== CLOUD_SETTINGS_KEY);
   const settings: SettingsRecord = { ...current, ...plan.settings };
   // Offsets are keyed by track; songs missing from an import keep their own offsets.
   if (isRecord(plan.settings.lyric_song_offsets)) settings.lyric_song_offsets = { ...current.lyric_song_offsets, ...plan.settings.lyric_song_offsets };

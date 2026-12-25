@@ -1,4 +1,5 @@
 import { rpc } from "./bridge";
+import { stopCloudSettings } from "./cloud-settings";
 import type { Settings } from "./types";
 
 /** Marks a data reset for the main window to finish as it loads. */
@@ -94,8 +95,10 @@ function keptSettings(current: Settings, allData: boolean) {
 }
 
 /** The native side fills every field left out with its default and sends
- *  the result back as a settings event. */
+ *  the result back as a settings event. Syncing stops first, or the reset
+ *  would reach every other device. */
 export async function resetSettings(current: Settings) {
+  stopCloudSettings();
   await rpc("save_settings", { settings: keptSettings(current, false) });
   for (const key of CREATOR_PREFERENCES) localStorage.removeItem(key);
 }
@@ -103,6 +106,7 @@ export async function resetSettings(current: Settings) {
 /** The main window reloads to finish, so nothing open can save its drafts
  *  again after they are deleted. */
 export async function queueDataReset(current: Settings) {
+  stopCloudSettings();
   await rpc("save_settings", { settings: keptSettings(current, true) });
   localStorage.setItem(PENDING_KEY, "data");
   try {

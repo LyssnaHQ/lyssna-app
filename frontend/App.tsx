@@ -222,6 +222,7 @@ import {
 import { setWindowActivity, setWindowPosition } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import { SongSortMenu } from "./song-sort-menu";
+import { settingsChanged, startCloudSettings } from "./cloud-settings";
 import { setSpotifyLibrary, startLyssnaPlaylists } from "./lyssna-playlists";
 import { stopActingAs, useActingAs, watchActingAs } from "./acting-as";
 import { ProfileMenu } from "./profile-menu";
@@ -1447,6 +1448,18 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     },
     [notify],
   );
+  const applyCloud = useRef(updateSettings);
+  applyCloud.current = updateSettings;
+  useEffect(
+    () =>
+      startCloudSettings(
+        () =>
+          rawStateRef.current.booted ? rawStateRef.current.settings : undefined,
+        (changed) => applyCloud.current(changed),
+      ),
+    [],
+  );
+  useEffect(() => settingsChanged(), [state.settings, state.booted]);
   const pinnedEffects = usePinnedEffects(state.settings, updateSettings);
   const sourcePicker = useSourcePicker(
     state.playback.item?.uri,
