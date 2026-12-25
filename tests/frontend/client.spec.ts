@@ -7124,6 +7124,10 @@ test("Appearance pins the lyrics footer with Off, No Writers and Full modes", as
   await expect(flow.locator(".lyric-source")).toHaveCount(0);
   const before = (await pinned.boundingBox())!;
   await flow.hover();
+  await page.mouse.wheel(300, 0);
+  await page.waitForTimeout(200);
+  await expect(display).toHaveAttribute("data-following", "true");
+  expect(await flow.evaluate((node) => node.scrollLeft)).toBe(0);
   await page.mouse.wheel(0, 1400);
   await expect(display).toHaveAttribute("data-following", "false");
   await flow.evaluate((node) => {

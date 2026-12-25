@@ -1514,7 +1514,9 @@ export function LyricsDisplay({
             );
         }}
         ref={scroll}
-        onWheel={browse}
+        onWheel={(event) => {
+          if (event.deltaY !== 0) browse();
+        }}
         onTouchStart={browse}
         tabIndex={0}
         onKeyDown={(event) => {

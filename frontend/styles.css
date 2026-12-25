@@ -3872,9 +3872,10 @@ small {
   position: relative;
   height: 100%;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
-  overflow-anchor: none;
+  overscroll-behavior-x: none;
   scrollbar-width: none;
   padding-inline: calc(var(--lyric-size) * 0.35);
   /* The bottom edge fades in and out instead of switching at the end. */
