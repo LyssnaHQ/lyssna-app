@@ -1322,37 +1322,6 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       target.current.scroll;
     zoomBy(scale, x >= 0 && x <= view ? x : view / 2);
   };
-  const seekRef = useRef(onSeek);
-  seekRef.current = onSeek;
-  const panTimer = useRef<number>(undefined);
-  /** Slides the song under the centred playhead, then plays from there. */
-  const pan = (delta: number) => {
-    if (dragRef.current || (scrubbing.current && !panTimer.current)) return;
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
-    frame.current = null;
-    scrubbing.current = true;
-    const { zoom: at, width: view, duration: length } = live.current;
-    const scroll = clampScroll(scrollRef.current + delta, at);
-    target.current = { zoom: at, scroll };
-    scrollRef.current = scroll;
-    live.current = { ...live.current, scroll };
-    const time = Math.max(
-      0,
-      Math.min(length, ((scroll + view / 2) / at) * 1000),
-    );
-    scrubMsRef.current = time;
-    syncVisuals(scroll, at);
-    maybeShiftWindow(scroll, at);
-    window.clearTimeout(panTimer.current);
-    panTimer.current = window.setTimeout(() => {
-      panTimer.current = undefined;
-      scrubbing.current = false;
-      scrubMsRef.current = null;
-      seekRef.current(time);
-    }, 110);
-  };
-  useEffect(() => () => window.clearTimeout(panTimer.current), []);
-
   useEffect(() => {
     const element = area.current;
     if (!element) return;
@@ -1366,7 +1335,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       const locked = centred.current.center && centred.current.playing;
       const box = element.getBoundingClientRect();
       // Centred and playing, the view belongs to the playhead: zoom keeps it
-      // in the middle and scrolling moves through the song.
+      // in the middle and scrolling does nothing.
       const x = locked ? box.width / 2 : event.clientX - box.left;
       const goal = target.current;
       if (event.ctrlKey || (IS_MAC && event.metaKey)) {
@@ -1381,10 +1350,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
         zoomBy(scale, x);
         return;
       } else {
-        if (locked) {
-          pan(event.deltaY + event.deltaX);
-          return;
-        }
+        if (locked) return;
         browsed.current = performance.now();
         target.current = {
           ...goal,

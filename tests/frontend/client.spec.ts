@@ -25858,6 +25858,45 @@ test("TTML Creator spectrogram zooms with buttons and centres the song's start",
   await expect.poll(zoom).toBe(160);
 });
 
+test("TTML Creator spectrogram ignores scrolling while a centred song plays", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, true);
+  await openTtmlCreator(page);
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  await panel.getByRole("button", { name: "Center playhead" }).click();
+  const seeks = () =>
+    page.evaluate(
+      () =>
+        (window as any).__clientTest.commands.filter(
+          (command: any) => command.args?.request?.command === "seek",
+        ).length,
+    );
+  const before = await seeks();
+  await panel.locator(".ttml-spectrum-playhead").evaluate((element) => {
+    for (let turn = 0; turn < 5; turn++)
+      element.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY: 400,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+  });
+  await page.waitForTimeout(400);
+  expect(await seeks()).toBe(before);
+  expect(
+    await panel.locator(".ttml-spectrum-playhead").evaluate((element) => {
+      const plot = element.parentElement!.getBoundingClientRect();
+      return Math.abs(
+        element.getBoundingClientRect().x - plot.x - plot.width / 2,
+      );
+    }),
+  ).toBeLessThan(6);
+});
+
 test("TTML Creator spectrogram switches between linear and logarithmic scales", async ({
   page,
 }) => {
