@@ -31,6 +31,7 @@ import {
   ClipboardCheck,
   AudioWaveform,
   Pause,
+  AlignStartVertical,
   Play,
   Plus,
   Redo2,
@@ -2828,6 +2829,33 @@ export function TtmlCreator({
   const shiftBy = Number(shiftText) || 0;
   const allPicked = (key: "background" | "opposite") =>
     [...picked].every((index) => lines[index]?.[key]);
+  const pickedStart = Math.min(
+    ...Array.from(
+      picked,
+      (index) => (lines[index] && lineSpan(lines[index])?.start) ?? Infinity,
+    ),
+  );
+  const canMoveToPlayhead = here && Number.isFinite(pickedStart);
+  const moveToPlayhead = () =>
+    setLines(
+      shiftLines(
+        lines,
+        picked,
+        Math.max(0, Math.round(read())) - pickedStart,
+      ),
+    );
+  /** Offered on a selected line, for the whole selection. */
+  const playheadActions = (index: number): MenuAction[] =>
+    picked.has(index)
+      ? [
+          {
+            label: "Move timing to playhead",
+            icon: AlignStartVertical,
+            disabled: !canMoveToPlayhead,
+            run: moveToPlayhead,
+          },
+        ]
+      : [];
   const pickBar = picked.size > 0 && (
     <div className="ttml-pick-bar" role="toolbar" aria-label="Selected lines">
       <strong>
@@ -2875,6 +2903,13 @@ export function TtmlCreator({
         onClick={() => setLines(shiftLines(lines, picked, shiftBy))}
       >
         Shift timing
+      </button>
+      <button
+        disabled={!canMoveToPlayhead}
+        title="Starts the selected lines at the playhead, keeping the gaps between them"
+        onClick={moveToPlayhead}
+      >
+        Move to playhead
       </button>
       <button onClick={() => setLines(clearLines(lines, picked))}>
         Clear timing
@@ -3330,6 +3365,7 @@ export function TtmlCreator({
         icon: TextSelect,
         run: () => selectSection(index),
       },
+      ...playheadActions(index),
       {
         label: "Edit section",
         icon: Pencil,
@@ -3491,6 +3527,7 @@ export function TtmlCreator({
           : []),
       ],
       [
+        ...playheadActions(index),
         {
           label: "Play from this line",
           icon: Play,
@@ -4012,13 +4049,12 @@ export function TtmlCreator({
       }),
     [onPlayer],
   );
-  // Seeking on the timeline moves on from what was selected, so Delete can't
-  // reach lines left behind.
+  // Seeking on the timeline moves on from the selected words. Selected lines
+  // stay, so they can be moved to the playhead once it's in place.
   const seekTimeline = useCallback(
     (ms: number) => {
       setGroup((old) => (old.length ? [] : old));
       setSpaces((old) => (old.length ? [] : old));
-      setPicked((old) => (old.size ? new Set() : old));
       seek(ms);
     },
     [seek],
