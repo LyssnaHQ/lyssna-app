@@ -173,6 +173,10 @@ import {
   keepTimings,
   lineSpan,
   lineTimingOnly,
+  adjacentLine,
+  detectLineSync,
+  hasWordTiming,
+  markLine,
   singingAt,
   markEnd,
   markNext,
@@ -298,6 +302,7 @@ import {
   type KeyMap,
   CreatorSettingsDialog,
   actionFor,
+  keyLabel,
   loadKeys,
   saveKeys,
 } from "./ttml-keys";
@@ -770,6 +775,9 @@ export function TtmlCreator({
     linesNow.current = value;
     setLinesState(value);
   }, []);
+  // Timing whole lines instead of words. Set by what a draft holds when it
+  // opens, so clearing the last time doesn't switch it back.
+  const [lineSync, setLineSync] = useState(false);
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState<Cursor>({ line: 0, unit: 0 });
   const cursorNow = useRef(cursor);
@@ -1181,6 +1189,7 @@ export function TtmlCreator({
       ? onScreen.current.lines
       : tidyHyphens(draft?.lines ?? []);
     setLinesRaw(loaded);
+    if (!carry) setLineSync(detectLineSync(loaded));
     setText(carry ? onScreen.current.text : (draft?.text ?? ""));
     setMetadata(draft?.metadata);
     setSavedAt(draft?.savedAt);
@@ -1507,6 +1516,7 @@ export function TtmlCreator({
     if (!seeded.length) return;
     previewSeed.current = allowed === undefined ? seeded : undefined;
     setLinesRaw(seeded);
+    setLineSync(detectLineSync(seeded));
     putAssist(
       seeded === joined ? undefined : withAssist(undefined, ["auto_split"]),
     );
@@ -2008,6 +2018,7 @@ export function TtmlCreator({
       ];
       history.current.future = [];
       setLinesRaw(lines);
+      if (lines.length) setLineSync(detectLineSync(lines));
       showDraft(draft);
     },
     [setLinesRaw, showDraft],
@@ -2035,8 +2046,10 @@ export function TtmlCreator({
         draft: step.draft && draftNow.current,
       });
       setLinesRaw(step.lines);
-      if (step.draft) showDraft(step.draft);
-      else putAssist(step.assist);
+      if (step.draft) {
+        showDraft(step.draft);
+        if (step.lines.length) setLineSync(detectLineSync(step.lines));
+      } else putAssist(step.assist);
       if (step.timedAt) {
         timedTo.current = null;
         setCursor(clampCursor(step.lines, step.timedAt));
@@ -4630,6 +4643,13 @@ export function TtmlCreator({
         };
         const action = arrows[event.key] ?? actionFor(keysRef.current, key);
         const timing = ["start", "next", "end"].includes(action ?? "");
+        const byLine = showSync && lineSync;
+        const stepped = (step: 1 | -1) =>
+          (byLine
+            ? adjacentLine(lines, cursor, step)
+            : step > 0
+              ? nextCursor(lines, cursor)
+              : previousCursor(lines, cursor)) ?? cursor;
         if (
           action &&
           [
@@ -4643,9 +4663,9 @@ export function TtmlCreator({
         )
           timedTo.current = null;
         if (action === "previous")
-          setCursor(previousCursor(lines, cursor) ?? cursor);
+          setCursor(stepped(-1));
         else if (action === "following")
-          setCursor(nextCursor(lines, cursor) ?? cursor);
+          setCursor(stepped(1));
         else if (action === "lineUp")
           setCursor(clampCursor(lines, { line: cursor.line - 1, unit: 0 }));
         else if (action === "lineDown")
@@ -4655,12 +4675,11 @@ export function TtmlCreator({
         else if (action === "faster") changeSpeed(clampSpeed(rate + 0.05));
         else if (!action || !here || !lines.length) handled = false;
         else if (action === "jumpBack" || action === "jumpForward") {
-          const to =
-            (action === "jumpBack"
-              ? previousCursor(lines, cursor)
-              : nextCursor(lines, cursor)) ?? cursor;
+          const to = stepped(action === "jumpBack" ? -1 : 1);
           setCursor(to);
-          const start = lines[to.line]?.units[to.unit]?.start;
+          const start = byLine
+            ? lines[to.line] && lineSpan(lines[to.line])?.start
+            : lines[to.line]?.units[to.unit]?.start;
           if (start !== undefined) seek(start);
         } else if (event.repeat && timing) handled = true;
         else if (timing) {
@@ -4668,12 +4687,15 @@ export function TtmlCreator({
           const flowing =
             timedTo.current?.line === cursor.line &&
             timedTo.current.unit === cursor.unit;
-          const at = flowing ? timingCursor(lines, cursor, raw) : cursor;
+          const at =
+            flowing && !byLine ? timingCursor(lines, cursor, raw) : cursor;
           let snapped =
             assistance.mode === "beat" && beat && !event.shiftKey
               ? snapTime(beat, divide, raw, heard, audioDuration)
               : undefined;
-          const started = lines[at.line]?.units[at.unit]?.start;
+          const started = byLine
+            ? lines[at.line]?.lineTiming?.start
+            : lines[at.line]?.units[at.unit]?.start;
           // Snapping an end back onto its own start would leave no word.
           if (
             action !== "start" &&
@@ -4683,7 +4705,29 @@ export function TtmlCreator({
           )
             snapped = undefined;
           const time = snapped ?? raw;
-          if (action === "start") {
+          if (byLine) {
+            const line = lines[at.line];
+            const result = markLine(
+              lines,
+              at,
+              action as "start" | "next" | "end",
+              Math.max(0, Math.min(time, audioDuration || Infinity)),
+            );
+            if (result.lines !== lines) {
+              setLines(result.lines, undefined, at);
+              setCursor(result.cursor);
+              timedTo.current = result.cursor;
+            } else if (line && hasWordTiming(line))
+              notify(
+                "This line has word times. Switch to Word, or clear its timing first.",
+              );
+            else if (line?.units.length)
+              notify(
+                started === undefined
+                  ? "Start this line first."
+                  : "End the line after its start.",
+              );
+          } else if (action === "start") {
             setLines(
               markStart(
                 lines,
@@ -4714,8 +4758,18 @@ export function TtmlCreator({
             (before && lineSpan(before)?.end) ??
             read();
           seek(from - 2000);
-        } else if (action === "clear")
-          setLines(clearTiming(lines, cursor), undefined, cursor);
+        } else if (action === "clear") {
+          if (byLine && lines[cursor.line] && hasWordTiming(lines[cursor.line]))
+            notify("Switch to Word to clear word times.");
+          else
+            setLines(
+              byLine
+                ? clearLines(lines, new Set([cursor.line]))
+                : clearTiming(lines, cursor),
+              undefined,
+              cursor,
+            );
+        }
         else handled = false;
       }
       if (handled) {
@@ -4728,6 +4782,7 @@ export function TtmlCreator({
   }, [
     editable,
     showSync,
+    lineSync,
     here,
     tap,
     read,
@@ -5089,8 +5144,11 @@ export function TtmlCreator({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [touring]);
 
-  const issues = useMemo(() => problems(lines), [lines]);
-  const { done, total, lineTimed } = useMemo(() => progress(lines), [lines]);
+  const issues = useMemo(() => problems(lines, lineSync), [lines, lineSync]);
+  const { done, total, lineTimed, linesDone, linesTotal } = useMemo(
+    () => progress(lines),
+    [lines],
+  );
   const toggleBeatSnap = useCallback(
     (on: boolean) =>
       setAssistance({ ...assistance, mode: on ? "beat" : "off" }),
@@ -6357,6 +6415,36 @@ export function TtmlCreator({
                 read={readShown}
                 playing={isPlaying || !!clipping}
               />
+              <div
+                hidden={off("syncMode")}
+                className="ttml-tabs ttml-sync-mode"
+                role="group"
+                aria-label="Sync mode"
+              >
+                <button
+                  className={lineSync ? "" : "active"}
+                  aria-pressed={!lineSync}
+                  title="Time each word or syllable"
+                  onClick={() => setLineSync(false)}
+                >
+                  <span>Word</span>
+                </button>
+                <button
+                  className={lineSync ? "active" : ""}
+                  aria-pressed={lineSync}
+                  title="Time whole lines. Word times you already have stay."
+                  onClick={() => setLineSync(true)}
+                >
+                  <span>Line</span>
+                </button>
+              </div>
+              {lineSync && (
+                <span className="ttml-line-keys">
+                  <kbd>{keyLabel(keys.start)}</kbd> <span>Start</span>
+                  <kbd>{keyLabel(keys.next)}</kbd> <span>Next</span>
+                  <kbd>{keyLabel(keys.end)}</kbd> <span>End</span>
+                </span>
+              )}
               <label
                 className="ttml-offset"
                 title="Shift every tap by this much. Negative taps earlier."
@@ -6420,8 +6508,9 @@ export function TtmlCreator({
                 </select>
               </label>
               <span className="ttml-progress">
-                {done}/{total}{" "}
-                {lineTimed > 0 && lineTimed === total ? "lines timed" : "timed"}
+                {lineSync
+                  ? `${linesDone}/${linesTotal} lines timed`
+                  : `${done}/${total} ${lineTimed > 0 && lineTimed === total ? "lines timed" : "timed"}`}
               </span>
               <button
                 hidden={off("undo")}
@@ -6444,7 +6533,7 @@ export function TtmlCreator({
               <button
                 hidden={off("clearTiming")}
                 onClick={() => setLines(clearAll(lines))}
-                disabled={!done}
+                disabled={!done && !lines.some((line) => line.lineTiming)}
                 title="Clear every timing"
                 aria-label="Clear every timing"
               >
@@ -6848,6 +6937,10 @@ export function TtmlCreator({
                   <div
                     ref={windowed ? watchLine : undefined}
                     data-line={lineIndex}
+                    data-line-sync={
+                      (showSync && lineSync && !hasWordTiming(line)) ||
+                      undefined
+                    }
                     dir={creatorDirection(line)}
                     {...pickProps(lineIndex)}
                     onContextMenu={(event) => openLineMenu(event, lineIndex)}
@@ -7319,9 +7412,14 @@ export function TtmlCreator({
                                   setInline({ ...at, caretAtEnd: true });
                                   return;
                                 }
-                                if (unit.start === undefined) return;
+                                const start =
+                                  unit.start ??
+                                  (lineSync
+                                    ? lineSpans[lineIndex]?.start
+                                    : undefined);
+                                if (start === undefined) return;
                                 holdLine.current = lineIndex;
-                                seek(unit.start - 1000);
+                                seek(start - 1000);
                               }}
                               onContextMenu={(event) => openMenu(event, at)}
                             >

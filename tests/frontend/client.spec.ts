@@ -26307,6 +26307,16 @@ test("line-synced lyrics show as whole lines on the TTML Creator spectrogram", a
     "title",
     "one two three 00:00.300 – 00:01.800",
   );
+  const edge = (await whole
+    .first()
+    .getByLabel("Move the end of one two three")
+    .boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge.x - 20, edge.y + edge.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(whole.first()).not.toHaveAttribute("title", /01\.800$/);
+  await expect(whole.first()).toHaveAttribute("title", /^one two three 00:00\.300/);
   const requests = () =>
     page.evaluate(() =>
       (window as any).__clientTest.commands
@@ -27724,6 +27734,53 @@ test("TTML Creator split dialog forgets a remembered split", async ({
   expect(
     await page.evaluate(() => localStorage.getItem("lyssna.ttml-splits")),
   ).toBe('{"line":[2]}');
+});
+
+test("TTML Creator times whole lines in Line mode", async ({ page }) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openTtmlCreator(page);
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const load = (name: string, rows: string[]) =>
+    creator.getByLabel("Lyric file to import").setInputFiles({
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from(rows.join(String.fromCharCode(10))),
+    });
+  await load("song.lys", [
+    "[4]Ocean (400,400)eyes(800,400)",
+    "[4]Burning (2000,500)cities(2500,500)",
+  ]);
+  const mode = creator.getByRole("group", { name: "Sync mode" });
+  const word = mode.getByRole("button", { name: "Word", exact: true });
+  const line = mode.getByRole("button", { name: "Line", exact: true });
+  await expect(word).toHaveAttribute("aria-pressed", "true");
+  await line.click();
+  const cards = creator.locator(".ttml-card");
+  const timed = creator.locator(".ttml-progress");
+  await expect(creator.locator("[data-line-sync]")).toHaveCount(0);
+  await creator.getByRole("button", { name: "Clear every timing" }).click();
+  await expect(creator.locator("[data-line-sync]")).toHaveCount(2);
+  await expect(line).toHaveAttribute("aria-pressed", "true");
+  await expect(timed).toHaveText("0/2 lines timed");
+  // The song is paused at 3 seconds.
+  await cards.first().locator(".ttml-word").first().click();
+  await page.keyboard.press("KeyF");
+  await expect(cards.first()).toContainText("00:03.000");
+  await expect(timed).toHaveText("0/2 lines timed");
+  for (const text of [word, line, creator.locator(".ttml-line-keys")]) {
+    const off = await text.evaluate((box) => {
+      const outer = box.getBoundingClientRect();
+      return [...box.querySelectorAll("span")].map((label) => {
+        const inner = label.getBoundingClientRect();
+        return Math.abs(
+          (inner.top + inner.bottom - outer.top - outer.bottom) / 2,
+        );
+      });
+    });
+    expect(Math.max(...off)).toBeLessThanOrEqual(0.5);
+  }
+  await creator.screenshot({ path: "target/diagnostics/line-mode.png" });
 });
 
 test("TTML Creator adjusts a split word and moves lines to the playhead", async ({

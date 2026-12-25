@@ -307,6 +307,25 @@
   font-variant-numeric: tabular-nums;
   contain: layout style;
 }
+.ttml-creator .ttml-sync-mode button {
+  min-height: 28px;
+  padding: 0 11px;
+}
+.ttml-sync-mode span,
+.ttml-line-keys > span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.ttml-line-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ttml-line-keys kbd:not(:first-child) {
+  margin-inline-start: 5px;
+}
 .ttml-offset {
   display: inline-flex;
   align-items: center;
@@ -765,6 +784,20 @@
 }
 .ttml-creator .ttml-unit.selected {
   box-shadow: inset 0 0 0 1px #ffffffb3;
+}
+/* Timing whole lines, the line is what's selected. */
+.ttml-line[data-line-sync].current .ttml-cells {
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px #ffffffb3;
+}
+.ttml-creator [data-line-sync] .ttml-unit.selected:not(.editing) {
+  box-shadow: none;
+}
+.ttml-creator [data-line-sync] .ttml-unit {
+  min-width: 0;
+}
+.ttml-creator [data-line-sync] .ttml-unit .ttml-pill.empty {
+  display: none;
 }
 .ttml-creator .ttml-unit.live {
   position: relative;
@@ -2517,9 +2550,6 @@
     inset 0 0 0 1px rgb(var(--voice-rgb) / 0.35),
     inset 0 -3px 0 rgb(var(--voice-rgb) / 0.8);
 }
-.ttml-spectrum-word.whole {
-  cursor: pointer;
-}
 .ttml-spectrum-word.whole .ttml-spectrum-head {
   align-items: flex-start;
   padding-inline: 6px;
@@ -2571,6 +2601,13 @@
 }
 .ttml-spectrum-edge.end {
   right: -4px;
+}
+/* Lines that touch keep both sides of their shared edge in reach. */
+.ttml-spectrum-word.whole .ttml-spectrum-edge.start {
+  left: 0;
+}
+.ttml-spectrum-word.whole .ttml-spectrum-edge.end {
+  right: 0;
 }
 .ttml-spectrum-edge:hover {
   background: linear-gradient(#fff, #fff) center / 2px 100% no-repeat;

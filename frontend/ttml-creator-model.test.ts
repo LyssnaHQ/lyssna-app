@@ -29,6 +29,9 @@ vi.mock("./bridge", () => ({
 }));
 import { applyVoicePalette, voiceKey, voicePalette } from "./voice-palette";
 import {
+  detectLineSync,
+  markLine,
+  moveLineTiming,
   duetsFromSingers,
   wantsSections,
   onlyTimingDiffers,
@@ -2263,7 +2266,13 @@ describe("line-synced drafts", () => {
 
   it("counts and exports a line-synced line as timed", () => {
     const lines = fromLyrics(lineSynced());
-    expect(progress(lines)).toEqual({ done: 1, total: 1, lineTimed: 1 });
+    expect(progress(lines)).toEqual({
+      done: 1,
+      total: 1,
+      lineTimed: 1,
+      linesDone: 1,
+      linesTotal: 1,
+    });
     expect(problems(lines)).toEqual([]);
     const shown = toLyrics(lines).lines[0];
     expect(shown).toMatchObject({
@@ -2277,6 +2286,55 @@ describe("line-synced drafts", () => {
     expect(ttml).toContain(
       '<p begin="00:02.000" end="00:03.500" ttm:agent="v1" itunes:key="L1">line synced words</p>',
     );
+  });
+
+  it("times whole lines by tapping", () => {
+    let lines = parseText("one two\n\nthree four\nfive");
+    let at = { line: 0, unit: 0 };
+    const tap = (action: "start" | "next" | "end", time: number) => {
+      const result = markLine(lines, at, action, time);
+      lines = result.lines;
+      at = result.cursor;
+    };
+    const times = () =>
+      lines
+        .filter((line) => line.units.length)
+        .map((line) => line.lineTiming);
+    const untouched = lines;
+    tap("end", 500);
+    expect(lines).toBe(untouched);
+    tap("start", 1000);
+    expect(times()[0]).toEqual({ start: 1000 });
+    expect(lineSpan(lines[0])).toEqual({ start: 1000, end: 1000 });
+    expect(shiftLines(lines, new Set([0]), 500)[0].lineTiming).toEqual({
+      start: 1500,
+    });
+    expect(detectLineSync(lines)).toBe(true);
+    tap("next", 2000);
+    tap("end", 3000);
+    expect(times()).toEqual([
+      { start: 1000, end: 2000 },
+      { start: 2000, end: 3000 },
+      undefined,
+    ]);
+    expect(lines[at.line].units[0].text).toBe("five");
+    expect(problems(lines, true)).toContain("1 of 3 lines has no timing yet.");
+    const worded = lines.map((line) => ({
+      ...line,
+      units: line.units.map((unit) => ({ ...unit, start: 100, end: 200 })),
+    }));
+    expect(detectLineSync(worded)).toBe(false);
+    expect(markLine(worded, at, "start", 4000).lines).toBe(worded);
+  });
+
+  it("drags a whole line and its edges within the song", () => {
+    const lines = fromLyrics(lineSynced());
+    const drag = (edge: "start" | "end" | "word", time: number) =>
+      moveLineTiming(lines, 0, edge, time, 5000)[0].lineTiming;
+    expect(drag("start", 1200)).toEqual({ start: 1200, end: 3500 });
+    expect(drag("end", 9000)).toEqual({ start: 2000, end: 5000 });
+    expect(drag("word", 4800)).toEqual({ start: 3500, end: 5000 });
+    expect(drag("start", 4000)!.start).toBeLessThan(3500);
   });
 
   it("moves and clears a line's own time", () => {

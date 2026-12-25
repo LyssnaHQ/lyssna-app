@@ -50,6 +50,7 @@ import {
   formatTime,
   lineSpan,
   moveEdge,
+  moveLineTiming,
   panUnit,
 } from "./ttml-creator-model";
 import { BeatControls } from "./ttml-beat-controls";
@@ -607,7 +608,12 @@ const SpectrogramStage = memo(function SpectrogramStage({
   segments: SegmentItem[];
   selected: ReadonlySet<string>;
   onSelectWord: (event: React.PointerEvent, at: Cursor, whole: boolean) => void;
-  onGrab: (event: React.PointerEvent, at: Cursor, edge: Drag["edge"]) => void;
+  onGrab: (
+    event: React.PointerEvent,
+    at: Cursor,
+    edge: Drag["edge"],
+    whole: boolean,
+  ) => void;
   onWord: (
     kind: "click" | "double" | "menu",
     event: React.MouseEvent,
@@ -658,20 +664,16 @@ const SpectrogramStage = memo(function SpectrogramStage({
             {segment.roman && <small>{segment.roman}</small>}
             <span>{segment.text}</span>
           </div>
-          {!segment.whole && (
-            <>
-              <i
-                className="ttml-spectrum-edge start"
-                aria-label={`Move the start of ${segment.text}`}
-                onPointerDown={(event) => onGrab(event, segment.at, "start")}
-              />
-              <i
-                className="ttml-spectrum-edge end"
-                aria-label={`Move the end of ${segment.text}`}
-                onPointerDown={(event) => onGrab(event, segment.at, "end")}
-              />
-            </>
-          )}
+          {(["start", "end"] as const).map((edge) => (
+            <i
+              key={edge}
+              className={`ttml-spectrum-edge ${edge}`}
+              aria-label={`Move the ${edge} of ${segment.text}`}
+              onPointerDown={(event) =>
+                onGrab(event, segment.at, edge, segment.whole)
+              }
+            />
+          ))}
         </div>
       ))}
     </>
@@ -680,6 +682,8 @@ const SpectrogramStage = memo(function SpectrogramStage({
 
 interface Drag {
   at: Cursor;
+  /** A line timed as a whole. */
+  whole: boolean;
   edge: "start" | "end" | "word";
   from: number;
   x: number;
@@ -1802,18 +1806,24 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   // A drag ends with a click of its own, which mustn't pick the word.
   const dragMoved = useRef(false);
   const grab = useCallback(
-    (event: React.PointerEvent, at: Cursor, edge: Drag["edge"]) => {
+    (
+      event: React.PointerEvent,
+      at: Cursor,
+      edge: Drag["edge"],
+      whole: boolean,
+    ) => {
       if (event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
       dragMoved.current = false;
-      const from =
-        dragging.current.lines[at.line]?.units[at.unit]?.[
-          edge === "end" ? "end" : "start"
-        ];
+      const line = dragging.current.lines[at.line];
+      const from = (whole ? line && lineSpan(line) : line?.units[at.unit])?.[
+        edge === "end" ? "end" : "start"
+      ];
       if (from === undefined) return;
       setDrag({
         at,
+        whole,
         edge,
         from,
         x: event.clientX,
@@ -1827,7 +1837,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       event.stopPropagation();
       if (whole || !(event.shiftKey || event.ctrlKey || event.metaKey))
         dragging.current.onCursor(at);
-      if (!whole) grab(event, at, "word");
+      grab(event, at, "word", whole);
     },
     [grab],
   );
@@ -1890,8 +1900,9 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
         if (found !== undefined) time = found + heard;
       }
       // Alt drags the word or edge free of the syllable touching it.
-      latest =
-        drag.edge === "word"
+      latest = drag.whole
+        ? moveLineTiming(lines, drag.at.line, drag.edge, time, duration)
+        : drag.edge === "word"
           ? panUnit(lines, drag.at, time, event.altKey)
           : moveEdge(lines, drag.at, drag.edge, time, event.altKey);
       setPreview(latest);
@@ -2007,7 +2018,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
                   roman:
                     romanView === "replace" ? undefined : line.romanization,
                   chosen,
-                  current: false,
+                  current: lineIndex === cursor.line,
                   whole: true,
                   rgb: wordRgb({ line: lineIndex, unit: -1 }),
                 },

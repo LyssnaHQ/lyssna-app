@@ -30,6 +30,7 @@ import {
   Upload,
   Wand2,
   WandSparkles,
+  WholeWord,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -45,6 +46,7 @@ const ICONS: Record<CreatorButton, LucideIcon> = {
   export: Download,
   instrumental: Music2,
   check: ListChecks,
+  syncMode: WholeWord,
   calibrate: Metronome,
   romanization: Languages,
   undo: Undo2,

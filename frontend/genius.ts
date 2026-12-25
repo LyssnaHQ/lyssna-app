@@ -93,6 +93,12 @@ export interface AlignRequest {
   min_coverage?: number;
 }
 
+/** Lyssna reads whole line times only, so one still being tapped stays here. */
+const closed = (line: CreatorLine): CreatorLine =>
+  line.lineTiming && line.lineTiming.end === undefined
+    ? { ...line, lineTiming: undefined }
+    : line;
+
 /** Genius's sections, lyrics fixes or a fresh draft, lined up with the
  *  draft by Lyssna. Without `genius_text` the song is looked up first and
  *  `genius_song` names its page. */
@@ -102,16 +108,23 @@ export const geniusAlign = (track: Track, request: AlignRequest) =>
     link: localLink(track.uri),
     request: {
       ...request,
-      ...(request.lines && { lines: linesToApi(request.lines) }),
-      ...(request.before && { before: linesToApi(request.before) }),
+      ...(request.lines && { lines: linesToApi(request.lines.map(closed)) }),
+      ...(request.before && { before: linesToApi(request.before.map(closed)) }),
     },
   }).then((answer) => {
     learnVoiceColors(answer.voice_colors);
     const aligned = alignmentFromApi(answer);
     // Lyssna's answer leaves out what only the editor knows about a line.
     const directed = (line: CreatorLine, from?: number) => {
-      const direction = request.lines?.[from ?? -1]?.direction;
-      return direction ? { ...line, direction } : line;
+      const own = request.lines?.[from ?? -1];
+      const tapped = own?.lineTiming && own.lineTiming.end === undefined;
+      return own?.direction || tapped
+        ? {
+            ...line,
+            ...(own.direction && { direction: own.direction }),
+            ...(tapped && { lineTiming: own.lineTiming }),
+          }
+        : line;
     };
     return {
       ...aligned,

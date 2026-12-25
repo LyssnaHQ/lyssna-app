@@ -20,6 +20,7 @@ export const CREATOR_BUTTONS = [
     "timing",
     "Timing",
     [
+      ["syncMode", "Word or line sync"],
       ["calibrate", "Calibrate"],
       ["romanization", "Romanization"],
       ["undo", "Undo"],

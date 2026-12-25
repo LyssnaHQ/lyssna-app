@@ -49,7 +49,8 @@ export interface CreatorUnit {
 export interface CreatorLine {
   units: CreatorUnit[];
   /** Line-synced lyrics keep their line's time until each word is timed. */
-  lineTiming?: { start: number; end: number };
+  /** Has no end while the line is still being tapped. */
+  lineTiming?: { start: number; end?: number };
   background: boolean;
   opposite: boolean;
   translation?: string;
@@ -1077,25 +1078,104 @@ export const timed = (unit: CreatorUnit) =>
 
 /** The line's own time, while some of its words still have none. */
 export function lineTimingOnly(line: CreatorLine) {
-  if (line.lineTiming && line.units.length && !line.units.every(timed))
-    return line.lineTiming;
+  const timing = line.lineTiming;
+  if (
+    timing?.end !== undefined &&
+    line.units.length &&
+    !line.units.every(timed)
+  )
+    return { start: timing.start, end: timing.end };
+}
+
+export const hasWordTiming = (line: CreatorLine) =>
+  line.units.some((unit) => unit.start !== undefined || unit.end !== undefined);
+
+/** Whether a draft times its lines and none of its words. */
+export const detectLineSync = (lines: CreatorLine[]) =>
+  lines.some((line) => line.units.length && line.lineTiming) &&
+  !lines.some(hasWordTiming);
+
+export function adjacentLine(
+  lines: CreatorLine[],
+  at: Cursor,
+  step: 1 | -1,
+  samePart = false,
+): Cursor | null {
+  for (let line = at.line + step; lines[line]; line += step)
+    if (
+      lines[line].units.length &&
+      (!samePart || lines[line].background === lines[at.line]?.background)
+    )
+      return { line, unit: 0 };
+  return null;
+}
+
+const setLineTiming = (
+  lines: CreatorLine[],
+  index: number,
+  lineTiming: CreatorLine["lineTiming"],
+) =>
+  lines.map((line, at) => (at === index ? { ...line, lineTiming } : line));
+
+const startedLine = (line: CreatorLine, start: number) => {
+  const end = line.lineTiming?.end;
+  return { start, ...(end !== undefined && end > start && { end }) };
+};
+
+/** A tap that times whole lines. Lines with word times stay as they are. */
+export function markLine(
+  lines: CreatorLine[],
+  at: Cursor,
+  action: "start" | "next" | "end",
+  time: number,
+): { lines: CreatorLine[]; cursor: Cursor } {
+  const line = lines[at.line];
+  if (!line?.units.length || hasWordTiming(line)) return { lines, cursor: at };
+  const start = line.lineTiming?.start;
+  if (action === "start" || (action === "next" && start === undefined))
+    return {
+      lines: setLineTiming(lines, at.line, startedLine(line, time)),
+      cursor: at,
+    };
+  if (start === undefined || time <= start) return { lines, cursor: at };
+  const next = adjacentLine(lines, at, 1, true);
+  const ended = setLineTiming(lines, at.line, { start, end: time });
+  return {
+    lines:
+      action === "next" && next && !hasWordTiming(lines[next.line])
+        ? setLineTiming(ended, next.line, startedLine(lines[next.line], time))
+        : ended,
+    cursor: next ?? at,
+  };
 }
 
 export function progress(lines: CreatorLine[]) {
   let done = 0,
     total = 0,
-    lineTimed = 0;
+    lineTimed = 0,
+    linesDone = 0,
+    linesTotal = 0;
   for (const line of lines) {
+    if (!line.units.length) continue;
+    linesTotal++;
     if (lineTimingOnly(line)) {
       lineTimed++;
+      linesDone++;
       continue;
     }
+    if (line.units.every(timed)) linesDone++;
     for (const unit of line.units) {
       total++;
       if (timed(unit)) done++;
     }
   }
-  return { done: done + lineTimed, total: total + lineTimed, lineTimed };
+  return {
+    done: done + lineTimed,
+    total: total + lineTimed,
+    lineTimed,
+    linesDone,
+    linesTotal,
+  };
 }
 
 /** `samePart` skips from lead line to lead line, or backing to backing. */
@@ -1110,13 +1190,7 @@ export function nextCursor(
     return { line: at.line, unit: at.unit, part: part + 1 };
   if (at.unit + 1 < (lines[at.line]?.units.length ?? 0))
     return { line: at.line, unit: at.unit + 1 };
-  for (let line = at.line + 1; line < lines.length; line++)
-    if (
-      lines[line].units.length &&
-      (!samePart || lines[line].background === lines[at.line]?.background)
-    )
-      return { line, unit: 0 };
-  return null;
+  return adjacentLine(lines, at, 1, samePart);
 }
 
 export function previousCursor(
@@ -1352,7 +1426,9 @@ export function shiftLines(
           ...(line.lineTiming && {
             lineTiming: {
               start: move(line.lineTiming.start),
-              end: move(line.lineTiming.end),
+              ...(line.lineTiming.end !== undefined && {
+                end: move(line.lineTiming.end),
+              }),
             },
           }),
           units: line.units.map((unit) => ({
@@ -1486,6 +1562,36 @@ export function editUnit(
 }
 
 const SHORTEST_MS = 10;
+
+/** Moves a line timed as a whole, or one of its edges. */
+export function moveLineTiming(
+  lines: CreatorLine[],
+  index: number,
+  edge: "start" | "end" | "word",
+  time: number,
+  duration: number,
+): CreatorLine[] {
+  const line = lines[index];
+  const span = line && lineTimingOnly(line);
+  if (!span || line.units.some(timed)) return lines;
+  const length = span.end - span.start;
+  const limit = duration > 0 ? duration : Infinity;
+  const low = edge === "end" ? span.start + SHORTEST_MS : 0;
+  const high =
+    edge === "start"
+      ? span.end - SHORTEST_MS
+      : edge === "word"
+        ? limit - length
+        : limit;
+  if (high < low) return lines;
+  const moved = Math.max(low, Math.min(high, Math.round(time)));
+  const start = edge === "end" ? span.start : moved;
+  const end =
+    edge === "word" ? start + length : edge === "end" ? moved : span.end;
+  return start === span.start && end === span.end
+    ? lines
+    : setLineTiming(lines, index, { start, end });
+}
 
 /** Moves one edge of a timed syllable, dragging a neighbour that shares it. */
 export function moveEdge(
@@ -2781,6 +2887,8 @@ export function cursorAt(lines: CreatorLine[], ms: number): Cursor {
 export function lineSpan(line: CreatorLine, onlyTimed = false) {
   const lineTiming = lineTimingOnly(line);
   if (lineTiming) return lineTiming;
+  if (!onlyTimed && line.lineTiming && !hasWordTiming(line))
+    return { start: line.lineTiming.start, end: line.lineTiming.start };
   let start = Infinity;
   let end = -Infinity;
   let hasStart = false;
@@ -2827,12 +2935,16 @@ export function singingAt(lines: CreatorLine[], position: number) {
   return { live, singing };
 }
 
-export function problems(lines: CreatorLine[]): string[] {
+export function problems(lines: CreatorLine[], byLine = false): string[] {
   const found: string[] = [];
   if (!lines.length) return ["Add some lyrics first."];
-  const { done, total, lineTimed } = progress(lines);
+  const { done, total, lineTimed, linesDone, linesTotal } = progress(lines);
   const words = total - lineTimed;
-  if (done < total)
+  if (byLine && linesDone < linesTotal)
+    found.push(
+      `${linesTotal - linesDone} of ${linesTotal} ${linesTotal === 1 ? "line" : "lines"} ${linesTotal - linesDone === 1 ? "has" : "have"} no timing yet.`,
+    );
+  else if (done < total)
     found.push(
       `${total - done} of ${words} ${words === 1 ? "word has" : "words have"} no timing yet.`,
     );
