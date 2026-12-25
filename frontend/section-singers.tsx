@@ -271,18 +271,16 @@ export function SectionSingers({
                     }}
                   />
                 </button>
-                <input
-                  aria-label={`Singer ${index + 1}`}
+                <SuggestionInput
+                  label={`Singer ${index + 1}`}
                   dir="auto"
+                  openOnFocus="replace"
                   value={name}
-                  spellCheck={false}
-                  style={{ width: `${Math.max(3, name.length + 1)}ch` }}
-                  onChange={(event) =>
+                  options={options}
+                  onChange={(name) =>
                     onChange(
                       boxes.map((box) =>
-                        box.id === id
-                          ? { ...box, name: event.target.value }
-                          : box,
+                        box.id === id ? { ...box, name } : box,
                       ),
                     )
                   }
@@ -362,7 +360,7 @@ export function SectionSingers({
       <small>
         {active
           ? "This color applies throughout the song."
-          : "Press Enter to add a singer. Drag to reorder. Click a color to edit it."}
+          : "Click a name to replace it. Press Enter to add a singer. Drag to reorder."}
       </small>
     </div>
   );

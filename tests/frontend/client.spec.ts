@@ -25271,9 +25271,21 @@ test("TTML Creator names sections from Genius without touching timings", async (
   expect(await suggested.allTextContents()).toContain("Someone");
   await suggested.filter({ hasText: "Someone" }).click();
   await expect(
-    sectionDialog.getByRole("textbox", { name: "Singer 1" }),
+    sectionDialog.getByRole("combobox", { name: "Singer 1" }),
   ).toHaveValue("Someone");
-  await page.keyboard.press("Escape");
+  // A singer's own list swaps the name in place.
+  const first = sectionDialog.getByRole("combobox", { name: "Singer 1" });
+  await first.click();
+  const swaps = sectionDialog
+    .getByRole("listbox", { name: "Singer 1 suggestions" })
+    .getByRole("option");
+  await swaps.filter({ hasText: "Marshmello" }).first().click();
+  await expect(first).toHaveValue("Marshmello");
+  await expect(swaps.first()).toBeHidden();
+  await expect(
+    sectionDialog.getByRole("combobox", { name: /^Singer / }),
+  ).toHaveCount(1);
+  await first.fill("Someone");
   await saveSection();
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
     "Bridge - Someone",

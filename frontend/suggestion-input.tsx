@@ -10,7 +10,7 @@ import { useAnchoredPopover } from "./anchored-popover";
 
 type SuggestionInputProps = Pick<
   ComponentPropsWithoutRef<"input">,
-  "id" | "required" | "autoFocus" | "placeholder" | "name" | "onPaste"
+  "id" | "required" | "autoFocus" | "placeholder" | "name" | "onPaste" | "dir"
 > & {
   label: string;
   value: string;
@@ -20,8 +20,9 @@ type SuggestionInputProps = Pick<
   onChoose?(value: string): void;
   /** Takes the typed text on Enter or a comma instead of finishing. */
   onCommitText?(value: string): void;
-  /** Lists every option on focus and keeps the list open after a choice. */
-  openOnFocus?: boolean;
+  /** Lists every option on focus and keeps the list open after a choice;
+   *  "replace" closes it, as the choice takes the field's place. */
+  openOnFocus?: boolean | "replace";
 };
 
 const lowercase = (value: string) => value.toLowerCase();
@@ -45,7 +46,8 @@ export function SuggestionInput({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState<string>();
   const [active, setActive] = useState(-1);
-  const filter = optionKey((openOnFocus ? value : query)?.trim() ?? "");
+  const adding = openOnFocus === true;
+  const filter = optionKey((adding ? value : query)?.trim() ?? "");
   const matches = options.filter((option) =>
     optionKey(option).includes(filter),
   );
@@ -63,7 +65,7 @@ export function SuggestionInput({
     setActive(-1);
   };
   const commit = (option: string, accept = onChoose) => {
-    setOpen(!!openOnFocus);
+    setOpen(adding);
     setQuery(undefined);
     setActive(-1);
     accept(option);
@@ -135,7 +137,7 @@ export function SuggestionInput({
           }
         }}
       />
-      {!openOnFocus && (
+      {!adding && (
         <button
           type="button"
           tabIndex={-1}
