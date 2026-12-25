@@ -7,7 +7,12 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquareQuote, TextQuote } from "lucide-react";
+import {
+  ClipboardCopy,
+  Copy,
+  MessageSquareQuote,
+  TextQuote,
+} from "lucide-react";
 import { wordGroups } from "./lyric-motion";
 import { reviewEditor, type ReviewQuote } from "./review-editor";
 import {
@@ -105,10 +110,12 @@ function quoteTarget(
 export function ReviewQuoteArea({
   uri,
   lyrics,
+  onNotice,
   children,
 }: {
   uri?: string;
   lyrics?: Lyrics | null;
+  onNotice: (message: string, error?: boolean) => void;
   children: ReactNode;
 }) {
   const context = useSyncExternalStore(
@@ -128,6 +135,13 @@ export function ReviewQuoteArea({
   const choose = (quote: ReviewQuote) => {
     setTarget(undefined);
     context?.comment(quote);
+  };
+  const copy = (quote: ReviewQuote, what: string) => {
+    setTarget(undefined);
+    void navigator.clipboard.writeText(quote.text.trim()).then(
+      () => onNotice(`${what} copied.`),
+      () => onNotice("Couldn't copy the lyrics.", true),
+    );
   };
   return (
     <div
@@ -157,7 +171,7 @@ export function ReviewQuoteArea({
               ref={menu}
               className="song-menu popover review-quote-menu"
               role="menu"
-              aria-label="Review feedback"
+              aria-label="Lyric actions"
               onKeyDown={(event) => {
                 if (event.key !== "Escape") return;
                 event.stopPropagation();
@@ -175,6 +189,18 @@ export function ReviewQuoteArea({
               >
                 <MessageSquareQuote size={17} />
                 Comment on word…
+              </button>
+              <button role="menuitem" onClick={() => copy(target.line, "Line")}>
+                <ClipboardCopy size={17} />
+                Copy line
+              </button>
+              <button
+                role="menuitem"
+                disabled={!target.word}
+                onClick={() => target.word && copy(target.word, "Word")}
+              >
+                <Copy size={17} />
+                Copy word
               </button>
             </div>
           </>,

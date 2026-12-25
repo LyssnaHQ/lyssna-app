@@ -5177,7 +5177,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 if (!reviewing) toggleSide("review");
               }}
               renderPreview={(lyrics, live) => (
-                <ReviewQuoteArea uri={state.playback.item?.uri} lyrics={lyrics}>
+                <ReviewQuoteArea
+                  uri={state.playback.item?.uri}
+                  lyrics={lyrics}
+                  onNotice={notify}
+                >
                   <LyricsPage
                     state={{
                       ...state,
@@ -5226,6 +5230,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             <ReviewQuoteArea
               uri={state.playback.item?.uri}
               lyrics={draftLyrics ?? state.lyrics}
+              onNotice={notify}
             >
               <LyricsPage
                 state={

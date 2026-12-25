@@ -22224,6 +22224,26 @@ test("reviewers see waiting submissions and decide them from the right sidebar",
   const note = panel.getByRole("textbox", { name: "Decision note" });
   await expect(note).toHaveValue(/^\d+:\d\d\.\d+(, \d+:\d\d\.\d+)* "\S+"\n$/);
   await expect(note).toBeFocused();
+  await page.evaluate(() => {
+    const host = window as any;
+    host.__copied = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => host.__copied.push(text) },
+    });
+  });
+  for (const name of ["Copy line", "Copy word"]) {
+    await quoted
+      .locator(".lyric-word-group")
+      .first()
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name }).click();
+  }
+  const [copiedLine, copiedWord] = await page.evaluate(
+    () => (window as any).__copied,
+  );
+  expect(copiedWord).toMatch(/^\S+$/);
+  expect(copiedLine.startsWith(copiedWord)).toBe(true);
   await quoted.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Comment on line…" }).click();
   await expect(note).toHaveValue(/"\n\d+:\d\d\.\d+(, \d+:\d\d\.\d+)* ".+"\n$/);
