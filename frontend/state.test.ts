@@ -164,14 +164,12 @@ describe("asynchronous playback and browsing", () => {
       reducer(failed, { type: "native", ready: true, status: "Ready" }).toast,
     ).toEqual(failed.toast);
   });
-  it("keeps bundled lyrics configured after sign-out and sign-in", () => {
+  it("keeps the lyrics host configured after sign-out and sign-in", () => {
     const loaded = reducer(emptyState, {
       type: "bootstrap",
       snapshot: {
         ...emptyState,
-        provider_builtin: true,
         provider_configured: true,
-        provider_kind: "legacy",
       },
     });
     const signedOut = reducer(loaded, { type: "signed_out" });
@@ -180,9 +178,7 @@ describe("asynchronous playback and browsing", () => {
       profile: { id: "listener", display_name: "Listener", images: [] },
       can_follow: true,
     });
-    expect(signedIn.provider_builtin).toBe(true);
     expect(signedIn.provider_configured).toBe(true);
-    expect(signedIn.provider_kind).toBe("legacy");
     expect(signedOut.profile).toBeUndefined();
     expect(signedOut.playlists).toEqual([]);
   });

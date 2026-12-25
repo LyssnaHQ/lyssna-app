@@ -888,17 +888,6 @@ impl Settings {
             let fresh = Self::default();
             self.lyrics_source_order = fresh.lyrics_source_order;
             self.lyrics_sources_disabled = fresh.lyrics_sources_disabled;
-        } else if self.lyrics_sources_layout < 2 {
-            // Layout 2 asks Apple Music before Spicy Lyrics; a saved order keeps everything else.
-            let order = &mut self.lyrics_source_order;
-            if let (Some(spicy), Some(apple)) = (
-                order.iter().position(|id| id == "spicy"),
-                order.iter().position(|id| id == "apple"),
-            ) && apple > spicy
-            {
-                let apple = order.remove(apple);
-                order.insert(spicy, apple);
-            }
         }
         self.lyrics_sources_layout = crate::lyric_sources::LAYOUT;
     }
@@ -1047,16 +1036,13 @@ mod tests {
     }
 
     #[test]
-    fn layout_two_moves_apple_ahead_of_spicy_and_keeps_the_rest() {
+    fn a_saved_source_order_survives_a_new_layout() {
         let mut saved: Settings = serde_json::from_str(
-            r#"{"lyrics_sources_layout":1,"lyrics_source_order":["musixmatch","spicy","lyssna","apple"],"lyrics_sources_disabled":["netease"]}"#,
+            r#"{"lyrics_sources_layout":1,"lyrics_source_order":["musixmatch","lyssna","apple"],"lyrics_sources_disabled":["netease"]}"#,
         )
         .unwrap();
         saved.adopt_source_layout();
-        assert_eq!(
-            saved.lyrics_source_order,
-            ["musixmatch", "apple", "spicy", "lyssna"]
-        );
+        assert_eq!(saved.lyrics_source_order, ["musixmatch", "lyssna", "apple"]);
         assert_eq!(saved.lyrics_sources_disabled, ["netease"]);
         assert_eq!(saved.lyrics_sources_layout, crate::lyric_sources::LAYOUT);
     }

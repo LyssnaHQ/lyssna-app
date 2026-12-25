@@ -55,14 +55,13 @@ pub struct Report {
 
 type Check = fn(&Client, Probe) -> Probe;
 
-const CHECKS: [(&str, &str, Check); 7] = [
+const CHECKS: [(&str, &str, Check); 6] = [
     ("lyssna_api", "Lyssna API", lyssna_api),
     ("lyssna_key", "App key", lyssna_key),
     ("lyssna_account", "Lyssna account", lyssna_account),
     ("website", "lyssna.org", website),
     ("updates", "Update server", updates),
     ("spotify", "Spotify servers", spotify),
-    ("lyrics_provider", "Lyrics provider", lyrics_provider),
 ];
 
 pub fn run(client: &Client) -> Report {
@@ -343,26 +342,6 @@ fn web_api_cooldown() -> Option<Probe> {
         ),
         ..probe("spotify_web_api", "Spotify Web API")
     })
-}
-
-fn lyrics_provider(client: &Client, probe: Probe) -> Probe {
-    let Some(url) = crate::provider::reachability_url() else {
-        return Probe {
-            detail: "Not configured".into(),
-            ..probe
-        };
-    };
-    let (mut probe, response) = send(probe, client.get(url));
-    if let Some(response) = response {
-        if response.status().is_server_error() {
-            probe.health = Health::Down;
-            probe.detail = format!("HTTP {}", response.status().as_u16());
-        } else {
-            probe.health = Health::Ok;
-            probe.detail = "Reachable".into();
-        }
-    }
-    probe
 }
 
 #[cfg(test)]

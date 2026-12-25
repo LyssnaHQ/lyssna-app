@@ -270,12 +270,12 @@ pub enum LyricCommand {
     /// Send lyrics already on disk for the track, if any, before a fetch.
     Cached(Track),
     /// Fetch an upcoming song's lyrics into the cache without showing them.
-    Prefetch(Track, String),
-    Fetch(Track, String),
-    Source(Track, String, mpsc::Sender<Result<lyrics::Lyrics>>),
+    Prefetch(Track),
+    Fetch(Track),
+    Source(Track, mpsc::Sender<Result<lyrics::Lyrics>>),
     /// Ask again for the playing song's lyrics after Apple Music could not
     /// be asked; shown only when Apple's lyrics win this time.
-    RetryApple(Track, String),
+    RetryApple(Track),
     Import(Track, PathBuf),
     /// Drop lyrics imported for a track; a following fetch uses the provider.
     Forget(Track),
@@ -285,10 +285,6 @@ pub enum LyricCommand {
     ClearCache,
     Configure {
         host: String,
-        consent: bool,
-    },
-    ConfigureSpicy {
-        key: String,
         consent: bool,
     },
 }
@@ -553,14 +549,14 @@ impl Worker {
                     }
                     // Its own thread: an upcoming song never delays the
                     // current one's lyrics.
-                    LyricCommand::Prefetch(track, _) => {
+                    LyricCommand::Prefetch(track) => {
                         let (client, native) = (client.clone(), lyric_native.clone());
                         thread::spawn(move || {
                             let _ = lyrics::fetch(&client, &track, &native);
                         });
                         continue;
                     }
-                    LyricCommand::Fetch(track, token) => {
+                    LyricCommand::Fetch(track) => {
                         // Skipping through songs queues a fetch for each; only
                         // the newest song's lyrics are worth waiting for.
                         pending.extend(receive_lyrics.try_iter());
@@ -599,7 +595,7 @@ impl Worker {
                             && apple_retries < APPLE_RETRIES
                         {
                             apple_retries += 1;
-                            retry_apple_later(&lyrics_again, &current, &track, &token);
+                            retry_apple_later(&lyrics_again, &current, &track);
                         }
                         // Unless they turned out to be gone.
                         if let Err(error) = &result
@@ -629,14 +625,14 @@ impl Worker {
                         }
                         (track, result)
                     }
-                    LyricCommand::Source(track, _, reply) => {
+                    LyricCommand::Source(track, reply) => {
                         let (client, native) = (client.clone(), lyric_native.clone());
                         thread::spawn(move || {
                             let _ = reply.send(lyrics::from_sources(&client, &track, &native));
                         });
                         continue;
                     }
-                    LyricCommand::RetryApple(track, token) => {
+                    LyricCommand::RetryApple(track) => {
                         if !current.lock().is_ok_and(|uri| *uri == track.uri) {
                             continue;
                         }
@@ -649,7 +645,7 @@ impl Worker {
                                 && apple_retries < APPLE_RETRIES
                             {
                                 apple_retries += 1;
-                                retry_apple_later(&lyrics_again, &current, &track, &token);
+                                retry_apple_later(&lyrics_again, &current, &track);
                             }
                             continue;
                         }
@@ -690,17 +686,6 @@ impl Worker {
                         lyric_context.request_repaint();
                         continue;
                     }
-                    LyricCommand::ConfigureSpicy { key, consent } => {
-                        let result = crate::provider::configure_spicy(&key, consent)
-                            .map(|_| Lyrics::default())
-                            .map_err(|error| error.to_string());
-                        let _ = send_lyrics.send(LyricEvent {
-                            uri: String::new(),
-                            result,
-                        });
-                        lyric_context.request_repaint();
-                        continue;
-                    }
                 };
                 let _ = send_lyrics.send(LyricEvent {
                     uri: track.uri,
@@ -730,19 +715,13 @@ fn retry_apple_later(
     sender: &mpsc::Sender<LyricCommand>,
     current: &Arc<Mutex<String>>,
     track: &Track,
-    token: &str,
 ) {
     const WAIT: Duration = Duration::from_secs(45);
-    let (sender, current, track, token) = (
-        sender.clone(),
-        current.clone(),
-        track.clone(),
-        token.to_owned(),
-    );
+    let (sender, current, track) = (sender.clone(), current.clone(), track.clone());
     thread::spawn(move || {
         thread::sleep(WAIT);
         if current.lock().is_ok_and(|uri| *uri == track.uri) {
-            let _ = sender.send(LyricCommand::RetryApple(track, token));
+            let _ = sender.send(LyricCommand::RetryApple(track));
         }
     });
 }
@@ -1778,26 +1757,12 @@ impl Backend {
                 self.emit(Event::Notice("Saved to Liked Songs".into()));
             }
             Command::FetchLyrics(track) => {
-                // Saved lyrics show before the token request and the sources.
+                // Saved lyrics show before the sources are asked.
                 let _ = self.lyrics.send(LyricCommand::Cached(track.clone()));
-                let token = if !track.uri.starts_with("ytm:")
-                    && crate::provider::requires_spotify_token()
-                {
-                    self.api()?.provider_token()?
-                } else {
-                    String::new()
-                };
-                let _ = self.lyrics.send(LyricCommand::Fetch(track, token));
+                let _ = self.lyrics.send(LyricCommand::Fetch(track));
             }
             Command::SourceLyrics(track, reply) => {
-                let token = if !track.uri.starts_with("ytm:")
-                    && crate::provider::requires_spotify_token()
-                {
-                    self.api()?.provider_token()?
-                } else {
-                    String::new()
-                };
-                let _ = self.lyrics.send(LyricCommand::Source(track, token, reply));
+                let _ = self.lyrics.send(LyricCommand::Source(track, reply));
             }
             Command::RetryAudio => self.start_audio()?,
             Command::EnsureAudio => {
@@ -2139,19 +2104,12 @@ impl Backend {
                 // shows them at once, as Canvas below.
                 let next: Vec<Track> = upcoming.iter().take(2).cloned().collect();
                 if !next.is_empty() {
-                    let token = if crate::provider::requires_spotify_token() {
-                        self.api()?.provider_token().unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
                     let artists: Vec<String> = next
                         .iter()
                         .filter_map(|track| track.artists.first()?.id.clone())
                         .collect();
                     for track in next {
-                        let _ = self
-                            .lyrics
-                            .send(LyricCommand::Prefetch(track, token.clone()));
+                        let _ = self.lyrics.send(LyricCommand::Prefetch(track));
                     }
                     // Through Spotify's catalogue, as the card loads it, so the
                     // About photo is ready (and preloaded) before the skip.

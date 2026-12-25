@@ -534,9 +534,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...emptyState,
         booted: true,
         settings: state.settings,
-        provider_builtin: state.provider_builtin,
         provider_configured: state.provider_configured,
-        provider_kind: state.provider_kind,
         native_status: "Waiting for sign-in",
         login_pending: !!action.switching,
         restoring_session: !!action.restoring,
@@ -1000,7 +998,6 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         provider_configured: true,
-        provider_kind: action.kind,
         lyric_error: "",
         toast: {
           message: "Lyrics source saved",

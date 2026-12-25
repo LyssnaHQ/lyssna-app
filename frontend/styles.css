@@ -2603,13 +2603,6 @@ small {
   display: block;
   margin-top: 8px;
 }
-.credit-avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  vertical-align: middle;
-  margin-left: 6px;
-}
 .track-table {
   margin: 0 18px;
 }
@@ -7965,13 +7958,9 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   );
 }
 
-/* Community lyrics credit, as in the Spicy Lyrics fork: a dim line with
-   the people a little brighter. */
+/* Lyssna's credit: a dim line with the people a little brighter. */
 .lyric-source.community-credits {
   font-weight: 500;
-}
-.community-credits .community-dot {
-  margin-inline: 0.2em;
 }
 /* Songwriters as Spicy Lyrics shows them: one bold line, label and names
    in the same colour. */
@@ -8015,12 +8004,6 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
 .lyrics-page .lyric-pinned-footer {
   padding-top: 4px;
 }
-/* Credits wrap between words in narrow panels; only a name and its avatar
-   stay together. */
-.community-credits .community-profile {
-  white-space: nowrap;
-  max-width: 100%;
-}
 .community-credits .community-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -8030,77 +8013,19 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   padding: 0.25em 0.15em;
   margin: -0.25em -0.15em;
 }
-.community-credits .community-profile {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3em;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  vertical-align: bottom;
-  cursor: pointer;
-}
-.community-credits .community-profile img {
-  width: 1.4em;
-  height: 1.4em;
-  border-radius: 50%;
-  object-fit: cover;
-}
 .community-credits .community-name {
   /* A shade brighter than its label, like the songwriter names. */
   color: light-dark(#000, #fff);
   opacity: 0.8;
   transition: opacity 0.2s;
 }
-.community-credits
-  button.community-profile:is(:hover, :focus-visible)
-  .community-name {
-  opacity: 1;
-}
 .lyric-source .text-link:hover {
   text-decoration: none;
 }
-.community-credits span.community-profile {
-  cursor: default;
-}
-/* "Made by" moves to the next line with its name rather than leaving the
-   name to wrap alone, e.g. when Up Next narrows the credits. */
-.community-credits .community-label-name {
-  white-space: nowrap;
-}
-.lyric-source.community-credits.expanded:not(.lyssna-credits, .spicy-credits)
-  > span {
-  display: inline;
-  margin-top: 0;
-}
 /* Lyssna credits: the provider, then "Contributors:" with stacked avatars
    on a line of its own, as the Lyssna Lyrics plugin shows them. */
-.lyric-source.lyssna-credits > span.community-lead,
-.lyric-source.spicy-credits > span.community-lead {
+.lyric-source.lyssna-credits > span.community-lead {
   display: block;
-}
-/* Spicy Lyrics credits: the people on the line under the provider. */
-.lyric-source.spicy-credits > span.community-people {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.2em 1.1em;
-  margin-top: 0.3em;
-}
-.credits-right .spicy-credits > .community-people {
-  justify-content: flex-end;
-}
-.spicy-credits .community-label-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35em;
-  max-width: 100%;
-}
-.spicy-credits button.community-profile .community-name {
-  text-decoration: underline;
-  text-underline-offset: 0.1em;
 }
 .lyric-source.lyssna-credits > span.lyssna-contributors {
   display: flex;

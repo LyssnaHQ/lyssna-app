@@ -834,7 +834,7 @@ export function SettingsWindow({
       key="lyrics-cache"
       label="Lyrics cache"
       help="Fetch newly uploaded lyrics. Imported lyrics are kept."
-      keywords="lyrics cache clear refresh upload spicy stale saved current this song all"
+      keywords="lyrics cache clear refresh upload stale saved current this song all"
     >
       <button
         className="pill outline"

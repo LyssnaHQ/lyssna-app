@@ -1,7 +1,6 @@
 //! The Chrome release most Windows users run right now, read from Google's
-//! public release feed. spicylyrics.org answers only clients whose client
-//! hints match real Chrome's, greased brand included, so its profiles and
-//! profile lookups present themselves as this release.
+//! public release feed. The YouTube Music window presents itself as this
+//! release, greased brand included.
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
@@ -131,30 +130,6 @@ pub fn brands(major: u32, version: &str) -> Vec<(String, String)> {
     list[order[1]] = ("Chromium".into(), version.into());
     list[order[2]] = ("Google Chrome".into(), version.into());
     list
-}
-
-/// A client whose requests read as this release's own fetches from a
-/// spicylyrics.org page. Redirects are left for the caller to check.
-pub fn site_client(timeout: Duration) -> Result<reqwest::blocking::Client> {
-    use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
-    let release = current();
-    let mut headers = HeaderMap::new();
-    headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
-    headers.insert("sec-ch-ua", HeaderValue::from_str(&release.client_hints())?);
-    headers.insert("sec-ch-ua-mobile", HeaderValue::from_static("?0"));
-    headers.insert(
-        "sec-ch-ua-platform",
-        HeaderValue::from_static("\"Windows\""),
-    );
-    headers.insert("sec-fetch-dest", HeaderValue::from_static("empty"));
-    headers.insert("sec-fetch-mode", HeaderValue::from_static("cors"));
-    headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
-    Ok(reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(release.user_agent())
-        .default_headers(headers)
-        .build()?)
 }
 
 impl Release {

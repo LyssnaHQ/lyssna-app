@@ -75,7 +75,6 @@ import { DJVoiceRing } from "./dj-voice-ring";
 import type {
   Album,
   Artist,
-  Contributor,
   LyssnaCredit,
   LyssnaReviewer,
   Track,
@@ -92,11 +91,6 @@ import { rpc } from "./bridge";
 import { MarkInstrumental, RequestLyrics } from "./mark-instrumental";
 import { useMotionCover } from "./motion-cover";
 import { CreditsDialog } from "./credits-dialog";
-import {
-  PROFILE_WINDOW,
-  creatorEmbed,
-  useCreatorProfile,
-} from "./creator-profile";
 import {
   COUNTDOWN_TAIL_MS,
   linesOf,
@@ -1862,7 +1856,6 @@ function LyssnaContributors({
 
 const LYRIC_SOURCE_NAMES: Record<string, string> = {
   lyssna: "Lyssna",
-  spicy_lyrics: "Spicy Lyrics",
   apple_music: "Apple Music",
   apple: "Apple Music",
   spotify: "Spotify",
@@ -1889,39 +1882,7 @@ const LyricCredits = memo(function LyricCredits({
   lyrics: Lyrics;
   expanded?: boolean;
 }) {
-  const nameOf = (person: Contributor) => person.username || person.id;
   const source = lyricSourceName(lyrics.source);
-  const openCreator = useCreatorProfile();
-  // Spicy Lyrics' developer terms require every community credit to link
-  // the person's profile, preferring the url from the response.
-  const linkOf = (person: Contributor, url?: string) =>
-    PROFILE_WINDOW
-      ? person.id || url
-        ? () =>
-            person.id && !url
-              ? openCreator(person)
-              : void rpc("open_link", { url }).catch(() => {})
-        : undefined
-      : (url ?? creatorEmbed(nameOf(person)))
-        ? () =>
-            void rpc("open_link", {
-              url: url ?? creatorEmbed(nameOf(person)),
-            }).catch(() => {})
-        : undefined;
-  const profileUrl = (url?: string) => {
-    try {
-      const parsed = new URL(url ?? "");
-      if (
-        parsed.protocol === "https:" &&
-        parsed.hostname === "spicylyrics.org" &&
-        !parsed.username &&
-        !parsed.password
-      )
-        return parsed.href;
-    } catch {
-      /* Missing profile links remain plain credit text. */
-    }
-  };
   const uncuratedNote = lyrics.uncurated && (
     <span className="lyrics-curation-note">
       These lyrics have not yet been curated
@@ -1969,59 +1930,6 @@ const LyricCredits = memo(function LyricCredits({
       </div>
     );
   }
-  const community =
-    lyrics.source === "spicy_lyrics"
-      ? (["maker", "uploader"] as const).flatMap((role) => {
-          const person = lyrics.attribution?.[role];
-          return person?.username || person?.id ? [{ role, person }] : [];
-        })
-      : [];
-  // "Lyrics provided by: Spicy Lyrics", then "Made by (avatar) @name" on a
-  // line of its own, as Spicy Lyrics asks to be credited.
-  if (community.length)
-    return (
-      <div
-        className={`lyric-source community-credits spicy-credits ${expanded ? "expanded" : ""}`}
-      >
-        <span className="community-lead">Lyrics provided by: Spicy Lyrics</span>
-        <span className="community-people">
-          {community.map(({ role, person }) => {
-            const url = profileUrl(person.url);
-            const label =
-              role === "uploader" && community[0].role === "maker"
-                ? "Uploaded by"
-                : "Made by";
-            const name = (
-              <>
-                {person.avatar?.startsWith("https://") && (
-                  <img src={person.avatar} alt="" />
-                )}
-                <Marquee text={`@${nameOf(person)}`} className="community-name">
-                  @{nameOf(person)}
-                </Marquee>
-              </>
-            );
-            return (
-              <span key={role} className="community-person">
-                <span className="community-label-name">
-                  {label}{" "}
-                  {linkOf(person, url) ? (
-                    <button
-                      className="community-profile"
-                      onClick={linkOf(person, url)}
-                    >
-                      {name}
-                    </button>
-                  ) : (
-                    <span className="community-profile">{name}</span>
-                  )}
-                </span>
-              </span>
-            );
-          })}
-        </span>
-      </div>
-    );
   return (
     <div className={`lyric-source ${expanded ? "expanded" : ""}`}>
       {lyrics.source_credit && lyrics.source === "apple_music" ? (
@@ -2075,46 +1983,6 @@ const LyricCredits = memo(function LyricCredits({
         : lyrics.syllable_splits
           ? " (+ syllable splits)"
           : lyrics.split_words && " (+ extra splits)"}
-      {lyrics.source === "spicy_lyrics" &&
-        (
-          [
-            ["uploader", "Uploaded by"],
-            ["maker", "Made by"],
-          ] as const
-        ).map(([role, label]) => {
-          const person = lyrics.attribution?.[role];
-          if (!person?.username) return null;
-          let url: string | undefined;
-          try {
-            const parsed = new URL(person.url ?? "");
-            if (
-              parsed.protocol === "https:" &&
-              parsed.hostname === "spicylyrics.org" &&
-              !parsed.username &&
-              !parsed.password
-            )
-              url = parsed.href;
-          } catch {
-            /* Missing profile links remain plain credit text. */
-          }
-          return (
-            <span key={role}>
-              {" "}
-              · {label}{" "}
-              {linkOf(person, url) ? (
-                <button className="text-link" onClick={linkOf(person, url)}>
-                  {expanded ? "@" : ""}
-                  {nameOf(person)}
-                </button>
-              ) : (
-                nameOf(person)
-              )}
-              {expanded && person.avatar?.startsWith("https://") && (
-                <img className="credit-avatar" src={person.avatar} alt="" />
-              )}
-            </span>
-          );
-        })}
       {uncuratedNote}
       {syncOffer}
     </div>

@@ -400,7 +400,6 @@ export interface Line {
 }
 export interface Lyrics {
   songwriters?: string[];
-  attribution?: { uploader?: Contributor; maker?: Contributor };
   lines: Line[];
   source: string;
   instrumental: boolean;
@@ -470,13 +469,6 @@ export interface LyssnaReviewer {
   avatar_url?: string | null;
   approvals: number;
   reviews?: number | null;
-}
-export interface Contributor {
-  id: string;
-  username: string;
-  url?: string;
-  avatar?: string;
-  hasProfileBanner?: boolean;
 }
 export interface PlayingDetails {
   artists: Artist[];
@@ -562,8 +554,6 @@ export interface Snapshot {
   /** When a refused play last asked for Soloist's setup guide. */
   soloist_prompt?: number;
   provider_configured: boolean;
-  provider_builtin?: boolean;
-  provider_kind?: "spicy" | "legacy";
   login_pending: boolean;
   /** The signed-in account is on Spotify Free. */
   free_account?: boolean;
@@ -686,7 +676,7 @@ export type AppEvent =
   | { type: "dj_context"; active: boolean }
   /** Spotify changed the Jam this account is in. */
   | { type: "jam_changed"; following: boolean; jam?: Jam | null }
-  /** A Spicy Lyrics creator profile sheet opened or closed. */
+  /** A song or profile page opened or closed over the window. */
   | { type: "creator_profile"; open: boolean }
   | { type: "play_uri"; uri: string }
   /** A `lyssna://` link is waiting; `take_link` returns it. */
@@ -726,7 +716,7 @@ export type AppEvent =
   /** `switching`: closed to sign in another account, a saved one when
    *  `restoring`. */
   | { type: "signed_out"; switching?: boolean; restoring?: boolean }
-  | { type: "provider_configured"; kind?: "spicy" | "legacy" }
+  | { type: "provider_configured" }
   | { type: "native"; ready: boolean; status: string }
   | {
       type: "soloist";

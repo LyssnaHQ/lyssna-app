@@ -61,8 +61,6 @@ pub struct Snapshot {
     /// Spotify refused this account's audio keys to Lyssna's engine.
     keys_refused: bool,
     provider_configured: bool,
-    provider_builtin: bool,
-    provider_kind: Option<String>,
     login_pending: bool,
     /// The signed-in account is on Spotify Free.
     free_account: bool,
@@ -2082,8 +2080,6 @@ impl Desktop {
                 soloist: None,
                 keys_refused: false,
                 provider_configured: crate::provider::configured(),
-                provider_builtin: crate::provider::builtin_configured(),
-                provider_kind: crate::provider::kind(),
                 login_pending: true,
                 free_account: false,
                 login_issue: None,
@@ -3468,11 +3464,8 @@ impl Desktop {
                         match event.result {
                             Ok(_) => {
                                 snapshot.provider_configured = true;
-                                snapshot.provider_kind = crate::provider::kind();
                                 snapshot.lyric_error.clear();
-                                emit(
-                                    json!({"type":"provider_configured","kind":snapshot.provider_kind}),
-                                );
+                                emit(json!({"type":"provider_configured"}));
                                 if let Some(track) = snapshot.playback.item.clone() {
                                     let _ = pump.commands.send(Command::FetchLyrics(track));
                                 }
@@ -9688,18 +9681,6 @@ fn open_spotify_app() -> std::result::Result<(), String> {
     crate::soloist::open_spotify_app().map_err(error)
 }
 #[tauri::command]
-fn configure_spicy_lyrics(
-    key: String,
-    consent: bool,
-    state: State<'_, Desktop>,
-) -> std::result::Result<(), String> {
-    state
-        .0
-        .lyrics
-        .send(LyricCommand::ConfigureSpicy { key, consent })
-        .map_err(error)
-}
-#[tauri::command]
 fn configure_provider(
     host: String,
     consent: bool,
@@ -11349,214 +11330,6 @@ fn create_playlist(
 // the YouTube Music window finds it by address, not by an mDNS name.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,WebRtcHideLocalIpsWithMdns --disable-gpu-process-crash-limit";
 
-/// Runs in creator profile windows, which show the full `/{name}` profile
-/// page now that the site retires its `/embed/` pages. Hides scrollbars;
-/// wheel and touch scrolling still work. The page's banner would cover the
-/// top of the sheet, so it is hidden. The site drops its header for a
-/// profile opened with `_state={"mp":true}`, as Spicy Lyrics opens it; a
-/// profile reached without it, after the site's verification check or a
-/// `/uid/` link, is opened again with it.
-const PROFILE_WINDOW_SCRIPT: &str = r#"(() => {
-  // The site's script sends any page that finds WebView2's
-  // `chrome.webview` or `EmbeddedBrowserWebView` to its retired /embed
-  // page; WebKit's `window.webkit` gives an app away the same way. The
-  // window uses no IPC.
-  try {
-    delete window.EmbeddedBrowserWebView;
-    delete window.webkit;
-    const chrome = window.chrome;
-    if (chrome && "webview" in chrome) {
-      const visible = Object.create(Object.getPrototypeOf(chrome));
-      for (const key of Reflect.ownKeys(chrome)) {
-        if (key !== "webview") Object.defineProperty(visible, key, Object.getOwnPropertyDescriptor(chrome, key));
-      }
-      Object.defineProperty(window, "chrome", { configurable: true, writable: true, enumerable: true, value: visible });
-    }
-  } catch {}
-  const fonts = document.createElement("style");
-  fonts.textContent = PROFILE_FONTS;
-  const addFonts = () => (document.head || document.documentElement).appendChild(fonts);
-  if (document.documentElement) addFonts();
-  else document.addEventListener("DOMContentLoaded", addFonts, { once: true });
-  const style = document.createElement("style");
-  style.textContent = "*{scrollbar-width:none!important}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}" +
-    "[data-profile-variant]{--profile-banner-h:5rem!important}" +
-    "[data-profile-variant]>[aria-hidden=true][class*=profile-banner-h]{display:none!important}" +
-    // Spotify's profile header: avatar beside the name, the views one line under it.
-    ".profile-hero{min-height:0!important;overflow:visible!important}" +
-    ".profile-hero-identity>header>div>div:empty{display:none}" +
-    ".profile-hero-identity{grid-template-columns:auto minmax(0,1fr)!important;column-gap:1.75rem!important;row-gap:.875rem!important;align-items:end!important;padding-top:2.5rem!important;padding-bottom:2rem!important}" +
-    ".profile-hero-identity>header{display:contents!important}" +
-    ".profile-hero-identity .profile-avatar{grid-column:1;grid-row:1/span 2;align-self:center;width:clamp(6rem,17vw,11.5rem)!important;height:clamp(6rem,17vw,11.5rem)!important}" +
-    ".profile-hero-identity>header>div{grid-column:2;grid-row:1;gap:.5rem!important}" +
-    ".profile-hero-identity>header>div::before{content:'Profile';font-size:.875rem;font-weight:600}" +
-    ".profile-name{font-size:clamp(2rem,calc(var(--name-vw,9vw)*.7),5.5rem)!important;max-width:none!important;font-weight:800!important;letter-spacing:-.02em!important}" +
-    ".profile-hero-identity>section{grid-column:2;grid-row:2;flex-direction:row!important;flex-wrap:wrap;align-items:center!important;gap:.375rem .875rem!important}" +
-    ".profile-hero-identity>section>*{margin:0!important;line-height:1!important}" +
-    ".profile-hero-identity>section dd,.profile-hero-identity>section dt{line-height:1!important}" +
-    ".profile-hero-identity>section .stats-label{font-size:.6875rem}" +
-    ".profile-hero-identity>section dl{display:flex!important;flex-wrap:wrap;align-items:baseline;gap:.625rem!important;text-align:left!important}" +
-    ".profile-hero-identity>section dl>div{flex-direction:row-reverse!important;align-items:baseline;gap:.3rem!important}" +
-    ".profile-hero-identity>section dl>div+div::after{content:'\\2022';margin-right:.3rem;color:var(--muted-foreground)}" +
-    ".profile-hero-identity .profile-figure{font-size:1rem!important;letter-spacing:0!important}" +
-    // The counter reserves its widest figure; at this size it only leaves a gap.
-    ".profile-hero-identity .profile-figure .invisible{display:none!important}" +
-    ".profile-stats-cta{padding:.375rem .875rem!important;font-size:.8125rem!important}" +
-    ".profile-aura{left:7rem!important;top:50%!important}" +
-    ".profile-spotlight{display:none!important}" +
-    // The track list's number column hugs the edge.
-    ".profile-setlist>.grid:first-child,.profile-track{padding-left:.25rem!important;column-gap:.75rem!important}" +
-    ".profile-setlist>.grid:first-child>:first-child,.profile-track>:first-child{text-align:center!important}" +
-    "@media (min-width:640px){.profile-variant{margin-left:4.25rem!important}}" +
-    // The tabs and search bar stick a little below the sheet's edge.
-    ".profile-dock{top:.75rem!important}";
-  const add = () => (document.head || document.documentElement).appendChild(style);
-  if (document.documentElement) add();
-  else document.addEventListener("DOMContentLoaded", add, { once: true });
-  // The site eases wheel scrolling (Lenis) only for a mouse; reporting none
-  // keeps the window's own direct scrolling.
-  const matchMedia = window.matchMedia.bind(window);
-  window.matchMedia = (query) =>
-    query.replace(/\s+/g, "") === "(hover:hover)and(pointer:fine)"
-      ? matchMedia("not all")
-      : matchMedia(query);
-  // Listen starts the song on press rather than release. The song comes
-  // from the row's React props, as the button's own click handler reads it.
-  const listenTrack = (target) => {
-    const button = target instanceof Element && target.closest("button");
-    if (!button || !/^\s*listen\s*$/i.test(button.getAttribute("aria-label") || button.textContent || "")) return null;
-    const key = Object.keys(button).find((name) => name.startsWith("__reactFiber$"));
-    for (let fiber = key && button[key], depth = 0; fiber && depth < 12; fiber = fiber.return, depth++) {
-      const id = fiber.memoizedProps?.trackId;
-      if (typeof id === "string" && /^[A-Za-z0-9]{22}$/.test(id)) return { button, id };
-    }
-    return null;
-  };
-  let pressed = null;
-  addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    const listen = listenTrack(event.target);
-    if (!listen) return;
-    pressed = { button: listen.button, at: performance.now() };
-    location.href = "spotify:track:" + listen.id;
-  }, true);
-  addEventListener("click", (event) => {
-    const listen = pressed;
-    pressed = null;
-    if (!listen || performance.now() - listen.at > 2000 || !listen.button.contains(event.target)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, true);
-  const routes = new Set(["app", "authcycle", "embed", "goog", "guides", "identity", "legal", "stats", "uid"]);
-  const chromeless = () => {
-    const name = location.pathname.match(/^\/([^/]+)\/?$/)?.[1];
-    const query = new URLSearchParams(location.search);
-    if (name && !routes.has(name.toLowerCase()) && query.get("_state") !== '{"mp":true}') {
-      query.set("_state", '{"mp":true}');
-      location.replace("/" + name + "?" + query);
-    }
-  };
-  for (const method of ["pushState", "replaceState"]) {
-    const original = history[method];
-    history[method] = function (...args) {
-      const result = original.apply(this, args);
-      chromeless();
-      return result;
-    };
-  }
-  addEventListener("popstate", chromeless);
-  chromeless();
-})();"#;
-/// Loads `url` with `script` as the page's only start-up script, once the
-/// window reports itself as current Chrome. spicylyrics.org serves
-/// "Embeds have been retired" to WebView2's own identity, to brand lists no
-/// real Chrome sends, and to pages carrying Tauri's globals.
-#[cfg(windows)]
-fn navigate_as_chrome(window: &tauri::WebviewWindow, url: tauri::Url, script: String) {
-    let fallback = window.clone();
-    let target = url.to_string();
-    let applied = window.with_webview(move |webview| unsafe {
-        use webview2_com::{
-            AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-            CallDevToolsProtocolMethodCompletedHandler,
-        };
-        use windows::core::{HSTRING, w};
-        let Ok(core) = webview.controller().CoreWebView2() else {
-            return;
-        };
-        let target = HSTRING::from(target);
-        let fallback = (core.clone(), target.clone());
-        let ready = core.clone();
-        let added =
-            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, id| {
-                // Tauri and wry register their scripts before this one, so
-                // under lower ids. They leave `isTauri`, `ipc` and Tauri's
-                // internals on the page for good, and the site's script
-                // sends any such page to its retired /embed page.
-                if let Ok(own) = id.parse::<u32>() {
-                    for earlier in 1..own {
-                        let _ = ready.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(
-                            earlier.to_string(),
-                        ));
-                    }
-                }
-                let next = ready.clone();
-                let then = target.clone();
-                let handler =
-                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
-                        next.Navigate(&then)
-                    }));
-                if ready
-                    .CallDevToolsProtocolMethod(
-                        w!("Emulation.setUserAgentOverride"),
-                        &HSTRING::from(crate::chrome_release::cached().override_params()),
-                        &handler,
-                    )
-                    .is_err()
-                {
-                    ready.Navigate(&target)?;
-                }
-                Ok(())
-            }));
-        if core
-            .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &added)
-            .is_err()
-        {
-            let _ = fallback.0.Navigate(&fallback.1);
-        }
-    });
-    if applied.is_err() {
-        let _ = fallback.navigate(url);
-    }
-}
-/// Loads `url` with `script` as the page's only start-up script, the
-/// window presenting itself as the installed Safari. spicylyrics.org serves
-/// "Embeds have been retired" to pages carrying Tauri's globals.
-#[cfg(target_os = "macos")]
-fn navigate_as_chrome(window: &tauri::WebviewWindow, url: tauri::Url, script: String) {
-    let agent = safari_user_agent();
-    let _ = window.with_webview(move |webview| unsafe {
-        use objc2::MainThreadMarker;
-        use objc2_foundation::NSString;
-        use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime, WKWebView};
-        let Some(main) = MainThreadMarker::new() else {
-            return;
-        };
-        let view = &*webview.inner().cast::<WKWebView>();
-        let content = view.configuration().userContentController();
-        content.removeAllUserScripts();
-        content.removeAllScriptMessageHandlers();
-        let own = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-            main.alloc(),
-            &NSString::from_str(&script),
-            WKUserScriptInjectionTime::AtDocumentStart,
-            true,
-        );
-        content.addUserScript(&own);
-        view.setCustomUserAgent(Some(&NSString::from_str(&agent)));
-    });
-    let _ = window.navigate(url);
-}
 /// Safari's user agent for the installed Safari; WKWebView's own leaves out
 /// the version and Safari tokens.
 #[cfg(target_os = "macos")]
@@ -11579,10 +11352,6 @@ pub(crate) fn safari_user_agent() -> String {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15"
     )
 }
-#[cfg(not(any(windows, target_os = "macos")))]
-fn navigate_as_chrome(window: &tauri::WebviewWindow, url: tauri::Url, _script: String) {
-    let _ = window.navigate(url);
-}
 /// Rounds a borderless window's corners wider than Windows' own 8 px.
 #[cfg(windows)]
 fn round_corners(
@@ -11604,49 +11373,6 @@ fn round_corners(
         }
     }
     Ok(())
-}
-/// The profile script with Lyssna's Metropolis in place of the site's
-/// typefaces. The page is remote, so the faces travel inside the script.
-fn profile_window_script() -> &'static str {
-    static SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        let faces: [(u16, &[u8]); 5] = [
-            (
-                400,
-                include_bytes!("../assets/fonts/metropolis-latin-400-normal.woff2"),
-            ),
-            (
-                500,
-                include_bytes!("../assets/fonts/metropolis-latin-500-normal.woff2"),
-            ),
-            (
-                600,
-                include_bytes!("../assets/fonts/metropolis-latin-600-normal.woff2"),
-            ),
-            (
-                700,
-                include_bytes!("../assets/fonts/metropolis-latin-700-normal.woff2"),
-            ),
-            (
-                800,
-                include_bytes!("../assets/fonts/metropolis-latin-800-normal.woff2"),
-            ),
-        ];
-        let mut css = String::new();
-        for (weight, font) in faces {
-            css += &format!(
-                "@font-face{{font-family:LyssnaMetropolis;font-weight:{weight};font-display:block;src:url(data:font/woff2;base64,{}) format('woff2')}}",
-                STANDARD.encode(font)
-            );
-        }
-        css += "body,body *:not(svg):not(svg *){font-family:LyssnaMetropolis,\"Segoe UI\",sans-serif!important}";
-        PROFILE_WINDOW_SCRIPT.replacen(
-            "PROFILE_FONTS",
-            &serde_json::Value::String(css).to_string(),
-            1,
-        )
-    });
-    &SCRIPT
 }
 
 #[cfg(windows)]
@@ -11727,117 +11453,6 @@ async fn toggle_lyrics_popout(app: tauri::AppHandle) -> std::result::Result<(), 
         Ok(())
     };
     result().map_err(error)
-}
-#[tauri::command]
-async fn open_creator_profile(
-    app: tauri::AppHandle,
-    caller: tauri::WebviewWindow,
-    username: String,
-    user_id: Option<String>,
-) -> std::result::Result<(), String> {
-    let _ = tauri::async_runtime::spawn_blocking(crate::chrome_release::current).await;
-    let resolved = match user_id.filter(|id| !id.is_empty()) {
-        Some(id) => {
-            tauri::async_runtime::spawn_blocking(move || crate::provider::creator_profile(&id))
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|found| found)
-        }
-        None => creator_profile_url(&username),
-    };
-    let result = || -> Result<()> {
-        use sha2::{Digest, Sha256};
-        let url = resolved?;
-        let digest = Sha256::digest(url.as_str());
-        let label = format!(
-            "creator-{}",
-            digest
-                .iter()
-                .take(12)
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        );
-        if let Some(window) = app.get_webview_window(&label) {
-            // A sheet left hidden by a failed open would swallow every
-            // later click; show it rather than only focusing it.
-            window.show()?;
-            window.set_focus()?;
-            return Ok(());
-        }
-        // One profile at a time.
-        for (name, window) in app.webview_windows() {
-            if name.starts_with("creator-") {
-                let _ = window.close();
-            }
-        }
-        let title = format!(
-            "{} · Spicy Lyrics",
-            username
-                .chars()
-                .filter(|character| !character.is_control())
-                .take(80)
-                .collect::<String>()
-        );
-        // A borderless sheet fixed over the window that asked for it (the
-        // main window dims behind it); clicking anywhere else closes it.
-        // Owned by the caller so it opens above the always-on-top lyrics
-        // windows instead of behind them, where it lost focus and closed.
-        let main = caller;
-        let listens = app.clone();
-        let window = webview_window(
-            &app,
-            &label,
-            tauri::WebviewUrl::External("about:blank".parse()?),
-        )
-        .title(title)
-        .decorations(false)
-        .resizable(false)
-        .skip_taskbar(true)
-        // Its rounded region hides the shadow; the shadow's frame
-        // would still draw a light edge.
-        .shadow(false)
-        .visible(false)
-        .parent(&main)?
-        .additional_browser_args(BROWSER_ARGS)
-        .initialization_script(profile_window_script())
-        .on_navigation(move |url| {
-            // Listen plays the song here instead of leaving the page.
-            if let Some(uri) = listen_uri(url) {
-                let _ = listens.emit("lyssna", json!({"type":"play_uri","uri":uri}));
-                return false;
-            }
-            url.as_str() == "about:blank"
-                || (url.scheme() == "https" && url.host_str() == Some("spicylyrics.org"))
-        })
-        .build()?;
-        // 1080 px keeps the profile page in its two-column layout.
-        if let Err(problem) = place_sheet(&main, &window, 1080., 800.) {
-            let _ = window.close();
-            return Err(problem);
-        }
-        navigate_as_chrome(&window, url, profile_window_script().to_string());
-        let _ = app.emit("lyssna", json!({"type":"creator_profile","open":true}));
-        let events = app.clone();
-        let popup = window.clone();
-        window.on_window_event(move |event| match event {
-            tauri::WindowEvent::Focused(false) => close_once_left(&popup),
-            tauri::WindowEvent::Destroyed => {
-                let open = events
-                    .webview_windows()
-                    .keys()
-                    .any(|name| name.starts_with("creator-") && name != popup.label());
-                let _ = events.emit("lyssna", json!({"type":"creator_profile","open":open}));
-            }
-            _ => {}
-        });
-        window.show()?;
-        window.set_focus()?;
-        Ok(())
-    };
-    result().map_err(|problem| {
-        crate::native::diagnostic(&format!("creator profile failed: {problem}"));
-        error(problem)
-    })
 }
 /// Centres a sheet over the window that opened it, at most `max_width` by
 /// `max_height` logical pixels.
@@ -13071,27 +12686,6 @@ fn listen_uri(url: &url::Url) -> Option<String> {
     (id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
         .then(|| format!("spotify:track:{id}"))
 }
-fn creator_profile_url(username: &str) -> Result<url::Url> {
-    let name = username.trim().trim_start_matches('@');
-    ensure!(
-        !name.is_empty()
-            && name.chars().count() <= 80
-            && !name
-                .chars()
-                .any(|character| character.is_control() || character == '/' || character == '\\')
-            && !matches!(name, "." | ".."),
-        "Invalid creator username"
-    );
-    let mut url = url::Url::parse("https://spicylyrics.org/")?;
-    url.path_segments_mut()
-        .map_err(|_| anyhow::anyhow!("Invalid profile path"))?
-        .pop_if_empty()
-        .push(name);
-    url.query_pairs_mut()
-        .append_pair("_state", crate::provider::PROFILE_WITHOUT_HEADER);
-    Ok(url)
-}
-
 /// Spotify and lyrics pages, plus the credited projects' repositories.
 fn allowed_link(url: &url::Url) -> bool {
     /// Profiles and repositories named in Settings > Credits and licences.
@@ -13114,9 +12708,6 @@ fn allowed_link(url: &url::Url) -> bool {
                 | "www.spotify.com"
                 | "developer.spotify.com"
                 | "music.youtube.com"
-                | "developers.spicylyrics.org"
-                | "spicylyrics.org"
-                | "lyrprep.spicylyrics.org"
                 | "lrc.red"
                 | "lyssna.org"
                 | "unison.betterlyrics.org",
@@ -14121,7 +13712,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             has_settings_backup,
             audio_outputs,
             configure_provider,
-            configure_spicy_lyrics,
             retry_lyrics,
             refresh_lyrics,
             ytm_timing,
@@ -14178,7 +13768,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             saved_status,
             open_link,
             open_review_link,
-            open_creator_profile,
             open_song_page,
         open_profile_page,
             resolve_album,
@@ -14557,18 +14146,6 @@ mod tests {
         }
     }
     #[test]
-    fn creator_profiles_use_usernames_and_encode_path_characters() {
-        assert_eq!(
-            creator_profile_url("@Arashii").unwrap().as_str(),
-            "https://spicylyrics.org/Arashii?_state=%7B%22mp%22%3Atrue%7D"
-        );
-        assert!(creator_profile_url("../other").is_err());
-        assert_eq!(
-            creator_profile_url("Name#1234").unwrap().as_str(),
-            "https://spicylyrics.org/Name%231234?_state=%7B%22mp%22%3Atrue%7D"
-        );
-    }
-    #[test]
     fn listen_plays_only_spotify_tracks() {
         let uri = |link: &str| listen_uri(&url::Url::parse(link).unwrap());
         let track = Some("spotify:track:4uLU6hMCjMI75M1A2tKUQC".to_owned());
@@ -14597,13 +14174,6 @@ mod tests {
         .unwrap();
         assert_eq!(ttml.lines[0].start_ms, 2000);
         assert!(parse_lyric_file("song.ttml".into(), "not xml".into(), 5000).is_err());
-    }
-    #[test]
-    fn creator_profiles_carry_the_app_typeface() {
-        let script = profile_window_script();
-        assert!(!script.contains("PROFILE_FONTS"));
-        assert_eq!(script.matches("@font-face").count(), 5);
-        assert!(script.contains("font-family:LyssnaMetropolis"));
     }
     #[test]
     fn local_playlist_selection_uses_the_chosen_loaded_track() {

@@ -966,13 +966,6 @@ async function invoke(command: string, args: any = {}) {
       if (/^https?:\/\//.test(String(args.url)))
         window.open(args.url, "_blank", "noopener");
       return;
-    case "open_creator_profile":
-      window.open(
-        `/${encodeURIComponent(args.username)}`,
-        "_blank",
-        "noopener",
-      );
-      return;
     case "open_profile_page":
       window.open(
         `/${encodeURIComponent(String(args.user))}`,

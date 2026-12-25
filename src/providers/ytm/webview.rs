@@ -2,7 +2,7 @@
 //!
 //! Security & platform invariants:
 //! - Never listed in `capabilities/main.json` so remote HTTPS origins receive zero Tauri IPC.
-//! - Strips Tauri's injected scripts (matching `desktop.rs::navigate_as_chrome`) and injects only
+//! - Strips Tauri's injected scripts (they give an embedded page away) and injects only
 //!   `script.js` at document start.
 //! - Uses a dedicated persistent WebView2 `data_directory` (`<data_dir>/ytm-webview/`) on Windows
 //!   so Google cookies persist cleanly and YTM browser flags never collide with the main window's
@@ -166,6 +166,8 @@ impl YtmWebView {
         #[cfg(target_os = "macos")]
         let builder = builder.user_agent(&crate::desktop::safari_user_agent());
 
+        #[cfg(windows)]
+        std::thread::spawn(crate::chrome_release::current);
         let window = builder
             .build()
             .context("Failed to create YouTube Music WebView window")?;

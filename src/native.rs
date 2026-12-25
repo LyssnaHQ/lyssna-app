@@ -232,18 +232,6 @@ impl NativeControls {
         Ok(Self(Arc::new(Mutex::new(Some(connection)))))
     }
 
-    pub(crate) fn provider_token(&self) -> Result<String> {
-        self.run(async |session| {
-            let token = session
-                .token_provider()
-                .get_token("streaming")
-                .await
-                .map_err(|_| {
-                    anyhow::anyhow!("Could not authorize the configured lyrics provider")
-                })?;
-            Ok(token.access_token)
-        })
-    }
     pub fn set_audio_output(&self, account: &str, name: Option<String>) {
         if let Ok(connection) = self.0.lock()
             && let Some(connection) = connection

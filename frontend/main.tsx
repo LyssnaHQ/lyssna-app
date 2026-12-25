@@ -13,7 +13,6 @@ import "./vazirmatn.css";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./fullscreen-lyrics.css";
-import { CreatorProfiles } from "./creator-profile";
 import { installOverlayScrollbars } from "./overlay-scrollbar";
 import { LyricsPopout, POPOUT_VIEW } from "./lyrics-popout";
 import { CINEMA_VIEW, CinemaLyrics } from "./cinema";
@@ -33,9 +32,7 @@ createRoot(document.getElementById("root")!).render(
     ) : view === CINEMA_VIEW ? (
       <CinemaLyrics />
     ) : (
-      <CreatorProfiles>
-        <App dataReset={dataReset?.finished} />
-      </CreatorProfiles>
+      <App dataReset={dataReset?.finished} />
     )}
   </React.StrictMode>,
 );

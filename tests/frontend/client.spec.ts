@@ -1925,9 +1925,7 @@ async function startClient(
     {
       snapshot: {
         ...emptyState,
-        provider_builtin: bundledLyrics,
         provider_configured: bundledLyrics,
-        provider_kind: bundledLyrics ? "legacy" : undefined,
         route: initialRoute,
         profile: { id: "test-user" },
         local_device_name: "Lyssna (test)",
@@ -2292,7 +2290,6 @@ async function emitCanvas(page: Page) {
     (window as any).__clientTest.emit({ type: "canvas", uri, url });
     (window as any).__clientTest.emit({
       type: "provider_configured",
-      kind: "legacy",
     });
   }, track.uri);
 }
@@ -31910,14 +31907,6 @@ test("Connection pill shows each service and copies diagnostics", async ({
             latency_ms: 38,
             detail: "Reachable",
           },
-          {
-            id: "lyrics_provider",
-            label: "Lyrics provider",
-            health: "skipped",
-            status: null,
-            latency_ms: null,
-            detail: "Not configured",
-          },
         ],
       },
     };
@@ -31994,7 +31983,6 @@ test("Connection pill shows the API ping when everything is healthy", async ({
           ok("website", "lyssna.org", 75),
           ok("updates", "Update server", 68),
           ok("spotify", "Spotify servers", 129),
-          ok("lyrics_provider", "Lyrics provider", 20),
         ],
       },
     };

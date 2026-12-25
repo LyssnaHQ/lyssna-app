@@ -10,8 +10,6 @@ pub struct Lyrics {
     pub instrumental: bool,
     pub synced: bool,
     #[serde(default)]
-    pub attribution: Option<Attribution>,
-    #[serde(default)]
     pub songwriters: Vec<String>,
     /// Lyssna community members credited for these lyrics, largest share first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -148,24 +146,6 @@ pub struct Reviewer {
     pub approvals: u32,
     #[serde(default)]
     pub reviews: Option<u32>,
-}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub struct Attribution {
-    #[serde(alias = "Uploader")]
-    pub uploader: Option<Contributor>,
-    #[serde(alias = "Maker")]
-    pub maker: Option<Contributor>,
-}
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub struct Contributor {
-    #[serde(default)]
-    pub id: String,
-    pub username: String,
-    pub url: Option<String>,
-    pub avatar: Option<String>,
-    #[serde(default, rename = "hasProfileBanner")]
-    pub has_profile_banner: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

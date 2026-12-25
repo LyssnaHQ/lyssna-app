@@ -106,14 +106,6 @@ impl Spotify {
         Ok(())
     }
 
-    pub fn provider_token(&mut self) -> Result<String> {
-        self.refresh_credentials()?;
-        match &self.access {
-            Access::Native { controls, .. } => controls.provider_token(),
-            Access::Developer(api) => Ok(api.tokens.access_token.clone()),
-        }
-    }
-
     pub fn background(&self) -> Self {
         let mut value = self.clone();
         if let Access::Developer(api) = &self.access {
@@ -285,7 +277,6 @@ mod native_tests {
                 .contains("signed out")
         );
         assert!(background.refresh_credentials().is_err());
-        assert!(background.provider_token().is_err());
     }
 
     #[test]
@@ -304,7 +295,6 @@ mod native_tests {
                 .set_saved_item("spotify:track:0123456789abcdefghijkl", true)
                 .is_err()
         );
-        assert!(spotify.provider_token().is_err());
         assert!(spotify.is_native());
     }
 }

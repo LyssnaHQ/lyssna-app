@@ -69,26 +69,6 @@ fn main() {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
-    println!("cargo:rerun-if-env-changed=LYSSNA_SPICY_LYRICS_KEY");
-    println!("cargo:rerun-if-env-changed=SPOTIFLEX_SPICY_LYRICS_KEY");
-    println!("cargo:rerun-if-changed=config/spicy-lyrics-client-key.txt");
-    // This is a public client identifier, never a secret key or Spotify token.
-    // SPOTIFLEX_SPICY_LYRICS_KEY is the name from before the rename.
-    let key = std::env::var("LYSSNA_SPICY_LYRICS_KEY")
-        .or_else(|_| std::env::var("SPOTIFLEX_SPICY_LYRICS_KEY"))
-        .ok()
-        .filter(|key| !key.trim().is_empty())
-        .unwrap_or_else(|| include_str!("config/spicy-lyrics-client-key.txt").into());
-    let key = key.trim();
-    assert!(
-        key.starts_with("sl_pk_")
-            && (16..=512).contains(&key.len())
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)),
-        "LYSSNA_SPICY_LYRICS_KEY must contain a publishable sl_pk_ client key"
-    );
-    println!("cargo:rustc-env=LYSSNA_SPICY_LYRICS_KEY={key}");
     if std::env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
         println!("cargo:rerun-if-changed=dist");
         tauri_build::build();

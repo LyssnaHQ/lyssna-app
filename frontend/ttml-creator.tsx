@@ -3810,7 +3810,7 @@ export function TtmlCreator({
   };
   const seedBlocked =
     state.lyrics && !canSeed(state.lyrics)
-      ? "Spicy Lyrics and Unison lyrics, and Apple Music lyrics that don't come through Lyssna, can't be used as a starting point"
+      ? "Unison lyrics, and Apple Music lyrics that don't come through Lyssna, can't be used as a starting point"
       : undefined;
   const seedable = here && !!state.lyrics?.lines.length && !seedBlocked;
   // A second click within a few seconds clears, so one stray click can't.
