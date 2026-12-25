@@ -835,7 +835,7 @@ function ReviewDetail({
       saveReviewDraftText(decisionKey, "", JSON.stringify(decisionDraft));
       reviewEditor.decided(id);
       if (action === "approve") {
-        void reviewPublished(submission);
+        void reviewPublished(submission, expected);
         syncApproved();
       }
       onDecided(

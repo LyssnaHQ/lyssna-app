@@ -101,6 +101,29 @@ const EDGE_CACHE: Duration = Duration::from_secs(300);
 
 static CHANGED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
+/// The revision just sent in that Lyssna hasn't answered with yet.
+static AWAITED: Mutex<Option<String>> = Mutex::new(None);
+
+pub(crate) fn await_revision(revision: &str) {
+    if let Ok(mut awaited) = AWAITED.lock() {
+        *awaited = Some(revision.to_owned());
+    }
+}
+
+pub(crate) fn awaits_revision(revision: &str) -> bool {
+    AWAITED
+        .lock()
+        .is_ok_and(|awaited| awaited.as_deref() == Some(revision))
+}
+
+fn revision_served(revision: &str) {
+    if let Ok(mut awaited) = AWAITED.lock()
+        && awaited.as_deref() == Some(revision)
+    {
+        *awaited = None;
+    }
+}
+
 /// Skips the edge cache for this song's lookups until the cached answer has expired.
 pub(crate) fn mark_changed(track: &Track) {
     let ids = spotify_id(track)
@@ -376,6 +399,7 @@ fn fetch_channel(
                     });
                 }
                 let revision = view.revision_id.clone();
+                revision_served(&revision);
                 let mut lyrics = read_view(view, track.duration_ms)?;
                 let (apple, writers) = std::thread::scope(|scope| {
                     let writers = scope.spawn(|| missing_songwriters(client, &lyrics));
@@ -1196,6 +1220,17 @@ mod tests {
             lyrics_url("spotify", "0VjIjW4GlUZAMYd2vXMi3b", "lyssna", None, 0, true)
                 .contains("&fresh=")
         );
+    }
+
+    #[test]
+    fn a_sent_revision_is_awaited_until_it_is_served() {
+        await_revision("r1");
+        revision_served("r0");
+        assert!(awaits_revision("r1"));
+        await_revision("r2");
+        assert!(!awaits_revision("r1"));
+        revision_served("r2");
+        assert!(!awaits_revision("r2"));
     }
 
     #[test]

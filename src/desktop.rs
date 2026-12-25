@@ -8177,6 +8177,7 @@ async fn lyssna_submit(
     review_isrc: Option<String>,
     spotify_uri: Option<String>,
     resend: Option<crate::lyssna_account::Resend>,
+    app: tauri::AppHandle,
     state: State<'_, Desktop>,
 ) -> std::result::Result<crate::lyssna_account::Submission, String> {
     let controls = state.0.controls.clone();
@@ -8227,7 +8228,13 @@ async fn lyssna_submit(
     .map_err(error)?;
     submitted.isrc = isrc.or(submitted.isrc);
     follow_source_order(&submitted);
+    let shown = result.status == "approved"
+        || lock(&state.0.snapshot).is_ok_and(|snapshot| snapshot.settings.lyrics_display_uncurated);
+    let revision = result.head_revision_id.clone().filter(|_| shown);
     lyssna_changed(&state, &submitted);
+    if let Some(revision) = revision {
+        await_published(&app, submitted, revision);
+    }
     Ok(result)
 }
 
@@ -8526,6 +8533,21 @@ fn lyssna_changed(state: &State<'_, Desktop>, track: &Track) {
         let _ = state.0.commands.send(Command::FetchLyrics(item));
     }
 }
+/// Lyssna can answer with the old lyrics for a few seconds after new ones go
+/// in, so the song is asked for again until they arrive.
+fn await_published(app: &tauri::AppHandle, track: Track, revision: String) {
+    crate::lyssna_lyrics::await_revision(&revision);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for wait in [1_500, 5_000, 15_000] {
+            std::thread::sleep(Duration::from_millis(wait));
+            if !crate::lyssna_lyrics::awaits_revision(&revision) {
+                return;
+            }
+            lyssna_changed(&app.state::<Desktop>(), &track);
+        }
+    });
+}
 #[tauri::command]
 async fn lyssna_mark_instrumental(
     track: Track,
@@ -8713,11 +8735,19 @@ async fn lyssna_request_lyrics(track: Track) -> std::result::Result<i64, String>
     .map_err(error)
 }
 #[tauri::command]
-fn lyssna_published(track: Track, state: State<'_, Desktop>) {
+fn lyssna_published(
+    app: tauri::AppHandle,
+    track: Track,
+    revision: Option<String>,
+    state: State<'_, Desktop>,
+) {
     // A loaded TTML outranks every source, so it would hide what was approved.
     let _ = state.0.lyrics.send(LyricCommand::Forget(track.clone()));
     follow_source_order(&track);
     lyssna_changed(&state, &track);
+    if let Some(revision) = revision {
+        await_published(&app, track, revision);
+    }
 }
 #[tauri::command]
 async fn lyssna_backfill_isrc(

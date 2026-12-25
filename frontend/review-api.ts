@@ -676,11 +676,14 @@ export const prepareSong = (uri: string) =>
   rpc("prepare_song", { uri }).catch(() => {});
 
 /** Approved lyrics go live, so the app drops its saved answers for the song. */
-export async function reviewPublished(submission: ReviewSubmission) {
+export async function reviewPublished(
+  submission: ReviewSubmission,
+  revision?: string,
+) {
   const track = await reviewSong(submission);
   if (!track) return;
   dismissDraft(track.uri);
-  await rpc("lyssna_published", { track }).catch(() => {});
+  await rpc("lyssna_published", { track, revision }).catch(() => {});
 }
 
 export const REVIEWER_ROLES = ["reviewer", "moderator", "admin"];
