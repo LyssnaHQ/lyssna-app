@@ -48,6 +48,7 @@ import {
   CircleCheck,
   ChevronUp,
   ChevronDown,
+  ThumbsDown,
   X,
   PanelLeftOpen,
   UnfoldVertical,
@@ -3720,6 +3721,28 @@ function SongVideoSwitch() {
   );
 }
 
+/** Tells YouTube Music to recommend a song less. */
+export function DislikeButton({
+  disliked,
+  size,
+  onClick,
+}: {
+  disliked: boolean;
+  size: number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={`icon-button dislike-track ${disliked ? "active" : ""}`}
+      title={disliked ? "Remove dislike" : "Dislike"}
+      aria-pressed={disliked}
+      onClick={onClick}
+    >
+      <ThumbsDown size={size} fill={disliked ? "currentColor" : "none"} />
+    </button>
+  );
+}
+
 function SyncedEmbed({
   id,
   poster,
@@ -3842,6 +3865,7 @@ export function NowPlaying({
   onQueue,
   onFollow,
   onSave,
+  onDislike,
   showLyricsPreview,
   foldLyrics,
   canvasInLyrics = false,
@@ -3852,6 +3876,7 @@ export function NowPlaying({
   onQueue: () => void;
   onFollow: (artist: Artist) => void;
   onSave: (track: Track) => void;
+  onDislike: (track: Track) => void;
   showLyricsPreview: boolean;
   foldLyrics?: boolean;
   canvasInLyrics?: boolean;
@@ -4034,6 +4059,13 @@ export function NowPlaying({
                   return <p className="now-track-stats">{parts.join(" · ")}</p>;
                 })()}
               </div>
+              {track.uri.startsWith("ytm:") && (
+                <DislikeButton
+                  disliked={!!state.disliked[track.uri]}
+                  size={20}
+                  onClick={() => onDislike(track)}
+                />
+              )}
               <button
                 className={`icon-button save-track ${saved ? "is-saved" : ""}`}
                 title={saved ? "Saved to Liked Songs" : "Save to Liked Songs"}

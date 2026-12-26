@@ -787,6 +787,7 @@ export type AppEvent =
       lively?: boolean;
     }
   | { type: "saved"; uri: string; saved: boolean }
+  | { type: "disliked"; uri: string; disliked: boolean }
   | { type: "saved_many"; items: Record<string, boolean> }
   | { type: "update"; status: string; version?: string; notes?: string }
   | { type: "nightly"; report: NightlyReport };

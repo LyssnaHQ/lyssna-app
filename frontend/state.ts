@@ -111,6 +111,8 @@ export interface AppState extends Snapshot {
   booted: boolean;
   devices: Device[];
   saved: Record<string, boolean>;
+  /** YouTube Music songs the listener disliked, as far as seen. */
+  disliked: Record<string, boolean>;
   /** A lively one celebrates good news and shakes bad news. */
   toast?: { message: string; error: boolean; serial: number; lively?: boolean };
   pending?: { uri: string; at: number };
@@ -304,6 +306,7 @@ export const emptyState: AppState = {
   observed_at: Date.now(),
   devices: [],
   saved: {},
+  disliked: {},
   pageError: "",
   clock_revision: 0,
   pages: {},
@@ -937,6 +940,12 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, devices: action.devices };
     case "saved": {
       const saved = { ...state.saved, [action.uri]: action.saved };
+      // A song is liked or disliked, never both.
+      if (action.saved && state.disliked[action.uri])
+        state = {
+          ...state,
+          disliked: { ...state.disliked, [action.uri]: false },
+        };
       // An unliked song leaves the open Liked Songs list at once.
       if (
         action.saved ||
@@ -953,6 +962,15 @@ export function reducer(state: AppState, action: Action): AppState {
           more: state.more,
         }),
       };
+    }
+    case "disliked": {
+      const { uri, disliked } = action;
+      if (!!state.disliked[uri] === disliked) return state;
+      const next =
+        disliked && state.saved[uri]
+          ? reducer(state, { type: "saved", uri, saved: false })
+          : state;
+      return { ...next, disliked: { ...state.disliked, [uri]: disliked } };
     }
     case "track_moved": {
       const { from, to } = action;

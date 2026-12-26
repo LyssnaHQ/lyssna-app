@@ -64,6 +64,7 @@ import {
   Pin,
   ChevronRight,
   ChevronLeft,
+  ThumbsDown,
   Trash2,
   Folder,
   Copy,
@@ -161,6 +162,7 @@ import {
   ArtistLinks,
   Cover,
   titleSize,
+  DislikeButton,
   LyricsPage,
   Marquee,
   NowPlaying,
@@ -2868,6 +2870,14 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       live = false;
     };
   }, [durationKey, state.profile]);
+  const dislike = useCallback(
+    (track: Track) => {
+      const disliked = !stateRef.current.disliked[track.uri];
+      dispatch({ type: "disliked", uri: track.uri, disliked });
+      void call("dislike_song", { uri: track.uri, disliked });
+    },
+    [call],
+  );
   const [artistLiked, setArtistLiked] = useState<{
     id: string;
     count: number;
@@ -6971,6 +6981,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 onQueue={() => setPanel("queue")}
                 onFollow={follow}
                 onSave={save}
+                onDislike={dislike}
                 foldLyrics={center === "ttml"}
                 showLyricsPreview={
                   center !== "lyrics" &&
@@ -7018,6 +7029,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         onAlbum={openAlbum}
         onArtist={openArtist}
         onSave={save}
+        onDislike={dislike}
         onLyrics={() => setCenter(center === "lyrics" ? "browse" : "lyrics")}
         onTtml={
           state.settings.ttml_creator
@@ -7142,6 +7154,17 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 Heart,
                 () => save(songMenu.track),
               ],
+              ...(songMenu.track.uri.startsWith("ytm:")
+                ? [
+                    [
+                      state.disliked[songMenu.track.uri]
+                        ? "Remove dislike"
+                        : "Dislike",
+                      ThumbsDown,
+                      () => dislike(songMenu.track),
+                    ],
+                  ]
+                : []),
               // Spotify's own queue takes songs only at its end.
               ...(playingUri?.startsWith("ytm:")
                 ? [
@@ -8577,6 +8600,7 @@ function PlayerBar({
   onAlbum,
   onArtist,
   onSave,
+  onDislike,
   onLyrics,
   onTtml,
   ttmlActive,
@@ -8600,6 +8624,7 @@ function PlayerBar({
   onAlbum: (album: Album) => void;
   onArtist: (artist: Artist) => void;
   onSave: (track: Track) => void;
+  onDislike: (track: Track) => void;
   onLyrics: () => void;
   onTtml?: () => void;
   ttmlActive: boolean;
@@ -8736,6 +8761,13 @@ function PlayerBar({
                 <ArtistLinks artists={track.artists} onArtist={onArtist} />
               </Marquee>
             </div>
+            {track.uri.startsWith("ytm:") && (
+              <DislikeButton
+                disliked={!!state.disliked[track.uri]}
+                size={18}
+                onClick={() => onDislike(track)}
+              />
+            )}
             <button
               className={`icon-button ${saved ? "is-saved" : ""}`}
               title="Save to Liked Songs"

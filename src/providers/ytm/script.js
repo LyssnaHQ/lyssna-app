@@ -1158,7 +1158,11 @@
           const status = params && typeof params.status === "string" ? params.status : "LIKE";
           if (!videoId) throw new Error("Missing videoId");
           const endpoint =
-            status === "LIKE" ? "/youtubei/v1/like/like" : "/youtubei/v1/like/removelike";
+            status === "LIKE"
+              ? "/youtubei/v1/like/like"
+              : status === "DISLIKE"
+                ? "/youtubei/v1/like/dislike"
+                : "/youtubei/v1/like/removelike";
           const app = document.querySelector("ytmusic-app");
           let dispatched = false;
           if (app) {

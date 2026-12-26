@@ -1609,11 +1609,21 @@ fn browse_playlist_all(
 }
 
 pub fn set_like_status(bridge: &YtmBridge, video_id: &str, saved: bool) -> Result<()> {
+    rate_video(bridge, video_id, if saved { "LIKE" } else { "INDIFFERENT" })
+}
+
+/// Dislikes a song, so YouTube Music recommends it less, or takes that back.
+pub fn set_disliked(bridge: &YtmBridge, video_id: &str, disliked: bool) -> Result<()> {
+    let status = if disliked { "DISLIKE" } else { "INDIFFERENT" };
+    rate_video(bridge, video_id, status)
+}
+
+fn rate_video(bridge: &YtmBridge, video_id: &str, status: &str) -> Result<()> {
     bridge.rpc(
         "setLikeStatus",
         json!({
             "videoId": video_id,
-            "status": if saved { "LIKE" } else { "INDIFFERENT" },
+            "status": status,
         }),
         crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
     )?;

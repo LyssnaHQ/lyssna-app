@@ -1581,6 +1581,14 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 json!({ "type": "saved", "uri": track.uri, "saved": true }),
                             );
                         }
+                        if like_status == crate::providers::ytm::YtmLikeStatus::Dislike
+                            && let Some(track) = snapshot.playback.item.as_ref()
+                        {
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({ "type": "disliked", "uri": track.uri, "disliked": true }),
+                            );
+                        }
                         if let Some(likes) = like_count.filter(|&v| v > 0)
                             && let Some(track) = snapshot.playback.item.as_ref()
                         {
@@ -9175,6 +9183,39 @@ fn refresh(app: tauri::AppHandle, state: State<'_, Desktop>) -> std::result::Res
     state.0.commands.send(Command::Refresh).map_err(error)
 }
 #[tauri::command]
+fn dislike_song(
+    app: tauri::AppHandle,
+    uri: String,
+    disliked: bool,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let video_id = crate::providers::strip_ytm_track_uri(&uri)
+        .map(str::to_owned)
+        .ok_or("Only YouTube Music songs can be disliked")?;
+    let inner = state.0.clone();
+    thread::spawn(move || {
+        let outcome =
+            crate::providers::ytm::innertube::set_disliked(&inner.ytm_bridge, &video_id, disliked);
+        let _ = app.emit(
+            "lyssna",
+            json!({ "type": "disliked", "uri": uri, "disliked": disliked == outcome.is_ok() }),
+        );
+        let (message, failed) = match outcome {
+            Ok(()) if disliked => (
+                "YouTube Music will recommend this song less".to_owned(),
+                false,
+            ),
+            Ok(()) => ("Dislike removed".to_owned(), false),
+            Err(err) => (format!("Couldn't update the dislike: {err}"), true),
+        };
+        let _ = app.emit(
+            "lyssna",
+            json!({ "type": "notice", "message": message, "error": failed }),
+        );
+    });
+    Ok(())
+}
+#[tauri::command]
 fn save_item(
     app: tauri::AppHandle,
     uri: String,
@@ -13897,6 +13938,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             test_audio_output,
             refresh,
             save_item,
+            dislike_song,
             default_settings,
             save_settings,
             export_settings_transfer,

@@ -527,3 +527,31 @@ test("a YouTube Music artist starts a radio from the page's menu", async ({
     )
     .toEqual([{ command: "radio", context: artist.uri }]);
 });
+
+test("a YouTube Music song is disliked, which takes back its like", async ({
+  page,
+}) => {
+  await playOnYouTubeMusicOnly(page);
+  const uri = ytmAlternate.uri;
+  await page.evaluate(
+    (uri) =>
+      (window as any).__ytmTest.emit({ type: "saved", uri, saved: true }),
+    uri,
+  );
+  const bar = page.locator(".player-song");
+  await expect(bar.locator(".is-saved")).toHaveCount(1);
+  await bar.getByRole("button", { name: "Dislike" }).click();
+  await expect(
+    bar.getByRole("button", { name: "Remove dislike" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(bar.locator(".is-saved")).toHaveCount(0);
+  expect(await sent(page, "dislike_song")).toEqual([{ uri, disliked: true }]);
+
+  // Liking it again takes back the dislike, in Now playing too.
+  const card = page.locator(".now-track");
+  await card.getByTitle("Save to Liked Songs").click();
+  await expect(
+    card.getByRole("button", { name: "Dislike", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await page.screenshot({ path: "test-results/dislike.png" });
+});
