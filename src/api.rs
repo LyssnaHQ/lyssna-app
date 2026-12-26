@@ -525,7 +525,7 @@ impl Spotify {
                 query.push(("state", state));
                 (Method::PUT, "repeat", None)
             }
-            PlayerAction::Enqueue(uri) => {
+            PlayerAction::Enqueue(uri) | PlayerAction::PlayNext(uri) => {
                 query.push(("uri", uri));
                 (Method::POST, "queue", None)
             }
@@ -715,6 +715,9 @@ pub enum PlayerAction {
     Shuffle(bool),
     Repeat(String),
     Enqueue(String),
+    /// Queue a song ahead of the others. Only YouTube Music has this; Spotify
+    /// queues it last.
+    PlayNext(String),
     /// Remove a song the listener queued; songs from the context stay.
     RemoveFromQueue(String),
     /// Remove every song the listener queued.

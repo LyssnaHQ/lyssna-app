@@ -455,6 +455,74 @@
     return null;
   }
 
+  // The songs the listener queued, in order. YouTube Music keeps them in its
+  // one list with the rest, so they are found again by their videoIds.
+  let userQueued = [];
+  let queueAdds = Promise.resolve();
+
+  function upcomingInQueue(queue) {
+    const items = (Array.isArray(queue?.items) ? queue.items : []).map(unwrapQueueRenderer);
+    const start = items.findIndex((r) => r && r.selected) + 1;
+    return { start, ids: items.slice(start).map((r) => (r && r.videoId) || "") };
+  }
+
+  // Where the queued songs start among the upcoming ones, or -1. Those that
+  // played or were skipped past are forgotten.
+  function userQueuedAt(ids) {
+    while (userQueued.length) {
+      for (let at = 0; at + userQueued.length <= ids.length; at++) {
+        if (userQueued.every((id, i) => ids[at + i] === id)) return at;
+      }
+      userQueued.shift();
+    }
+    return -1;
+  }
+
+  function addToQueue(ytmStore, app, target) {
+    const ret = dispatchYtAction("yt-service-request", [
+      app,
+      {
+        queueAddEndpoint: {
+          queueTarget: {
+            videoId: target.videoId,
+            playlistId: target.playlistId,
+          },
+        },
+      },
+    ]);
+    const request = ret[0] && ret[0].ajaxPromise;
+    if (!request) return Promise.resolve();
+    const added = request.then(
+      (response) => {
+        const items = ((response && response.data && response.data.queueDatas) || []).map((d) => d.content);
+        const ids = items.map((item) => unwrapQueueRenderer(item)?.videoId || "");
+        const q = ytmStore.getState().queue;
+        const { start, ids: upcoming } = upcomingInQueue(q);
+        const block = userQueuedAt(upcoming);
+        const index = start + (target.next || block < 0 ? 0 : block + userQueued.length);
+        // Known before the store reports the longer list.
+        userQueued = target.next
+          ? block === 0
+            ? [...ids, ...userQueued]
+            : ids
+          : [...userQueued, ...ids];
+        ytmStore.dispatch({
+          type: "ADD_ITEMS",
+          payload: {
+            nextQueueItemId: q.nextQueueItemId,
+            index,
+            items,
+            shuffleEnabled: q.shuffleEnabled,
+            shouldAssignIds: true,
+          },
+        });
+      },
+      (error) => logHost("warn", "queueAdd failed: " + error),
+    );
+    // A request that never answers must not hold up the songs after it.
+    return Promise.race([added, new Promise((resolve) => window.setTimeout(resolve, 10000))]);
+  }
+
   function mapQueueItem(item) {
     const renderer = unwrapQueueRenderer(item);
     if (!renderer || !renderer.videoId) return null;
@@ -1004,42 +1072,31 @@
       case "queueAdd": {
         const target = args[0] || {};
         const app = document.querySelector("ytmusic-app");
-        const ret = dispatchYtAction("yt-service-request", [
-          app,
-          {
-            queueAddEndpoint: {
-              queueTarget: {
-                videoId: target.videoId,
-                playlistId: target.playlistId,
-              },
-            },
-          },
-        ]);
-        if (ret[0] && ret[0].ajaxPromise) {
-          ret[0].ajaxPromise.then(
-            (response) => {
-              const items = (response && response.data && response.data.queueDatas || []).map((d) => d.content);
-              const q = ytmStore.getState().queue;
-              ytmStore.dispatch({
-                type: "ADD_ITEMS",
-                payload: {
-                  nextQueueItemId: q.nextQueueItemId,
-                  index: typeof target.index === "number" ? target.index : (q.items ? q.items.length : 0),
-                  items,
-                  shuffleEnabled: q.shuffleEnabled,
-                  shouldAssignIds: true,
-                },
-              });
-            },
-            () => {},
-          );
-        }
+        // One at a time, so songs added together keep their order.
+        queueAdds = queueAdds.then(() => addToQueue(ytmStore, app, target)).catch((error) => {
+          logHost("warn", "queueAdd failed: " + error);
+        });
         break;
       }
-      case "queueRemove": {
-        const index = Number.parseInt(args[0], 10);
-        if (Number.isInteger(index) && index >= 0) {
-          ytmStore.dispatch({ type: "REMOVE_ITEM", payload: index });
+      case "queueRemoveVideo": {
+        const { start, ids } = upcomingInQueue(ytmStore.getState().queue);
+        const at = ids.indexOf(args[0]);
+        if (at < 0) break;
+        const block = userQueuedAt(ids);
+        if (block >= 0 && at >= block && at < block + userQueued.length) {
+          userQueued.splice(at - block, 1);
+        }
+        ytmStore.dispatch({ type: "REMOVE_ITEM", payload: start + at });
+        break;
+      }
+      case "queueClear": {
+        const { start, ids } = upcomingInQueue(ytmStore.getState().queue);
+        const block = userQueuedAt(ids);
+        const count = userQueued.length;
+        userQueued = [];
+        if (block < 0) break;
+        for (let i = count - 1; i >= 0; i--) {
+          ytmStore.dispatch({ type: "REMOVE_ITEM", payload: start + block + i });
         }
         break;
       }
@@ -1368,6 +1425,8 @@
         const items = rawItems.map(mapQueueItem).filter(Boolean);
         const automixItems = rawAutomix.map(mapQueueItem).filter(Boolean);
         const selectedIdx = items.findIndex((it) => it.selected);
+        const queuedNext =
+          userQueuedAt(upcomingInQueue(state.queue).ids) === 0 ? userQueued.length : 0;
 
         const payload = {
           type: "storeState",
@@ -1375,6 +1434,7 @@
             items,
             automixItems,
             selectedIndex: selectedIdx >= 0 ? selectedIdx : null,
+            queued: queuedNext,
             autoplay: Boolean(state.queue?.autoplay),
             isInfinite: Boolean(state.queue?.isInfinite),
             repeatMode: state.queue?.repeatMode || "NONE",

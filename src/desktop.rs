@@ -756,6 +756,7 @@ fn sync_mixed_queue_in_snapshot(
             })
         })
         .collect();
+    snapshot.details.removable = resolved.len();
     snapshot.details.queue = resolved;
     snapshot.details.queued = queued;
     if let Some(uri) = snapshot.playback.item.as_ref().map(|t| t.uri.clone()) {
@@ -1552,7 +1553,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 .map(crate::providers::ytm::innertube::queue_item_to_track)
                                 .collect();
                             snapshot.details.queue = upcoming;
-                            snapshot.details.queued = 0;
+                            snapshot.details.queued = queue.queued;
+                            snapshot.details.removable = queue.items.len().saturating_sub(start);
                             if let Some(uri) =
                                 snapshot.playback.item.as_ref().map(|t| t.uri.clone())
                             {
@@ -5289,6 +5291,11 @@ impl PlayerRequest {
                 validate_queue_uri(&uri)?;
                 PlayerAction::Enqueue(uri)
             }
+            "play_next" => {
+                let uri = self.uri.clone().context("Track URI missing")?;
+                validate_queue_uri(&uri)?;
+                PlayerAction::PlayNext(uri)
+            }
             "remove_from_queue" => {
                 let uri = self.uri.clone().context("Track URI missing")?;
                 validate_queue_uri(&uri)?;
@@ -5551,12 +5558,30 @@ fn player(
             && matches!(
                 action,
                 PlayerAction::Enqueue(_)
+                    | PlayerAction::PlayNext(_)
                     | PlayerAction::RemoveFromQueue(_)
                     | PlayerAction::ClearQueue
             );
+        let queued_notice = match action {
+            PlayerAction::Enqueue(_) => Some("Added to queue"),
+            PlayerAction::PlayNext(_) => Some("Playing next"),
+            _ => None,
+        };
+        if (mixed_handled || has_ytm_cmd)
+            && let Some(message) = queued_notice
+        {
+            let _ = app.emit(
+                "lyssna",
+                json!({"type":"notice","message":message,"error":false}),
+            );
+        }
         if mixed_handled {
             sync_mixed_queue_in_snapshot(&state.0, &mut snapshot, &app, &[]);
             return Ok(());
+        }
+        // Spotify can only add to the end of its queue.
+        if !has_ytm_cmd && let PlayerAction::PlayNext(uri) = action {
+            action = PlayerAction::Enqueue(uri);
         }
         if has_ytm_cmd {
             // Execute handoff (pausing Spotify if active) + YTM transport command.

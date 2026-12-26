@@ -44,8 +44,12 @@ pub enum YtmCommand {
     QueueAdd {
         video_id: String,
         playlist_id: Option<String>,
+        next: bool,
     },
-    QueueRemove(usize),
+    QueueRemove {
+        video_id: String,
+    },
+    QueueClear,
 }
 
 /// Ordered side-effect plan produced by `PlaybackCoordinator::plan_action`.
@@ -93,6 +97,10 @@ impl MixedQueue {
 
     pub fn enqueue(&mut self, uri: String) {
         self.user_queued.push(uri);
+    }
+
+    pub fn enqueue_next(&mut self, uri: String) {
+        self.user_queued.insert(0, uri);
     }
 
     pub fn remove(&mut self, uri: &str) {
@@ -454,10 +462,15 @@ impl PlaybackCoordinator {
                     _ => vec![ProviderCommand::Spotify(action.clone())],
                 }
             }
-            PlayerAction::Enqueue(uri) => {
+            PlayerAction::Enqueue(uri) | PlayerAction::PlayNext(uri) => {
+                let next = matches!(action, PlayerAction::PlayNext(_));
                 let target = ProviderId::from_uri(uri).unwrap_or(ProviderId::Spotify);
                 if let Some(queue) = self.mixed_queue.as_mut() {
-                    queue.enqueue(uri.clone());
+                    if next {
+                        queue.enqueue_next(uri.clone());
+                    } else {
+                        queue.enqueue(uri.clone());
+                    }
                     return Vec::new();
                 }
                 if self.active_provider.is_some_and(|active| active != target) {
@@ -475,12 +488,15 @@ impl PlaybackCoordinator {
                             vec![ProviderCommand::Ytm(YtmCommand::QueueAdd {
                                 video_id: video_id.to_owned(),
                                 playlist_id: None,
+                                next,
                             })]
                         } else {
                             Vec::new()
                         }
                     }
-                    ProviderId::Spotify => vec![ProviderCommand::Spotify(action.clone())],
+                    ProviderId::Spotify => {
+                        vec![ProviderCommand::Spotify(PlayerAction::Enqueue(uri.clone()))]
+                    }
                 }
             }
             PlayerAction::RemoveFromQueue(uri) => {
@@ -488,12 +504,22 @@ impl PlaybackCoordinator {
                     queue.remove(uri);
                     return Vec::new();
                 }
+                if self.active_provider == Some(ProviderId::YouTubeMusic)
+                    && let Some(video_id) = strip_ytm_track_uri(uri)
+                {
+                    return vec![ProviderCommand::Ytm(YtmCommand::QueueRemove {
+                        video_id: video_id.to_owned(),
+                    })];
+                }
                 vec![ProviderCommand::Spotify(action.clone())]
             }
             PlayerAction::ClearQueue => {
                 if let Some(queue) = self.mixed_queue.as_mut() {
                     queue.clear_user_queue();
                     return Vec::new();
+                }
+                if self.active_provider == Some(ProviderId::YouTubeMusic) {
+                    return vec![ProviderCommand::Ytm(YtmCommand::QueueClear)];
                 }
                 vec![ProviderCommand::Spotify(PlayerAction::ClearQueue)]
             }
@@ -644,11 +670,15 @@ pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
         YtmCommand::QueueAdd {
             video_id,
             playlist_id,
+            next,
         } => bridge.send_command(
             "queueAdd",
-            vec![json!({ "videoId": video_id, "playlistId": playlist_id })],
+            vec![json!({ "videoId": video_id, "playlistId": playlist_id, "next": next })],
         ),
-        YtmCommand::QueueRemove(idx) => bridge.send_command("queueRemove", vec![json!(idx)]),
+        YtmCommand::QueueRemove { video_id } => {
+            bridge.send_command("queueRemoveVideo", vec![json!(video_id)])
+        }
+        YtmCommand::QueueClear => bridge.send_command("queueClear", vec![]),
     }
 }
 
@@ -730,6 +760,56 @@ mod tests {
             cmd,
             ProviderCommand::Ytm(YtmCommand::PlayQueueVideo { video_id }) if video_id == "9bZkp7q19f0"
         )));
+    }
+
+    #[test]
+    fn a_youtube_music_queue_takes_adds_removals_and_clears() {
+        let mut coord = PlaybackCoordinator::default();
+        coord.plan_action(
+            &PlayerAction::PlayContext {
+                context: "ytm:playlist:PL123".into(),
+                offset: Some(YTM1.into()),
+            },
+            None,
+        );
+        let mut only =
+            |action: PlayerAction| match coord.plan_action(&action, Some(YTM1)).as_slice() {
+                [ProviderCommand::Ytm(command)] => command.clone(),
+                _ => panic!("one YouTube Music command expected"),
+            };
+        let added = |next| YtmCommand::QueueAdd {
+            video_id: "9bZkp7q19f0".into(),
+            playlist_id: None,
+            next,
+        };
+        assert_eq!(only(PlayerAction::Enqueue(YTM2.into())), added(false));
+        assert_eq!(only(PlayerAction::PlayNext(YTM2.into())), added(true));
+        assert_eq!(
+            only(PlayerAction::RemoveFromQueue(YTM2.into())),
+            YtmCommand::QueueRemove {
+                video_id: "9bZkp7q19f0".into()
+            }
+        );
+        assert_eq!(only(PlayerAction::ClearQueue), YtmCommand::QueueClear);
+    }
+
+    #[test]
+    fn play_next_goes_ahead_of_a_mixed_queue_and_last_on_spotify() {
+        let mut coord = PlaybackCoordinator::default();
+        coord.plan_action(&PlayerAction::Play(Some(YTM1.into())), None);
+        coord.plan_action(&PlayerAction::Enqueue(SP1.into()), Some(YTM1));
+        coord.plan_action(&PlayerAction::PlayNext(YTM2.into()), Some(YTM1));
+        assert_eq!(
+            coord.mixed_queue_upcoming(),
+            Some((vec![YTM2.into(), SP1.into()], 2))
+        );
+
+        let mut spotify = PlaybackCoordinator::default();
+        spotify.plan_action(&PlayerAction::Play(Some(SP1.into())), None);
+        assert!(matches!(
+            spotify.plan_action(&PlayerAction::PlayNext(SP2.into()), Some(SP1)).as_slice(),
+            [ProviderCommand::Spotify(PlayerAction::Enqueue(uri))] if uri == SP2
+        ));
     }
 
     #[test]

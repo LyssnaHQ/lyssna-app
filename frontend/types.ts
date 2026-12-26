@@ -479,6 +479,9 @@ export interface PlayingDetails {
   queue: Track[];
   /** How many songs at the front of `queue` the listener queued. */
   queued?: number;
+  /** How many songs at the front of `queue` can be taken out of it, where
+   *  that is more than `queued`. */
+  removable?: number;
   /** Songs played before this one, newest last, to predict Previous. */
   played?: Track[];
 }

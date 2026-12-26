@@ -363,6 +363,10 @@ pub struct PlayingDetails {
     /// under Next in queue before the playing context's songs.
     #[serde(default)]
     pub queued: usize,
+    /// How many songs at the front of `queue` can be taken out of it, where
+    /// that is more than `queued`.
+    #[serde(default)]
+    pub removable: usize,
 }
 
 impl Playback {

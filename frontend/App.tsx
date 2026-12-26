@@ -59,6 +59,7 @@ import {
   VolumeX,
   X,
   ListMusic,
+  ListStart,
   ExternalLink,
   Pin,
   ChevronRight,
@@ -809,8 +810,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     track: Track;
     /** The selected songs, when the menu opened on a multi-song selection. */
     tracks?: Track[];
-    /** Opened on a song the listener queued, which it can remove. */
-    queued?: boolean;
+    /** Opened on a song in the queue that can be taken out of it. */
+    removable?: boolean;
     fromList?: boolean;
     x: number;
     y: number;
@@ -4380,7 +4381,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             setEntityMenu(null);
             setSongMenu({
               track,
-              queued: element.dataset.queued === "true",
+              removable: element.dataset.removable === "true",
               x: event.clientX,
               y: event.clientY,
             });
@@ -7091,6 +7092,27 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 Heart,
                 () => save(songMenu.track),
               ],
+              // Spotify's own queue takes songs only at its end.
+              ...(playingUri?.startsWith("ytm:")
+                ? [
+                    [
+                      "Play next",
+                      ListStart,
+                      () => {
+                        // Each goes right after the playing song, so the
+                        // last one sent plays first.
+                        for (const track of [
+                          ...(songMenu.tracks ?? [songMenu.track]),
+                        ].reverse())
+                          if (playable(track))
+                            play({
+                              command: "play_next",
+                              uri: playedUri(track),
+                            });
+                      },
+                    ],
+                  ]
+                : []),
               [
                 "Add to queue",
                 ListMusic,
@@ -7157,7 +7179,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                         },
                       ],
                     ]),
-              ...(songMenu.queued
+              ...(songMenu.removable
                 ? [
                     [
                       "Remove from queue",

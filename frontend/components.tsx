@@ -4370,6 +4370,7 @@ export function QueuePanel({
     queue.length,
     early ? held.queued : (state.details.queued ?? 0),
   );
+  const removable = Math.max(queued, state.details.removable ?? 0);
   const dj = !!state.dj_context;
   const from =
     contextName(state.playback.context, {
@@ -4467,13 +4468,12 @@ export function QueuePanel({
       }
     tops.current = next;
   }, [order, state.settings.reduce_motion]);
-  const row = (item: Track, key: string, current = false, added = false) => (
+  const row = (item: Track, key: string, current = false, removable = false) => (
     <button
       key={key}
-      // Right-click opens the song menu; songs the listener queued can be
-      // removed from it.
+      // Right-click opens the song menu, which can take these songs out.
       data-context-route={item.id ? `track:${item.id}` : undefined}
-      data-queued={added || undefined}
+      data-removable={removable || undefined}
       ref={(element) => {
         if (element) rows.current.set(key, element);
         else rows.current.delete(key);
@@ -4570,7 +4570,14 @@ export function QueuePanel({
             {queue.length ? (
               queue
                 .slice(queued)
-                .map((item, index) => row(item, queueKeys[queued + index]))
+                .map((item, index) =>
+                  row(
+                    item,
+                    queueKeys[queued + index],
+                    false,
+                    queued + index < removable,
+                  ),
+                )
             ) : (
               <p className="queue-empty">Nothing is queued yet.</p>
             )}

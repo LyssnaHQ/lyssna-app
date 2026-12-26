@@ -461,6 +461,9 @@ pub struct YtmQueueSnapshot {
     pub automix_items: Vec<YtmQueueItem>,
     #[serde(default)]
     pub selected_index: Option<usize>,
+    /// How many of the next items the listener queued.
+    #[serde(default)]
+    pub queued: usize,
     #[serde(default)]
     pub autoplay: bool,
     #[serde(default)]
