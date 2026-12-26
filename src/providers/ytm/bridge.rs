@@ -441,7 +441,7 @@ impl YtmBridge {
             .lock()
             .map_err(|_| anyhow!("YTM transport lock poisoned"))?
             .clone()
-            .context("YouTube Music WebView is not connected")?;
+            .context("YouTube Music is not connected. Connect it in Settings.")?;
         transport(payload)
     }
 

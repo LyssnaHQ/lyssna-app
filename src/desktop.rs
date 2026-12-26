@@ -4156,6 +4156,11 @@ fn set_preferred_provider(
         let mut snapshot = lock(&state.0.snapshot)?;
         snapshot.settings.preferred_provider = Some(provider);
         snapshot.settings.save()?;
+        // The windows send back whole settings, so they need the new choice.
+        let _ = app.emit(
+            "lyssna",
+            json!({"type":"settings","settings":&snapshot.settings}),
+        );
         apply_providers_snapshot(&mut snapshot, ps, &app);
         Ok(())
     };
@@ -9675,6 +9680,20 @@ fn save_settings(
     apply_settings(settings, &state, &app)
 }
 
+/// Settings the native side changes by itself. A window that saves may hold
+/// old copies, so the current values stay.
+fn keep_native_settings(settings: &mut Settings, current: &Settings) {
+    settings.client_id = current.client_id.clone();
+    settings.volume_percent = current.volume_percent;
+    settings.webview_mixer_volume = current.webview_mixer_volume;
+    settings.offline_location = current.offline_location.clone();
+    settings.shuffle = current.shuffle;
+    settings.repeat = current.repeat.clone();
+    // Set when YouTube Music signs in, which no window is told about. Saving
+    // an old `false` kept the next launch from reconnecting.
+    settings.ytm_connected = current.ytm_connected;
+}
+
 fn apply_settings(
     settings: Settings,
     state: &Desktop,
@@ -9709,14 +9728,8 @@ fn apply_settings(
                 "Choose a valid audio output"
             );
         }
-        settings.client_id = snapshot.settings.client_id.clone();
+        keep_native_settings(&mut settings, &snapshot.settings);
         settings.last_view = snapshot.route.clone();
-        settings.volume_percent = snapshot.settings.volume_percent;
-        settings.webview_mixer_volume = snapshot.settings.webview_mixer_volume;
-        settings.offline_location = snapshot.settings.offline_location.clone();
-        // The player keeps these; the settings window may hold old ones.
-        settings.shuffle = snapshot.settings.shuffle;
-        settings.repeat = snapshot.settings.repeat.clone();
         settings.lyric_size = settings.lyric_size.clamp(18.0, 72.0);
         // 0 came from the earlier slider, where it meant off.
         settings.crossfade_seconds = match settings.crossfade_seconds {
@@ -14104,6 +14117,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_old_settings_keeps_the_youtube_music_sign_in() {
+        let current = Settings {
+            ytm_connected: true,
+            shuffle: true,
+            ..Settings::default()
+        };
+        let mut sent = Settings {
+            ytm_podcasts: true,
+            ..Settings::default()
+        };
+        super::keep_native_settings(&mut sent, &current);
+        assert!(sent.ytm_connected);
+        assert!(sent.shuffle);
+        assert!(sent.ytm_podcasts);
+
+        let mut sent = current;
+        super::keep_native_settings(&mut sent, &Settings::default());
+        assert!(!sent.ytm_connected);
+    }
 
     #[test]
     fn find_bpm_reads_a_whole_youtube_music_song_in_slices() {
