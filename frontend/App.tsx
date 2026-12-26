@@ -65,6 +65,7 @@ import {
   ChevronRight,
   ChevronLeft,
   ThumbsDown,
+  ThumbsUp,
   Trash2,
   Folder,
   Copy,
@@ -163,6 +164,7 @@ import {
   Cover,
   titleSize,
   DislikeButton,
+  LikeButton,
   LyricsPage,
   Marquee,
   NowPlaying,
@@ -932,8 +934,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   const spotifyAccount =
     (state.connected_providers?.some(
       (provider) => provider.id === "spotify" && provider.state === "connected",
-    ) ??
-      true)
+    ) ?? true)
       ? state.profile?.id
       : undefined;
   useEffect(
@@ -980,8 +981,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           if (!live) return;
           setLyssnaRole(account?.role ?? null);
           setLyssnaTier(account?.tier ?? 0);
-          if (!account || !canReview(account.role))
-            return setWaitingIds([]);
+          if (!account || !canReview(account.role)) return setWaitingIds([]);
           return Promise.all([
             reviewQueue("priority", 200),
             reviewQueue("backlog", 200),
@@ -2704,9 +2704,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     // Checked while capturing, before a dialog's own Escape removes it.
     const exitFully = !!state.settings.lyrics_escape_exits;
     const toCinema =
-      !!state.settings.lyrics_escape_to_cinema &&
-      !exitFully &&
-      !__LYSSNA_WEB__;
+      !!state.settings.lyrics_escape_to_cinema && !exitFully && !__LYSSNA_WEB__;
     const handler = (event: KeyboardEvent) => {
       if (event.key === "F12" && state.settings.developer_mode) {
         event.preventDefault();
@@ -3087,7 +3085,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       !state.tracks.some((track) => !!track.added_at)
     );
   const columns = usePlaylistColumns(
-    ["album", ...(dated ? ["added" as const] : []), ...(showPlays ? ["plays" as const] : [])],
+    [
+      "album",
+      ...(dated ? ["added" as const] : []),
+      ...(showPlays ? ["plays" as const] : []),
+    ],
     !!collection && !entity?.artist,
   );
   const filtering = !!(
@@ -3149,9 +3151,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         ? pageTracks.map((track) => {
             const stand_in = track.unavailable && standIns.get(track.uri);
             if (stand_in) return { ...track, stand_in };
-            return offline &&
-              !track.is_local &&
-              !downloads.songs.has(track.uri)
+            return offline && !track.is_local && !downloads.songs.has(track.uri)
               ? { ...track, unavailable: true }
               : track;
           })
@@ -3200,11 +3200,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       setPickedRow((count) => count + 1);
       // Random is already shuffled: playing it shuffled again would not
       // follow the order shown.
-      if (
-        collection &&
-        songSort === "random" &&
-        current.playback.shuffle_state
-      )
+      if (collection && songSort === "random" && current.playback.shuffle_state)
         play({ command: "shuffle", enabled: false });
       if (
         current.route.startsWith("album:") ||
@@ -3352,7 +3348,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     () =>
       Object.keys(state.saved)
         .filter(
-          (uri) => state.saved[uri] && /^(spotify|ytm):(album|artist):/.test(uri),
+          (uri) =>
+            state.saved[uri] && /^(spotify|ytm):(album|artist):/.test(uri),
         )
         .sort()
         .join(),
@@ -5136,10 +5133,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             </div>
           )}
           {(center === "browse" || center === "profile") && (
-            <WrappedResume
-              account={state.profile?.id}
-              onResume={openWrapped}
-            />
+            <WrappedResume account={state.profile?.id} onResume={openWrapped} />
           )}
           {center === "wrapped" && state.profile ? (
             <WrappedView
@@ -6077,7 +6071,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                                       ? "Plays from your Local Files"
                                       : track.unavailable
                                         ? "This song is not available on Spotify"
-                                      : undefined
+                                        : undefined
                                 }
                                 aria-selected={selected.has(track.uri)}
                                 data-uri={track.uri}
@@ -6658,7 +6652,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                         .map(shelf)}
                       {aboutOpen && (
                         <div
-                          className="modal-backdrop" {...dismissOnBackdrop(() => setAboutOpen(false))}
+                          className="modal-backdrop"
+                          {...dismissOnBackdrop(() => setAboutOpen(false))}
                         >
                           <section
                             className="dialog artist-about-dialog"
@@ -7149,15 +7144,22 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                         track: songMenu.track,
                       }),
               ],
-              [
-                state.saved[songMenu.track.uri]
-                  ? "Remove from Liked Songs"
-                  : "Save to Liked Songs",
-                Heart,
-                () => save(songMenu.track),
-              ],
-              ...(songMenu.track.uri.startsWith("ytm:")
+              ...(!songMenu.track.uri.startsWith("ytm:")
                 ? [
+                    [
+                      state.saved[songMenu.track.uri]
+                        ? "Remove from Liked Songs"
+                        : "Save to Liked Songs",
+                      Heart,
+                      () => save(songMenu.track),
+                    ],
+                  ]
+                : [
+                    [
+                      state.saved[songMenu.track.uri] ? "Remove like" : "Like",
+                      ThumbsUp,
+                      () => save(songMenu.track),
+                    ],
                     [
                       state.disliked[songMenu.track.uri]
                         ? "Remove dislike"
@@ -7165,8 +7167,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       ThumbsDown,
                       () => dislike(songMenu.track),
                     ],
-                  ]
-                : []),
+                  ]),
               // Spotify's own queue takes songs only at its end.
               ...(playingUri?.startsWith("ytm:")
                 ? [
@@ -7296,7 +7297,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                     [
                       "Copy clean link",
                       Copy,
-                      () => copyText(cleanSongLink(songMenu.track)!, "Song link copied."),
+                      () =>
+                        copyText(
+                          cleanSongLink(songMenu.track)!,
+                          "Song link copied.",
+                        ),
                     ],
                   ]
                 : []),
@@ -7328,7 +7333,9 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               ...(songMenu.tracks
                 ? []
                 : [["Copy ISRC", Copy, () => void copyIsrc(songMenu.track)]]),
-              ...(cleanSongLink(songMenu.track)?.startsWith("https://open.spotify.com/")
+              ...(cleanSongLink(songMenu.track)?.startsWith(
+                "https://open.spotify.com/",
+              )
                 ? [
                     [
                       "Copy embed code",
@@ -7716,7 +7723,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </>
       )}
       {duplicate && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setDuplicate(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setDuplicate(null))}
+        >
           <section
             className="dialog"
             role="alertdialog"
@@ -7777,7 +7787,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </div>
       )}
       {state.profile && deleteFolder && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setDeleteFolder(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setDeleteFolder(null))}
+        >
           <section
             className="dialog"
             role="alertdialog"
@@ -7886,7 +7899,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </>
       )}
       {renameFolder && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setRenameFolder(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setRenameFolder(null))}
+        >
           <form
             className="dialog edit-playlist"
             aria-labelledby="rename-folder-title"
@@ -8099,7 +8115,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         />
       )}
       {editDialog && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setEditDialog(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setEditDialog(null))}
+        >
           <form
             className="dialog edit-playlist"
             aria-labelledby="edit-playlist-title"
@@ -8215,7 +8234,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </div>
       )}
       {removeDialog && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setRemoveDialog(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setRemoveDialog(null))}
+        >
           <section
             className="dialog"
             role="alertdialog"
@@ -8265,7 +8287,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </div>
       )}
       {folderDialog && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setFolderDialog(false))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setFolderDialog(false))}
+        >
           <section
             className="dialog"
             onClick={(event) => event.stopPropagation()}
@@ -8763,24 +8788,32 @@ function PlayerBar({
                 <ArtistLinks artists={track.artists} onArtist={onArtist} />
               </Marquee>
             </div>
-            {track.uri.startsWith("ytm:") && (
-              <DislikeButton
-                disliked={!!state.disliked[track.uri]}
-                size={18}
-                onClick={() => onDislike(track)}
-              />
+            {track.uri.startsWith("ytm:") ? (
+              <>
+                <LikeButton
+                  liked={!!saved}
+                  size={18}
+                  onClick={() => onSave(track)}
+                />
+                <DislikeButton
+                  disliked={!!state.disliked[track.uri]}
+                  size={18}
+                  onClick={() => onDislike(track)}
+                />
+              </>
+            ) : (
+              <button
+                className={`icon-button ${saved ? "is-saved" : ""}`}
+                title="Save to Liked Songs"
+                onClick={() => onSave(track)}
+              >
+                {saved ? (
+                  <CircleCheck size={20} fill="currentColor" stroke="#000" />
+                ) : (
+                  <CirclePlus size={20} />
+                )}
+              </button>
             )}
-            <button
-              className={`icon-button ${saved ? "is-saved" : ""}`}
-              title="Save to Liked Songs"
-              onClick={() => onSave(track)}
-            >
-              {saved ? (
-                <CircleCheck size={20} fill="currentColor" stroke="#000" />
-              ) : (
-                <CirclePlus size={20} />
-              )}
-            </button>
           </>
         ) : (
           <div className="player-placeholder">

@@ -325,9 +325,9 @@ test("a YouTube Music song starts a radio and offers no Jam without Spotify", as
   await page.locator(".now-track").click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Song actions" });
   await expect(menu).toBeVisible();
-  await expect(
-    menu.getByRole("menuitem", { name: "Start a Jam" }),
-  ).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Start a Jam" })).toHaveCount(
+    0,
+  );
   await menu.getByRole("menuitem", { name: "Start radio" }).click();
   await expect
     .poll(() =>
@@ -372,9 +372,8 @@ test("YouTube Music videos turn off in Now playing and on the lyrics page", asyn
   await expect
     .poll(() =>
       page.evaluate(() =>
-        (window as any).__ytmTest.commands.some(
-          (entry: any) =>
-            JSON.stringify(entry.args).includes('"ytm_music_videos":false'),
+        (window as any).__ytmTest.commands.some((entry: any) =>
+          JSON.stringify(entry.args).includes('"ytm_music_videos":false'),
         ),
       ),
     )
@@ -540,7 +539,10 @@ test("a YouTube Music song is disliked, which takes back its like", async ({
   );
   const bar = page.locator(".player-song");
   await expect(bar.locator(".is-saved")).toHaveCount(1);
-  await bar.getByRole("button", { name: "Dislike" }).click();
+  await expect(
+    bar.getByRole("button", { name: "Remove like", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await bar.getByRole("button", { name: "Dislike", exact: true }).click();
   await expect(
     bar.getByRole("button", { name: "Remove dislike" }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -549,9 +551,12 @@ test("a YouTube Music song is disliked, which takes back its like", async ({
 
   // Liking it again takes back the dislike, in Now playing too.
   const card = page.locator(".now-track");
-  await card.getByTitle("Save to Liked Songs").click();
+  await card.getByRole("button", { name: "Like", exact: true }).click();
   await expect(
     card.getByRole("button", { name: "Dislike", exact: true }),
   ).toHaveAttribute("aria-pressed", "false");
+  await expect(
+    bar.getByRole("button", { name: "Remove like", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: "test-results/dislike.png" });
 });
