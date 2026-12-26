@@ -32,6 +32,15 @@ export function songRadio(track: Track): PlayerRequest | undefined {
     return;
   return { command: "play_context", context: `ytm:playlist:RDAMVM${id}`, uri };
 }
+/** The radio YouTube Music makes from an artist, album or playlist. Its mixes
+ * (RD) are radios already, and Liked Music and saved episodes have none. */
+export function contextRadio(context: string): PlayerRequest | undefined {
+  if (
+    /^ytm:(artist|album):./.test(context) ||
+    /^ytm:playlist:(?!RD|LM$|SE$)./.test(context)
+  )
+    return { command: "radio", context };
+}
 export function collectionQueue(
   tracks: Track[],
   selected: Track,

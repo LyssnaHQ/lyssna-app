@@ -275,6 +275,7 @@ import {
   type SortColumn,
   playable,
   playedUri,
+  contextRadio,
   songRadio,
 } from "./collection";
 import {
@@ -5879,7 +5880,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                               </button>
                             );
                           })()}
-                        {/^(playlist|album):/.test(state.route) && (
+                        {/^(playlist|album|artist):/.test(state.route) && (
                           <button
                             className="icon-button action-icon"
                             title="More options"
@@ -7440,6 +7441,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       },
                 ),
             });
+            const radio = contextRadio(
+              routeToContextUri(`${menu.kind}:${menu.id}`),
+            );
+            if (radio)
+              actions.push({ label: "Start radio", run: () => play(radio) });
             if (playlist)
               actions.push({
                 label: accountOrder(current).pinned.includes(playlist.id)

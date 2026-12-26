@@ -18,7 +18,7 @@ use crate::{
     api::PlayerAction,
     providers::{
         ProviderId, strip_ytm_track_uri,
-        ytm::{YtmBridge, YtmRepeatMode},
+        ytm::{YtmBridge, YtmRepeatMode, innertube::RADIO_PARAMS},
     },
 };
 
@@ -36,6 +36,11 @@ pub enum YtmCommand {
     PlayVideo {
         video_id: String,
         playlist_id: Option<String>,
+    },
+    /// A new mix, whatever is queued already.
+    PlayRadio {
+        video_id: String,
+        playlist_id: String,
     },
     PlayQueueIndex(usize),
     PlayQueueVideo {
@@ -557,6 +562,18 @@ impl PlaybackCoordinator {
         }
     }
 
+    /// Plays a YouTube Music radio, which replaces any queue.
+    pub fn play_radio(&mut self, playlist_id: String, video_id: String) -> Vec<ProviderCommand> {
+        self.mixed_queue = None;
+        self.handoff_to(
+            ProviderId::YouTubeMusic,
+            ProviderCommand::Ytm(YtmCommand::PlayRadio {
+                video_id,
+                playlist_id,
+            }),
+        )
+    }
+
     /// Called when `provider` signals that its current track naturally finished.
     pub fn on_provider_ended(&mut self, provider: ProviderId) -> Vec<ProviderCommand> {
         if self.active_provider != Some(provider) {
@@ -613,9 +630,6 @@ impl PlaybackCoordinator {
     }
 }
 
-/// What YouTube Music's own "Start radio" sends to ask for a new mix.
-const RADIO_PARAMS: &str = "wAEB";
-
 /// Whether `playlist_id` is the radio YouTube Music makes from `video_id`.
 fn is_song_radio(playlist_id: &str, video_id: &str) -> bool {
     !video_id.is_empty() && playlist_id.strip_prefix("RDAMVM") == Some(video_id)
@@ -663,6 +677,17 @@ pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
             }
             bridge.send_command("navigate", vec![json!({ "watchEndpoint": watch })])
         }
+        YtmCommand::PlayRadio {
+            video_id,
+            playlist_id,
+        } => bridge.send_command(
+            "navigate",
+            vec![json!({ "watchEndpoint": {
+                "videoId": video_id,
+                "playlistId": playlist_id,
+                "params": RADIO_PARAMS,
+            } })],
+        ),
         YtmCommand::PlayQueueIndex(idx) => bridge.send_command("playQueueIndex", vec![json!(idx)]),
         YtmCommand::PlayQueueVideo { video_id } => {
             bridge.send_command("playQueueVideo", vec![json!(video_id)])
@@ -734,6 +759,24 @@ mod tests {
             "{sent}"
         );
         assert!(sent.contains(r#""params":"wAEB""#), "{sent}");
+    }
+
+    #[test]
+    fn a_radio_pauses_spotify_and_replaces_a_mixed_queue() {
+        let mut coord = PlaybackCoordinator::default();
+        coord.plan_action(&PlayerAction::Play(Some(SP1.into())), None);
+        coord.plan_action(&PlayerAction::Enqueue(YTM1.into()), Some(SP1));
+        let plan = coord.play_radio("RDAMPLPL1".into(), "9bZkp7q19f0".into());
+        assert!(!coord.is_mixed_queue_active());
+        assert!(matches!(
+            plan[0],
+            ProviderCommand::PauseProvider(ProviderId::Spotify)
+        ));
+        assert!(matches!(
+            plan.last(),
+            Some(ProviderCommand::Ytm(YtmCommand::PlayRadio { playlist_id, .. }))
+                if playlist_id == "RDAMPLPL1"
+        ));
     }
 
     #[test]

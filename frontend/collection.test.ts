@@ -4,6 +4,7 @@ import {
   collectionQueue,
   collectionTracks,
   nextHeaderSort,
+  contextRadio,
   songRadio,
 } from "./collection";
 import type { Track } from "./types";
@@ -253,5 +254,25 @@ describe("song radio", () => {
     expect(
       songRadio({ ...song, ytm_video_type: "PODCAST_EPISODE" }),
     ).toBeUndefined();
+  });
+});
+
+describe("contextRadio", () => {
+  it("covers YouTube Music artists, albums and playlists", () => {
+    for (const context of [
+      "ytm:artist:UCabc",
+      "ytm:album:MPREb_abc",
+      "ytm:playlist:PLabc",
+    ])
+      expect(contextRadio(context)).toEqual({ command: "radio", context });
+  });
+  it("leaves out Spotify, mixes and the listener's own lists", () => {
+    for (const context of [
+      "spotify:album:abc",
+      "ytm:playlist:RDAMVMabc",
+      "ytm:playlist:LM",
+      "ytm:playlist:SE",
+    ])
+      expect(contextRadio(context)).toBeUndefined();
   });
 });

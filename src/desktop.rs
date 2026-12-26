@@ -5247,6 +5247,20 @@ impl PlayerRequest {
                     PlayerAction::PlayContext { context, offset }
                 }
             }
+            "radio" => {
+                let context = self.context.clone().context("Playback context missing")?;
+                ensure!(
+                    ["ytm:artist:", "ytm:album:", "ytm:playlist:"]
+                        .iter()
+                        .filter_map(|kind| context.strip_prefix(kind))
+                        .any(crate::providers::is_valid_ytm_entity_id),
+                    "Only YouTube Music artists, albums and playlists have a radio"
+                );
+                PlayerAction::PlayContext {
+                    context,
+                    offset: None,
+                }
+            }
             "pause" => PlayerAction::Pause,
             "next" => PlayerAction::Next,
             "skip_to" => {
@@ -5481,6 +5495,30 @@ fn player(
             } else {
                 PlayerAction::Play(Some(track.uri.clone()))
             };
+        }
+        if request.command == "radio"
+            && let PlayerAction::PlayContext { context, .. } = action
+        {
+            let inner = state.0.clone();
+            thread::spawn(move || {
+                let started =
+                    crate::providers::ytm::innertube::context_radio(&inner.ytm_bridge, &context)
+                        .and_then(|(playlist, video)| {
+                            let planned = lock(&inner.coordinator)?.play_radio(playlist, video);
+                            execute_ytm_plan_commands(&inner, &planned)
+                        });
+                if let Err(err) = started {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't start the radio: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            });
+            return Ok(());
         }
         // Resolve bare YTM album/artist context plays (`play_home`) into track URIs
         // because YTM's `watchEndpoint` takes a videoId/playlistId rather than `MPREb_`/`UC` browseIds.

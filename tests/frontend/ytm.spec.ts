@@ -489,3 +489,41 @@ test("a YouTube Music album is saved from its page", async ({ page }) => {
     actions.getByRole("button", { name: "Remove from Your Library" }),
   ).toBeVisible();
 });
+
+test("a YouTube Music artist starts a radio from the page's menu", async ({
+  page,
+}) => {
+  const profile = { id: "ytm:gio", display_name: "Gio" };
+  const artist = {
+    id: "ytm:UC0WP5P-ufpRfjbNrmOWwLBQ",
+    uri: "ytm:artist:UC0WP5P-ufpRfjbNrmOWwLBQ",
+    name: "The Weeknd",
+  };
+  await startWithSnapshot(page, {
+    ...emptyState,
+    profile,
+    route: `artist:${artist.id}`,
+    connected_providers: [
+      { id: "spotify", state: "disconnected" },
+      { id: "youtube_music", state: "connected", profile },
+    ],
+    preferred_provider: "youtube_music",
+    browse_info: {
+      key: `artist:${artist.id}`,
+      title: artist.name,
+      subtitle: "",
+      images: [],
+      artist,
+      albums: [],
+    } as any,
+  });
+  await page
+    .getByRole("button", { name: "More options for The Weeknd" })
+    .click();
+  await page.getByRole("menuitem", { name: "Start radio" }).click();
+  await expect
+    .poll(async () =>
+      (await sent(page, "player")).map((args: any) => args.request),
+    )
+    .toEqual([{ command: "radio", context: artist.uri }]);
+});

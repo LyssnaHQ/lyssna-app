@@ -3421,6 +3421,67 @@ fn parse_album_playlist_id(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// What YouTube Music's own "Start radio" sends to ask for a new mix.
+pub const RADIO_PARAMS: &str = "wAEB";
+
+/// Finds the radio of a `ytm:` artist, album or playlist, as the playlist ID
+/// and first song to play.
+pub fn context_radio(bridge: &YtmBridge, context: &str) -> Result<(String, String)> {
+    let radio = if let Some(channel) = context.strip_prefix("ytm:artist:") {
+        let page = bridge
+            .innertube("/youtubei/v1/browse", json!({ "browseId": channel }))
+            .context("Failed to load YouTube Music artist")?;
+        return parse_artist_radio(&page).context("YouTube Music has no radio for this artist");
+    } else if let Some(album) = context.strip_prefix("ytm:album:") {
+        parse_album_playlist_id(&browse_album(bridge, album)?)
+            .context("YouTube Music lists no playlist for this album")?
+    } else {
+        let raw = context
+            .strip_prefix("ytm:playlist:")
+            .context("Only YouTube Music artists, albums and playlists have a radio")?;
+        normalize_playlist_id(raw).to_owned()
+    };
+    let radio = format!("RDAMPL{radio}");
+    let mix = bridge
+        .innertube(
+            "/youtubei/v1/next",
+            json!({ "playlistId": radio, "params": RADIO_PARAMS, "isAudioOnly": true }),
+        )
+        .context("Failed to load the YouTube Music radio")?;
+    let first = first_queued_video(&mix).context("YouTube Music has no radio for this")?;
+    Ok((radio, first))
+}
+
+/// The artist header's Start radio button.
+fn parse_artist_radio(page: &Value) -> Option<(String, String)> {
+    let watch = page.pointer(
+        "/header/musicImmersiveHeaderRenderer/startRadioButton/buttonRenderer/navigationEndpoint/watchEndpoint",
+    )?;
+    let id = |key: &str| watch.get(key).and_then(Value::as_str).map(str::to_owned);
+    Some((id("playlistId")?, id("videoId")?))
+}
+
+/// The first song of a `/youtubei/v1/next` queue.
+fn first_queued_video(value: &Value) -> Option<String> {
+    value
+        .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents")?
+        .as_array()?
+        .iter()
+        .find_map(|entry| {
+            entry
+                .get("playlistPanelVideoRenderer")
+                .or_else(|| {
+                    entry.pointer(
+                        "/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer",
+                    )
+                })?
+                .get("videoId")?
+                .as_str()
+                .filter(|id| crate::providers::is_valid_ytm_video_id(id))
+                .map(str::to_owned)
+        })
+}
+
 /// Adds an album to the listener's library or takes it out.
 pub fn set_album_saved(bridge: &YtmBridge, raw_browse_id: &str, saved: bool) -> Result<()> {
     let playlist = parse_album_playlist_id(&browse_album(bridge, raw_browse_id)?)
@@ -3892,6 +3953,50 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent[1], ("/youtubei/v1/like/like".into(), target.clone()));
         assert_eq!(sent[3], ("/youtubei/v1/like/removelike".into(), target));
+    }
+
+    #[test]
+    fn albums_playlists_and_artists_have_radios() {
+        let bridge = YtmBridge::new();
+        let sent = answering(&bridge, |endpoint, body| {
+            if endpoint == "/youtubei/v1/next" {
+                return json!({ "contents": { "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": { "watchNextTabbedResultsRenderer": { "tabs": [{
+                        "tabRenderer": { "content": { "musicQueueRenderer": { "content": {
+                            "playlistPanelRenderer": { "contents": [
+                                { "playlistPanelVideoRenderer": { "videoId": "mqgEYRtWMJU" } },
+                            ] },
+                        } } } },
+                    }] } },
+                } } });
+            }
+            if body["browseId"] == "UCartist" {
+                return json!({ "header": { "musicImmersiveHeaderRenderer": {
+                    "startRadioButton": { "buttonRenderer": { "navigationEndpoint": {
+                        "watchEndpoint": { "videoId": "NOMa56y_Was", "playlistId": "RDEMxyz" },
+                    } } },
+                } } });
+            }
+            album_with_library_button(false)
+        });
+        let radio = |context| context_radio(&bridge, context).unwrap();
+        assert_eq!(
+            radio("ytm:album:MPREb_x"),
+            ("RDAMPLOLAK5uy_abc123".into(), "mqgEYRtWMJU".into())
+        );
+        assert_eq!(
+            radio("ytm:playlist:VLPLx"),
+            ("RDAMPLPLx".into(), "mqgEYRtWMJU".into())
+        );
+        assert_eq!(
+            sent.lock().unwrap().last().unwrap().1,
+            json!({ "playlistId": "RDAMPLPLx", "params": "wAEB", "isAudioOnly": true })
+        );
+        assert_eq!(
+            radio("ytm:artist:UCartist"),
+            ("RDEMxyz".into(), "NOMa56y_Was".into())
+        );
+        assert!(context_radio(&bridge, "spotify:album:x").is_err());
     }
 
     fn playlist_rows(range: std::ops::Range<usize>) -> Vec<Value> {
