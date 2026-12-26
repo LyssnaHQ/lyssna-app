@@ -505,6 +505,9 @@ pub enum InboundMessage {
     StoreState {
         #[serde(default)]
         queue: YtmQueueSnapshot,
+        /// The song `like_status` and `like_count` are about.
+        #[serde(default, rename = "videoId")]
+        video_id: String,
         #[serde(default, rename = "likeStatus")]
         like_status: YtmLikeStatus,
         #[serde(default, rename = "likeCount")]

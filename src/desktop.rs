@@ -1510,6 +1510,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                 }
                 crate::providers::ytm::YtmBridgeEvent::StoreChanged {
                     queue,
+                    video_id,
                     like_status,
                     like_count,
                     volume,
@@ -1570,11 +1571,17 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 );
                             }
                         }
+                        // The rating can arrive before the song it is about becomes
+                        // the playing one, or while a Spotify song plays.
+                        let rated = snapshot.playback.item.as_ref().filter(|track| {
+                            crate::providers::strip_ytm_track_uri(&track.uri)
+                                == Some(video_id.as_str())
+                        });
                         // Only hydrate positive Like state passively; never emit `saved: false`
                         // from an unhydrated overlay default (which would remove tracks from an
                         // open Liked Songs list when played).
                         if like_status == crate::providers::ytm::YtmLikeStatus::Like
-                            && let Some(track) = snapshot.playback.item.as_ref()
+                            && let Some(track) = rated
                         {
                             let _ = app.emit(
                                 "lyssna",
@@ -1582,7 +1589,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             );
                         }
                         if like_status == crate::providers::ytm::YtmLikeStatus::Dislike
-                            && let Some(track) = snapshot.playback.item.as_ref()
+                            && let Some(track) = rated
                         {
                             let _ = app.emit(
                                 "lyssna",
@@ -1590,7 +1597,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             );
                         }
                         if let Some(likes) = like_count.filter(|&v| v > 0)
-                            && let Some(track) = snapshot.playback.item.as_ref()
+                            && let Some(track) = rated
                         {
                             emit_ytm_single_fact(&app, &track.uri, None, Some(likes));
                         }

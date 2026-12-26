@@ -1444,6 +1444,7 @@
             repeatMode: state.queue?.repeatMode || "NONE",
             shuffleEnabled: Boolean(state.queue?.shuffleEnabled),
           },
+          videoId,
           likeStatus,
           likeCount,
           volume,
