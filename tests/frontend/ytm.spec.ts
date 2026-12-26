@@ -358,9 +358,17 @@ test("YouTube Music videos turn off in Now playing and on the lyrics page", asyn
   const video = page.locator(".youtube-embed");
   await expect(video).toHaveCount(1);
 
-  await page.getByRole("button", { name: "Turn off videos" }).click();
+  await page.getByRole("button", { name: "Open lyrics" }).click();
+  await expect(page.locator(".lyrics-page.has-video")).toBeVisible();
+  // The toolbar shows while the pointer is over it.
+  await page.locator(".lyrics-toolbar").hover({ force: true });
+  const toggle = page
+    .getByRole("toolbar", { name: "Lyrics" })
+    .getByRole("button", { name: "Music videos" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(video).toHaveCount(0);
-  await expect(page.locator(".now-playing .now-artwork")).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -372,11 +380,10 @@ test("YouTube Music videos turn off in Now playing and on the lyrics page", asyn
     )
     .toBe(true);
 
-  await page.getByRole("button", { name: "Open lyrics" }).click();
   await expect(page.locator(".lyrics-page")).toBeVisible();
   await expect(page.locator(".lyrics-page.has-video")).toHaveCount(0);
-  await expect(video).toHaveCount(0);
+  await expect(page.locator(".now-playing .now-artwork")).toBeVisible();
 
-  await page.getByRole("button", { name: "Turn on videos" }).click();
+  await toggle.click();
   await expect(page.locator(".lyrics-page.has-video")).toBeVisible();
 });

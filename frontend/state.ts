@@ -179,6 +179,7 @@ export const emptyState: AppState = {
     theme: "dark",
     canvas_lyrics: true,
     ytm_music_videos: true,
+    ytm_video_button: true,
     animated_covers: true,
     animated_covers_in_cover: false,
     npv_ambience: true,

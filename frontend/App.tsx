@@ -88,9 +88,10 @@ import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout, slideSidePanel } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
 import { controlSongVideo, useSongVideo } from "./song-video";
-import { youtubeEmbedId } from "./youtube-embed";
+import { withVideoSetting } from "./youtube-embed";
 import {
   LyricsToggles,
+  YtmVideoToggle,
   RefreshLyrics,
   usePinnedEffects,
   useSourcePicker,
@@ -443,12 +444,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   // In video mode a Spotify song shows its music video, uses its duration and
   // native audio clock, and shifts lyrics to YouTube Music's offset.
   const state = useMemo(() => {
-    if (!songVideoUrl)
-      return rawState.settings.ytm_music_videos === false &&
-        rawState.playback.item?.uri.startsWith("ytm:") &&
-        youtubeEmbedId(rawState.canvas_url)
-        ? { ...rawState, canvas_url: undefined }
-        : rawState;
+    if (!songVideoUrl) return withVideoSetting(rawState);
     const item =
       rawState.playback.item && songVideoDuration > 0
         ? { ...rawState.playback.item, duration_ms: songVideoDuration }
@@ -5331,6 +5327,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       )
                     }
                   />
+                  <YtmVideoToggle
+                    uri={playingUri}
+                    settings={state.settings}
+                    onSettings={updateSettings}
+                  />
                   {pinnedEffects.buttons}
                   <span className="toolbar-divider" aria-hidden="true" />
                   {sourcePicker.button}
@@ -6919,7 +6920,6 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 onQueue={() => setPanel("queue")}
                 onFollow={follow}
                 onSave={save}
-                onYtmVideos={(on) => updateSettings({ ytm_music_videos: on })}
                 foldLyrics={center === "ttml"}
                 showLyricsPreview={
                   center !== "lyrics" &&

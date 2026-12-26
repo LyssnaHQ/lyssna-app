@@ -7,6 +7,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { AppState } from "./state";
 
 const EMBED_PREFIX = "https://www.youtube-nocookie.com/embed/";
 const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
@@ -102,6 +103,16 @@ export function youtubeEmbedId(url: string | undefined): string | undefined {
   if (!/^[A-Za-z0-9_-]{8,20}$/.test(id)) return undefined;
   if (url.endsWith("#live")) liveIds.add(id);
   return id;
+}
+
+/** The state with a YouTube Music song's video taken out, where videos are
+ *  off. The cover shows in its place. */
+export function withVideoSetting(state: AppState): AppState {
+  return state.settings.ytm_music_videos === false &&
+    state.playback.item?.uri.startsWith("ytm:") &&
+    youtubeEmbedId(state.canvas_url)
+    ? { ...state, canvas_url: undefined }
+    : state;
 }
 
 /** One embed for the playing song, moved between views instead of reloaded. */

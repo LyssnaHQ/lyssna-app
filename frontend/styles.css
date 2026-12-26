@@ -4848,6 +4848,11 @@ small {
     translate: 2px 0;
   }
   .lyrics-toolbar:not(.reduce-motion *)
+    [data-icon="ytm_music_videos"]:is(:hover, :focus-visible)
+    .part-lens {
+    translate: 1.5px 0;
+  }
+  .lyrics-toolbar:not(.reduce-motion *)
     [data-icon="source"]:is(:hover, :focus-visible)
     .part-note {
     translate: 0 -2px;

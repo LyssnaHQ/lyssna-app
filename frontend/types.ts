@@ -202,6 +202,8 @@ export interface Settings {
   canvas_lyrics?: boolean;
   /** YouTube Music songs show their music video in place of the cover. */
   ytm_music_videos?: boolean;
+  /** The lyrics toolbar carries that switch while a YouTube Music song plays. */
+  ytm_video_button?: boolean;
   animated_covers?: boolean;
   /** Play animated covers in the cover, never in place of a Canvas. */
   animated_covers_in_cover?: boolean;

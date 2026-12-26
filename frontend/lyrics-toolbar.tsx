@@ -16,6 +16,7 @@ import {
   SourceIcon,
   SwapSidesIcon,
   TranslateIcon,
+  VideoIcon,
   WordSyncIcon,
 } from "./toolbar-icons";
 import type { Settings } from "./types";
@@ -63,6 +64,33 @@ export function LyricsToggles({
       </button>
     );
   });
+}
+
+/** Turns music videos off and on. It is pinned from the start, and shows only
+ *  while a YouTube Music song plays. */
+export function YtmVideoToggle({
+  uri,
+  settings,
+  onSettings,
+}: {
+  uri: string | undefined;
+  settings: Settings;
+  onSettings: Update;
+}) {
+  if (!uri?.startsWith("ytm:") || settings.ytm_video_button === false)
+    return null;
+  const on = settings.ytm_music_videos !== false;
+  return (
+    <button
+      className={`icon-button ${on ? "active" : ""}`}
+      data-icon="ytm_music_videos"
+      title="Music videos"
+      aria-pressed={on}
+      onClick={() => onSettings({ ytm_music_videos: !on })}
+    >
+      <VideoIcon />
+    </button>
+  );
 }
 
 /** The effects pinned in Settings. The list a picker opens is separate: it

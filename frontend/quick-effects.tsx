@@ -58,6 +58,30 @@ export function PinButton({
   const pins = settings.pinned_lyric_effects ?? [];
   const pinned = pins.includes(id);
   return (
+    <PinToggle
+      label={label}
+      pinned={pinned}
+      onChange={(on) =>
+        onSettings({
+          pinned_lyric_effects: on
+            ? [...pins, id]
+            : pins.filter((pin) => pin !== id),
+        })
+      }
+    />
+  );
+}
+
+export function PinToggle({
+  label,
+  pinned,
+  onChange,
+}: {
+  label: string;
+  pinned: boolean;
+  onChange: (pinned: boolean) => void;
+}) {
+  return (
     <button
       className={`icon-button setting-pin ${pinned ? "active" : ""}`}
       type="button"
@@ -66,11 +90,7 @@ export function PinButton({
       aria-pressed={pinned}
       onClick={(event) => {
         popPin(event.currentTarget);
-        onSettings({
-          pinned_lyric_effects: pinned
-            ? pins.filter((pin) => pin !== id)
-            : [...pins, id],
-        });
+        onChange(!pinned);
       }}
     >
       <Pin size={14} />

@@ -3720,24 +3720,6 @@ function SongVideoSwitch() {
   );
 }
 
-/** Turns YouTube Music songs' videos on or off, here and on the lyrics page. */
-function YtmVideoSwitch({
-  on,
-  onChange,
-}: {
-  on: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <div className="song-video-switch">
-      <button className="song-video-button" onClick={() => onChange(!on)}>
-        {on ? <ImageIcon size={16} /> : <Clapperboard size={16} />}
-        {on ? "Turn off videos" : "Turn on videos"}
-      </button>
-    </div>
-  );
-}
-
 function SyncedEmbed({
   id,
   poster,
@@ -3860,7 +3842,6 @@ export function NowPlaying({
   onQueue,
   onFollow,
   onSave,
-  onYtmVideos,
   showLyricsPreview,
   foldLyrics,
   canvasInLyrics = false,
@@ -3871,7 +3852,6 @@ export function NowPlaying({
   onQueue: () => void;
   onFollow: (artist: Artist) => void;
   onSave: (track: Track) => void;
-  onYtmVideos: (on: boolean) => void;
   showLyricsPreview: boolean;
   foldLyrics?: boolean;
   canvasInLyrics?: boolean;
@@ -4068,12 +4048,6 @@ export function NowPlaying({
             </div>
             {!track.uri.startsWith("ytm:") && !track.is_local && (
               <SongVideoSwitch />
-            )}
-            {track.uri.startsWith("ytm:") && (
-              <YtmVideoSwitch
-                on={state.settings.ytm_music_videos !== false}
-                onChange={onYtmVideos}
-              />
             )}
             {showLyricsPreview &&
               state.lyrics &&

@@ -116,6 +116,14 @@ export const FontIcon = () => (
   </Icon>
 );
 
+/** A camera; its lens pans on hover. */
+export const VideoIcon = () => (
+  <Icon name="video">
+    <path className="part-lens" d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 10.5" />
+    <rect x="2" y="6" width="14" height="12" rx="2" />
+  </Icon>
+);
+
 export const LanguageIcon = () => (
   <Icon name="language" strokeWidth={1.8}>
     <circle cx="12" cy="12" r="10" />
