@@ -7017,7 +7017,10 @@ async fn track_onsets(
                 crate::waveform::with_pcm!(&pcm, |stereo| crate::waveform::pcm_onsets(stereo))
             }
             (None, Some((bridge, video_id))) => {
-                let (mono, rate) = ytm_pcm(&bridge, &video_id)?;
+                // The player holds what it has buffered, and only of songs
+                // played lately.
+                let (mono, rate) = ytm_pcm(&bridge, &video_id)
+                    .context("Play this song for a few seconds, then find its BPM")?;
                 (
                     crate::beat::onsets(&mono, rate),
                     crate::beat::read_ms(&mono, rate),
