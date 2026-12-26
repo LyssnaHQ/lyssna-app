@@ -1809,7 +1809,7 @@ pub fn add_playlist_videos(
         .collect();
     bridge
         .innertube(
-            "/youtubei/v1/playlist/edit_playlist",
+            "/youtubei/v1/browse/edit_playlist",
             json!({ "playlistId": raw, "actions": actions }),
         )
         .context("Failed to add songs to YouTube Music playlist")?;
@@ -1935,7 +1935,7 @@ pub fn remove_playlist_video(
         found.context("Could not find that song inside the YouTube Music playlist")?;
     bridge
         .innertube(
-            "/youtubei/v1/playlist/edit_playlist",
+            "/youtubei/v1/browse/edit_playlist",
             json!({
                 "playlistId": raw,
                 "actions": [{
@@ -2040,7 +2040,7 @@ pub fn move_playlist_video(
     let action = move_action(songs, video_id, from, to)?;
     bridge
         .innertube(
-            "/youtubei/v1/playlist/edit_playlist",
+            "/youtubei/v1/browse/edit_playlist",
             json!({ "playlistId": raw, "actions": [action] }),
         )
         .context("Failed to move the song in the YouTube Music playlist")?;
@@ -2082,7 +2082,7 @@ pub fn edit_playlist_metadata(
     let raw = normalize_playlist_id(raw_playlist_id);
     bridge
         .innertube(
-            "/youtubei/v1/playlist/edit_playlist",
+            "/youtubei/v1/browse/edit_playlist",
             json!({
                 "playlistId": raw,
                 "actions": [
