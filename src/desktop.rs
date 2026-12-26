@@ -6866,31 +6866,13 @@ async fn track_spectrogram(
     if let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) {
         let bridge = state.0.ytm_bridge.clone();
         return tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>> {
-            use base64::Engine as _;
             let voice = scales.pitch == crate::waveform::PitchScale::Voice;
             let starts_ms = if voice {
                 (from_ms - crate::waveform::VOICE_LEAD_MS).max(0.0)
             } else {
                 from_ms
             };
-            let value = bridge.rpc(
-                "getTrackPcmSlice",
-                json!({ "videoId": video_id, "fromMs": starts_ms, "toMs": to_ms }),
-                Duration::from_secs(30),
-            )?;
-            let b64 = value
-                .get("pcmBase64")
-                .and_then(Value::as_str)
-                .context("YouTube Music spectrogram audio slice unavailable")?;
-            let raw = base64::engine::general_purpose::STANDARD
-                .decode(b64)
-                .context("Invalid YouTube Music audio slice")?;
-            let mono: Vec<f32> = raw
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
-                .collect();
+            let (mono, _) = ytm_pcm_slice(&bridge, &video_id, starts_ms, to_ms)?;
             let audio = if voice {
                 crate::waveform::TileAudio::Voice(crate::waveform::VoiceAudio::of_mono(
                     mono, starts_ms, from_ms, to_ms,
@@ -6952,6 +6934,57 @@ async fn video_meters(
 fn clear_video_meters() {
     crate::audio::clear_external_meters();
 }
+/// Part of a YouTube Music song's audio, as one channel, and its sample rate.
+/// The player hands over at most 60 seconds at a time.
+fn ytm_pcm_slice(
+    bridge: &crate::providers::ytm::YtmBridge,
+    video_id: &str,
+    from_ms: f64,
+    to_ms: f64,
+) -> Result<(Vec<f32>, u32)> {
+    use base64::Engine;
+    let value = bridge.rpc(
+        "getTrackPcmSlice",
+        json!({ "videoId": video_id, "fromMs": from_ms, "toMs": to_ms }),
+        Duration::from_secs(30),
+    )?;
+    let b64 = value
+        .get("pcmBase64")
+        .and_then(Value::as_str)
+        .context("YouTube Music's audio is unavailable")?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .context("Invalid YouTube Music audio slice")?;
+    let mono = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
+        .collect();
+    let rate = value
+        .get("sampleRate")
+        .and_then(Value::as_f64)
+        .filter(|rate| *rate >= 1.0)
+        .map_or(44_100, |rate| rate.round() as u32);
+    Ok((mono, rate))
+}
+/// A YouTube Music song's audio from the start, as much as Find BPM reads.
+fn ytm_pcm(bridge: &crate::providers::ytm::YtmBridge, video_id: &str) -> Result<(Vec<f32>, u32)> {
+    const SLICE_SECONDS: usize = 60;
+    let (mut mono, mut rate) = (Vec::new(), 44_100);
+    for from in (0..crate::beat::LONGEST_SECONDS).step_by(SLICE_SECONDS) {
+        let to = from + SLICE_SECONDS;
+        let (slice, slice_rate) =
+            ytm_pcm_slice(bridge, video_id, from as f64 * 1000.0, to as f64 * 1000.0)?;
+        rate = slice_rate;
+        let ended = slice.len() < SLICE_SECONDS * rate as usize;
+        mono.extend(slice);
+        if ended {
+            break;
+        }
+    }
+    Ok((mono, rate))
+}
 /// Note onsets for the TTML Creator's Find BPM.
 #[tauri::command]
 async fn track_onsets(
@@ -6963,16 +6996,22 @@ async fn track_onsets(
         .map(|id| state.0.creator_files.pcm(id))
         .transpose()
         .map_err(error)?;
-    if file.is_none() && crate::providers::strip_ytm_track_uri(&uri).is_some() {
-        return Err("Find BPM isn't available for YouTube Music songs yet".into());
-    }
+    let ytm = crate::providers::strip_ytm_track_uri(&uri)
+        .map(|video_id| (state.0.ytm_bridge.clone(), video_id.to_owned()));
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (onsets, audio_ms) = match file {
-            Some(pcm) => {
+        let (onsets, audio_ms) = match (file, ytm) {
+            (Some(pcm), _) => {
                 crate::waveform::with_pcm!(&pcm, |stereo| crate::waveform::pcm_onsets(stereo))
             }
-            None => on_session(&controls, |session| {
+            (None, Some((bridge, video_id))) => {
+                let (mono, rate) = ytm_pcm(&bridge, &video_id)?;
+                (
+                    crate::beat::onsets(&mono, rate),
+                    crate::beat::read_ms(&mono, rate),
+                )
+            }
+            (None, None) => on_session(&controls, |session| {
                 crate::waveform::track_onsets(session, &uri)
             })?,
         };
@@ -14065,6 +14104,51 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_bpm_reads_a_whole_youtube_music_song_in_slices() {
+        use base64::Engine;
+        const RATE: usize = 8_000;
+        let bridge = crate::providers::ytm::YtmBridge::new();
+        let host = bridge.clone();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        // A 90 second song that clicks twice a second.
+        bridge.attach_transport(Arc::new(move |payload: String| {
+            let request: Value = serde_json::from_str(&payload)?;
+            let frame = |key: &str| {
+                let ms = request["params"][key].as_f64().unwrap() as usize;
+                (ms * RATE / 1000).min(90 * RATE)
+            };
+            let (from, to) = (frame("fromMs"), frame("toMs"));
+            log.lock().unwrap().push((from / RATE, to / RATE));
+            let pcm: Vec<u8> = (from..to)
+                .map(|at| if at % (RATE / 2) < 80 { 20_000i16 } else { 0 })
+                .flat_map(i16::to_le_bytes)
+                .collect();
+            let response = json!({
+                "type": "rpcResponse",
+                "id": request["id"],
+                "ok": true,
+                "data": {
+                    "pcmBase64": base64::engine::general_purpose::STANDARD.encode(pcm),
+                    "sampleRate": RATE,
+                },
+            });
+            host.on_message("https://music.youtube.com/", &response.to_string());
+            Ok(())
+        }));
+        let (mono, rate) = ytm_pcm(&bridge, "dQw4w9WgXcQ").unwrap();
+        assert_eq!(*asked.lock().unwrap(), [(0, 60), (60, 90)]);
+        assert_eq!(crate::beat::read_ms(&mono, rate), 90_000);
+        let onsets = crate::beat::onsets(&mono, rate);
+        assert!(onsets.len() > 150, "{} onsets", onsets.len());
+        assert!(
+            onsets
+                .windows(2)
+                .all(|pair| (pair[1].at - pair[0].at - 500.0).abs() < 25.0)
+        );
+    }
 
     #[test]
     fn ytm_startup_retries_failed_and_empty_playlist_responses() {

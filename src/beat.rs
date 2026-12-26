@@ -2,7 +2,7 @@
 //! The tempo itself is fitted in the Creator from these.
 
 /// Longest stretch of a song read for onsets.
-const LONGEST_SECONDS: usize = 10 * 60;
+pub const LONGEST_SECONDS: usize = 10 * 60;
 
 /// One rise in level: when, in milliseconds, and how strong.
 #[derive(Clone, Copy, Debug, PartialEq)]
