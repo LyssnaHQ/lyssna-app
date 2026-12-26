@@ -1,5 +1,11 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { SOFTWARE_CHROMIUM_ARGS } from "../../playwright.config";
 import { emptyState } from "../../frontend/state";
 import type { BrowseInfo, Track } from "../../frontend/types";
 
@@ -20,6 +26,19 @@ const track: Track = {
   duration_ms: 180_000,
   is_local: false,
 };
+
+// A page painted by the CPU, for tests that compare screenshots pixel by
+// pixel. A graphics card dithers the same picture differently each time.
+const test = base.extend<{ softwarePage: Page }>({
+  softwarePage: async ({ playwright, browserName, baseURL, viewport }, use) => {
+    const browser = await playwright[browserName].launch({
+      args: SOFTWARE_CHROMIUM_ARGS,
+    });
+    await use(await browser.newPage({ baseURL, viewport }));
+    await browser.close();
+  },
+});
+
 test("Download behaves like Spotify's: progress, stop, green, remove", async ({
   page,
 }) => {
@@ -1051,6 +1070,19 @@ async function wakeToolbar(page: Page) {
   await page.mouse.move(at[0] - 5, at[1]);
   await page.mouse.move(...at);
 }
+/** Clicks a lyrics toolbar button. The toolbar hides soon after the pointer
+ *  stops and stays while the pointer is on it, so get there first. */
+async function clickLyricsTool(page: Page, tool: string | Locator) {
+  const button =
+    typeof tool === "string"
+      ? page.locator(".lyrics-toolbar").getByTitle(tool, { exact: true })
+      : tool;
+  await expect(async () => {
+    await wakeToolbar(page);
+    await button.hover({ timeout: 600 });
+  }).toPass();
+  await button.click();
+}
 /** Opens the Lyssna settings window, unless it is open, on a tab. */
 async function openSettings(page: Page, tab = "General") {
   const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
@@ -1062,6 +1094,12 @@ async function openSettings(page: Page, tab = "General") {
   }
   await page.getByRole("tab", { name: tab, exact: true }).click();
 }
+/** The first 50 songs are listed. The rest of the list follows by itself, so
+ *  an exact count would only hold until the next page arrives. */
+async function firstPageLoaded(page: Page) {
+  await expect(page.locator(".track-row").nth(49)).toBeAttached();
+}
+
 async function startClient(
   page: Page,
   initialRoute = "liked",
@@ -1955,7 +1993,7 @@ async function startClient(
       page.getByRole("heading", { name: "Daily Mixes", exact: true }),
     ).toBeVisible();
   else if (!initialRoute.startsWith("discography:"))
-    await expect(page.locator(".track-row")).toHaveCount(50);
+    await firstPageLoaded(page);
 }
 
 /** The player's DJ button only shows while a DJ session is playing. */
@@ -3950,7 +3988,7 @@ test("big lists show their exact total length", async ({ page }) => {
   await page
     .getByRole("button", { name: "Open Daily Mix 1", exact: true })
     .click();
-  await expect(page.locator(".track-row")).toHaveCount(50);
+  await firstPageLoaded(page);
   await page.evaluate(() => {
     const request = (window as any).__clientTest.commands
       .filter((request: any) => request.command === "browse")
@@ -3988,7 +4026,7 @@ test("Daily Mix navigation retains title, artwork and description", async ({
     "src",
     "https://artwork.example.test/cover.svg",
   );
-  await expect(page.locator(".track-row")).toHaveCount(50);
+  await firstPageLoaded(page);
   await page.evaluate(() => {
     const request = (window as any).__clientTest.commands
       .filter((request: any) => request.command === "browse")
@@ -6378,7 +6416,11 @@ test("sung words and section singer names glow in each singer's colour", async (
   await expect(activeWords.nth(0)).toHaveCSS("transition-duration", "0.15s");
   await expect
     .poll(() =>
-      activeWords.nth(0).evaluate((el) => getComputedStyle(el).filter),
+      // The whole line shares one halo in its singer's colour.
+      lines
+        .nth(1)
+        .locator(".lyric-main")
+        .evaluate((el) => getComputedStyle(el).filter),
     )
     .toMatch(/rgba\(199, 155, 255, 0\.[456]/);
   const unsungFilter = await activeWords
@@ -6516,10 +6558,7 @@ test("fullscreen moves lyrics right and Escape restores normal layout", async ({
   );
   const flow = page.locator(".lyrics-page .lyric-scroll"),
     before = (await flow.boundingBox())!.x;
-  await page
-    .getByTitle(/screen/i)
-    .first()
-    .click();
+  await clickLyricsTool(page, "Full screen");
   await expect(page.locator(".application")).toHaveClass(/immersive/);
   // The backend switches full screen, so a maximized window is not first
   // restored to its smaller size by the page.
@@ -7684,10 +7723,7 @@ test("compact lyrics centre the title and artists against cover and Canvas thumb
 }) => {
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Compact lyrics", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Compact lyrics");
   const alignment = () =>
     page.evaluate(() => {
       const root = document.querySelector(".lyrics-page")!;
@@ -8919,8 +8955,9 @@ test("Highlighter inks each floating word in Space Gravity", async ({
   await expect(
     page.locator(".gravity-word").nth(1).locator(".highlighter-stroke"),
   ).toHaveCount(0);
-  // Lead words drop the pen tip; the connecting lines carry the pen on.
-  await expect(word.locator(".highlighter-tip")).toBeHidden();
+  // A floating word keeps its own ink, pen tip included, over the lines that
+  // join it to the next.
+  await expect(word.locator(".highlighter-tip")).toBeVisible();
 });
 
 test("Space Gravity sets its word density and keeps the visualiser low", async ({
@@ -9466,11 +9503,7 @@ test("romanization shows under each line by default and in place in the preview"
 }) => {
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page.locator(".lyrics-page").dispatchEvent("mousemove");
-  await page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Romanization", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Romanization");
   await page.evaluate((uri) => {
     const line = (text: string, start_ms: number) => ({
       text,
@@ -9601,11 +9634,7 @@ test("turning romanization on keeps the lyrics in place", async ({ page }) => {
       return same && now > 0;
     })
     .toBe(true);
-  await page.locator(".lyrics-page").dispatchEvent("mousemove");
-  await page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Romanization", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Romanization");
   await expect(page.locator(".lyrics-page .lyric-main").first()).toContainText(
     "Saranghaeyo",
   );
@@ -9627,12 +9656,7 @@ test("lyrics toolbar toggles romanization, word sync and layout", async ({
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
   const toolbar = page.getByRole("toolbar", { name: "Lyrics" });
-  // The toolbar fades out until the pointer moves over the lyrics.
-  const tap = (target: Locator) =>
-    expect(async () => {
-      await page.locator(".lyrics-page").dispatchEvent("mousemove");
-      await target.click({ timeout: 600 });
-    }).toPass();
+  const tap = (target: Locator) => clickLyricsTool(page, target);
   await expect(toolbar.getByTitle("Close lyrics")).toHaveCount(0);
   const saved = (key: string) =>
     page.evaluate(
@@ -9841,10 +9865,7 @@ test("word sync splits merged Apple Music words and says so", async ({
   const source = page.locator(".lyrics-page .lyric-source");
   await expect(source).toContainText("Apple Music");
   await expect(source).not.toContainText("extra splits");
-  await page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Experimental word sync", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Experimental word sync");
   await expect(source).toContainText("Apple Music (+ extra splits)");
 });
 
@@ -10815,7 +10836,7 @@ async function startFolderDeletionClient(page: Page) {
 }
 
 test("Liquid Glass combines shading without changing backdrop pixels", async ({
-  page,
+  softwarePage: page,
 }) => {
   await startClient(page, "home");
   await page.evaluate(
@@ -11802,6 +11823,8 @@ test("songs select like Spotify: Ctrl, Shift, Ctrl+A, right-click and Escape", a
 }) => {
   await startClient(page);
   const rows = page.locator(".track-row");
+  // Ctrl+A takes the songs listed so far, so wait for all of them.
+  await expect(rows).toHaveCount(150);
   const chosen = page.locator(".track-row.selected");
   // A click on the row's blank space selects it alone.
   await rows.nth(0).click({ position: { x: 400, y: 4 } });
@@ -11908,11 +11931,7 @@ test("Bulk Load saves named songs and matches the rest by search", async ({
     { track, found, live },
   );
   await page.getByTitle("Lyrics", { exact: true }).click();
-  // The lyrics toolbar fades out until the pointer moves over the lyrics.
-  await expect(async () => {
-    await page.locator(".lyrics-page").dispatchEvent("mousemove");
-    await page.getByTitle("Load TTML", { exact: true }).click({ timeout: 600 });
-  }).toPass();
+  await clickLyricsTool(page, "Load TTML");
   const dialog = page.getByRole("dialog", { name: "Load TTML" });
   await expect(dialog.getByRole("button", { name: "Bulk Load" })).toBeVisible();
   const ttml = '<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>';
@@ -12001,11 +12020,7 @@ test("saved lyrics that can't be read say so and can be retried", async ({
     (window as any).__clientTest.savedLyricsError = "Disk unavailable";
   });
   await page.getByTitle("Lyrics", { exact: true }).click();
-  // The lyrics toolbar fades out until the pointer moves over the lyrics.
-  await expect(async () => {
-    await page.locator(".lyrics-page").dispatchEvent("mousemove");
-    await page.getByTitle("Load TTML", { exact: true }).click({ timeout: 600 });
-  }).toPass();
+  await clickLyricsTool(page, "Load TTML");
   await page.getByRole("button", { name: "TTML Database" }).click();
   const dialog = page.getByRole("dialog", { name: "TTML Database" });
   await expect(dialog).toHaveAttribute("aria-modal", "true");
@@ -12022,8 +12037,7 @@ test("Load TTML offers its load modes, reset and saved lyrics", async ({
 }) => {
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   const dialog = page.getByRole("dialog", { name: "Load TTML" });
   await expect(dialog).toContainText("For: Timing test");
   // The title sits level with the close button.
@@ -12069,8 +12083,7 @@ test("Load TTML offers its load modes, reset and saved lyrics", async ({
   await page.evaluate(
     () => ((window as any).__lyssnaAccount = { role: "user" }),
   );
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   await expect(submit).toBeDisabled();
   await expect(submit).toContainText("Only Uploaders and above");
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -12091,8 +12104,7 @@ test("Load TTML offers its load modes, reset and saved lyrics", async ({
       },
     });
   }, track.uri);
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   await expect(submit).toBeEnabled();
   const submitChooser = page.waitForEvent("filechooser");
   await submit.click();
@@ -12108,8 +12120,7 @@ test("Load TTML offers its load modes, reset and saved lyrics", async ({
   await expect(
     page.getByText("Timing test is waiting for review on Lyssna."),
   ).toBeVisible();
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   const last = (command: string) =>
     page.evaluate(
       (command) =>
@@ -12141,8 +12152,7 @@ test("Load TTML offers its load modes, reset and saved lyrics", async ({
     });
   await expect(dialog).toHaveCount(0);
 
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   await dialog.getByRole("button", { name: "TTML Database" }).click();
   const database = page.getByRole("dialog", { name: "TTML Database" });
   await expect(database).toContainText("No saved lyrics yet");
@@ -12173,8 +12183,7 @@ test("Load TTML offers its load modes, reset and saved lyrics", async ({
   await page.evaluate(() =>
     document.querySelector(".application")!.classList.add("liquid-glass"),
   );
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   // Glass: a translucent sheet over a backdrop that dims without blurring,
   // so the ambience shows through.
   await expect(page.locator(".load-ttml-backdrop")).toHaveCSS(
@@ -12822,10 +12831,7 @@ test("lyrics toolbar sits over the cover art and follows it when flipped", async
       return transition;
     };
   });
-  await page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Artwork on the right", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Artwork on the right");
   expect(
     await page.evaluate(() => Promise.all((window as any).__transitions)),
   ).toEqual(["ran"]);
@@ -12921,7 +12927,7 @@ test("TTML Database lists covers and plays, downloads and filters saved lyrics",
     ];
   });
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   await page
     .getByRole("dialog", { name: "Load TTML" })
     .getByRole("button", { name: "TTML Database" })
@@ -12973,10 +12979,7 @@ test("compact lyrics run the toolbar down the right edge", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Compact lyrics", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Compact lyrics");
   const layout = () =>
     page.evaluate(() => {
       const box = (selector: string) =>
@@ -13017,7 +13020,8 @@ test("lyrics toolbar fades in on pointer movement and out a second later", async
   await page.setViewportSize({ width: 1600, height: 1000 });
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
-  const toolbar = page.getByRole("toolbar", { name: "Lyrics" });
+  // By class: a role locator stops finding the toolbar once it is hidden.
+  const toolbar = page.locator(".lyrics-toolbar");
   const lyrics = page.locator(".lyrics-page");
   const opacity = () =>
     toolbar.evaluate((element) => Number(getComputedStyle(element).opacity));
@@ -13028,6 +13032,7 @@ test("lyrics toolbar fades in on pointer movement and out a second later", async
   // Still pointer: it fades after a second.
   await expect.poll(opacity, { timeout: 4000 }).toBe(0);
   // Resting on the toolbar keeps it, darkened but still see-through.
+  await wakeToolbar(page);
   await toolbar.hover();
   await expect.poll(opacity).toBe(1);
   await page.waitForTimeout(1300);
@@ -13761,14 +13766,22 @@ test("panels use a hover-only overlay scrollbar that takes no space", async ({
   ).toBe(0);
   await page.mouse.move(5, 5);
   await expect(bar).toHaveCSS("opacity", "0");
-  await page.locator(".now-playing").hover({ position: { x: 40, y: 200 } });
+  // Away from the bar's side it stays hidden; it shows within 280px of it.
+  const panel = (await page.locator(".now-playing").boundingBox())!;
+  await page.mouse.move(panel.x + 10, panel.y + 200);
+  await page.waitForTimeout(300);
+  await expect(bar).toHaveCSS("opacity", "0");
+  await page.mouse.move(panel.x + panel.width - 100, panel.y + 200);
   await expect(bar).toHaveCSS("opacity", "1");
-  const thumb = bar.locator(".overlay-scrollbar-thumb");
-  const box = (await thumb.boundingBox())!;
-  expect(box.width).toBe(8);
-  await page.mouse.move(box.x + 4, box.y + 10);
+  expect(
+    await bar.evaluate((rail) =>
+      getComputedStyle(rail).getPropertyValue("--overlay-scroll-thumb-width"),
+    ),
+  ).toBe("5px");
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(box.x + box.width - 8, box.y + 10);
   await page.mouse.down();
-  await page.mouse.move(box.x + 4, box.y + 110, { steps: 5 });
+  await page.mouse.move(box.x + box.width - 8, box.y + 110, { steps: 5 });
   await page.mouse.up();
   expect(
     await scroller.evaluate((element) => element.scrollTop),
@@ -14033,7 +14046,7 @@ test("compact library rows open instead of playing, covers centred", async ({
 });
 
 test("custom font lyric fill covers tall letters at every sweep position", async ({
-  page,
+  softwarePage: page,
 }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await startClient(page);
@@ -14093,7 +14106,32 @@ test("custom font lyric fill covers tall letters at every sweep position", async
     content: ".lyric-paint { padding-block:2em; margin-block:-2em }",
   });
   const expanded = await line.screenshot();
-  expect(before.equals(expanded)).toBe(true);
+  // A taller box moves the sweep's rounding by one level in 255, so compare
+  // decoded pixels: an uncovered glyph edge differs by far more than that.
+  const difference = await page.evaluate(
+    async (shots) => {
+      const [a, b] = await Promise.all(
+        shots.map(async (shot) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${shot}`;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, image.width, image.height);
+        }),
+      );
+      if (a.width !== b.width || a.height !== b.height) return Infinity;
+      return a.data.reduce(
+        (most, value, index) => Math.max(most, Math.abs(value - b.data[index])),
+        0,
+      );
+    },
+    [before.toString("base64"), expanded.toString("base64")],
+  );
+  expect(difference).toBeLessThanOrEqual(1);
 });
 
 for (const failure of ["failed download", "corrupt cache"] as const) {
@@ -14375,7 +14413,14 @@ for (const canvas of [false, true]) {
     const title = section.locator(".lyrics-title");
     await page.mouse.move(900, 300);
     await expect(controls).toHaveCSS("opacity", "1");
-    const awakeTitle = (await title.boundingBox())!;
+    // The title slides up as the controls appear. Measure where it stops.
+    let awakeTitle = (await title.boundingBox())!;
+    await expect(async () => {
+      const last = awakeTitle;
+      await page.waitForTimeout(100);
+      awakeTitle = (await title.boundingBox())!;
+      expect(awakeTitle.y).toBe(last.y);
+    }).toPass({ timeout: 5000 });
     if (canvas) {
       // Lyrics start just inside the Canvas fade, as outside full screen.
       const video = (await section
@@ -14416,17 +14461,12 @@ for (const canvas of [false, true]) {
       expect(Math.abs(elapsed - total)).toBeLessThan(0.5);
     } else {
       // The song details sit just above the docked controls.
+      // The artists are above the title, so the title is next to the dock.
       const artists = (await section.locator(".lyrics-artists").boundingBox())!;
       const dock = (await controls.boundingBox())!;
-      await expect
-        .poll(async () => {
-          const lifted = (await section
-            .locator(".lyrics-artists")
-            .boundingBox())!;
-          return dock.y - (lifted.y + lifted.height);
-        })
-        .toBeLessThan(40);
-      expect(dock.y).toBeGreaterThan(artists.y);
+      expect(awakeTitle.y).toBeGreaterThan(artists.y);
+      expect(dock.y - (awakeTitle.y + awakeTitle.height)).toBeLessThan(40);
+      expect(dock.y).toBeGreaterThan(awakeTitle.y);
     }
     // Solid Spotify-style transport icons, not stroked and filled Lucide
     // shapes that blur into thick outlines when scaled up.
@@ -14759,7 +14799,8 @@ test("a green bar names the other device playing and opens the device list", asy
   await expect(bar).toHaveText("Playing on Lyssna Player");
   await page.keyboard.press("Escape");
   await openSettings(page, "Playback");
-  await page.getByLabel("Play through Spotify Soloist").check();
+  // Turning it on also opens the setup guide in place of Settings.
+  await page.getByLabel("Play through Spotify Soloist").click();
   await expect(bar).toHaveCount(0);
 });
 
@@ -14801,11 +14842,16 @@ test("fullscreen seek clicks while playing send whole milliseconds", async ({
   const seek = page
     .locator(".lyrics-fullscreen-controls")
     .getByRole("slider", { name: "Seek position" });
-  // A press and release without movement fires no change event, so the
-  // seek commits the interpolated song clock, which has fractions.
-  for (let i = 0; i < 5; i++) {
-    await seek.dispatchEvent("pointerdown", { pointerId: 1, isPrimary: true });
-    await seek.dispatchEvent("pointerup", { pointerId: 1, isPrimary: true });
+  // The controls take clicks only while the pointer keeps them up.
+  await expect(page.locator(".application")).toHaveClass(/immersive/);
+  const box = (await seek.boundingBox())!;
+  await page.mouse.move(box.x, box.y - 40);
+  // The song clock has fractions while playing; a seek must not carry them.
+  for (let i = 1; i <= 5; i++) {
+    await page.mouse.click(
+      box.x + box.width * (i / 7) + 0.3,
+      box.y + box.height / 2,
+    );
     await page.waitForTimeout(37);
   }
   const positions: number[] = await page.evaluate(() =>
@@ -14815,7 +14861,7 @@ test("fullscreen seek clicks while playing send whole milliseconds", async ({
       )
       .map((c: any) => c.args.request.positionMs),
   );
-  expect(positions.length).toBeGreaterThan(0);
+  expect(positions.length).toBe(5);
   for (const position of positions)
     expect(Number.isInteger(position)).toBe(true);
 });
@@ -14949,10 +14995,7 @@ test("animator presets import share codes into Custom tuning", async ({
   await page.keyboard.press("F11");
   await expect(page.locator(".application")).toHaveClass(/immersive/);
   await page.mouse.move(900, 300);
-  await page
-    .locator(".lyrics-toolbar")
-    .getByTitle("Lyssna settings", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Lyssna settings");
   await page.getByRole("tab", { name: "Effects", exact: true }).click();
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await expect(panel).toBeVisible();
@@ -15818,7 +15861,7 @@ test("Space Gravity without Canvas floats around the artwork, not over it", asyn
   expect(result.count).toBeGreaterThan(0);
   expect(result.overCover).toBe(0);
   expect(result.overTitle).toBe(0);
-  // Credits read as clearly as the pinned footer beside normal lyrics.
+  // Credits read as clearly as those under normal lyrics.
   const credits = await page.locator(".gravity-credits").evaluate((node) => ({
     size: parseFloat(getComputedStyle(node.querySelector("p")!).fontSize),
     gap: innerHeight - node.getBoundingClientRect().bottom,
@@ -15841,6 +15884,10 @@ test("Space Gravity without Canvas floats around the artwork, not over it", asyn
           .lineHeight,
       };
     });
+  await openSettings(page, "Lyrics");
+  await page
+    .getByLabel("Pinned Lyrics Footer", { exact: true })
+    .selectOption("off");
   const floating = await look(".gravity-credits");
   await openSettings(page, "Effects");
   await page.getByLabel("Space Gravity", { exact: true }).uncheck();
@@ -16111,7 +16158,8 @@ test("sung lyrics paint every glyph to its tips, in any font", async ({
   const rows = page.locator(".row");
   const pixels = async (index: number) => {
     const shot = await rows.nth(index).screenshot();
-    return page.evaluate(async (data) => {
+    // Base64, as listing half a million numbers took seconds per row.
+    const red = await page.evaluate(async (data) => {
       const image = new Image();
       image.src = `data:image/png;base64,${data}`;
       await image.decode();
@@ -16121,8 +16169,17 @@ test("sung lyrics paint every glyph to its tips, in any font", async ({
       const context = canvas.getContext("2d")!;
       context.drawImage(image, 0, 0);
       const values = context.getImageData(0, 0, image.width, image.height).data;
-      return Array.from({ length: values.length / 4 }, (_, i) => values[i * 4]);
+      const bytes = new Uint8Array(values.length / 4).map(
+        (_, i) => values[i * 4],
+      );
+      const reader = new FileReader();
+      await new Promise((resolve) => {
+        reader.onload = resolve;
+        reader.readAsDataURL(new Blob([bytes]));
+      });
+      return String(reader.result).split(",")[1];
     }, shot.toString("base64"));
+    return [...Buffer.from(red, "base64")];
   };
   for (let font = 0; font < fonts.length; font += 1) {
     const [solid, sung, unsung] = await Promise.all(
@@ -17311,7 +17368,11 @@ test("full screen can keep the time or controls up while idle", async ({
   const title = (await section.locator(".lyrics-title").boundingBox())!;
   expect(seekBox.y).toBeGreaterThan(cover.y + cover.height);
   expect(seekBox.y + seekBox.height).toBeLessThan(title.y);
-  await seek.hover();
+  // Idle controls take no pointer events, which locator.hover() waits for.
+  await page.mouse.move(
+    seekBox.x + seekBox.width / 2,
+    seekBox.y + seekBox.height / 2,
+  );
   await page.waitForTimeout(400);
   expect(
     Math.abs((await seek.boundingBox())!.height - seekBox.height),
@@ -17355,19 +17416,19 @@ test("compact full screen centres its controls and drops the time bar when idle"
     .selectOption("right");
   await page.keyboard.press("Escape");
   await showLyrics(page);
-  await page
-    .locator(".lyrics-toolbar")
-    .getByTitle("Compact lyrics", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Compact lyrics");
   await page.keyboard.press("F11");
   await expect(page.locator(".application")).toHaveClass(/immersive/);
   const section = page.locator(".lyrics-page.narrow");
   const play = section.getByRole("button", { name: "Play", exact: true });
   const seek = section.locator(".lyrics-glass-seek");
-  await page.mouse.move(800, 450);
-  await page.mouse.move(801, 451);
   const buttons = section.locator(".lyrics-fullscreen-buttons");
-  await expect(buttons).toHaveCSS("opacity", "1");
+  // The controls fade out again soon after the pointer stops.
+  await expect(async () => {
+    await page.mouse.move(800, 450);
+    await page.mouse.move(801, 451);
+    await expect(buttons).toHaveCSS("opacity", "1", { timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
   const box = (await play.boundingBox())!;
   expect(Math.abs(box.x + box.width / 2 - 800)).toBeLessThan(2);
   expect(box.y + box.height).toBeGreaterThan(820);
@@ -18046,12 +18107,21 @@ test("a library pin stays in place while pressed and plays its pin animation", a
   expect(
     Math.abs(pressed.y + pressed.height / 2 - (before.y + before.height / 2)),
   ).toBeLessThan(1);
+  // Recorded as it starts, since it can end before the next check.
+  await page.evaluate(() => {
+    const host = window as any;
+    host.pinAnimations = 0;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      if (this.matches(".library-pin svg")) host.pinAnimations++;
+      return animate.apply(this, args);
+    };
+  });
   await page.mouse.up();
-  expect(
-    await row
-      .locator(".library-pin svg")
-      .evaluate((icon) => icon.getAnimations().length),
-  ).toBe(1);
+  await expect(row.locator(".library-pin svg")).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).pinAnimations))
+    .toBe(1);
 });
 
 test("pinned lyric effects get a toggle on the lyrics toolbar", async ({
@@ -19264,9 +19334,10 @@ test("highlighter finishes a line at the singing's pace", async ({ page }) => {
     { track },
   );
   const first = page.locator(".lyrics-page .lyric-line").first();
-  // 5.8 s: early scroll has moved on, but "box?" is still being sung.
+  // 5.8 s: early scroll follows the next line, but "box?" is still being sung
+  // and highlighting stays on the song's time.
   await at(5800);
-  await expect(first).not.toHaveClass(/active/);
+  await expect(first).toHaveClass(/active/);
   // So the tip is still in "box?", not at its end.
   const spread = () =>
     first.evaluate((line) => {
@@ -20058,10 +20129,7 @@ test("compact lyrics line the title up with the year and artists", async ({
   await startClient(page);
   await playLyricTrack(page, false);
   await showLyrics(page);
-  await page
-    .getByRole("toolbar", { name: "Lyrics" })
-    .getByTitle("Compact lyrics", { exact: true })
-    .click();
+  await clickLyricsTool(page, "Compact lyrics");
   const left = (selector: string) =>
     page
       .locator(selector)
@@ -23420,6 +23488,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
       },
       [progress_ms, is_playing] as const,
     );
+  await syncByWord(creator);
   const taps: [number, string][] = [
     [3000, "f"],
     [3500, "g"],
@@ -24404,6 +24473,7 @@ test("TTML Creator lays right-to-left lines out the way they read", async ({
   const card = creator.locator(".ttml-card").first();
   const units = card.locator(".ttml-unit");
   await expect(card).toHaveAttribute("dir", "ltr");
+  await syncByWord(creator);
   await units.first().click();
   await page.keyboard.press("ArrowRight");
   await expect(units.nth(1)).toHaveClass(/selected/);
@@ -24919,8 +24989,7 @@ test("Load TTML asks before a first upload", async ({ page }) => {
       path === "/v1/me/submissions?limit=1" ? [] : null;
   });
   await page.getByTitle("Lyrics", { exact: true }).click();
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: /Submit to Lyssna/ }).click();
   await (
@@ -25313,6 +25382,7 @@ test("TTML Creator names sections from Genius without touching timings", async (
   // The timing keys still work while it waits.
   await expect(review).toBeVisible();
   const timed = creator.locator(".ttml-line").first();
+  await syncByWord(creator);
   const before = await timed.textContent();
   await page.keyboard.press("g");
   await expect(timed).not.toHaveText(before!);
@@ -26204,6 +26274,29 @@ test("TTML Creator spectrogram switches between linear and logarithmic scales", 
 });
 
 test("TTML Creator finds the tempo and draws a beat grid", async ({ page }) => {
+  // The grid is painted on the plot's canvas. Keep the colours of the lines
+  // in its latest frame, which starts with a fill of the whole plot.
+  await page.addInitScript(() => {
+    // Otherwise the Creator shows the tempo it detects on its own.
+    localStorage.setItem("lyssna.ttml-auto-detect-bpm", "0");
+    const names: Record<string, string> = {
+      "rgba(127, 211, 255, 0.4)": "preview",
+      "rgba(255, 228, 167, 0.5)": "bar",
+      "rgba(255, 228, 167, 0.29)": "beat",
+      "rgba(255, 228, 167, 0.145)": "step",
+    };
+    const fill = CanvasRenderingContext2D.prototype.fillRect;
+    CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
+      fill.call(this, x, y, w, h);
+      if (
+        !(this.canvas as HTMLCanvasElement).matches?.(".ttml-spectrum-canvas")
+      )
+        return;
+      const host = window as any;
+      if (this.fillStyle === "#05060f") host.gridLines = [];
+      else host.gridLines.push(names[String(this.fillStyle)] ?? this.fillStyle);
+    };
+  });
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -26218,23 +26311,23 @@ test("TTML Creator finds the tempo and draws a beat grid", async ({ page }) => {
     .click();
   await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
   const panel = page.getByRole("region", { name: "Spectrogram" });
-  await expect(panel.locator(".ttml-spectrum-beat")).toHaveCount(0);
+  const gridLines = () => page.evaluate(() => (window as any).gridLines);
+  await expect(panel.locator(".ttml-spectrum-canvas")).toBeVisible();
+  await expect.poll(gridLines).toEqual([]);
   await panel.getByRole("button", { name: "Tempo and beat grid" }).click();
   const tempo = page.getByRole("dialog", { name: "Tempo and beat grid" });
   await tempo.getByRole("button", { name: "Find BPM" }).click();
   const candidates = tempo.getByLabel("BPM candidates").getByRole("button");
   await expect(candidates.first()).toContainText("120 BPM");
   await candidates.first().click();
-  await expect(
-    panel.locator(".ttml-spectrum-beat.preview").first(),
-  ).toBeVisible();
+  await expect.poll(gridLines).toContain("preview");
   await tempo.getByRole("button", { name: "Apply preview" }).click();
   await expect(tempo.getByLabel("BPM", { exact: true })).toHaveValue("120");
   const saved = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("lyssna.ttml-beats") ?? "{}"),
   );
   expect(saved["spotify:track:0123456789abcdefghijkl"].bpm).toBe(120);
-  await expect(panel.locator(".ttml-spectrum-beat.bar").first()).toBeVisible();
+  await expect.poll(gridLines).toContain("bar");
 
   const snap = tempo.getByRole("button", { name: "Snap to grid" });
   await expect(snap).toHaveAttribute("aria-pressed", "false");
@@ -26247,7 +26340,7 @@ test("TTML Creator finds the tempo and draws a beat grid", async ({ page }) => {
     ),
   ).toBe("beat");
   await tempo.getByRole("button", { name: "Clear grid" }).click();
-  await expect(panel.locator(".ttml-spectrum-beat")).toHaveCount(0);
+  await expect.poll(gridLines).toEqual([]);
 });
 
 test("TTML Creator spectrogram gives each vocal its own header row", async ({
@@ -26587,7 +26680,7 @@ test("right-clicking a word on the TTML Creator spectrogram plays only that word
       const line = document.querySelector<HTMLElement>(
         ".ttml-spectrum-playhead",
       );
-      if (line) seen.push(parseFloat(line.style.left));
+      if (line) seen.push(line.getBoundingClientRect().left);
       if (seen.length < 120) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -28814,6 +28907,27 @@ test("TTML Creator stops at the song's end and plays it again only when asked", 
     );
   const before = (await requests()).length;
   await emit(true, 179_000);
+  // The clock runs at most 500 ms past the last report, so report the
+  // position as the app does until the song is paused.
+  await page.evaluate((uri) => {
+    const host = (window as any).__clientTest;
+    const sent = host.commands.length;
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const paused = host.commands
+        .slice(sent)
+        .some((entry: any) => entry.args?.request?.command === "pause");
+      const position_ms = 179_000 + Date.now() - start;
+      if (paused || position_ms >= 180_000) return clearInterval(timer);
+      host.emit({
+        type: "native_position",
+        uri,
+        position_ms,
+        playing: true,
+        observed_at: Date.now(),
+      });
+    }, 100);
+  }, track.uri);
   await expect
     .poll(async () => (await requests()).slice(before))
     .toContainEqual(expect.objectContaining({ command: "pause" }));
@@ -29252,7 +29366,18 @@ test("TTML Creator saves drafts with a time and keeps versions", async ({
   const creator = page.getByRole("region", { name: "TTML Creator" });
   const card = creator.locator(".ttml-card").first();
   await expect(card.locator(".ttml-word").first()).toHaveText("I");
-  await expect(creator.locator(".ttml-saved")).toHaveText("Not saved yet");
+  // Filling a new draft with the song's lyrics saves it.
+  await expect(creator.locator(".ttml-saved")).toHaveText(/^Saved \d/);
+  const saves = page.getByRole("dialog", { name: "TTML saves" });
+  // Its first version follows shortly. The song is the other item.
+  await expect(async () => {
+    await creator.getByTitle("Saves and earlier versions").click();
+    try {
+      await expect(saves.locator("li")).toHaveCount(2, { timeout: 500 });
+    } finally {
+      await saves.getByRole("button", { name: "Close saves" }).click();
+    }
+  }).toPass({ timeout: 10_000 });
   await card.getByRole("button", { name: "lyric", exact: true }).click();
   await page.keyboard.press("F2");
   await creator.getByLabel("Selected word", { exact: true }).fill("song");
@@ -29268,10 +29393,10 @@ test("TTML Creator saves drafts with a time and keeps versions", async ({
   await expect(creator.locator(".ttml-saved")).toHaveText(/^Saved \d/);
 
   await creator.getByTitle("Saves and earlier versions").click();
-  const saves = page.getByRole("dialog", { name: "TTML saves" });
-  await expect(saves.locator("li")).toHaveCount(2);
+  // Leaving with an edit kept a second version.
+  await expect(saves.locator("li")).toHaveCount(3);
   await expect(saves).toContainText("Come & Go (with Marshmello)");
-  await saves.getByRole("button", { name: "Restore" }).click();
+  await saves.getByRole("button", { name: "Restore" }).first().click();
   await expect(saves).toHaveCount(0);
   await expect(page.getByText(/Restored the save from/)).toBeVisible();
 });
@@ -29925,9 +30050,9 @@ test("TTML Creator keyboard shortcuts select, duplicate and save", async ({
     creator.getByRole("toolbar", { name: "Selected lines" }),
   ).toContainText(`${total} lines selected`);
   await page.keyboard.press("Escape");
-  await expect(creator.locator(".ttml-saved")).toHaveText("Not saved yet");
+  await expect(creator.locator(".ttml-saved")).toHaveText(/^Saved \d/);
   await page.keyboard.press("Control+s");
-  await expect(creator.locator(".ttml-saved")).toHaveText("Not saved yet");
+  await expect(creator.locator(".ttml-saved")).toHaveText(/^Saved \d/);
   await page.keyboard.press("Control+d");
   await expect(cards).toHaveCount(total + 1);
   await expect(cards.nth(1).locator(".ttml-word")).toHaveText(
@@ -30099,8 +30224,12 @@ async function finishedLineRest(page: Page, view: string) {
           }
         }
       return {
-        moving:
-          !!element.querySelector<HTMLElement>(".lyric-syllable")!.style.length,
+        // A finished line keeps its glow layer; only motion ends.
+        moving: ["scale", "translate", "--gradient-ratio"].some((property) =>
+          element
+            .querySelector<HTMLElement>(".lyric-syllable")!
+            .style.getPropertyValue(property),
+        ),
         x: sx / sw,
         y: sy / sw,
         ink: sw,
@@ -30176,6 +30305,14 @@ test("lyrics page pops Up next in for the last 30 seconds and skips to it", asyn
   page,
 }) => {
   await startClient(page);
+  await page.evaluate(
+    (settings) =>
+      (window as any).__clientTest.emit({
+        type: "settings",
+        settings: { ...settings, lyrics_pinned_footer: "off" },
+      }),
+    emptyState.settings,
+  );
   const next = {
     ...track,
     id: "upnextsong".padEnd(22, "x"),
@@ -32268,6 +32405,15 @@ async function openTtmlCreator(page: Page) {
   return page.getByRole("region", { name: "TTML Creator" });
 }
 
+/** A draft from line-synced lyrics opens in Line mode; time words instead. */
+async function syncByWord(creator: Locator) {
+  const word = creator
+    .getByRole("group", { name: "Sync mode" })
+    .getByRole("button", { name: "Word", exact: true });
+  await word.click();
+  await expect(word).toHaveAttribute("aria-pressed", "true");
+}
+
 /** A pending submission whose saves and decisions the test can look at. */
 async function hostSubmission(page: Page, own = false) {
   await page.addInitScript((own) => {
@@ -32819,8 +32965,7 @@ test("Load TTML matches a local file to its recording before submitting", async 
     { track, playback: emptyState.playback },
   );
   await showLyrics(page);
-  await page.locator(".lyrics-page").hover();
-  await page.getByTitle("Load TTML", { exact: true }).click();
+  await clickLyricsTool(page, "Load TTML");
   const dialog = page.getByRole("dialog", { name: "Load TTML" });
   const match = dialog.getByRole("region", { name: "Match local recording" });
   await expect(match).toContainText("The Greatest Showman: Reimagined");

@@ -119,10 +119,16 @@ test("native menus use current actions and keep signed-out playback locked", asy
 
 test("Mac settings prevent Windows update requests", async ({ page }) => {
   await startMac(page, true);
-  await page.evaluate(() => (window as any).__macTest.activate("Settings"));
-  await expect(
-    page.getByRole("button", { name: "Check for updates", exact: true }),
-  ).toBeDisabled();
+  const check = page.getByRole("button", {
+    name: "Check for updates",
+    exact: true,
+  });
+  // While the app starts, loading the account closes Settings again.
+  await expect(async () => {
+    await page.evaluate(() => (window as any).__macTest.activate("Settings"));
+    await expect(check).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+  await expect(check).toBeDisabled();
   await expect(
     page.getByRole("switch", { name: "Download updates automatically" }),
   ).toHaveCount(0);
