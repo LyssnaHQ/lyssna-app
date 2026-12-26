@@ -269,6 +269,8 @@ pub struct Settings {
     /// "dark", "light" or "system".
     pub theme: String,
     pub canvas_lyrics: bool,
+    /// YouTube Music songs show their music video in place of the cover.
+    pub ytm_music_videos: bool,
     /// Apple Music's animated album covers, looked up per album.
     pub animated_covers: bool,
     /// Play animated covers in the cover, never in place of a Canvas.
@@ -539,6 +541,7 @@ impl Default for Settings {
             liquid_glass: false,
             theme: "dark".into(),
             canvas_lyrics: true,
+            ytm_music_videos: true,
             animated_covers: true,
             animated_covers_in_cover: false,
             npv_ambience: true,

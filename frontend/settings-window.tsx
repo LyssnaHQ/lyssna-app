@@ -1440,6 +1440,12 @@ export function SettingsWindow({
       "Play the track's Canvas video behind the lyrics page.",
       "video background",
     ),
+    flag(
+      "ytm_music_videos",
+      "YouTube Music videos",
+      "Show a YouTube Music song's video in Now playing and on the lyrics page. Off, you see its cover.",
+      "youtube music video background canvas lyrics cover disable hide",
+    ),
     <SettingRow
       key="animated_covers"
       label="Animated covers"
@@ -2773,7 +2779,11 @@ export function SettingsWindow({
       rowsFor("animated_covers", "cover_animation"),
       true,
     ],
-    ["Appearance", "Spotify Canvas", rowsFor("canvas_lyrics", "canvas-frame")],
+    [
+      "Appearance",
+      "Canvas and videos",
+      rowsFor("canvas_lyrics", "canvas-frame", "ytm_music_videos"),
+    ],
     [
       "Appearance",
       "Interface",

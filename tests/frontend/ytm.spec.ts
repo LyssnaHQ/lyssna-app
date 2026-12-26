@@ -293,3 +293,90 @@ test("YTM-only sign-in unlocks cleanly with session, providers, library, playbac
   await expect(page.getByText("Blinding Lights").first()).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+async function playOnYouTubeMusicOnly(page: Page) {
+  const profile = { id: "ytm:gio", display_name: "Gio" };
+  await page.route("https://www.youtube-nocookie.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<body></body>" }),
+  );
+  await startWithSnapshot(page, {
+    ...emptyState,
+    profile,
+    native_ready: false,
+    connected_providers: [
+      { id: "spotify", state: "disconnected" },
+      { id: "youtube_music", state: "connected", profile },
+    ],
+    preferred_provider: "youtube_music",
+    playback: {
+      ...emptyState.playback,
+      item: { ...ytmAlternate, id: "ytm:4NRXx6U8ABQ" },
+      is_playing: true,
+      progress_ms: 0,
+    },
+    canvas_url: "https://www.youtube-nocookie.com/embed/4NRXx6U8ABQ",
+  });
+}
+
+test("a YouTube Music song starts a radio and offers no Jam without Spotify", async ({
+  page,
+}) => {
+  await playOnYouTubeMusicOnly(page);
+  await page.locator(".now-track").click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Song actions" });
+  await expect(menu).toBeVisible();
+  await expect(
+    menu.getByRole("menuitem", { name: "Start a Jam" }),
+  ).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: "Start radio" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__ytmTest.commands.find(
+            (entry: any) =>
+              entry.command === "player" &&
+              entry.args.request.command === "play_context",
+          )?.args.request,
+      ),
+    )
+    .toEqual({
+      command: "play_context",
+      context: "ytm:playlist:RDAMVM4NRXx6U8ABQ",
+      uri: "ytm:track:4NRXx6U8ABQ",
+    });
+
+  await page.getByRole("button", { name: "Queue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Queue" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Join a Jam" })).toHaveCount(0);
+});
+
+test("YouTube Music videos turn off in Now playing and on the lyrics page", async ({
+  page,
+}) => {
+  await playOnYouTubeMusicOnly(page);
+  const video = page.locator(".youtube-embed");
+  await expect(video).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Turn off videos" }).click();
+  await expect(video).toHaveCount(0);
+  await expect(page.locator(".now-playing .now-artwork")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__ytmTest.commands.some(
+          (entry: any) =>
+            JSON.stringify(entry.args).includes('"ytm_music_videos":false'),
+        ),
+      ),
+    )
+    .toBe(true);
+
+  await page.getByRole("button", { name: "Open lyrics" }).click();
+  await expect(page.locator(".lyrics-page")).toBeVisible();
+  await expect(page.locator(".lyrics-page.has-video")).toHaveCount(0);
+  await expect(video).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Turn on videos" }).click();
+  await expect(page.locator(".lyrics-page.has-video")).toBeVisible();
+});

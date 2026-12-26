@@ -587,6 +587,14 @@ impl PlaybackCoordinator {
     }
 }
 
+/// What YouTube Music's own "Start radio" sends to ask for a new mix.
+const RADIO_PARAMS: &str = "wAEB";
+
+/// Whether `playlist_id` is the radio YouTube Music makes from `video_id`.
+fn is_song_radio(playlist_id: &str, video_id: &str) -> bool {
+    !video_id.is_empty() && playlist_id.strip_prefix("RDAMVM") == Some(video_id)
+}
+
 /// Executes a `YtmCommand` over a live `YtmBridge`.
 pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
     match cmd {
@@ -623,6 +631,9 @@ pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
             if let Some(pid) = playlist_id {
                 let norm = pid.strip_prefix("VL").unwrap_or(pid);
                 watch.insert("playlistId".into(), json!(norm));
+                if is_song_radio(norm, video_id) {
+                    watch.insert("params".into(), json!(RADIO_PARAMS));
+                }
             }
             bridge.send_command("navigate", vec![json!({ "watchEndpoint": watch })])
         }
@@ -649,6 +660,59 @@ mod tests {
     const SP2: &str = "spotify:track:0000000000000000000002";
     const YTM1: &str = "ytm:track:dQw4w9WgXcQ";
     const YTM2: &str = "ytm:track:9bZkp7q19f0";
+
+    #[test]
+    fn song_radio_replaces_a_mixed_queue_and_asks_for_a_new_mix() {
+        let mut coord = PlaybackCoordinator::new(65, false, "off".into());
+        coord.plan_action(
+            &PlayerAction::PlayUris {
+                uris: vec![SP1.into(), YTM2.into()],
+                offset: 0,
+                context: None,
+            },
+            None,
+        );
+        assert!(coord.is_mixed_queue_active());
+
+        let plan = coord.plan_action(
+            &PlayerAction::PlayContext {
+                context: "ytm:playlist:RDAMVMdQw4w9WgXcQ".into(),
+                offset: Some(YTM1.into()),
+            },
+            Some(SP1),
+        );
+        assert!(!coord.is_mixed_queue_active());
+        assert!(matches!(
+            plan[0],
+            ProviderCommand::PauseProvider(ProviderId::Spotify)
+        ));
+        let Some(ProviderCommand::Ytm(command)) = plan.last() else {
+            panic!("the radio should play on YouTube Music");
+        };
+
+        let bridge = YtmBridge::new();
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = sent.clone();
+        bridge.attach_transport(std::sync::Arc::new(move |payload: String| {
+            log.lock().unwrap().push(payload);
+            Ok(())
+        }));
+        execute_ytm_command(&bridge, command).unwrap();
+        let sent = sent.lock().unwrap().join("\n");
+        assert!(
+            sent.contains(r#""playlistId":"RDAMVMdQw4w9WgXcQ""#),
+            "{sent}"
+        );
+        assert!(sent.contains(r#""params":"wAEB""#), "{sent}");
+    }
+
+    #[test]
+    fn only_a_songs_own_radio_asks_for_a_new_mix() {
+        assert!(is_song_radio("RDAMVMdQw4w9WgXcQ", "dQw4w9WgXcQ"));
+        assert!(!is_song_radio("RDAMVMdQw4w9WgXcQ", "9bZkp7q19f0"));
+        assert!(!is_song_radio("PLabc", "dQw4w9WgXcQ"));
+        assert!(!is_song_radio("RDAMVM", ""));
+    }
 
     #[test]
     fn ytm_skip_to_preserves_queue_via_play_queue_video() {

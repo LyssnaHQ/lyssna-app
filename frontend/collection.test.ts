@@ -4,6 +4,7 @@ import {
   collectionQueue,
   collectionTracks,
   nextHeaderSort,
+  songRadio,
 } from "./collection";
 import type { Track } from "./types";
 const tracks = [
@@ -231,4 +232,26 @@ it("plays local songs found on this computer and skips missing ones", () => {
     offset: 1,
   });
   expect(collectionQueue([missing], missing)).toBeUndefined();
+});
+
+describe("song radio", () => {
+  const song = { ...tracks[0], uri: "ytm:track:4NRXx6U8ABQ" } as Track;
+  it("starts YouTube Music's radio for the song", () => {
+    expect(songRadio(song)).toEqual({
+      command: "play_context",
+      context: "ytm:playlist:RDAMVM4NRXx6U8ABQ",
+      uri: "ytm:track:4NRXx6U8ABQ",
+    });
+  });
+  it("leaves out Spotify songs, uploads and podcasts", () => {
+    expect(
+      songRadio({ ...song, uri: "spotify:track:0VjIjW4GlUZAMYd2vXMi3b" }),
+    ).toBeUndefined();
+    expect(
+      songRadio({ ...song, ytm_video_type: "MUSIC_UPLOADED" }),
+    ).toBeUndefined();
+    expect(
+      songRadio({ ...song, ytm_video_type: "PODCAST_EPISODE" }),
+    ).toBeUndefined();
+  });
 });

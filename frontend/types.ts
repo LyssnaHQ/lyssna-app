@@ -200,6 +200,8 @@ export interface Settings {
   liquid_glass?: boolean;
   theme?: "dark" | "light" | "system";
   canvas_lyrics?: boolean;
+  /** YouTube Music songs show their music video in place of the cover. */
+  ytm_music_videos?: boolean;
   animated_covers?: boolean;
   /** Play animated covers in the cover, never in place of a Canvas. */
   animated_covers_in_cover?: boolean;

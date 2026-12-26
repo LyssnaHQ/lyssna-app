@@ -67,6 +67,7 @@ import {
   Folder,
   Copy,
   Plus,
+  Radio,
   Users,
   FilePenLine,
 } from "lucide-react";
@@ -87,6 +88,7 @@ import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout, slideSidePanel } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
 import { controlSongVideo, useSongVideo } from "./song-video";
+import { youtubeEmbedId } from "./youtube-embed";
 import {
   LyricsToggles,
   RefreshLyrics,
@@ -271,6 +273,7 @@ import {
   type SortColumn,
   playable,
   playedUri,
+  songRadio,
 } from "./collection";
 import {
   albumKind,
@@ -440,7 +443,12 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   // In video mode a Spotify song shows its music video, uses its duration and
   // native audio clock, and shifts lyrics to YouTube Music's offset.
   const state = useMemo(() => {
-    if (!songVideoUrl) return rawState;
+    if (!songVideoUrl)
+      return rawState.settings.ytm_music_videos === false &&
+        rawState.playback.item?.uri.startsWith("ytm:") &&
+        youtubeEmbedId(rawState.canvas_url)
+        ? { ...rawState, canvas_url: undefined }
+        : rawState;
     const item =
       rawState.playback.item && songVideoDuration > 0
         ? { ...rawState.playback.item, duration_ms: songVideoDuration }
@@ -3259,6 +3267,9 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       ),
     );
   const hideDJ = soloistOn || !spotifyConnected;
+  // Jams are Spotify's; a YouTube Music song starts a radio instead.
+  const menuRadio =
+    songMenu && !songMenu.tracks ? songRadio(songMenu.track) : undefined;
   // With both services connected, Home and Your Library show one at a time.
   const bothServices =
     (state.connected_providers?.filter(
@@ -6856,17 +6867,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 jam={jam}
                 jamInvite={jamInvite}
                 onJamInvite={setJamInvite}
-                onJamJoin={() =>
-                  rpc<string>("read_clipboard")
-                    .catch(() => "")
-                    .then((text) =>
-                      isJamLink(text)
-                        ? joinJam(text)
-                        : notify(
-                            "Copy a Jam link from Spotify or Lyssna, then press Join a Jam.",
-                            true,
-                          ),
-                    )
+                onJamJoin={
+                  spotifyConnected
+                    ? () =>
+                        rpc<string>("read_clipboard")
+                          .catch(() => "")
+                          .then((text) =>
+                            isJamLink(text)
+                              ? joinJam(text)
+                              : notify(
+                                  "Copy a Jam link from Spotify or Lyssna, then press Join a Jam.",
+                                  true,
+                                ),
+                          )
+                    : undefined
                 }
                 onJamCopy={() =>
                   jam && copyText(jam.invite_url, "Jam link copied.")
@@ -6905,6 +6919,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 onQueue={() => setPanel("queue")}
                 onFollow={follow}
                 onSave={save}
+                onYtmVideos={(on) => updateSettings({ ytm_music_videos: on })}
                 foldLyrics={center === "ttml"}
                 showLyricsPreview={
                   center !== "lyrics" &&
@@ -7085,6 +7100,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       play({ command: "enqueue", uri: playedUri(track) });
                 },
               ],
+              ...(menuRadio
+                ? [
+                    [
+                      "Start radio",
+                      Radio,
+                      () =>
+                        play(
+                          state.playback.item?.uri === menuRadio.uri
+                            ? menuRadio
+                            : { ...menuRadio, track: songMenu.track },
+                        ),
+                    ],
+                  ]
+                : []),
               ...(jam
                 ? [
                     [
@@ -7098,33 +7127,36 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       },
                     ],
                   ]
-                : [
-                    [
-                      "Start a Jam",
-                      Users,
-                      () => {
-                        // Like Spotify, the Jam starts on this song.
-                        if (state.playback.item?.uri !== songMenu.track.uri) {
-                          if (songMenu.fromList) playTrack(songMenu.track);
-                          else
-                            play({
-                              command: "play",
-                              uri: songMenu.track.uri,
-                              track: songMenu.track,
-                            });
-                        }
-                        rpc<Jam>("jam", { action: "start" })
-                          .then((started) => {
-                            setJam(started);
-                            setJamInvite(true);
-                            setPanel("queue");
-                            setSidebar(true);
-                            copyText(started.invite_url, "Jam link copied.");
-                          })
-                          .catch((error) => notify(String(error), true));
-                      },
-                    ],
-                  ]),
+                : !spotifyConnected ||
+                    playedUri(songMenu.track).startsWith("ytm:")
+                  ? []
+                  : [
+                      [
+                        "Start a Jam",
+                        Users,
+                        () => {
+                          // Like Spotify, the Jam starts on this song.
+                          if (state.playback.item?.uri !== songMenu.track.uri) {
+                            if (songMenu.fromList) playTrack(songMenu.track);
+                            else
+                              play({
+                                command: "play",
+                                uri: songMenu.track.uri,
+                                track: songMenu.track,
+                              });
+                          }
+                          rpc<Jam>("jam", { action: "start" })
+                            .then((started) => {
+                              setJam(started);
+                              setJamInvite(true);
+                              setPanel("queue");
+                              setSidebar(true);
+                              copyText(started.invite_url, "Jam link copied.");
+                            })
+                            .catch((error) => notify(String(error), true));
+                        },
+                      ],
+                    ]),
               ...(songMenu.queued
                 ? [
                     [

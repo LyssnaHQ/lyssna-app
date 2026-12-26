@@ -801,7 +801,9 @@
       we.videoId &&
       typeof we.playlistId === "string" &&
       we.playlistId &&
-      !we.playlistSetVideoId
+      !we.playlistSetVideoId &&
+      // A radio asks for a new mix, not the matching song already queued.
+      we.params !== "wAEB"
     ) {
       try {
         const ytmStore = getStore();
