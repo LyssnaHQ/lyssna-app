@@ -437,7 +437,7 @@ pub fn parse_list_item_track(item: &Value) -> Option<Track> {
             if fallback_artist.is_none()
                 && !matches!(
                     text,
-                    "Song" | "Video" | "Single" | "Album" | "EP" | "Podcast"
+                    "Song" | "Video" | "Single" | "Album" | "EP" | "Podcast" | "Episode"
                 )
                 && !text.ends_with("plays")
                 && !text.ends_with("views")
@@ -446,6 +446,17 @@ pub fn parse_list_item_track(item: &Value) -> Option<Track> {
             }
         }
     }
+
+    // An episode found by search reads "Episode • 5d ago • Show".
+    let second =
+        |at: fn(&[Value]) -> Option<&Value>| at(flex_column_runs(item, 1)?)?.get("text")?.as_str();
+    if second(<[Value]>::first) == Some("Episode") {
+        fallback_artist = second(<[Value]>::last).map(str::to_owned);
+    }
+    let episode = item
+        .pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
+        .and_then(Value::as_str)
+        == Some("MUSIC_VIDEO_TYPE_PODCAST_EPISODE");
 
     if artists.is_empty()
         && let Some(name) = fallback_artist
@@ -467,6 +478,7 @@ pub fn parse_list_item_track(item: &Value) -> Option<Track> {
         duration_ms,
         explicit: is_explicit_badge(item),
         provider: Some(ProviderId::YouTubeMusic),
+        ytm_video_type: episode.then_some(crate::providers::ytm::YtmVideoType::PodcastEpisode),
         ..Default::default()
     })
 }
@@ -556,15 +568,52 @@ fn parse_list_item_artist(item: &Value) -> Option<Artist> {
     })
 }
 
+/// The playlist behind a browse ID: `VL` opens a playlist, and `MPSP` the
+/// podcast show that plays one.
 fn normalize_playlist_id(raw: &str) -> &str {
-    raw.strip_prefix("VL").unwrap_or(raw)
+    raw.strip_prefix("VL")
+        .or_else(|| raw.strip_prefix("MPSP"))
+        .unwrap_or(raw)
+}
+
+#[cfg(not(test))]
+static PODCASTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+thread_local!(static PODCASTS: std::sync::atomic::AtomicBool = const {
+    std::sync::atomic::AtomicBool::new(false)
+});
+
+/// Shows podcasts in search, Home and the library, or leaves them out.
+pub fn set_podcasts(on: bool) {
+    #[cfg(not(test))]
+    PODCASTS.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    PODCASTS.with(|flag| flag.store(on, std::sync::atomic::Ordering::Relaxed));
+}
+
+fn podcasts() -> bool {
+    #[cfg(not(test))]
+    return PODCASTS.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    PODCASTS.with(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn hides_shelf(title: &str) -> bool {
+    !podcasts() && (title.contains("episode") || title.contains("podcast"))
+}
+
+fn is_podcast_show(browse_id: &str) -> bool {
+    browse_id.starts_with("MPSP")
 }
 
 fn parse_list_item_playlist(item: &Value) -> Option<Playlist> {
     let nav = item.get("navigationEndpoint")?;
     let raw_browse = browse_id(nav)?;
     let page_type = browse_page_type(nav);
-    if page_type != Some("MUSIC_PAGE_TYPE_PLAYLIST") && !raw_browse.starts_with("VL") {
+    if page_type != Some("MUSIC_PAGE_TYPE_PLAYLIST")
+        && !raw_browse.starts_with("VL")
+        && !(podcasts() && is_podcast_show(raw_browse))
+    {
         return None;
     }
     let raw_id = normalize_playlist_id(raw_browse);
@@ -586,7 +635,10 @@ fn parse_list_item_playlist(item: &Value) -> Option<Playlist> {
             .map(str::trim)
             .find(|t| {
                 !t.is_empty()
-                    && !matches!(*t, "•" | "·" | "Playlist" | "Community playlist")
+                    && !matches!(
+                        *t,
+                        "•" | "·" | "Playlist" | "Community playlist" | "Podcast"
+                    )
                     && !t.ends_with("views")
                     && !t.ends_with("songs")
             })
@@ -612,6 +664,9 @@ fn parse_list_item_playlist(item: &Value) -> Option<Playlist> {
 pub fn parse_two_row_playlist(item: &Value) -> Option<Playlist> {
     let nav = item.get("navigationEndpoint")?;
     let raw_browse = browse_id(nav)?;
+    if is_podcast_show(raw_browse) && !podcasts() {
+        return None;
+    }
     let raw_id = normalize_playlist_id(raw_browse);
     // Skip YouTube Music's built-in Liked Music ("LM") and New Episodes ("SE") pseudo-playlists
     // because Lyssna has a dedicated unified Liked Songs view.
@@ -628,7 +683,7 @@ pub fn parse_two_row_playlist(item: &Value) -> Option<Playlist> {
         .map(str::trim)
         .find(|part| {
             !part.is_empty()
-                && !matches!(*part, "Playlist" | "Auto playlist")
+                && !matches!(*part, "Playlist" | "Auto playlist" | "Podcast")
                 && !part.ends_with("songs")
                 && !part.ends_with("tracks")
         })
@@ -658,7 +713,7 @@ fn push_search_list_item(
         .and_then(|runs| runs.first())
         .and_then(|run| run.get("text"))
         .and_then(Value::as_str);
-    if matches!(kind, Some("Episode" | "Podcast")) {
+    if matches!(kind, Some("Episode" | "Podcast")) && !podcasts() {
         return;
     }
     if heading.contains("song") || heading.contains("video") {
@@ -755,6 +810,10 @@ pub fn parse_search_response_with_plays(
             {
                 let title = text_runs(&card["title"]);
                 let subtitle = text_runs(&card["subtitle"]);
+                let episode = subtitle.starts_with("Episode");
+                if episode && !podcasts() {
+                    continue;
+                }
                 let mut artists = Vec::new();
                 if let Some(runs) = card.pointer("/subtitle/runs").and_then(Value::as_array) {
                     for run in runs {
@@ -778,11 +837,16 @@ pub fn parse_search_response_with_plays(
                     }
                 }
                 if artists.is_empty() {
-                    let artist_name = subtitle
+                    let mut parts = subtitle
                         .split('•')
                         .map(str::trim)
-                        .find(|p| !p.is_empty() && !matches!(*p, "Song" | "Video"))
-                        .unwrap_or_default();
+                        .filter(|p| !p.is_empty() && !matches!(*p, "Song" | "Video"));
+                    let artist_name = if episode {
+                        parts.next_back()
+                    } else {
+                        parts.next()
+                    }
+                    .unwrap_or_default();
                     if !artist_name.is_empty() {
                         artists.push(Artist {
                             name: artist_name.to_owned(),
@@ -840,6 +904,27 @@ pub fn parse_search_response_with_plays(
                             images,
                             provider: Some(ProviderId::YouTubeMusic),
                             ..Default::default()
+                        });
+                    }
+                    _ if podcasts() && is_podcast_show(bid) => {
+                        let raw = normalize_playlist_id(bid);
+                        results.top_results.push(format!("ytm:playlist:{raw}"));
+                        results.playlists.push(Playlist {
+                            id: ytm_entity_id(raw),
+                            name: title,
+                            images,
+                            owner: Owner {
+                                id: "ytm".into(),
+                                display_name: text_runs(&card["subtitle"])
+                                    .split('•')
+                                    .map(str::trim)
+                                    .find(|part| !part.is_empty() && *part != "Podcast")
+                                    .map(str::to_owned),
+                            },
+                            collaborative: false,
+                            folders: Vec::new(),
+                            added_at: 0,
+                            provider: Some(ProviderId::YouTubeMusic),
                         });
                     }
                     _ => {}
@@ -1485,7 +1570,22 @@ pub fn library_playlists(bridge: &YtmBridge) -> Result<Vec<Playlist>> {
         "/youtubei/v1/browse",
         json!({ "browseId": "FEmusic_liked_playlists" }),
     )?;
-    parse_library_playlists(&response)
+    let mut playlists = parse_library_playlists(&response)?;
+    if podcasts()
+        && let Ok(shows) = bridge
+            .innertube(
+                "/youtubei/v1/browse",
+                json!({ "browseId": "FEmusic_library_non_music_audio_list" }),
+            )
+            .and_then(|page| parse_library_playlists(&page))
+    {
+        for show in shows {
+            if !playlists.iter().any(|playlist| playlist.id == show.id) {
+                playlists.push(show);
+            }
+        }
+    }
+    Ok(playlists)
 }
 
 pub fn liked_tracks(bridge: &YtmBridge) -> Result<Vec<Track>> {
@@ -1552,7 +1652,18 @@ where
     let first = bridge
         .innertube("/youtubei/v1/browse", json!({ "browseId": browse_id }))
         .context("Failed to load YouTube Music playlist")?;
-    let (info, tracks, plays, mut next) = parse_playlist_page_with_plays(key, &first);
+    let (mut info, tracks, plays, mut next) = parse_playlist_page_with_plays(key, &first);
+    // A podcast opened as a playlist lists every episode with its length, but
+    // comes without the show's name and cover.
+    if info.title.is_empty()
+        && let Some(raw) = browse_id.strip_prefix("VL")
+        && let Ok(show) = bridge.innertube(
+            "/youtubei/v1/browse",
+            json!({ "browseId": format!("MPSP{raw}") }),
+        )
+    {
+        info = parse_playlist_page_with_plays(key, &show).0;
+    }
     if !on_batch(Some(info), tracks, plays, next.is_some()) {
         return Ok(());
     }
@@ -2545,6 +2656,22 @@ fn parse_two_row_home_item(item: &Value) -> Option<crate::home::HomeItem> {
                 format: String::new(),
             });
         }
+        if is_podcast_show(browse_id) && !podcasts() {
+            return None;
+        }
+        // An episode's own page, which holds its description.
+        if let Some(video_id) = browse_id.strip_prefix("MPED") {
+            return podcasts().then(|| crate::home::HomeItem {
+                uri: ytm_track_uri(video_id),
+                route: format!("search:{name}"),
+                name,
+                subtitle,
+                images,
+                kind: "track".into(),
+                playable: true,
+                format: String::new(),
+            });
+        }
         let norm = normalize_playlist_id(browse_id);
         if !norm.is_empty() {
             let id = ytm_entity_id(norm);
@@ -2694,6 +2821,40 @@ fn parse_two_row_album(item: &Value) -> Option<Album> {
     })
 }
 
+/// An episode on Home's podcast shelves. It opens its show.
+fn parse_episode_home_item(item: &Value) -> Option<crate::home::HomeItem> {
+    let row = item
+        .get("musicMultiRowListItemRenderer")
+        .filter(|_| podcasts())?;
+    let video_id = row
+        .pointer("/onTap/watchEndpoint/videoId")
+        .and_then(Value::as_str)
+        .filter(|id| crate::providers::is_valid_ytm_video_id(id))?;
+    let name = text_runs(&row["title"]);
+    let show = row
+        .pointer("/secondTitle/runs/0/navigationEndpoint")
+        .and_then(browse_id)
+        .filter(|id| is_podcast_show(id));
+    let subtitle = [text_runs(&row["secondTitle"]), text_runs(&row["subtitle"])]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" • ");
+    Some(crate::home::HomeItem {
+        uri: ytm_track_uri(video_id),
+        route: show.map_or_else(
+            || format!("search:{name}"),
+            |id| format!("playlist:{}", ytm_entity_id(normalize_playlist_id(id))),
+        ),
+        name,
+        subtitle,
+        images: thumbnails(&row["thumbnail"]),
+        kind: "track".into(),
+        playable: true,
+        format: String::new(),
+    })
+}
+
 fn parse_carousel_section(carousel: &Value, index: usize) -> Option<crate::home::HomeSection> {
     let header = carousel
         .pointer("/header/musicCarouselShelfBasicHeaderRenderer")
@@ -2707,7 +2868,9 @@ fn parse_carousel_section(carousel: &Value, index: usize) -> Option<crate::home:
     let mut items = Vec::new();
     if let Some(contents) = carousel.get("contents").and_then(Value::as_array) {
         for entry in contents {
-            if let Some(card) = parse_two_row_home_item(entry) {
+            if let Some(card) =
+                parse_two_row_home_item(entry).or_else(|| parse_episode_home_item(entry))
+            {
                 if !items
                     .iter()
                     .any(|old: &crate::home::HomeItem| old.uri == card.uri)
@@ -2776,7 +2939,7 @@ fn parse_home_section_entry(entry: &Value, index: usize) -> Option<crate::home::
             .map(text_runs)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if title_lower.contains("episode") || title_lower.contains("podcast") {
+        if hides_shelf(&title_lower) {
             return None;
         }
         return parse_carousel_section(carousel, index);
@@ -2784,7 +2947,7 @@ fn parse_home_section_entry(entry: &Value, index: usize) -> Option<crate::home::
     if let Some(shelf) = entry.get("musicShelfRenderer") {
         let title = text_runs(&shelf["title"]);
         let lower = title.to_ascii_lowercase();
-        if title.is_empty() || lower.contains("episode") || lower.contains("podcast") {
+        if title.is_empty() || hides_shelf(&lower) {
             return None;
         }
         let mut items = Vec::new();
@@ -2844,7 +3007,7 @@ fn parse_home_section_entry(entry: &Value, index: usize) -> Option<crate::home::
             .map(text_runs)
             .unwrap_or_default();
         let lower = title.to_ascii_lowercase();
-        if title.is_empty() || lower.contains("episode") || lower.contains("podcast") {
+        if title.is_empty() || hides_shelf(&lower) {
             return None;
         }
         let mut items = Vec::new();
@@ -2971,7 +3134,7 @@ pub fn parse_explore_sections(value: &Value) -> Vec<crate::home::HomeSection> {
                 .map(text_runs)
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            if title_lower.contains("episode") || title_lower.contains("podcast") {
+            if hides_shelf(&title_lower) {
                 continue;
             }
             if let Some(mut section) = parse_carousel_section(carousel, idx) {
@@ -3164,6 +3327,34 @@ pub fn browse_category_page(bridge: &YtmBridge, params: &str) -> Result<crate::b
     Ok(parse_category_page(&value, color.as_deref()))
 }
 
+/// The browse request behind Home's Podcasts filter.
+fn podcast_chip(home: &Value) -> Option<Value> {
+    let endpoint = home
+        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/header/chipCloudRenderer/chips")?
+        .as_array()?
+        .iter()
+        .filter_map(|chip| chip.get("chipCloudChipRenderer"))
+        .find(|chip| text_runs(&chip["text"]) == "Podcasts")?
+        .pointer("/navigationEndpoint/browseEndpoint")?;
+    Some(json!({
+        "browseId": endpoint.get("browseId")?,
+        "params": endpoint.get("params")?,
+    }))
+}
+
+/// These shelves are named for their topic alone, such as "News", which among
+/// music shelves does not say what they hold.
+fn name_podcast_shelf(mut section: crate::home::HomeSection) -> crate::home::HomeSection {
+    let title = section.title.to_ascii_lowercase();
+    if !["podcast", "episode", "show"]
+        .iter()
+        .any(|word| title.contains(word))
+    {
+        section.title += " podcasts";
+    }
+    section
+}
+
 pub fn home_feed(bridge: &YtmBridge, account: &str) -> Result<crate::home::HomePage> {
     let value = bridge
         .innertube("/youtubei/v1/browse", json!({ "browseId": "FEmusic_home" }))
@@ -3200,6 +3391,14 @@ pub fn home_feed(bridge: &YtmBridge, account: &str) -> Result<crate::home::HomeP
         sections,
         cached: false,
     };
+    if podcasts()
+        && let Some(chip) = podcast_chip(&value)
+        && let Ok(shelves) = bridge.innertube("/youtubei/v1/browse", chip)
+    {
+        let (shelves, _) = parse_home_sections_page(&shelves, page.sections.len());
+        page.sections
+            .extend(shelves.into_iter().map(name_podcast_shelf));
+    }
     if let Ok(explore) = bridge.innertube(
         "/youtubei/v1/browse",
         json!({ "browseId": "FEmusic_explore" }),
@@ -3963,6 +4162,109 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent[1], ("/youtubei/v1/like/like".into(), target.clone()));
         assert_eq!(sent[3], ("/youtubei/v1/like/removelike".into(), target));
+    }
+
+    fn list_row(id: Value, second: &[&str]) -> Value {
+        let mut row = json!({ "flexColumns": [
+            { "musicResponsiveListItemFlexColumnRenderer": {
+                "text": { "runs": [{ "text": "Row" }] },
+            } },
+            { "musicResponsiveListItemFlexColumnRenderer": {
+                "text": { "runs": second.iter().map(|text| json!({ "text": text })).collect::<Vec<_>>() },
+            } },
+        ] });
+        row.as_object_mut()
+            .unwrap()
+            .extend(id.as_object().unwrap().clone());
+        json!({ "musicResponsiveListItemRenderer": row })
+    }
+
+    #[test]
+    fn podcasts_show_only_when_turned_on() {
+        let search = json!({ "contents": { "sectionListRenderer": { "contents": [
+            { "itemSectionRenderer": { "contents": [
+                list_row(
+                    json!({ "playlistItemData": { "videoId": "Ghu6Od2nCuA" } }),
+                    &["Episode", " • ", "5d ago", " • ", "Lex Fridman Podcast"],
+                ),
+                list_row(
+                    json!({ "navigationEndpoint": { "browseEndpoint": { "browseId": "MPSPPLshow" } } }),
+                    &["Podcast", " • ", "Lex Fridman"],
+                ),
+            ] } },
+        ] } } });
+        let home = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{
+            "tabRenderer": { "content": { "sectionListRenderer": { "contents": [{
+                "musicCarouselShelfRenderer": {
+                    "header": { "musicCarouselShelfBasicHeaderRenderer": {
+                        "title": { "runs": [{ "text": "News" }] },
+                    } },
+                    "contents": [{ "musicMultiRowListItemRenderer": {
+                        "title": { "runs": [{ "text": "Today" }] },
+                        "subtitle": { "runs": [{ "text": "2d ago" }] },
+                        "secondTitle": { "runs": [{
+                            "text": "The Show",
+                            "navigationEndpoint": { "browseEndpoint": { "browseId": "MPSPPLshow" } },
+                        }] },
+                        "onTap": { "watchEndpoint": { "videoId": "PWUfb3jAAaA" } },
+                    } }],
+                },
+            }] } } },
+        }] } } });
+
+        let results = parse_search_response(&search);
+        assert!(results.tracks.is_empty() && results.playlists.is_empty());
+        assert!(parse_home_sections_page(&home, 0).0.is_empty());
+
+        set_podcasts(true);
+        let results = parse_search_response(&search);
+        assert_eq!(results.tracks[0].uri, "ytm:track:Ghu6Od2nCuA");
+        assert_eq!(results.tracks[0].artists[0].name, "Lex Fridman Podcast");
+        assert_eq!(results.playlists[0].id, "ytm:PLshow");
+        assert_eq!(
+            results.playlists[0].owner.display_name.as_deref(),
+            Some("Lex Fridman")
+        );
+        let shelf = name_podcast_shelf(parse_home_sections_page(&home, 0).0.remove(0));
+        assert_eq!(shelf.title, "News podcasts");
+        assert_eq!(shelf.items[0].uri, "ytm:track:PWUfb3jAAaA");
+        assert_eq!(shelf.items[0].route, "playlist:ytm:PLshow");
+        assert_eq!(shelf.items[0].subtitle, "The Show • 2d ago");
+    }
+
+    #[test]
+    fn a_show_opens_as_a_playlist_with_its_own_header() {
+        let bridge = YtmBridge::new();
+        answering(&bridge, |_, body| {
+            if body["browseId"] == "MPSPPLshow" {
+                return json!({ "contents": { "twoColumnBrowseResultsRenderer": { "tabs": [{
+                    "tabRenderer": { "content": { "sectionListRenderer": { "contents": [{
+                        "musicResponsiveHeaderRenderer": {
+                            "title": { "runs": [{ "text": "The Show" }] },
+                            "straplineTextOne": { "runs": [{ "text": "The Host" }] },
+                        },
+                    }] } } },
+                }] } } });
+            }
+            assert_eq!(body["browseId"], "VLPLshow");
+            json!({ "contents": { "twoColumnBrowseResultsRenderer": { "secondaryContents": {
+                "sectionListRenderer": { "contents": [{
+                    "musicPlaylistShelfRenderer": { "contents": playlist_rows(0..2) },
+                }] },
+            } } } })
+        });
+        let mut opened = None;
+        browse_playlist_streaming(&bridge, "PLshow", |info, tracks, _, more| {
+            opened = Some((info.unwrap(), tracks.len(), more));
+            true
+        })
+        .unwrap();
+        let (info, episodes, more) = opened.unwrap();
+        assert_eq!(
+            (info.title.as_str(), episodes, more),
+            ("The Show", 2, false)
+        );
+        assert_eq!(info.playlist.unwrap().owner, "The Host");
     }
 
     #[test]

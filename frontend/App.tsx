@@ -1719,6 +1719,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     // Spotify's Home is asked for only once Spotify itself reports connected,
     // which can come after playback is ready.
     spotifyProviderConnected,
+    // Podcast shelves come and go with their setting.
+    state.settings.ytm_podcasts,
     center,
     state.route,
     refreshHome,

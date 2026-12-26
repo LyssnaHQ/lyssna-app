@@ -182,6 +182,7 @@ export const emptyState: AppState = {
     canvas_lyrics: true,
     ytm_music_videos: true,
     ytm_video_button: true,
+    ytm_podcasts: false,
     animated_covers: true,
     animated_covers_in_cover: false,
     npv_ambience: true,

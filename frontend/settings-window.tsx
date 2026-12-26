@@ -2185,6 +2185,18 @@ export function SettingsWindow({
           </SettingRow>
         ) : null,
         <SettingRow
+          key="ytm-podcasts"
+          label="YouTube Music podcasts"
+          help="Show podcasts from YouTube Music in search, on Home and in Your Library."
+          keywords="youtube music podcast podcasts episode episodes show shows"
+        >
+          <Toggle
+            label="YouTube Music podcasts"
+            checked={settings.ytm_podcasts === true}
+            onChange={(value) => onSettings({ ytm_podcasts: value })}
+          />
+        </SettingRow>,
+        <SettingRow
           key="ytm-discord-presence"
           label="YouTube Music Discord status"
           help="Show what you're listening to on YouTube Music in Discord. Uses the Discord app on this computer."

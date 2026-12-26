@@ -273,6 +273,8 @@ pub struct Settings {
     pub ytm_music_videos: bool,
     /// The lyrics toolbar carries that switch while a YouTube Music song plays.
     pub ytm_video_button: bool,
+    /// YouTube Music's podcasts in search, on Home and in the library.
+    pub ytm_podcasts: bool,
     /// Apple Music's animated album covers, looked up per album.
     pub animated_covers: bool,
     /// Play animated covers in the cover, never in place of a Canvas.
@@ -545,6 +547,7 @@ impl Default for Settings {
             canvas_lyrics: true,
             ytm_music_videos: true,
             ytm_video_button: true,
+            ytm_podcasts: false,
             animated_covers: true,
             animated_covers_in_cover: false,
             npv_ambience: true,

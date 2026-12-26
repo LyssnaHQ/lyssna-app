@@ -204,6 +204,8 @@ export interface Settings {
   ytm_music_videos?: boolean;
   /** The lyrics toolbar carries that switch while a YouTube Music song plays. */
   ytm_video_button?: boolean;
+  /** YouTube Music's podcasts in search, on Home and in the library. */
+  ytm_podcasts?: boolean;
   animated_covers?: boolean;
   /** Play animated covers in the cover, never in place of a Canvas. */
   animated_covers_in_cover?: boolean;

@@ -2011,6 +2011,7 @@ impl Desktop {
             settings.lyrics_display_uncurated,
             std::sync::atomic::Ordering::Relaxed,
         );
+        crate::providers::ytm::innertube::set_podcasts(settings.ytm_podcasts);
         crate::lyric_sources::forget_musixmatch_token();
         apply_quality(&settings);
         updater::set_channel(&settings.update_channel);
@@ -9650,6 +9651,7 @@ fn apply_settings(
             settings.update_channel = "stable".into();
         }
         let channel_changed = settings.update_channel != snapshot.settings.update_channel;
+        let podcasts_changed = settings.ytm_podcasts != snapshot.settings.ytm_podcasts;
         let local_changed = settings.show_local_files != snapshot.settings.show_local_files
             || settings.local_sources != snapshot.settings.local_sources;
         let sources_changed = settings.lyrics_source_order != snapshot.settings.lyrics_source_order
@@ -9713,6 +9715,10 @@ fn apply_settings(
             std::sync::atomic::Ordering::Relaxed,
         );
         apply_quality(&settings);
+        crate::providers::ytm::innertube::set_podcasts(settings.ytm_podcasts);
+        if podcasts_changed {
+            refresh_ytm_library(state.0.clone(), app.clone());
+        }
         // Reload the playing song's lyrics so a source change shows at once;
         // each source keeps its own cache, so this is cheap.
         if sources_changed && let Some(track) = snapshot.playback.item.clone() {
