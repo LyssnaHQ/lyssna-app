@@ -3340,7 +3340,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     () =>
       Object.keys(state.saved)
         .filter(
-          (uri) => state.saved[uri] && /^spotify:(album|artist):/.test(uri),
+          (uri) => state.saved[uri] && /^(spotify|ytm):(album|artist):/.test(uri),
         )
         .sort()
         .join(),
@@ -3351,6 +3351,30 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     [hideDJ, state.home],
   );
   const openWrapped = useCallback(() => setCenter("wrapped"), [setCenter]);
+  const isAlbum = (album: Album, uri: string) =>
+    [album, ...(album.alternates ?? [])].some(
+      (item) => (item.uri || `spotify:album:${item.id}`) === uri,
+    );
+  /** Whether an album is in the library: as last saved or opened here, or
+   *  else as the library lists it. */
+  const albumSaved = (uri: string) =>
+    state.saved[uri] ??
+    !!savedCollection?.albums.some((album) => isAlbum(album, uri));
+  const saveAlbum = (uri: string) => {
+    const saved = !albumSaved(uri);
+    // YouTube Music answers once it is done, and the library is read again
+    // then; asking sooner would list it as it was.
+    if (!uri.startsWith("ytm:")) dispatch({ type: "saved", uri, saved });
+    if (!saved)
+      setSavedCollection(
+        (items) =>
+          items && {
+            ...items,
+            albums: items.albums.filter((album) => !isAlbum(album, uri)),
+          },
+      );
+    void call("save_item", { uri, saved });
+  };
   const handleHomeSave = useCallback(
     (item: { uri: string }) => {
       const saved = !stateRef.current.saved[item.uri];
@@ -5830,6 +5854,32 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                               </button>
                             );
                           })()}
+                        {state.route.startsWith("album:") &&
+                          (() => {
+                            const uri = routeToContextUri(state.route);
+                            const inLibrary = albumSaved(uri);
+                            const label = inLibrary
+                              ? "Remove from Your Library"
+                              : "Add to Your Library";
+                            return (
+                              <button
+                                className={`icon-button action-icon save-track ${inLibrary ? "is-saved" : ""}`}
+                                title={label}
+                                aria-pressed={inLibrary}
+                                onClick={() => saveAlbum(uri)}
+                              >
+                                {inLibrary ? (
+                                  <CircleCheck
+                                    size={26}
+                                    fill="currentColor"
+                                    stroke="#000"
+                                  />
+                                ) : (
+                                  <CirclePlus size={26} />
+                                )}
+                              </button>
+                            );
+                          })()}
                         {/^(playlist|album):/.test(state.route) && (
                           <button
                             className="icon-button action-icon"
@@ -7463,6 +7513,15 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                     uri: routeToContextUri(`playlist:${menu.id}`),
                     saved: true,
                   }),
+              });
+            }
+            if (menu.kind === "album") {
+              const albumUri = routeToContextUri(`album:${menu.id}`);
+              actions.push({
+                label: albumSaved(albumUri)
+                  ? "Remove from Your Library"
+                  : "Add to Your Library",
+                run: () => saveAlbum(albumUri),
               });
             }
             if (menu.kind === "artist") {

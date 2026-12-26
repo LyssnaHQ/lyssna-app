@@ -4725,17 +4725,17 @@ fn browse(
                     return;
                 }
                 let loaded = match kind {
-                    "album" => {
-                        crate::providers::ytm::innertube::album_page(&inner.ytm_bridge, &raw_id)
-                            .map(|(info, tracks)| (info, tracks, None))
-                    }
+                    "album" => crate::providers::ytm::innertube::album_page_with_saved(
+                        &inner.ytm_bridge,
+                        &raw_id,
+                    ),
                     _ => crate::providers::ytm::innertube::artist_page_with_subscribed(
                         &inner.ytm_bridge,
                         &raw_id,
                     ),
                 };
                 match loaded {
-                    Ok((info, tracks, artist_subscribed)) => {
+                    Ok((info, tracks, in_library)) => {
                         let mut plays = std::collections::HashMap::new();
                         if let Some(details) = info.album_details.as_ref() {
                             plays.extend(details.streams.iter().map(|(k, &v)| (k.clone(), v)));
@@ -4747,7 +4747,11 @@ fn browse(
                                 }
                             }
                         }
-                        let artist_uri = info.artist.as_ref().map(|a| a.uri.clone());
+                        let page_uri = info
+                            .artist
+                            .as_ref()
+                            .map(|a| a.uri.clone())
+                            .or_else(|| info.album.as_ref().map(|a| a.uri.clone()));
                         if let Ok(mut snap) = inner.snapshot.lock() {
                             if snap.generation != generation || snap.route != route_key {
                                 return;
@@ -4775,7 +4779,7 @@ fn browse(
                                 }),
                             );
                         }
-                        if let (Some(uri), Some(saved)) = (artist_uri, artist_subscribed)
+                        if let (Some(uri), Some(saved)) = (page_uri, in_library)
                             && !uri.is_empty()
                         {
                             let _ = app.emit(
@@ -9286,6 +9290,37 @@ fn save_item(
                     );
                 }
             }
+        });
+        return Ok(());
+    }
+    if let Some(raw_album) = uri
+        .strip_prefix("ytm:album:")
+        .filter(|raw| crate::providers::is_valid_ytm_entity_id(raw))
+        .map(str::to_owned)
+    {
+        let inner = state.0.clone();
+        thread::spawn(move || {
+            let outcome = crate::providers::ytm::innertube::set_album_saved(
+                &inner.ytm_bridge,
+                &raw_album,
+                saved,
+            );
+            let _ = app.emit(
+                "lyssna",
+                json!({ "type": "saved", "uri": uri, "saved": saved == outcome.is_ok() }),
+            );
+            let (message, failed) = match outcome {
+                Ok(()) if saved => ("Added to Your Library".to_owned(), false),
+                Ok(()) => ("Removed from Your Library".to_owned(), false),
+                Err(err) => {
+                    crate::native::diagnostic(&format!("ytm save album {uri} failed: {err:#}"));
+                    (format!("Couldn't update Your Library: {err}"), true)
+                }
+            };
+            let _ = app.emit(
+                "lyssna",
+                json!({ "type": "notice", "message": message, "error": failed }),
+            );
         });
         return Ok(());
     }

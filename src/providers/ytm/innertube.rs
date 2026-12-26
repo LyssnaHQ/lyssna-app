@@ -3250,10 +3250,59 @@ pub fn parse_album_page(raw_browse_id: &str, value: &Value) -> (BrowseInfo, Vec<
 }
 
 pub fn album_page(bridge: &YtmBridge, raw_browse_id: &str) -> Result<(BrowseInfo, Vec<Track>)> {
-    let value = bridge
+    album_page_with_saved(bridge, raw_browse_id).map(|(info, tracks, _)| (info, tracks))
+}
+
+/// The album, its songs, and whether it is in the listener's library.
+pub fn album_page_with_saved(
+    bridge: &YtmBridge,
+    raw_browse_id: &str,
+) -> Result<(BrowseInfo, Vec<Track>, Option<bool>)> {
+    let value = browse_album(bridge, raw_browse_id)?;
+    let (info, tracks) = parse_album_page(raw_browse_id, &value);
+    Ok((info, tracks, parse_album_saved(&value)))
+}
+
+fn browse_album(bridge: &YtmBridge, raw_browse_id: &str) -> Result<Value> {
+    bridge
         .innertube("/youtubei/v1/browse", json!({ "browseId": raw_browse_id }))
-        .context("Failed to load YouTube Music album")?;
-    Ok(parse_album_page(raw_browse_id, &value))
+        .context("Failed to load YouTube Music album")
+}
+
+/// Reads the album header's library button, a bookmark that is filled in
+/// once the album is saved.
+fn parse_album_saved(value: &Value) -> Option<bool> {
+    value
+        .pointer(
+            "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer/buttons",
+        )?
+        .as_array()?
+        .iter()
+        .filter_map(|button| button.get("toggleButtonRenderer"))
+        .find(|button| {
+            button.pointer("/defaultIcon/iconType").and_then(Value::as_str)
+                == Some("BOOKMARK_BORDER")
+        })?
+        .get("isToggled")?
+        .as_bool()
+}
+
+/// The `OLAK5uy_` playlist that holds an album's songs. YouTube Music saves
+/// albums and makes radios from them by this ID, not the page's `MPREb_` one.
+fn parse_album_playlist_id(value: &Value) -> Option<String> {
+    value
+        .pointer("/microformat/microformatDataRenderer/urlCanonical")
+        .and_then(Value::as_str)
+        .and_then(|url| url.split_once("list=")?.1.split('&').next())
+        .filter(|id| id.starts_with("OLAK5uy_"))
+        .map(str::to_owned)
+}
+
+/// Adds an album to the listener's library or takes it out.
+pub fn set_album_saved(bridge: &YtmBridge, raw_browse_id: &str, saved: bool) -> Result<()> {
+    let playlist = parse_album_playlist_id(&browse_album(bridge, raw_browse_id)?)
+        .context("YouTube Music lists no playlist for this album")?;
+    set_playlist_saved(bridge, &playlist, saved)
 }
 
 /// Parses compact YouTube Music audience/subscriber counts like `"6.33M monthly audience"`,
@@ -3675,6 +3724,78 @@ pub fn ytm_embed_url(video_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn album_with_library_button(toggled: bool) -> Value {
+        json!({
+            "contents": { "twoColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
+                "content": { "sectionListRenderer": { "contents": [{
+                    "musicResponsiveHeaderRenderer": { "buttons": [
+                        { "buttonRenderer": { "icon": { "iconType": "SHARE" } } },
+                        { "toggleButtonRenderer": {
+                            "isToggled": toggled,
+                            "defaultIcon": { "iconType": "BOOKMARK_BORDER" },
+                        } },
+                    ] },
+                }] } },
+            } }] } },
+            "microformat": { "microformatDataRenderer": {
+                "urlCanonical": "https://music.youtube.com/playlist?list=OLAK5uy_abc123",
+            } },
+        })
+    }
+
+    #[test]
+    fn albums_are_saved_through_their_playlist() {
+        assert_eq!(
+            parse_album_saved(&album_with_library_button(true)),
+            Some(true)
+        );
+        let album = album_with_library_button(false);
+        assert_eq!(parse_album_saved(&album), Some(false));
+        assert_eq!(parse_album_saved(&json!({})), None);
+        assert_eq!(
+            parse_album_playlist_id(&album).as_deref(),
+            Some("OLAK5uy_abc123")
+        );
+
+        let bridge = YtmBridge::new();
+        let sent = answering(&bridge, move |endpoint, _| match endpoint {
+            "/youtubei/v1/browse" => album.clone(),
+            _ => json!({}),
+        });
+        set_album_saved(&bridge, "MPREb_x", true).unwrap();
+        set_album_saved(&bridge, "MPREb_x", false).unwrap();
+        let target = json!({ "target": { "playlistId": "OLAK5uy_abc123" } });
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent[1], ("/youtubei/v1/like/like".into(), target.clone()));
+        assert_eq!(sent[3], ("/youtubei/v1/like/removelike".into(), target));
+    }
+
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+    /// Answers each InnerTube request with `answer` and records it.
+    fn answering(
+        bridge: &YtmBridge,
+        answer: impl Fn(&str, &Value) -> Value + Send + Sync + 'static,
+    ) -> Sent {
+        let sent = Sent::default();
+        let (log, host) = (sent.clone(), bridge.clone());
+        bridge.attach_transport(std::sync::Arc::new(move |payload: String| {
+            let request: Value = serde_json::from_str(&payload)?;
+            let endpoint = request["params"]["endpoint"].as_str().unwrap_or_default();
+            let body = &request["params"]["body"];
+            log.lock().unwrap().push((endpoint.into(), body.clone()));
+            let response = json!({
+                "type": "rpcResponse",
+                "id": request["id"],
+                "ok": true,
+                "data": answer(endpoint, body),
+            });
+            host.on_message("https://music.youtube.com/", &response.to_string());
+            Ok(())
+        }));
+        sent
+    }
     use serde_json::json;
 
     #[test]

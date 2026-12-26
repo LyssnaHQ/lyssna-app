@@ -387,3 +387,105 @@ test("YouTube Music videos turn off in Now playing and on the lyrics page", asyn
   await toggle.click();
   await expect(page.locator(".lyrics-page.has-video")).toBeVisible();
 });
+
+/** The commands the window sent, as `name` with the arguments it had. */
+const sent = (page: Page, name: string) =>
+  page.evaluate(
+    (name) =>
+      (window as any).__ytmTest.commands
+        .filter((entry: any) => entry.command === name)
+        .map((entry: any) => entry.args),
+    name,
+  );
+
+test("YouTube Music's queue offers Play next, removal and Clear queue", async ({
+  page,
+}) => {
+  await playOnYouTubeMusicOnly(page);
+  const upcoming = ["queued one", "queued two", "radio one", "suggested"].map(
+    (name, index) => ({
+      ...ytmAlternate,
+      id: `ytm:upcoming00${index}`,
+      uri: `ytm:track:upcoming00${index}`,
+      name,
+    }),
+  );
+  await page.getByRole("button", { name: "Queue", exact: true }).click();
+  await page.evaluate(
+    ({ uri, queue }) =>
+      (window as any).__ytmTest.emit({
+        type: "playing_details",
+        uri,
+        details: { artists: [], queue, queued: 2, removable: 3 },
+      }),
+    { uri: ytmAlternate.uri, queue: upcoming },
+  );
+  const menu = page.getByRole("menu", { name: "Song actions" });
+  const open = async (name: string) => {
+    await page
+      .locator(".queue-row", { hasText: name })
+      .click({ button: "right" });
+    await expect(menu).toBeVisible();
+  };
+  await expect(
+    page.getByRole("heading", { name: "Next in queue" }),
+  ).toBeVisible();
+  await open("suggested");
+  await expect(
+    menu.getByRole("menuitem", { name: "Remove from queue" }),
+  ).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: "Play next" }).click();
+  await open("radio one");
+  await menu.getByRole("menuitem", { name: "Remove from queue" }).click();
+  await page.getByRole("button", { name: "Clear queue" }).click();
+  await expect
+    .poll(async () =>
+      (await sent(page, "player")).map((args: any) => args.request),
+    )
+    .toEqual([
+      { command: "play_next", uri: "ytm:track:upcoming003" },
+      { command: "remove_from_queue", uri: "ytm:track:upcoming002" },
+      { command: "clear_queue" },
+    ]);
+});
+
+test("a YouTube Music album is saved from its page", async ({ page }) => {
+  const profile = { id: "ytm:gio", display_name: "Gio" };
+  const album = {
+    ...ytmAlternate.album,
+    uri: "ytm:album:MPREb_afterhours",
+    artists: ytmAlternate.artists,
+  };
+  await startWithSnapshot(page, {
+    ...emptyState,
+    profile,
+    route: "album:ytm:MPREb_afterhours",
+    connected_providers: [
+      { id: "spotify", state: "disconnected" },
+      { id: "youtube_music", state: "connected", profile },
+    ],
+    preferred_provider: "youtube_music",
+    tracks: [ytmAlternate],
+    browse_info: {
+      key: "album:ytm:MPREb_afterhours",
+      title: "After Hours",
+      subtitle: "",
+      images: album.images,
+      album,
+      albums: [],
+    } as any,
+  });
+  const actions = page.locator(".browse-actions");
+  await actions.getByRole("button", { name: "Add to Your Library" }).click();
+  expect(await sent(page, "save_item")).toEqual([
+    { uri: album.uri, saved: true },
+  ]);
+  await page.evaluate(
+    (uri) =>
+      (window as any).__ytmTest.emit({ type: "saved", uri, saved: true }),
+    album.uri,
+  );
+  await expect(
+    actions.getByRole("button", { name: "Remove from Your Library" }),
+  ).toBeVisible();
+});
