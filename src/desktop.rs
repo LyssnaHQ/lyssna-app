@@ -113,6 +113,8 @@ struct Inner {
     spotify_playlists: Mutex<Vec<Playlist>>,
     ytm_playlists: Mutex<Vec<Playlist>>,
     ytm_library_generation: std::sync::atomic::AtomicU64,
+    /// Held while a YouTube Music playlist is reordered.
+    ytm_playlist_moves: Arc<Mutex<()>>,
     search_merge: SearchMergeSlot,
     recent_merge: TrackMergeSlot,
     ytm_recent: Mutex<std::collections::VecDeque<Track>>,
@@ -2049,6 +2051,7 @@ impl Desktop {
             spotify_playlists: Mutex::new(Vec::new()),
             ytm_playlists: Mutex::new(Vec::new()),
             ytm_library_generation: std::sync::atomic::AtomicU64::new(0),
+            ytm_playlist_moves: Arc::default(),
             search_merge: Mutex::new(None),
             recent_merge: Mutex::new(None),
             ytm_recent: Mutex::new(std::collections::VecDeque::new()),
@@ -11211,6 +11214,7 @@ async fn lyssna_playlist_cover(
 }
 #[tauri::command]
 fn move_playlist_song(
+    app: tauri::AppHandle,
     playlist: Playlist,
     from: usize,
     uri: String,
@@ -11220,8 +11224,64 @@ fn move_playlist_song(
     if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
         return Err("Sign in first".into());
     }
-    if playlist.id.starts_with("ytm:") {
-        return Err("Reordering YouTube Music playlists is not supported yet.".into());
+    if let Some(raw_playlist) = crate::providers::strip_ytm_id(&playlist.id).map(str::to_owned) {
+        let video_id = crate::providers::strip_ytm_track_uri(&uri)
+            .map(str::to_owned)
+            .ok_or("Invalid YouTube Music track URI")?;
+        let inner = state.0.clone();
+        let route = format!("playlist:{}", playlist.id);
+        let generation = lock(&inner.snapshot).map_err(error)?.generation;
+        // One at a time: each move counts places in the order the last one left.
+        let turn = inner.ytm_playlist_moves.clone();
+        thread::spawn(move || {
+            let _turn = turn
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let outcome = crate::providers::ytm::innertube::move_playlist_video(
+                &inner.ytm_bridge,
+                &raw_playlist,
+                &video_id,
+                from,
+                to,
+            );
+            let Ok(mut snapshot) = inner.snapshot.lock() else {
+                return;
+            };
+            let open = snapshot.route == route && snapshot.generation == generation;
+            match outcome {
+                Ok(()) => {
+                    if open && from < snapshot.tracks.len() && to < snapshot.tracks.len() {
+                        let track = snapshot.tracks.remove(from);
+                        snapshot.tracks.insert(to, track);
+                    }
+                }
+                Err(err) => {
+                    // The window already moved the row; put it back.
+                    if open {
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "tracks",
+                                "key": route,
+                                "generation": generation,
+                                "offset": 0,
+                                "tracks": snapshot.tracks,
+                                "more": snapshot.more,
+                            }),
+                        );
+                    }
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't move the song in {}: {err}", playlist.name),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
     }
     state
         .0

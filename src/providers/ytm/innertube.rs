@@ -3,7 +3,7 @@
 //! All undocumented YTM schema extraction is isolated here with fixture-based unit tests
 //! so any upstream YouTube Music format drift is trivial to diagnose and patch.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 use crate::{
@@ -1826,6 +1826,129 @@ pub fn remove_playlist_video(
         )
         .context("Failed to remove song from YouTube Music playlist")?;
     Ok(())
+}
+
+/// The songs on one playlist page, as (videoId, setVideoId), and the token for
+/// the next page. Rows the song list skips are skipped here too, so an index
+/// means the same song in both.
+fn playlist_page_entries(value: &Value) -> (Vec<(String, Option<String>)>, Option<String>) {
+    let shelf = [
+        "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0",
+        "/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0",
+    ]
+    .iter()
+    .filter_map(|path| value.pointer(path))
+    .find_map(|section| {
+        section
+            .get("musicPlaylistShelfRenderer")
+            .or_else(|| section.get("musicShelfRenderer"))
+    })
+    .or_else(|| value.pointer("/continuationContents/musicPlaylistShelfContinuation"))
+    .or_else(|| value.pointer("/continuationContents/musicShelfContinuation"));
+    let mut next = shelf.and_then(find_continuation_token);
+    let appended = value
+        .get("onResponseReceivedActions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action.pointer("/appendContinuationItemsAction/continuationItems"));
+    let mut songs = Vec::new();
+    for rows in shelf
+        .and_then(|shelf| shelf.get("contents"))
+        .into_iter()
+        .chain(appended)
+        .filter_map(Value::as_array)
+    {
+        if next.is_none() {
+            next = find_item_continuation_token(rows);
+        }
+        for item in rows
+            .iter()
+            .filter_map(|row| row.get("musicResponsiveListItemRenderer"))
+        {
+            let Some(track) = parse_list_item_track(item) else {
+                continue;
+            };
+            let Some(video_id) = crate::providers::strip_ytm_track_uri(&track.uri) else {
+                continue;
+            };
+            let set_id = item
+                .pointer("/playlistItemData/playlistSetVideoId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            songs.push((video_id.to_owned(), set_id.map(str::to_owned)));
+        }
+    }
+    (songs, next)
+}
+
+/// Moves one song of an owned playlist from index `from` to index `to`.
+pub fn move_playlist_video(
+    bridge: &YtmBridge,
+    raw_playlist_id: &str,
+    video_id: &str,
+    from: usize,
+    to: usize,
+) -> Result<()> {
+    let raw = normalize_playlist_id(raw_playlist_id);
+    let first = bridge
+        .innertube(
+            "/youtubei/v1/browse",
+            json!({ "browseId": format!("VL{raw}") }),
+        )
+        .context("Failed to inspect YouTube Music playlist")?;
+    let (mut songs, mut next) = playlist_page_entries(&first);
+    // One song past both places names what the moved song goes before.
+    for _ in 0..MAX_CONTINUATION_PAGES {
+        if songs.len() > from.max(to) + 1 {
+            break;
+        }
+        let Some(token) = next.take() else {
+            break;
+        };
+        let page = bridge
+            .innertube("/youtubei/v1/browse", json!({ "continuation": token }))
+            .context("Failed to read the rest of the YouTube Music playlist")?;
+        let (more, token) = playlist_page_entries(&page);
+        if more.is_empty() {
+            break;
+        }
+        songs.extend(more);
+        next = token;
+    }
+    let action = move_action(songs, video_id, from, to)?;
+    bridge
+        .innertube(
+            "/youtubei/v1/playlist/edit_playlist",
+            json!({ "playlistId": raw, "actions": [action] }),
+        )
+        .context("Failed to move the song in the YouTube Music playlist")?;
+    Ok(())
+}
+
+/// The playlist edit that moves a song. Without a successor YouTube Music
+/// moves it to the end.
+fn move_action(
+    mut songs: Vec<(String, Option<String>)>,
+    video_id: &str,
+    from: usize,
+    to: usize,
+) -> Result<Value> {
+    ensure!(
+        songs.get(from).is_some_and(|(id, _)| id == video_id) && to < songs.len(),
+        "The playlist has changed. Open it again, then move the song"
+    );
+    let (_, moved) = songs.remove(from);
+    let moved = moved.context("YouTube Music does not let this playlist be reordered")?;
+    let mut action = json!({ "action": "ACTION_MOVE_VIDEO_BEFORE", "setVideoId": moved });
+    if let Some((_, successor)) = songs.get(to) {
+        action["movedSetVideoIdSuccessor"] = json!(
+            successor
+                .as_ref()
+                .context("YouTube Music does not let this playlist be reordered")?
+        );
+    }
+    Ok(action)
 }
 
 /// Renames or updates the description of an owned YouTube Music playlist.
@@ -3769,6 +3892,72 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent[1], ("/youtubei/v1/like/like".into(), target.clone()));
         assert_eq!(sent[3], ("/youtubei/v1/like/removelike".into(), target));
+    }
+
+    fn playlist_rows(range: std::ops::Range<usize>) -> Vec<Value> {
+        range
+            .map(|n| {
+                json!({ "musicResponsiveListItemRenderer": {
+                    "playlistItemData": {
+                        "videoId": format!("video{n:06}"),
+                        "playlistSetVideoId": format!("SET{n}"),
+                    },
+                    "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": {
+                        "text": { "runs": [{ "text": format!("Song {n}") }] },
+                    } }],
+                } })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_playlist_song_moves_before_the_one_at_its_new_place() {
+        let bridge = YtmBridge::new();
+        let sent = answering(&bridge, |endpoint, body| {
+            if endpoint != "/youtubei/v1/browse" {
+                return json!({});
+            }
+            if body["continuation"] == "page2" {
+                return json!({ "onResponseReceivedActions": [{
+                    "appendContinuationItemsAction": { "continuationItems": playlist_rows(3..5) },
+                }] });
+            }
+            let mut rows = playlist_rows(0..3);
+            rows.push(
+                json!({ "continuationItemRenderer": { "continuationEndpoint": {
+                "continuationCommand": { "token": "page2" },
+            } } }),
+            );
+            json!({ "contents": { "twoColumnBrowseResultsRenderer": { "secondaryContents": {
+                "sectionListRenderer": { "contents": [{
+                    "musicPlaylistShelfRenderer": { "contents": rows },
+                }] },
+            } } } })
+        });
+        let edits = || {
+            sent.lock()
+                .unwrap()
+                .iter()
+                .filter(|(endpoint, _)| endpoint.ends_with("edit_playlist"))
+                .map(|(_, body)| body["actions"][0].clone())
+                .collect::<Vec<_>>()
+        };
+        // Down the list, up it, and to the end.
+        move_playlist_video(&bridge, "VLPLx", "video000000", 0, 2).unwrap();
+        move_playlist_video(&bridge, "PLx", "video000004", 4, 1).unwrap();
+        move_playlist_video(&bridge, "PLx", "video000001", 1, 4).unwrap();
+        let step = "ACTION_MOVE_VIDEO_BEFORE";
+        assert_eq!(
+            edits(),
+            [
+                json!({ "action": step, "setVideoId": "SET0", "movedSetVideoIdSuccessor": "SET3" }),
+                json!({ "action": step, "setVideoId": "SET4", "movedSetVideoIdSuccessor": "SET1" }),
+                json!({ "action": step, "setVideoId": "SET1" }),
+            ]
+        );
+        // The list on screen is out of date.
+        assert!(move_playlist_video(&bridge, "PLx", "video000001", 0, 2).is_err());
+        assert_eq!(edits().len(), 3);
     }
 
     type Sent = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;

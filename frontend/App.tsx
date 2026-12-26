@@ -3094,7 +3094,6 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     state.playlists.some(
       (item) =>
         `playlist:${item.id}` === state.route &&
-        !item.id.startsWith("ytm:") &&
         (isOwnedPlaylist(item, state) || item.collaborative),
     );
   // Spotify's offline mode: only downloaded songs (and local files) play.
