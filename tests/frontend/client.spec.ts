@@ -21823,6 +21823,108 @@ test("turning on settings sync asks which settings to keep", async ({
   ).toEqual({ patches: 0, hiding: true });
 });
 
+test("a device that synced before newer settings did takes the cloud's", async ({
+  page,
+}) => {
+  const defaults = JSON.parse(
+    readFileSync("frontend/demo/settings.json", "utf8"),
+  );
+  await page.addInitScript((defaults) => {
+    const host = window as any;
+    host.__presetAnswers = { default_settings: defaults };
+    host.__lyssnaAccount = {
+      id: "me",
+      username: "listener",
+      role: "user",
+      reputation: 0,
+      tier_name: "New",
+      email_verified: true,
+    };
+    const cloud = JSON.parse(
+      sessionStorage.getItem("cloud") ?? '{"rev":0,"settings":{}}',
+    );
+    host.__cloud = cloud;
+    host.__patches = [];
+    host.__lyssnaReview = ({ method, path, body }: any) => {
+      if (path !== "/v1/me/settings") return [];
+      if (method === "patch") {
+        host.__patches.push(structuredClone(body));
+        if (host.__full) throw "settings may take at most 1 MiB";
+        Object.assign(cloud.settings, body);
+        cloud.rev++;
+      }
+      return structuredClone(cloud);
+    };
+  }, defaults);
+  await startClient(page);
+  await openSettings(page);
+  await page.getByRole("switch", { name: "Sync settings" }).click();
+  const status = page.getByRole("status").filter({ hasText: "Synced at" });
+  await expect(status).toBeVisible();
+
+  // The same device as an older version left it, and another device's choice.
+  await page.evaluate(() => {
+    const host = window as any;
+    const key = "lyssna.cloud-settings";
+    const pairing = JSON.parse(localStorage.getItem(key)!);
+    delete pairing.synced.names;
+    for (const name of ["lyrics_escape_to_cinema", "developer_mode"]) {
+      delete pairing.synced.local[name];
+      delete host.__cloud.settings[name];
+    }
+    host.__cloud.settings.lyrics_escape_to_cinema = true;
+    host.__cloud.settings.another_app = { kept: 1 };
+    host.__cloud.rev++;
+    localStorage.setItem(key, JSON.stringify(pairing));
+    host.__patches.length = 0;
+  });
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands.findLast(
+            ({ command }: any) => command === "save_settings",
+          )?.args.settings.lyrics_escape_to_cinema,
+      ),
+    )
+    .toBe(true);
+  await expect(status).toBeVisible();
+  const sent = await page.evaluate(() => (window as any).__patches);
+  for (const patch of sent)
+    expect(patch).not.toHaveProperty("lyrics_escape_to_cinema");
+  expect(
+    await page.evaluate(() => (window as any).__cloud.settings.another_app),
+  ).toEqual({ kept: 1 });
+
+  // A full cloud says so and isn't asked again until something changes.
+  await page.clock.install();
+  await page.evaluate(() => {
+    const host = window as any;
+    host.__full = true;
+    host.__patches.length = 0;
+    localStorage.setItem("lyssna.ttml-auto-sections", "0");
+  });
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "cloud settings are full" }),
+  ).toBeVisible();
+  const tries = () =>
+    page.evaluate(() => (window as any).__patches.length as number);
+  expect(await tries()).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.clock.runFor(150_000);
+  expect(await tries()).toBe(1);
+  await page.evaluate(() => {
+    (window as any).__full = false;
+    localStorage.setItem("lyssna.ttml-auto-sections", "1");
+    localStorage.setItem("lyssna.ttml-metronome", "true");
+    window.dispatchEvent(new Event("blur"));
+  });
+  await expect.poll(tries).toBe(2);
+  await expect(status).toBeVisible();
+});
+
 test("reviewers ignore submissions for good with a reason", async ({
   page,
 }) => {

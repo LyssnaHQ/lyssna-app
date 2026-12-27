@@ -7,6 +7,7 @@ import {
   preparePatch,
   sharedPreferences,
   startedAgain,
+  withAddedNames,
 } from "./cloud-preferences";
 import { emptyState } from "./state";
 import type { SettingsRecord } from "./transfer-format";
@@ -99,6 +100,61 @@ it("saves only the settings the cloud changed", () => {
     lyrics_section_headings: false,
     lyric_song_offsets: { "no scheme": 5, "spotify:track:1": 20 },
   });
+});
+
+it("never takes or sends what belongs to one device", () => {
+  const device = {
+    audio_quality: "high",
+    volume_percent: 3,
+    folders: [],
+    soloist: true,
+    ui_zoom_percent: 150,
+    update_channel: "nightly",
+    diagnostic_logging: true,
+  };
+  const mine = { ...settings, ...device } as SettingsRecord;
+  const now = localPreferences(mine);
+  for (const name of Object.keys(device)) expect(now).not.toHaveProperty(name);
+  // Another app may keep a setting of its own under the same name.
+  expect(
+    applyPreferences(mine, {
+      ...now,
+      audio_quality: "low",
+      volume_percent: 90,
+      soloist: false,
+      ui_zoom_percent: 80,
+      lyrics_escape_to_cinema: true,
+      spotify_plus: { playlist_folders: ["a"] },
+    }),
+  ).toEqual({
+    lyrics_escape_to_cinema: true,
+    spotify_plus: { playlist_folders: ["a"] },
+  });
+});
+
+it("doesn't send newly shared settings over the cloud's or as defaults", () => {
+  const now = { theme: "dark", snap: false, cinema: true, plain: false };
+  const added = ["snap", "cinema", "plain"];
+  const defaults = { snap: true, cinema: false, plain: false };
+  const from = (rev: number, cloud: SettingsRecord) =>
+    changes(
+      withAddedNames(
+        { theme: "light" },
+        now,
+        added,
+        { rev, settings: cloud },
+        defaults,
+      ),
+      now,
+    );
+  expect(from(4, { snap: true })).toEqual({ theme: "dark", cinema: true });
+  expect(from(0, {})).toEqual({ theme: "dark" });
+});
+
+it("keeps other apps' fields of a shared setting", () => {
+  expect(
+    preparePatch({ spotify_plus: { theirs: null } }, {}, {}),
+  ).toEqual({});
 });
 
 it("ignores IDs only other apps know when taking lists", () => {

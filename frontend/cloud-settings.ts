@@ -6,10 +6,14 @@ import {
   changes,
   localPreferences,
   merged,
+  namesAddedSince,
   preparePatch,
+  same,
+  sharedNames,
   sharedPreferences,
   startedAgain,
   supportedPreferences,
+  withAddedNames,
 } from "./cloud-preferences";
 import {
   cachedLyssnaAccountId,
@@ -35,6 +39,8 @@ interface Pairing {
     /** The cloud's settings and this device's, as they were then. */
     cloud: SettingsRecord;
     local: SettingsRecord;
+    /** The names that synced then. Missing from before they were recorded. */
+    names?: string[];
   };
 }
 interface Cloud {
@@ -140,6 +146,9 @@ async function send(patch: SettingsRecord) {
     }
   }
 }
+/** Lyssna's answer when an account's settings reach their size limit. */
+const isFull = (message: string) =>
+  /^settings may take at most /i.test(message);
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -153,6 +162,8 @@ export function startCloudSettings(
   let again = false;
   let force = false;
   let stuck = false;
+  /** This device's settings when they last didn't fit in the cloud. */
+  let full: SettingsRecord | undefined;
   let incoming: number | undefined;
   let timer: number | undefined;
   let unwatch: (() => void) | undefined;
@@ -207,10 +218,23 @@ export function startCloudSettings(
       }
       if (!active()) return;
       let last = pairing.synced;
+      // Trying again helps only once something changed, here or in the cloud.
+      if (
+        full &&
+        !choice &&
+        !force &&
+        (incoming === undefined || incoming === last?.rev) &&
+        same(full, local())
+      )
+        return;
       let cloud: Cloud | undefined;
       let patch: SettingsRecord = {};
       const defaults = async () =>
-        sharedPreferences(await rpc<SettingsRecord>("default_settings"));
+        sharedPreferences({
+          ...(await rpc<SettingsRecord>("default_settings")),
+          // Without a default of its own: a new device has it on.
+          lyrics_translate: true,
+        });
       if (!last) {
         report({ busy: true, message: "Checking your cloud settings…" });
         cloud = await request();
@@ -238,6 +262,20 @@ export function startCloudSettings(
         patch = preparePatch(patch, cloud.settings, plain);
       }
       const snapshot = local();
+      const added = pairing.synced
+        ? namesAddedSince(
+            pairing.synced.names ?? Object.keys(pairing.synced.local),
+          )
+        : [];
+      if (added.length) {
+        cloud = await request();
+        const plain = await defaults();
+        if (!active()) return;
+        last = {
+          ...last,
+          local: withAddedNames(last.local, snapshot, added, cloud, plain),
+        };
+      }
       if (pairing.synced) {
         const changed = changes(last.local, snapshot);
         if (Object.keys(changed).length)
@@ -264,7 +302,10 @@ export function startCloudSettings(
       if (!active()) return;
       if (Object.keys(changes(snapshot, local())).length) {
         // Changed meanwhile: the newer change goes up before anything is taken.
-        savePairing({ account, synced: { ...last, local: snapshot } });
+        savePairing({
+          account,
+          synced: { ...last, local: snapshot, names: sharedNames() },
+        });
         force = true;
         again = true;
         return;
@@ -283,12 +324,27 @@ export function startCloudSettings(
       }
       savePairing({
         account,
-        synced: { rev: cloud.rev, cloud: cloud.settings, local: local() },
+        synced: {
+          rev: cloud.rev,
+          cloud: cloud.settings,
+          local: local(),
+          names: sharedNames(),
+        },
       });
+      full = undefined;
       report({ message: synced() });
     } catch (error) {
       if (current !== generation) return;
       const message = messageOf(error);
+      if (isFull(message)) {
+        full = local();
+        force = false;
+        report({
+          message:
+            "Your cloud settings are full, so your latest changes stay on this device.",
+        });
+        return;
+      }
       force = true;
       // Only signing in again helps, which restarts this.
       stuck = /sign in again/i.test(message);
@@ -310,6 +366,7 @@ export function startCloudSettings(
     incoming = undefined;
     force = false;
     stuck = false;
+    full = undefined;
     window.clearTimeout(timer);
     report({
       running: true,
