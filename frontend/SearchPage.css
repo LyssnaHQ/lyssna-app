@@ -53,6 +53,7 @@
   min-height: 74px;
   padding: 7px 12px;
   border-radius: 5px;
+  contain: layout style paint;
 }
 .search-result-row:hover,
 .search-result-row:focus-within {

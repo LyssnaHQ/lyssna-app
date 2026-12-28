@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { frameDue } from "./frame-cap";
+import { SLIDE_END } from "./layout-transition";
+import { onWindowShown, windowShown } from "./volume-duck";
 
 type Ember = {
   x: number;
@@ -44,18 +46,21 @@ export function NewYearEmbers({ at }: { at: number }) {
     const images = ["#ffffff", "#ffe2a8", getComputedStyle(canvas).color].map(
       sprite,
     );
-    let embers: Ember[] = [];
+    const embers: Ember[] = [];
     let frame = 0,
       last = -Infinity,
       owed = 0,
       burst = Date.now() > at;
     const pick = () => images[Math.floor(Math.random() * images.length)];
     const tick = (time: number) => {
+      frame = 0;
+      if (!windowShown()) return;
       frame = requestAnimationFrame(tick);
       if (!frameDue(last, time)) return;
       const step = Math.min(0.05, Math.max(0, (time - last) / 1000));
       last = time;
       const { width, height } = canvas;
+      if (!width || !height) return;
       const scale = height / 900;
       const middle = width / 2;
       const wide = Math.max(1, width / height);
@@ -94,7 +99,12 @@ export function NewYearEmbers({ at }: { at: number }) {
       }
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = "lighter";
-      embers = embers.filter((ember) => time - ember.born < ember.life * 1000);
+      for (let i = embers.length - 1; i >= 0; i--) {
+        if (time - embers[i].born >= embers[i].life * 1000) {
+          embers[i] = embers[embers.length - 1];
+          embers.pop();
+        }
+      }
       for (const ember of embers) {
         const age = (time - ember.born) / 1000;
         if (burst) {
@@ -118,16 +128,35 @@ export function NewYearEmbers({ at }: { at: number }) {
         );
       }
     };
-    const resize = new ResizeObserver(() => {
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(canvas.clientWidth * ratio);
-      canvas.height = Math.round(canvas.clientHeight * ratio);
-    });
+    const applySize = () => {
+      if (canvas.closest(".workspace[data-sliding]")) return;
+      const nextWidth = Math.max(1, Math.round(canvas.clientWidth));
+      const nextHeight = Math.max(1, Math.round(canvas.clientHeight));
+      if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+        canvas.width = nextWidth;
+        canvas.height = nextHeight;
+      }
+    };
+    const resize = new ResizeObserver(applySize);
     resize.observe(canvas);
-    frame = requestAnimationFrame(tick);
+    window.addEventListener(SLIDE_END, applySize);
+    applySize();
+    const sync = () => {
+      if (windowShown()) {
+        last = performance.now();
+        if (!frame) frame = requestAnimationFrame(tick);
+      } else {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+    const stopShown = onWindowShown(sync);
+    sync();
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
+      window.removeEventListener(SLIDE_END, applySize);
+      stopShown();
     };
   }, [at]);
   return (

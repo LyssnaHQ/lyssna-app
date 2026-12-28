@@ -33,6 +33,7 @@ import { rainbowMode, watchRainbowRows } from "./rainbow-text";
 import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
+import { SLIDE_END } from "./layout-transition";
 import { onWindowActivity, windowActivity } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import { OverlayScrollbar } from "./overlay-scrollbar-view";
@@ -334,28 +335,110 @@ export const Marquee = memo(function Marquee({
     content = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(0);
   useLayoutEffect(() => {
-    const update = () =>
+    const update = () => {
+      const el = box.current;
+      if (!el || el.closest(".workspace[data-sliding]")) return;
       setOverflow(
-        Math.max(
-          0,
-          (content.current?.scrollWidth ?? 0) - (box.current?.clientWidth ?? 0),
-        ),
+        Math.max(0, (content.current?.scrollWidth ?? 0) - el.clientWidth),
       );
+    };
     update();
     const observer = new ResizeObserver(update);
     if (box.current) observer.observe(box.current);
     if (content.current) observer.observe(content.current);
-    return () => observer.disconnect();
+    window.addEventListener(SLIDE_END, update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener(SLIDE_END, update);
+    };
   }, [text]);
+  const scrolling = overflow > 2 && !reduceMotion;
+  const durationSec = Math.max(20, (overflow * 2) / 14 + 10);
+  useEffect(() => {
+    const el = box.current;
+    if (!scrolling || !el) return;
+    let visible = true;
+    let paused = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ms = durationSec * 1000;
+    const phases: [number, "" | "both" | "left"][] = [
+      [0, ""],
+      [0.12 * ms, "both"],
+      [0.45 * ms, "left"],
+      [0.58 * ms, "both"],
+      [0.97 * ms, ""],
+    ];
+    let cycleStart = performance.now();
+    let elapsedAtPause = 0;
+    const applyEdge = (edge: "" | "both" | "left") => {
+      if (edge) el.dataset.marqueeEdge = edge;
+      else delete el.dataset.marqueeEdge;
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      if (paused || !visible || !windowShown()) return;
+      const elapsed = (performance.now() - cycleStart) % ms;
+      let currentEdge: "" | "both" | "left" = "";
+      let nextDelay = ms - elapsed;
+      for (let i = 0; i < phases.length; i++) {
+        if (elapsed >= phases[i][0]) currentEdge = phases[i][1];
+        else {
+          nextDelay = phases[i][0] - elapsed;
+          break;
+        }
+      }
+      applyEdge(currentEdge);
+      timer = setTimeout(schedule, Math.max(16, nextDelay));
+    };
+    const syncPause = () => {
+      const nextPaused =
+        !visible ||
+        !windowShown() ||
+        el.matches(":hover") ||
+        el.matches(":focus-within");
+      el.toggleAttribute("data-marquee-paused", !visible);
+      if (nextPaused === paused) return;
+      if (nextPaused) {
+        elapsedAtPause = (performance.now() - cycleStart) % ms;
+        clearTimeout(timer);
+      } else {
+        cycleStart = performance.now() - elapsedAtPause;
+      }
+      paused = nextPaused;
+      if (!paused) schedule();
+    };
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries.at(-1)?.isIntersecting ?? false;
+      syncPause();
+    });
+    observer.observe(el);
+    const stopShown = onWindowShown(syncPause);
+    el.addEventListener("pointerenter", syncPause);
+    el.addEventListener("pointerleave", syncPause);
+    el.addEventListener("focusin", syncPause);
+    el.addEventListener("focusout", syncPause);
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      stopShown();
+      el.removeEventListener("pointerenter", syncPause);
+      el.removeEventListener("pointerleave", syncPause);
+      el.removeEventListener("focusin", syncPause);
+      el.removeEventListener("focusout", syncPause);
+      delete el.dataset.marqueeEdge;
+      el.removeAttribute("data-marquee-paused");
+    };
+  }, [scrolling, durationSec, text]);
   return (
     <div
-      className={`marquee ${overflow > 2 && !reduceMotion ? "scrolling" : ""} ${className}`}
+      className={`marquee ${scrolling ? "scrolling" : ""} ${className}`}
       ref={box}
       title={overflow > 2 ? text : undefined}
       style={
         {
           "--travel": `${overflow}px`,
-          "--duration": `${Math.max(20, (overflow * 2) / 14 + 10)}s`,
+          "--duration": `${durationSec}s`,
         } as CSSProperties
       }
     >
@@ -2409,6 +2492,22 @@ function DJLyricsPage({
       onMouseMove={wakeTools}
       onKeyDownCapture={wakeTools}
       onMouseLeave={sleepTools}
+      onFocus={(event) => {
+        const el = page.current;
+        if (!el) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.matches?.(":focus-visible")) {
+          el.setAttribute("data-focus-awake", "");
+        }
+      }}
+      onBlur={(event) => {
+        const el = page.current;
+        if (!el) return;
+        const next = event.relatedTarget as HTMLElement | null;
+        if (!next || !el.contains(next) || !next.matches?.(":focus-visible")) {
+          el.removeAttribute("data-focus-awake");
+        }
+      }}
     >
       {children}
       <Ambience
@@ -3246,6 +3345,22 @@ function SongLyricsPage({
       onMouseMove={wakeTools}
       onKeyDownCapture={wakeTools}
       onMouseLeave={sleepTools}
+      onFocus={(event) => {
+        const el = page.current;
+        if (!el) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.matches?.(":focus-visible")) {
+          el.setAttribute("data-focus-awake", "");
+        }
+      }}
+      onBlur={(event) => {
+        const el = page.current;
+        if (!el) return;
+        const next = event.relatedTarget as HTMLElement | null;
+        if (!next || !el.contains(next) || !next.matches?.(":focus-visible")) {
+          el.removeAttribute("data-focus-awake");
+        }
+      }}
     >
       {(!immersive || canvas || narrow || state.settings.lyrics_hide_artwork) &&
         children}

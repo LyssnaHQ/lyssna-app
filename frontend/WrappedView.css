@@ -31,23 +31,28 @@
 .wrapped-blob {
   position: absolute;
   border-radius: 50%;
-  background: var(--wrapped-accent);
-  filter: blur(90px);
+  background: radial-gradient(
+    circle,
+    var(--wrapped-accent) 0%,
+    color-mix(in srgb, var(--wrapped-accent) 52%, transparent) 30%,
+    color-mix(in srgb, var(--wrapped-accent) 16%, transparent) 54%,
+    transparent 72%
+  );
   opacity: 0.42;
-  transition: background-color 700ms ease;
+  will-change: transform;
 }
 .wrapped-blob.one {
-  width: 62vmin;
-  height: 62vmin;
-  right: -14vmin;
-  top: -18vmin;
+  width: 96vmin;
+  height: 96vmin;
+  right: -31vmin;
+  top: -35vmin;
   animation: wrapped-drift 14s ease-in-out infinite alternate;
 }
 .wrapped-blob.two {
-  width: 48vmin;
-  height: 48vmin;
-  left: -12vmin;
-  bottom: -16vmin;
+  width: 78vmin;
+  height: 78vmin;
+  left: -27vmin;
+  bottom: -31vmin;
   opacity: 0.28;
   animation: wrapped-drift 18s ease-in-out -6s infinite alternate-reverse;
 }

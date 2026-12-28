@@ -191,7 +191,7 @@ export function SeasonalEffects({
       view.clearTimeout(timer);
       const time = Date.now();
       setNow(time);
-      if (view.document.hidden) return;
+      if (!windowShown()) return;
       let delay = Infinity;
       if (midnight && time < last + finaleMs) {
         if (countdown) delay = (((last - time) % 1000) + 1000) % 1000 || 1000;
@@ -210,10 +210,10 @@ export function SeasonalEffects({
         timer = view.setTimeout(update, Math.min(delay, 60_000));
     }
     update();
-    view.document.addEventListener("visibilitychange", update);
+    const stopShown = onWindowShown(update);
     return () => {
       view.clearTimeout(timer);
-      view.document.removeEventListener("visibilitychange", update);
+      stopShown();
     };
   }, [view, midnight, schedule, last, countdown, everyMidnight]);
 

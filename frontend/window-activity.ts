@@ -16,6 +16,12 @@ export function setWindowActivity(next: WindowActivity) {
     return;
   current = { minimized: next.minimized, focused: next.focused };
   setWindowUnfocused(!current.focused);
+  if (typeof document !== "undefined") {
+    document.documentElement.toggleAttribute(
+      "data-window-minimized",
+      current.minimized,
+    );
+  }
   listeners.forEach((listener) => listener());
 }
 

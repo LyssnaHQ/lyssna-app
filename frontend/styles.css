@@ -1133,6 +1133,7 @@ small {
   padding: 8px;
   width: 100%;
   text-align: left;
+  contain: layout style paint;
 }
 .library-item:hover {
   background: light-dark(#00000008, #ffffff08);
@@ -2614,6 +2615,9 @@ small {
   gap: 10px;
   padding: 0 12px;
 }
+.track-row {
+  contain: layout style paint;
+}
 .track-table-head {
   height: 37px;
   border-bottom: 1px solid light-dark(#00000017, #ffffff17);
@@ -2797,28 +2801,34 @@ small {
   align-items: center;
   gap: 2px;
   height: 17px;
+  contain: layout style paint;
 }
 .equalizer i {
   width: 3px;
   background: var(--accent);
   height: 12px;
+  --eq-min: 0.3333;
+  transform-origin: center;
   animation: equalize 0.65s alternate infinite;
 }
 .equalizer i:nth-child(2) {
   animation-delay: -0.3s;
   height: 17px;
+  --eq-min: 0.2353;
 }
 .equalizer i:nth-child(3) {
   animation-delay: -0.5s;
   height: 8px;
+  --eq-min: 0.5;
 }
 .equalizer.live i {
   height: 3px;
   animation: none;
+  transform: none;
 }
 @keyframes equalize {
   to {
-    height: 4px;
+    transform: scaleY(var(--eq-min, 0.3333));
   }
 }
 .loading-state,
@@ -3315,6 +3325,7 @@ small {
   padding: 8px 10px;
   border-radius: 8px;
   transition: background 0.15s;
+  contain: layout style paint;
 }
 .queue-row:not(:disabled):hover {
   background: light-dark(#00000014, #ffffff14);
@@ -3395,7 +3406,8 @@ small {
   animation: marquee var(--duration) linear infinite;
 }
 .marquee.scrolling:hover .marquee-content,
-.marquee.scrolling:focus-within .marquee-content {
+.marquee.scrolling:focus-within .marquee-content,
+.marquee.scrolling[data-marquee-paused] .marquee-content {
   animation-play-state: paused;
 }
 /* Long titles fade out at their edges while they scroll, as in Spotify and
@@ -3412,6 +3424,8 @@ small {
   initial-value: 18px;
 }
 .marquee.scrolling {
+  --marquee-start: 0px;
+  --marquee-end: 18px;
   -webkit-mask-image: linear-gradient(
     90deg,
     transparent,
@@ -3426,38 +3440,17 @@ small {
     #000 calc(100% - var(--marquee-end)),
     transparent
   );
-  animation: marquee-edges var(--duration) linear infinite;
+  transition:
+    --marquee-start 0.35s linear,
+    --marquee-end 0.35s linear;
 }
-.marquee.scrolling:hover,
-.marquee.scrolling:focus-within {
-  animation-play-state: paused;
+.marquee.scrolling[data-marquee-edge="both"] {
+  --marquee-start: 18px;
+  --marquee-end: 18px;
 }
-/* Matches the marquee keyframes below. */
-@keyframes marquee-edges {
-  0%,
-  12% {
-    --marquee-start: 0px;
-    --marquee-end: 18px;
-  }
-  15%,
-  42% {
-    --marquee-start: 18px;
-    --marquee-end: 18px;
-  }
-  45%,
-  58% {
-    --marquee-start: 18px;
-    --marquee-end: 0px;
-  }
-  61%,
-  97% {
-    --marquee-start: 18px;
-    --marquee-end: 18px;
-  }
-  100% {
-    --marquee-start: 0px;
-    --marquee-end: 18px;
-  }
+.marquee.scrolling[data-marquee-edge="left"] {
+  --marquee-start: 18px;
+  --marquee-end: 0px;
 }
 @keyframes marquee {
   0%,
@@ -7546,10 +7539,16 @@ input[type="range"]:where(:not(.overlay-scrollbar)):hover {
   --presence-opacity: 0;
   pointer-events: none;
   transition: none;
+  will-change: auto;
 }
 .gravity-word.exiting {
   --presence-opacity: 0;
   pointer-events: none;
+  will-change: auto;
+}
+.reduce-motion .gravity-word,
+.reduce-motion .gravity-wait {
+  will-change: auto;
 }
 .gravity-word.next {
   --role-opacity: 0.34;
@@ -8392,7 +8391,7 @@ button.contributor-avatar {
   translate: var(--clock-shift, 0) calc(-1 * var(--lyrics-dock-lift, 0px));
   transition: translate 350ms cubic-bezier(0.2, 0.7, 0.25, 1) 200ms;
 }
-.immersive .lyrics-page:is([data-tools="awake"], [data-seeking="true"], :has(:focus-visible)) .new-year-countdown[data-dock="canvas"] {
+.immersive .lyrics-page:is([data-tools="awake"], [data-seeking="true"], [data-focus-awake]) .new-year-countdown[data-dock="canvas"] {
   transition: translate 220ms cubic-bezier(0.2, 0.7, 0.25, 1);
 }
 .new-year-countdown[data-dock="cover"] {
@@ -8722,10 +8721,10 @@ button.contributor-avatar {
   mask-image: linear-gradient(
     var(--canvas-direction),
     transparent calc(var(--canvas-width) - 8%),
-    #0002 calc(var(--canvas-width) - 5%),
-    #0008 calc(var(--canvas-width) - 2%),
-    #000d calc(var(--canvas-width) + 1%),
-    #000 calc(var(--canvas-width) + 5%)
+    #0002 calc(var(--canvas-width) - 4%),
+    #0008 calc(var(--canvas-width) - 1%),
+    #000d calc(var(--canvas-width) + 2%),
+    #000 calc(var(--canvas-width) + 6%)
   );
 }
 /* An instrumental's Canvas fades out over its outer 38% on each side. The
@@ -8743,27 +8742,6 @@ button.contributor-avatar {
     #0008 calc(var(--edge) + var(--canvas-width) * 0.86),
     #000 calc(var(--edge) + var(--canvas-width) * 0.96)
   );
-}
-.canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser + .lyrics-album::before {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: calc(var(--canvas-width) + 3%);
-  height: 46%;
-  z-index: -1;
-  pointer-events: none;
-  backdrop-filter: blur(8px);
-  mask-image: linear-gradient(var(--canvas-direction), #000 72%, transparent);
-}
-.canvas-lyrics.artwork-right .lyrics-visualiser + .lyrics-album::before {
-  left: auto;
-  right: 0;
-}
-.canvas-lyrics.instrumental .lyrics-visualiser + .lyrics-album::before {
-  width: var(--canvas-width);
-  left: calc((100% - var(--canvas-width)) / 2);
-  mask-image: linear-gradient(to right, transparent, #000 30% 70%, transparent);
 }
 .canvas-lyrics:is(.lyrics-outro, .ytm-fullscreen-video) > .lyrics-visualiser,
 .immersive .canvas-lyrics.video-background > .lyrics-visualiser {
@@ -10377,4 +10355,14 @@ button.contributor-avatar {
     :is(.gravity-stage, .gravity-translation, .lyrics-title, .lyrics-artists) {
     animation: rainbow-lyrics 8s linear var(--rainbow-delay, 0ms) infinite;
   }
+}
+:root[data-window-minimized] .marquee.scrolling .marquee-content,
+:root[data-window-minimized] .equalizer i,
+:root[data-window-minimized] .wrapped-blob,
+:root[data-window-minimized] .skeleton-bar::after,
+:root[data-window-minimized] .nightly-bar.moving > span,
+:root[data-window-minimized] [data-rainbow-lyrics="animated"] [data-rainbow-near] > *,
+:root[data-window-minimized] [data-rainbow-lyrics="animated"] [data-rainbow-near].lyric-section > span,
+:root[data-window-minimized] [data-rainbow-lyrics="animated"] :is(.gravity-stage, .gravity-translation, .lyrics-title, .lyrics-artists) {
+  animation-play-state: paused !important;
 }

@@ -26,7 +26,7 @@
   .lyrics-page:is(
     [data-tools="awake"],
     [data-seeking="true"],
-    :has(:focus-visible)
+    [data-focus-awake]
   ) {
   --lyrics-controls-opacity: 1;
   --lyrics-controls-events: auto;
@@ -42,7 +42,7 @@
   .lyrics-page:is(
     [data-tools="awake"],
     [data-seeking="true"],
-    :has(:focus-visible)
+    [data-focus-awake]
   )
   :is(.lyrics-fullscreen-controls, .lyrics-toolbar) {
   pointer-events: auto;
@@ -53,7 +53,7 @@
   .lyrics-page:is(
     [data-tools="awake"],
     [data-seeking="true"],
-    :has(:focus-visible)
+    [data-focus-awake]
   )
   .lyrics-toolbar {
   visibility: visible;
@@ -89,20 +89,20 @@
   .canvas-lyrics:not(.narrow):is(
     [data-tools="awake"],
     [data-seeking="true"],
-    :has(:focus-visible)
+    [data-focus-awake]
   )
   :is(.lyrics-title, .lyrics-artists) {
   transition: translate 220ms cubic-bezier(0.2, 0.7, 0.25, 1);
 }
 .immersive
   .lyrics-page:not([data-tools="awake"]):not([data-seeking="true"]):not(
-    :has(:focus-visible)
+    [data-focus-awake]
   ),
 .immersive
   .lyrics-page:not([data-tools="awake"]):not([data-seeking="true"]):not(
-    :has(:focus-visible)
+    [data-focus-awake]
   )
-  * {
+  :is(.lyric-line, .gravity-word, button, a, input, [role="button"], [tabindex]) {
   cursor: none;
 }
 /* Artwork takes the same share of the screen at any resolution: about
@@ -239,7 +239,7 @@
 .immersive
   .canvas-lyrics.lyrics-page:not(.narrow):not([data-tools="awake"]):not(
     [data-seeking="true"]
-  ):not(:has(:focus-visible)):not(
+  ):not([data-focus-awake]):not(
     [data-always-show="controls"],
     [data-always-show="both"]
   ) {
@@ -249,7 +249,7 @@
   .canvas-lyrics.lyrics-page:not(.narrow):is(
     [data-tools="awake"],
     [data-seeking="true"],
-    :has(:focus-visible),
+    [data-focus-awake],
     [data-always-show]
   ) {
   --lyrics-dock-lift: calc(
@@ -394,7 +394,7 @@
   .lyrics-page.instrumental.canvas-lyrics:not(.narrow):is(
     [data-tools="awake"],
     [data-seeking="true"],
-    :has(:focus-visible)
+    [data-focus-awake]
   )
   .lyrics-instrumental-note {
   transition: translate 220ms cubic-bezier(0.2, 0.7, 0.25, 1);
@@ -881,7 +881,7 @@
 }
 .immersive
   .lyrics-page.narrow:not([data-tools="awake"]):not([data-seeking="true"]):not(
-    :has(:focus-visible)
+    [data-focus-awake]
   ):not([data-always-show="controls"], [data-always-show="both"]) {
   --compact-drop: calc(var(--compact-row) + 6px);
 }

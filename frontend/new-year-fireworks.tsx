@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { fireworkAudio } from "./firework-audio";
 import { frameDue } from "./frame-cap";
+import { SLIDE_END } from "./layout-transition";
 import { onWindowShown, windowShown } from "./volume-duck";
 import { LyricAnimator } from "./lyric-animator";
 
@@ -29,12 +30,25 @@ function randomWord(canvas: HTMLCanvasElement) {
   const launchLine = top + ((bottom - top) * 2) / 3;
   const sx = canvas.width / bounds.width;
   const sy = canvas.height / bounds.height;
-  const candidates = Array.from(
-    root.querySelectorAll<HTMLElement>(
-      ".lyric-main :is(.lyric-word, .highlighter-word, .lyric-plain > span), " +
+  const candidates: HTMLElement[] = [];
+  const rows = root.querySelectorAll<HTMLElement>(".lyric-line");
+  if (rows.length) {
+    for (const row of rows) {
+      const box = row.getBoundingClientRect();
+      if (!box.height || box.bottom < launchLine || box.top > bottom) continue;
+      row
+        .querySelectorAll<HTMLElement>(
+          ".lyric-main :is(.lyric-word, .highlighter-word, .lyric-plain > span)",
+        )
+        .forEach((el) => candidates.push(el));
+    }
+  } else {
+    root
+      .querySelectorAll<HTMLElement>(
         ".gravity-word:not(.exiting) :is(.lyric-word, .highlighter-word)",
-    ),
-  );
+      )
+      .forEach((el) => candidates.push(el));
+  }
   // Sample without replacement until a visible word has enough time to fly.
   while (candidates.length) {
     const pick = Math.floor(Math.random() * candidates.length);
@@ -164,6 +178,29 @@ function rocket(
   };
 }
 
+const GLOW_SPRITE_SIZE = 64;
+const glowSprites = new Map<string, HTMLCanvasElement>();
+
+function glowSprite(colour: string) {
+  let sprite = glowSprites.get(colour);
+  if (sprite) return sprite;
+  sprite = document.createElement("canvas");
+  sprite.width = GLOW_SPRITE_SIZE;
+  sprite.height = GLOW_SPRITE_SIZE;
+  const ctx = sprite.getContext("2d");
+  if (ctx) {
+    const half = GLOW_SPRITE_SIZE / 2;
+    const light = ctx.createRadialGradient(half, half, 0, half, half, half);
+    light.addColorStop(0, "#ffffff");
+    light.addColorStop(0.2, colour);
+    light.addColorStop(1, colour + "00");
+    ctx.fillStyle = light;
+    ctx.fillRect(0, 0, GLOW_SPRITE_SIZE, GLOW_SPRITE_SIZE);
+  }
+  glowSprites.set(colour, sprite);
+  return sprite;
+}
+
 function glow(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -171,12 +208,7 @@ function glow(
   size: number,
   colour: string,
 ) {
-  const light = ctx.createRadialGradient(x, y, 0, x, y, size);
-  light.addColorStop(0, "#ffffff");
-  light.addColorStop(0.2, colour);
-  light.addColorStop(1, colour + "00");
-  ctx.fillStyle = light;
-  ctx.fillRect(x - size, y - size, size * 2, size * 2);
+  ctx.drawImage(glowSprite(colour), x - size, y - size, size * 2, size * 2);
 }
 
 function draw(
@@ -261,27 +293,53 @@ function draw(
     glow(ctx, x, y, radius * (0.32 + age), colours[0]);
   }
   // Air resistance shortens trails as gravity bends the falling embers.
-  ctx.fillStyle = "#ffffff";
   const tail = Math.max(0, age - 0.13);
   const distance = 1 - Math.exp(-age * 2.25);
   const previous = 1 - Math.exp(-tail * 2.25);
   const gravity = radius * 0.18;
+  const BUCKETS = 5;
+  const groups = new Map<string, number[][]>();
+  const tips: number[][] = Array.from({ length: BUCKETS }, () => []);
   for (const spark of sparks) {
     if (age >= spark.life) continue;
     const px = x + spark.dx * distance;
     const py = y + spark.dy * distance + gravity * age * age;
-    ctx.globalAlpha =
+    const tx = x + spark.dx * previous;
+    const ty = y + spark.dy * previous + gravity * tail * tail;
+    const alpha =
       (1 - age / spark.life) ** 0.8 *
       (0.8 + 0.2 * Math.sin(age * 19 + spark.phase));
-    ctx.strokeStyle = spark.colour;
-    ctx.beginPath();
-    ctx.moveTo(
-      x + spark.dx * previous,
-      y + spark.dy * previous + gravity * tail * tail,
-    );
-    ctx.lineTo(px, py);
-    ctx.stroke();
-    ctx.fillRect(px - 1, py - 1, 2, 2);
+    const bucket = Math.min(BUCKETS - 1, Math.max(0, Math.floor(alpha * BUCKETS)));
+    let byBucket = groups.get(spark.colour);
+    if (!byBucket) {
+      byBucket = Array.from({ length: BUCKETS }, () => []);
+      groups.set(spark.colour, byBucket);
+    }
+    byBucket[bucket].push(tx, ty, px, py);
+    tips[bucket].push(px, py);
+  }
+  for (const [colour, byBucket] of groups) {
+    ctx.strokeStyle = colour;
+    for (let bucket = 0; bucket < BUCKETS; bucket++) {
+      const segs = byBucket[bucket];
+      if (!segs.length) continue;
+      ctx.globalAlpha = (bucket + 0.5) / BUCKETS;
+      ctx.beginPath();
+      for (let i = 0; i < segs.length; i += 4) {
+        ctx.moveTo(segs[i], segs[i + 1]);
+        ctx.lineTo(segs[i + 2], segs[i + 3]);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = "#ffffff";
+  for (let bucket = 0; bucket < BUCKETS; bucket++) {
+    const pts = tips[bucket];
+    if (!pts.length) continue;
+    ctx.globalAlpha = (bucket + 0.5) / BUCKETS;
+    for (let i = 0; i < pts.length; i += 2) {
+      ctx.fillRect(pts[i] - 1, pts[i + 1] - 1, 2, 2);
+    }
   }
   if (!shell.word) return;
   ctx.save();
@@ -388,17 +446,26 @@ export function NewYearFireworks({
       if (windowShown() && !reduced.matches && canvas.width && canvas.height)
         frame = view.requestAnimationFrame(tick);
     };
-    const size = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
+    const applySize = (width: number, height: number) => {
       const scale = Math.min(
         view.devicePixelRatio || 1,
         1600 / Math.max(1, width, height),
       );
-      canvas.width = Math.round(width * scale);
-      canvas.height = Math.round(height * scale);
+      const nextWidth = Math.max(1, Math.round(width * scale));
+      const nextHeight = Math.max(1, Math.round(height * scale));
+      if (canvas.width === nextWidth && canvas.height === nextHeight) return;
+      canvas.width = nextWidth;
+      canvas.height = nextHeight;
       restart();
+    };
+    const size = new ResizeObserver(([entry]) => {
+      if (canvas.closest(".workspace[data-sliding]")) return;
+      applySize(entry.contentRect.width, entry.contentRect.height);
     });
+    const onSlideEnd = () =>
+      applySize(canvas.clientWidth, canvas.clientHeight);
     size.observe(canvas);
+    view.addEventListener(SLIDE_END, onSlideEnd);
     let shown = windowShown();
     const stopWatching = onWindowShown(() => {
       if (shown === windowShown()) return;
@@ -410,6 +477,7 @@ export function NewYearFireworks({
       sound.current?.close();
       sound.current = undefined;
       size.disconnect();
+      view.removeEventListener(SLIDE_END, onSlideEnd);
       stopWatching();
       reduced.removeEventListener("change", restart);
       view.cancelAnimationFrame(frame);
