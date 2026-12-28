@@ -961,14 +961,128 @@ impl Settings {
             );
         }
         let directory = data_dir()?;
-        fs::create_dir_all(&directory)?;
-        let temporary = directory.join("settings.json.tmp");
-        fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(temporary, directory.join("settings.json"))
-            .context("Cannot save Lyssna settings")?;
         crate::diagnostic_log::set_kept(self.diagnostic_logging);
+        #[cfg(test)]
+        {
+            write_settings_file(&directory, self)?;
+        }
+        #[cfg(not(test))]
+        {
+            schedule_settings_write(directory, self.clone());
+        }
         Ok(())
     }
+}
+
+fn write_settings_file(directory: &std::path::Path, settings: &Settings) -> Result<()> {
+    fs::create_dir_all(directory)?;
+    let temporary = directory.join("settings.json.tmp");
+    fs::write(&temporary, serde_json::to_vec_pretty(settings)?)?;
+    fs::rename(temporary, directory.join("settings.json"))
+        .context("Cannot save Lyssna settings")?;
+    Ok(())
+}
+
+#[cfg(not(test))]
+mod async_save {
+    use super::{Settings, write_settings_file};
+    use std::path::PathBuf;
+    use std::sync::{Condvar, Mutex, OnceLock};
+    use std::time::Duration;
+
+    struct Pending {
+        next: Option<(PathBuf, Settings)>,
+        flushing: bool,
+    }
+
+    static WRITER: OnceLock<(Mutex<Pending>, Condvar)> = OnceLock::new();
+
+    fn hub() -> &'static (Mutex<Pending>, Condvar) {
+        WRITER.get_or_init(|| {
+            let pair = (
+                Mutex::new(Pending {
+                    next: None,
+                    flushing: false,
+                }),
+                Condvar::new(),
+            );
+            let _ = std::thread::Builder::new()
+                .name("settings-save".into())
+                .spawn(move || {
+                    let (lock, cvar) = hub();
+                    loop {
+                        let job = {
+                            let Ok(mut guard) = lock.lock() else {
+                                return;
+                            };
+                            while guard.next.is_none() {
+                                guard = match cvar.wait(guard) {
+                                    Ok(g) => g,
+                                    Err(_) => return,
+                                };
+                            }
+                            if !guard.flushing {
+                                let (g, _) = match cvar
+                                    .wait_timeout(guard, Duration::from_millis(200))
+                                {
+                                    Ok(res) => res,
+                                    Err(_) => return,
+                                };
+                                guard = g;
+                            }
+                            guard.next.take()
+                        };
+                        if let Some((dir, settings)) = job {
+                            let _ = write_settings_file(&dir, &settings);
+                        }
+                        if let Ok(mut guard) = lock.lock()
+                            && guard.next.is_none()
+                            && guard.flushing
+                        {
+                            guard.flushing = false;
+                            cvar.notify_all();
+                        }
+                    }
+                });
+            pair
+        })
+    }
+
+    pub(super) fn schedule(directory: PathBuf, settings: Settings) {
+        let (lock, cvar) = hub();
+        if let Ok(mut guard) = lock.lock() {
+            guard.next = Some((directory, settings));
+            cvar.notify_all();
+        }
+    }
+
+    pub(super) fn flush() {
+        let Some((lock, cvar)) = WRITER.get() else {
+            return;
+        };
+        if let Ok(mut guard) = lock.lock()
+            && guard.next.is_some()
+        {
+            guard.flushing = true;
+            cvar.notify_all();
+            while guard.flushing || guard.next.is_some() {
+                guard = match cvar.wait(guard) {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+            }
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn schedule_settings_write(directory: std::path::PathBuf, settings: Settings) {
+    async_save::schedule(directory, settings);
+}
+
+pub fn flush_saved() {
+    #[cfg(not(test))]
+    async_save::flush();
 }
 
 pub fn valid_client_id(value: &str) -> bool {

@@ -2145,7 +2145,8 @@ impl Desktop {
             soloist_link: Mutex::new(None),
             events_in: worker.events_in.clone(),
         });
-        if let Ok(Some(profile)) = crate::native::saved_profile() {
+        let saved_spotify_profile = crate::native::saved_profile().ok().flatten();
+        if let Some(profile) = &saved_spotify_profile {
             crate::soloist::set_account(&profile.id);
         }
         sync_soloist(&inner);
@@ -2169,7 +2170,7 @@ impl Desktop {
                 }
             });
         }
-        let has_saved_spotify = crate::native::saved_profile().ok().flatten().is_some();
+        let has_saved_spotify = saved_spotify_profile.is_some();
         if has_saved_spotify {
             // Reconnecting rather than absent, so the service switch shows
             // from launch instead of appearing seconds later.
@@ -3612,6 +3613,7 @@ impl Desktop {
         if let Ok(snapshot) = self.0.snapshot.lock() {
             let _ = snapshot.settings.save();
         }
+        crate::config::flush_saved();
         if let Ok(snapshot) = self.0.snapshot.lock()
             && let Some(profile) = &snapshot.profile
             && (snapshot.playback.device.name == crate::soloist::DEVICE_NAME
@@ -3625,6 +3627,7 @@ impl Desktop {
         {
             let _ = crate::resume::save(&profile.id, &playback_now(&snapshot), now_ms(), true);
         }
+        crate::resume::flush();
         self.0.stopped.store(true, Ordering::Relaxed);
         self.0.ytm_webview.shutdown();
         if let Ok(cancelled) = self.0.login_cancelled.lock() {
@@ -13488,10 +13491,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Installed copies open `lyssna://` links; a debug build from
             // `target` would take them from the installed one.
             #[cfg(windows)]
-            if !cfg!(debug_assertions)
-                && let Err(error) = crate::links::register()
-            {
-                log::warn!("{error:#}");
+            if !cfg!(debug_assertions) {
+                std::thread::spawn(|| {
+                    if let Err(error) = crate::links::register() {
+                        log::warn!("{error:#}");
+                    }
+                });
             }
             #[cfg(target_os = "macos")]
             app.set_menu(tauri::menu::Menu::default(app.handle())?)?;
@@ -13607,8 +13612,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(not(target_os = "macos"))]
             install_tray(app)?;
             // The tray icon shows only while closing keeps music playing.
-            let keep_playing = crate::config::Settings::load()
-                .is_ok_and(|settings| settings.keep_playing_on_close);
+            let keep_playing = app
+                .state::<Desktop>()
+                .0
+                .snapshot
+                .lock()
+                .is_ok_and(|snapshot| snapshot.settings.keep_playing_on_close);
             if let Some(tray) = app.tray_by_id("main") {
                 tray.set_visible(keep_playing)?;
             }
