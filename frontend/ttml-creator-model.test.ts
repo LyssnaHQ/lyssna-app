@@ -291,18 +291,18 @@ describe("TTML Creator model", () => {
     expect(ttml.match(/<p /g)).toHaveLength(2);
   });
 
-  it("skips backing vocals when tapping the lead", () => {
+  it("goes from a lead line to the backing vocal below it", () => {
     const lines = parseText("one\n(ooh)\ntwo\n(aah)");
     const lead = markNext(lines, { line: 0, unit: 0 }, 500);
-    expect(lead.cursor).toEqual({ line: 2, unit: 0 });
-    expect(lead.lines[2].units[0].start).toBe(500);
-    expect(lead.lines[1].units[0].start).toBeUndefined();
-    const last = { line: 2, unit: 0 };
-    expect(markNext(lead.lines, last, 900).cursor).toEqual(last);
-    expect(nextCursor(lines, { line: 0, unit: 0 })).toEqual({
-      line: 1,
-      unit: 0,
-    });
+    expect(lead.cursor).toEqual({ line: 1, unit: 0 });
+    expect(lead.lines[1].units[0].start).toBe(500);
+    expect(lead.lines[2].units[0].start).toBeUndefined();
+    const last = { line: 3, unit: 0 };
+    expect(markNext(lines, last, 900).cursor).toEqual(last);
+    const byLine = markLine(lines, { line: 0, unit: 0 }, "start", 500).lines;
+    const next = markLine(byLine, { line: 0, unit: 0 }, "next", 700);
+    expect(next.cursor).toEqual({ line: 1, unit: 0 });
+    expect(next.lines[1].lineTiming?.start).toBe(700);
   });
 
   it("ends a lead line onto the backing vocal below it", () => {
