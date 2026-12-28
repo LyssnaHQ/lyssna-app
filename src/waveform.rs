@@ -286,6 +286,17 @@ async fn playable_item(session: &Session, uri: SpotifyUri) -> Result<AudioItem> 
     Ok(item)
 }
 
+struct OffsetSlice {
+    bytes: Vec<u8>,
+    start: usize,
+}
+
+impl AsRef<[u8]> for OffsetSlice {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes[self.start..]
+    }
+}
+
 fn open_track(session: &Session, uri: &str) -> Result<(impl AudioDecoder, u32)> {
     let track_uri = SpotifyUri::from_uri(uri).context("Not a Spotify track")?;
     if !matches!(track_uri, SpotifyUri::Track { .. }) {
@@ -302,10 +313,7 @@ fn open_track(session: &Session, uri: &str) -> Result<(impl AudioDecoder, u32)> 
             return Err(librespot_core::Error::from(AudioKeyError::AesKey).into());
         }
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let (file, key, duration_ms, format) = runtime.block_on(async {
+    let fetch = async {
         let item = playable_item(session, track_uri).await?;
         let (format, file_id, rate) = FORMATS
             .iter()
@@ -334,23 +342,31 @@ fn open_track(session: &Session, uri: &str) -> Result<(impl AudioDecoder, u32)> 
             }
         })?;
         anyhow::Ok((file?, Some(key), item.duration_ms, format))
-    })?;
-    drop(runtime);
+    };
+    let (file, key, duration_ms, format) = match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(fetch)?,
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(fetch)?,
+    };
     let length = file.get_stream_loader_controller()?.len();
     let mut bytes = Vec::with_capacity(length);
     AudioDecrypt::new(key, file)
         .take(length as u64)
         .read_to_end(&mut bytes)
         .context("Audio download stopped")?;
-    if AudioFiles::is_ogg_vorbis(format) {
-        bytes.drain(..SPOTIFY_OGG_HEADER_END.min(bytes.len()));
-    }
+    let start = if AudioFiles::is_ogg_vorbis(format) {
+        SPOTIFY_OGG_HEADER_END.min(bytes.len())
+    } else {
+        0
+    };
     let mut hint = Hint::new();
     if let Some(mime) = AudioFiles::mime_type(format) {
         hint.mime_type(mime);
     }
     Ok((
-        SymphoniaDecoder::new(Cursor::new(bytes), hint)?,
+        SymphoniaDecoder::new(Cursor::new(OffsetSlice { bytes, start }), hint)?,
         duration_ms,
     ))
 }
@@ -364,8 +380,8 @@ pub fn clip_start(session: &Session, uri: &str, clip: Vec<u8>) -> Result<u32> {
     let mut hint = Hint::new();
     hint.with_extension("mp3");
     let clip = mono_of(&stereo_of(SymphoniaDecoder::new(Cursor::new(clip), hint)?)?);
-    let (decoder, _) = open_track(session, uri)?;
-    let song = mono_of(&stereo_of(decoder)?);
+    let stereo = track_pcm(session, uri)?;
+    let song = mono_of(&stereo);
     let frame = best_alignment(&loudness(&song), &loudness(&clip))
         .context("The clip doesn't match the song")?;
     let ms = frame as u64 * ALIGN_FRAME as u64 * 1000 / u64::from(librespot_playback::SAMPLE_RATE);

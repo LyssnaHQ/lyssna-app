@@ -9,31 +9,33 @@ const CHANNELS: usize = 2;
 const HOP: usize = 1024;
 const WINDOW: usize = HOP * 2;
 const SEARCH: usize = 384;
+const COMPACT_FRAMES: usize = 16_384;
+
+static HANN_WINDOW: std::sync::LazyLock<[f32; WINDOW]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|index| {
+        let phase = std::f32::consts::PI * 2.0 * index as f32 / WINDOW as f32;
+        0.5 - 0.5 * phase.cos()
+    })
+});
 
 pub struct TimeStretch {
     rate: f64,
     input: Vec<f32>,
+    read_head: usize,
     position: f64,
     previous: Option<usize>,
     tail: Vec<f32>,
-    window: Vec<f32>,
 }
 
 impl TimeStretch {
     pub fn new() -> Self {
-        let window = (0..WINDOW)
-            .map(|index| {
-                let phase = std::f32::consts::PI * 2.0 * index as f32 / WINDOW as f32;
-                0.5 - 0.5 * phase.cos()
-            })
-            .collect();
         Self {
             rate: 1.0,
             input: Vec::new(),
+            read_head: 0,
             position: SEARCH as f64,
             previous: None,
             tail: vec![0.0; HOP * CHANNELS],
-            window,
         }
     }
 
@@ -46,17 +48,20 @@ impl TimeStretch {
     }
 
     pub fn reset(&mut self) {
-        let rate = self.rate;
-        *self = Self::new();
-        self.rate = rate;
+        self.input.clear();
+        self.read_head = 0;
+        self.position = SEARCH as f64;
+        self.previous = None;
+        self.tail.fill(0.0);
     }
 
     fn frames(&self) -> usize {
-        self.input.len() / CHANNELS
+        self.input.len() / CHANNELS - self.read_head
     }
 
     fn mono(&self, frame: usize) -> f32 {
-        self.input[frame * CHANNELS] + self.input[frame * CHANNELS + 1]
+        let idx = (self.read_head + frame) * CHANNELS;
+        self.input[idx] + self.input[idx + 1]
     }
 
     fn best_offset(&self, start: usize) -> isize {
@@ -82,8 +87,15 @@ impl TimeStretch {
     }
 
     pub fn process(&mut self, samples: &[f32]) -> Vec<f32> {
-        self.input.extend_from_slice(samples);
         let mut output = Vec::with_capacity((samples.len() as f64 / self.rate) as usize + HOP);
+        self.process_into(samples, &mut output);
+        output
+    }
+
+    pub fn process_into(&mut self, samples: &[f32], output: &mut Vec<f32>) {
+        output.clear();
+        self.input.extend_from_slice(samples);
+        let window = &*HANN_WINDOW;
         loop {
             let start = self.position.round() as usize;
             let needed = start + SEARCH + WINDOW;
@@ -92,28 +104,36 @@ impl TimeStretch {
                 break;
             }
             let chosen = (start as isize + self.best_offset(start)) as usize;
-            for frame in 0..WINDOW {
-                let weight = self.window[frame];
-                for channel in 0..CHANNELS {
-                    let value = self.input[(chosen + frame) * CHANNELS + channel] * weight;
-                    if frame < HOP {
-                        output.push(self.tail[frame * CHANNELS + channel] + value);
-                    } else {
-                        self.tail[(frame - HOP) * CHANNELS + channel] = value;
-                    }
+            let base = (self.read_head + chosen) * CHANNELS;
+            for (frame, &weight) in window.iter().enumerate() {
+                let src = base + frame * CHANNELS;
+                let left = self.input[src] * weight;
+                let right = self.input[src + 1] * weight;
+                if frame < HOP {
+                    let t = frame * CHANNELS;
+                    output.push(self.tail[t] + left);
+                    output.push(self.tail[t + 1] + right);
+                } else {
+                    let t = (frame - HOP) * CHANNELS;
+                    self.tail[t] = left;
+                    self.tail[t + 1] = right;
                 }
             }
             self.previous = Some(chosen);
             self.position += HOP as f64 * self.rate;
-            // Drop input no later window or join can reach.
+            // Drop input no later window or join can reach; advance cursor
+            // and only compact once enough dead prefix accumulates.
             let keep_from = chosen.min(self.position as usize).saturating_sub(SEARCH);
             if keep_from > 0 {
-                self.input.drain(..keep_from * CHANNELS);
+                self.read_head += keep_from;
                 self.position -= keep_from as f64;
                 self.previous = Some(chosen - keep_from);
+                if self.read_head >= COMPACT_FRAMES {
+                    self.input.drain(..self.read_head * CHANNELS);
+                    self.read_head = 0;
+                }
             }
         }
-        output
     }
 }
 

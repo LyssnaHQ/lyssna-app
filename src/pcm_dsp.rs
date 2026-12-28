@@ -149,8 +149,8 @@ impl<'a> VoiceBand<'a> {
         &self,
         audio: &VoiceAudio,
         center: usize,
-        re: &mut Vec<f64>,
-        im: &mut Vec<f64>,
+        re: &mut Vec<f32>,
+        im: &mut Vec<f32>,
         mut put: impl FnMut(usize, f64),
     ) {
         let size = self.hann.len();
@@ -158,7 +158,7 @@ impl<'a> VoiceBand<'a> {
             (center + index)
                 .checked_sub(size / 2)
                 .and_then(|at| from.get(at))
-                .map_or(0.0, |&level| f64::from(level) * self.hann[index])
+                .map_or(0.0f32, |&level| level * self.hann[index] as f32)
         };
         re.clear();
         re.extend((0..size).map(|index| sample(&audio.mid, index)));
@@ -167,16 +167,22 @@ impl<'a> VoiceBand<'a> {
             Some(side) => im.extend((0..size).map(|index| sample(side, index))),
             None => im.resize(size, 0.0),
         }
-        self.fft.run(re, im);
+        self.fft.run_complex(re, im);
         let power = |bin: usize| {
             if audio.side.is_none() {
-                return re[bin].powi(2) + im[bin].powi(2);
+                let r = f64::from(re[bin]);
+                let i = f64::from(im[bin]);
+                return r * r + i * i;
             }
             // One transform holds both: the middle in its even part, the
             // sides in its odd one.
             let mirror = (size - bin) & (size - 1);
-            let mid = ((re[bin] + re[mirror]).powi(2) + (im[bin] - im[mirror]).powi(2)) / 4.0;
-            let side = ((im[bin] + im[mirror]).powi(2) + (re[mirror] - re[bin]).powi(2)) / 4.0;
+            let rb = f64::from(re[bin]);
+            let rm = f64::from(re[mirror]);
+            let ib = f64::from(im[bin]);
+            let im_m = f64::from(im[mirror]);
+            let mid = ((rb + rm).powi(2) + (ib - im_m).powi(2)) / 4.0;
+            let side = ((ib + im_m).powi(2) + (rm - rb).powi(2)) / 4.0;
             let centred = if mid > side {
                 (mid - side) / (mid + side)
             } else {
@@ -250,24 +256,28 @@ impl VoiceAudio {
         let long = VoiceBand::new(&FFT_2048, &HANN_2048, rows, 0..long_end);
         let short = VoiceBand::new(&FFT_1024, &HANN_1024, rows, short_start..rows);
         let (mut re, mut im) = (Vec::new(), Vec::new());
-        let mut energies = |center: usize| {
-            let mut out = vec![0.0; rows];
+        let mut energies_into = |center: usize, out: &mut [f64]| {
+            out.fill(0.0);
             long.measure(self, center, &mut re, &mut im, |row, power| {
                 out[row] = power * (1.0 - ((hz[row] - 900.0) / 900.0).clamp(0.0, 1.0));
             });
             short.measure(self, center, &mut re, &mut im, |row, power| {
                 out[row] += 0.6 * power * ((hz[row] - 900.0) / 900.0).clamp(0.0, 1.0);
             });
-            out
         };
         let step = Self::frame(500.0) / VOICE_HISTORY;
         // The columns' centres against what came before each, sampled on a
         // grid so the cost doesn't grow with the zoom.
         let grid = self.from % step;
         let samples: Vec<Vec<f64>> = (0..=(self.from + self.length - grid) / step)
-            .map(|at| energies(grid + at * step))
+            .map(|at| {
+                let mut out = vec![0.0; rows];
+                energies_into(grid + at * step, &mut out);
+                out
+            })
             .collect();
         let mut steady = vec![0.0; rows];
+        let mut column_energy = vec![0.0; rows];
         let mut judged = None;
         let mut bytes = vec![[0u8; 4]; rows];
         let mut drawn = None;
@@ -295,7 +305,8 @@ impl VoiceAudio {
                         *steady = lowest[2] * 0.8;
                     }
                 }
-                for (row, energy) in energies(center).into_iter().enumerate() {
+                energies_into(center, &mut column_energy);
+                for (row, &energy) in column_energy.iter().enumerate() {
                     let sung = (energy - steady[row]).max(energy * STEADY_LEVEL);
                     // Voices fade towards the top; this evens them out.
                     let amplitude = (sung * (hz[row] / 500.0).max(1.0)).sqrt();
@@ -570,34 +581,61 @@ pub(crate) fn spectrogram_tile_scaled(
     tile
 }
 
+/// Real-to-complex and complex-to-complex radix-2 FFT in f32 with contiguous
+/// per-stage twiddles. Real inputs use a half-size complex FFT + unpack pass.
 pub(crate) struct Fft {
-    twiddles: Vec<(f64, f64)>,
-    bit_rev: Vec<(usize, usize)>,
+    size: usize,
+    stages: Vec<Vec<(f32, f32)>>,
+    full_bit_rev: Vec<(usize, usize)>,
+    half_bit_rev: Vec<(usize, usize)>,
+    unpack_twiddles: Vec<(f32, f32)>,
+}
+
+fn bit_reversal(size: usize) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    let mut swap = 0;
+    for index in 1..size {
+        let mut bit = size >> 1;
+        while swap & bit != 0 {
+            swap ^= bit;
+            bit >>= 1;
+        }
+        swap |= bit;
+        if index < swap {
+            pairs.push((index, swap));
+        }
+    }
+    pairs
 }
 
 impl Fft {
     pub(crate) fn new(size: usize) -> Self {
-        let mut bit_rev = Vec::new();
-        let mut swap = 0;
-        for index in 1..size {
-            let mut bit = size >> 1;
-            while swap & bit != 0 {
-                swap ^= bit;
-                bit >>= 1;
-            }
-            swap |= bit;
-            if index < swap {
-                bit_rev.push((index, swap));
-            }
-        }
-        Self {
-            twiddles: (0..size / 2)
-                .map(|index| {
-                    let (sin, cos) = (-TAU * index as f64 / size as f64).sin_cos();
-                    (cos, sin)
+        let half = size / 2;
+        let mut stages = Vec::new();
+        let mut span = 2;
+        while span <= size {
+            let step = span / 2;
+            let stage = (0..step)
+                .map(|offset| {
+                    let (sin, cos) = (-TAU * offset as f64 / span as f64).sin_cos();
+                    (cos as f32, sin as f32)
                 })
-                .collect(),
-            bit_rev,
+                .collect();
+            stages.push(stage);
+            span <<= 1;
+        }
+        let unpack_twiddles = (0..=half / 2)
+            .map(|k| {
+                let (sin, cos) = (-TAU * k as f64 / size as f64).sin_cos();
+                (cos as f32, sin as f32)
+            })
+            .collect();
+        Self {
+            size,
+            stages,
+            full_bit_rev: bit_reversal(size),
+            half_bit_rev: bit_reversal(half),
+            unpack_twiddles,
         }
     }
 
@@ -608,55 +646,107 @@ impl Fft {
         im: &mut Vec<f64>,
         out: &mut Vec<f64>,
     ) {
-        let size = self.twiddles.len() * 2;
-        re.clear();
-        let take = samples.len().min(size);
-        re.extend_from_slice(&samples[..take]);
-        re.resize(size, 0.0);
-        im.clear();
-        im.resize(size, 0.0);
-        self.run(re, im);
-        out.clear();
-        out.extend(
-            re.iter()
-                .zip(im.iter())
-                .take(size / 2)
-                .map(|(r, i)| r * r + i * i),
-        );
+        let half = self.size / 2;
+        let _ = (re, im);
+        thread_local! {
+            static BUF: std::cell::RefCell<(Vec<f32>, Vec<f32>)> =
+                const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+        }
+        BUF.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            let (ref mut zr, ref mut zi) = *guard;
+            zr.resize(half, 0.0);
+            zi.resize(half, 0.0);
+            let pairs = samples.len().min(self.size) / 2;
+            for k in 0..pairs {
+                zr[k] = samples[k * 2] as f32;
+                zi[k] = samples[k * 2 + 1] as f32;
+            }
+            if samples.len() < self.size && samples.len() % 2 == 1 {
+                zr[pairs] = samples[pairs * 2] as f32;
+                zi[pairs] = 0.0;
+                if pairs + 1 < half {
+                    zr[pairs + 1..half].fill(0.0);
+                    zi[pairs + 1..half].fill(0.0);
+                }
+            } else if pairs < half {
+                zr[pairs..half].fill(0.0);
+                zi[pairs..half].fill(0.0);
+            }
+            let half_stages = &self.stages[..self.stages.len().saturating_sub(1)];
+            Self::run_radix2(half, &self.half_bit_rev, half_stages, zr, zi);
+            out.resize(half, 0.0);
+            let dc = f64::from(zr[0] + zi[0]);
+            out[0] = dc * dc;
+            for k in 1..half / 2 {
+                let m = half - k;
+                let ar = zr[k];
+                let ai = zi[k];
+                let br = zr[m];
+                let bi = zi[m];
+                let er = 0.5 * (ar + br);
+                let ei = 0.5 * (ai - bi);
+                let or = 0.5 * (ai + bi);
+                let oi = 0.5 * (br - ar);
+                let (c, s) = self.unpack_twiddles[k];
+                let tr = c * or - s * oi;
+                let ti = c * oi + s * or;
+                let xk_r = f64::from(er + tr);
+                let xk_i = f64::from(ei + ti);
+                let xm_r = f64::from(er - tr);
+                let xm_i = f64::from(ei - ti);
+                out[k] = xk_r * xk_r + xk_i * xk_i;
+                out[m] = xm_r * xm_r + xm_i * xm_i;
+            }
+            if half >= 2 {
+                let mid = half / 2;
+                let mr = f64::from(zr[mid]);
+                let mi = f64::from(zi[mid]);
+                out[mid] = mr * mr + mi * mi;
+            }
+        });
     }
 
-    fn run(&self, re: &mut [f64], im: &mut [f64]) {
-        let size = self.twiddles.len() * 2;
-        for &(a, b) in &self.bit_rev {
+    fn run_complex(&self, re: &mut [f32], im: &mut [f32]) {
+        Self::run_radix2(self.size, &self.full_bit_rev, &self.stages, re, im);
+    }
+
+    fn run_radix2(
+        len: usize,
+        bit_rev: &[(usize, usize)],
+        stages: &[Vec<(f32, f32)>],
+        re: &mut [f32],
+        im: &mut [f32],
+    ) {
+        for &(a, b) in bit_rev {
             re.swap(a, b);
             im.swap(a, b);
         }
-        let mut span = 2;
-        while span <= size {
-            let half = span / 2;
-            let stride = size / span;
-            for start in (0..size).step_by(span) {
-                for offset in 0..half {
-                    let (cos, sin) = self.twiddles[offset * stride];
-                    let (a, b) = (start + offset, start + offset + half);
-                    let turned_re = re[b] * cos - im[b] * sin;
-                    let turned_im = re[b] * sin + im[b] * cos;
-                    re[b] = re[a] - turned_re;
-                    im[b] = im[a] - turned_im;
-                    re[a] += turned_re;
-                    im[a] += turned_im;
+        for stage in stages {
+            let step = stage.len();
+            let span = step * 2;
+            for start in (0..len).step_by(span) {
+                for (offset, &(cos, sin)) in stage.iter().enumerate() {
+                    let a = start + offset;
+                    let b = a + step;
+                    let br = re[b];
+                    let bi = im[b];
+                    let tr = br * cos - bi * sin;
+                    let ti = br * sin + bi * cos;
+                    re[b] = re[a] - tr;
+                    im[b] = im[a] - ti;
+                    re[a] += tr;
+                    im[a] += ti;
                 }
             }
-            span <<= 1;
         }
     }
 
     #[allow(dead_code)]
     pub(crate) fn power(&self, samples: &[f64]) -> Vec<f64> {
-        let size = self.twiddles.len() * 2;
-        let mut re = Vec::with_capacity(size);
-        let mut im = Vec::with_capacity(size);
-        let mut out = Vec::with_capacity(size / 2);
+        let mut re = Vec::new();
+        let mut im = Vec::new();
+        let mut out = Vec::with_capacity(self.size / 2);
         self.power_into(samples, &mut re, &mut im, &mut out);
         out
     }
