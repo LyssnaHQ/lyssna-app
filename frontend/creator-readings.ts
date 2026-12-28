@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { romanizedLyrics, useRomanization } from "./romanization";
 import {
   romanizeRequest,
@@ -45,38 +45,87 @@ export function readingsOf(
   });
 }
 
+function sameWordTexts(a: CreatorLine[], b: CreatorLine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const ua = a[i].units;
+    const ub = b[i].units;
+    if (ua === ub) continue;
+    if (ua.length !== ub.length) return false;
+    for (let j = 0; j < ua.length; j++) {
+      if (ua[j] === ub[j]) continue;
+      if (ua[j].text !== ub[j].text || ua[j].joined !== ub[j].joined)
+        return false;
+    }
+  }
+  return true;
+}
+
+function sameUnitRomans(a: CreatorLine[], b: CreatorLine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const ua = a[i].units;
+    const ub = b[i].units;
+    if (ua === ub) continue;
+    if (ua.length !== ub.length) return false;
+    for (let j = 0; j < ua.length; j++) {
+      if (ua[j] === ub[j]) continue;
+      if (ua[j].roman !== ub[j].roman || ua[j].text !== ub[j].text)
+        return false;
+    }
+  }
+  return true;
+}
+
 export function useReadings(lines: CreatorLine[], enabled: boolean) {
   const version = useRomanization();
-  // Timing edits leave the words alone, so they reuse the last request.
-  const source = useMemo(
-    () =>
-      enabled
-        ? JSON.stringify(
-            lines.map(({ units }) =>
-              units.map(({ text, joined }) => ({ text, joined })),
-            ),
-          )
-        : "",
-    [enabled, lines],
-  );
-  const request = useMemo(
-    () =>
-      source
-        ? romanizeRequest(
-            (JSON.parse(source) as CreatorLine["units"][]).map(
-              (units) => ({ units }) as CreatorLine,
-            ),
-          )
-        : undefined,
-    [source],
-  );
+  const textCache = useRef<{
+    lines: CreatorLine[];
+    request: ReturnType<typeof romanizeRequest>;
+  } | null>(null);
+  const outputCache = useRef<{
+    lines: CreatorLine[];
+    request: ReturnType<typeof romanizeRequest>;
+    version: number;
+    readings: string[][];
+  } | null>(null);
+
+  const request = useMemo(() => {
+    if (!enabled) {
+      textCache.current = null;
+      return undefined;
+    }
+    const prev = textCache.current;
+    if (prev && sameWordTexts(prev.lines, lines)) return prev.request;
+    const next = romanizeRequest(lines);
+    textCache.current = { lines, request: next };
+    return next;
+  }, [enabled, lines]);
+
   return useMemo(() => {
-    if (!request) return undefined;
+    if (!request) {
+      outputCache.current = null;
+      return undefined;
+    }
+    const prev = outputCache.current;
+    if (
+      prev &&
+      prev.request === request &&
+      prev.version === version &&
+      sameUnitRomans(prev.lines, lines)
+    ) {
+      return prev.readings;
+    }
     const romanized = romanizedLyrics(request);
-    return readingsOf(
+    const readings = readingsOf(
       lines,
       romanized === request ? undefined : romanized.lines,
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    outputCache.current = { lines, request, version, readings };
+    return readings;
   }, [request, lines, version]);
 }

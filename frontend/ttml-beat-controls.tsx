@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AudioLines, Timer, X } from "lucide-react";
 import { rpc } from "./bridge";
-import { analyseOnsets, minimumTempoMs } from "./beat-analysis";
+import { analyseOnsetsAsync, minimumTempoMs } from "./beat-analysis";
 import {
   addTap,
   fitTaps,
@@ -61,7 +61,7 @@ export async function findTempos(uri: string, audioId?: number, hint?: TapFit) {
     "track_onsets",
     { uri, audioId },
   );
-  return analyseOnsets(onsets, audioMs, hint);
+  return analyseOnsetsAsync(onsets, audioMs, hint);
 }
 
 function NumberField({
