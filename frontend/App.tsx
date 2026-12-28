@@ -404,6 +404,8 @@ function routeToContextUri(route: string): string {
   return `spotify:${route}`;
 }
 
+const EMPTY_FACTS: AppState["facts"] = {};
+
 function splitRoute(route: string): [string, string] {
   const idx = route.indexOf(":");
   return idx < 0 ? [route, ""] : [route.slice(0, idx), route.slice(idx + 1)];
@@ -662,17 +664,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       setSidebar(true);
     }
   };
-  // Panel widths while dragging; once let go they are saved in settings,
-  // so they survive restarts and rebuilds. Library null keeps the default
-  // responsive width.
-  const [rightDrag, setRightDrag] = useState<number | null>(null);
-  const [leftDrag, setLeftDrag] = useState<number | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const savedRight = state.settings.now_playing_width;
   const savedLeft = state.settings.library_width;
-  const rightWidth =
-    rightDrag ?? (savedRight ? Math.max(300, Math.min(520, savedRight)) : 360);
-  const leftWidth =
-    leftDrag ?? (savedLeft ? Math.max(250, Math.min(480, savedLeft)) : null);
+  const rightWidth = savedRight ? Math.max(300, Math.min(520, savedRight)) : 360;
+  const leftWidth = savedLeft ? Math.max(250, Math.min(480, savedLeft)) : null;
   const [target, setTarget] = useState("native");
   const [deviceMenu, setDeviceMenu] = useState(false);
   /** A move to another device that Spotify has yet to confirm. */
@@ -2947,16 +2943,21 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     (state.tracks.length > 0 && !state.more ? state.tracks.length : undefined);
   const exactList =
     listDuration?.key === state.route ? listDuration : undefined;
-  // Without the exact figure, a fully loaded list can still be summed.
-  const timed = state.tracks.filter((track) => track.duration_ms > 0);
-  const playlistDuration =
-    exactList && exactList.ms > 0
-      ? exactList.ms
-      : listTotal &&
-          timed.length >= listTotal &&
-          (playlistInfo || state.route === "liked" || localRoute)
-        ? timed.reduce((sum, track) => sum + track.duration_ms, 0)
-        : undefined;
+  const playlistDuration = useMemo(() => {
+    if (exactList && exactList.ms > 0) return exactList.ms;
+    if (!listTotal || !(playlistInfo || state.route === "liked" || localRoute))
+      return undefined;
+    let count = 0;
+    let sum = 0;
+    for (let i = 0; i < state.tracks.length; i++) {
+      const ms = state.tracks[i].duration_ms;
+      if (ms > 0) {
+        count++;
+        sum += ms;
+      }
+    }
+    return count >= listTotal ? sum : undefined;
+  }, [exactList, listTotal, playlistInfo, state.route, localRoute, state.tracks]);
   const heroSongCount = entity?.album?.total_tracks ?? listTotal;
   const heroDuration = entity?.album_details?.complete_duration
     ? entity.album_details.duration_ms
@@ -3134,12 +3135,18 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   const offline = state.native_status.startsWith("Offline");
   const notDownloaded = (track: Track) =>
     offline && !track.is_local && !downloads.songs.has(track.uri);
+  const needsTrackFacts =
+    !!songAge ||
+    songSort === "popular" ||
+    songSort === "newest" ||
+    songSort === "oldest";
+  const activeFacts = needsTrackFacts ? state.facts : EMPTY_FACTS;
   const pageTracks = useMemo(
     () =>
       entity?.artist
         ? (entity.overview?.popular.map((item) => item.track) ?? [])
         : collection
-          ? collectionTracks(state.tracks, state.facts, {
+          ? collectionTracks(state.tracks, activeFacts, {
               query: songQuery,
               genre: "",
               age: songAge,
@@ -3152,7 +3159,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       entity,
       collection,
       state.tracks,
-      state.facts,
+      activeFacts,
       songQuery,
       songAge,
       songLength,
@@ -3439,43 +3446,56 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       ),
     );
   }, [playingContext, updateSettings]);
-  const recency: Recency = { ...savedCollection?.recency };
-  for (const [context, at] of Object.entries(accountOrder(state).played ?? {}))
-    recency[context] = Math.max(recency[context] ?? 0, at);
-  if (state.playback.context)
-    recency[state.playback.context] = Math.max(
-      recency[state.playback.context] ?? 0,
-      playingSince,
-    );
-  const collectionRows: (
-    { kind: "album"; item: Album } | { kind: "artist"; item: Artist }
-  )[] = [
-    ...(libraryFilter !== "artists" && showingCollection
-      ? (savedCollection?.albums ?? [])
-          .filter((album) => inBrowse(album.id, album.uri))
-          .filter((album) =>
-            `${album.name} ${(album.artists ?? []).map((artist) => artist.name).join(" ")}`
-              .toLowerCase()
-              .includes(libraryQuery.toLowerCase()),
-          )
-          .filter(
-            (album) =>
-              libraryFilter !== "downloaded" ||
-              inDownloads(downloads.status, `spotify:album:${album.id}`),
-          )
-          .map((item) => ({ kind: "album" as const, item }))
-      : []),
-    ...(libraryFilter !== "albums" &&
-    libraryFilter !== "downloaded" &&
-    showingCollection
-      ? (savedCollection?.artists ?? [])
-          .filter((artist) => inBrowse(artist.id, artist.uri))
-          .filter((artist) =>
-            artist.name.toLowerCase().includes(libraryQuery.toLowerCase()),
-          )
-          .map((item) => ({ kind: "artist" as const, item }))
-      : []),
-  ];
+  const accountPlayed = accountOrder(state).played;
+  const recency: Recency = useMemo(() => {
+    const map: Recency = { ...savedCollection?.recency };
+    for (const [context, at] of Object.entries(accountPlayed ?? {}))
+      map[context] = Math.max(map[context] ?? 0, at);
+    if (state.playback.context)
+      map[state.playback.context] = Math.max(
+        map[state.playback.context] ?? 0,
+        playingSince,
+      );
+    return map;
+  }, [savedCollection?.recency, accountPlayed, state.playback.context, playingSince]);
+  const collectionRows = useMemo<
+    ({ kind: "album"; item: Album } | { kind: "artist"; item: Artist })[]
+  >(() => {
+    const queryLower = libraryQuery.toLowerCase();
+    return [
+      ...(libraryFilter !== "artists" && showingCollection
+        ? (savedCollection?.albums ?? [])
+            .filter((album) => inBrowse(album.id, album.uri))
+            .filter((album) =>
+              `${album.name} ${(album.artists ?? []).map((artist) => artist.name).join(" ")}`
+                .toLowerCase()
+                .includes(queryLower),
+            )
+            .filter(
+              (album) =>
+                libraryFilter !== "downloaded" ||
+                inDownloads(downloads.status, `spotify:album:${album.id}`),
+            )
+            .map((item) => ({ kind: "album" as const, item }))
+        : []),
+      ...(libraryFilter !== "albums" &&
+      libraryFilter !== "downloaded" &&
+      showingCollection
+        ? (savedCollection?.artists ?? [])
+            .filter((artist) => inBrowse(artist.id, artist.uri))
+            .filter((artist) => artist.name.toLowerCase().includes(queryLower))
+            .map((item) => ({ kind: "artist" as const, item }))
+        : []),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    libraryFilter,
+    showingCollection,
+    savedCollection,
+    libraryQuery,
+    downloads.status,
+    browseService,
+  ]);
   // Show the artist's sticky bar once the header has scrolled under it.
   useEffect(() => {
     setHeroGone(false);
@@ -3962,22 +3982,29 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         )}
     </div>
   );
-  // Searching or filtering lists matching playlists flat, without folders.
-  const libraryEntries: LibraryEntry[] =
-    libraryQuery || (libraryFilter !== "" && libraryFilter !== "playlists")
-      ? visibleLibrary.map((playlist) => ({ kind: "playlist", playlist }))
-      : libraryTree(
-          librarySort === "custom"
-            ? customOrder(
-                visibleLibrary,
-                state.playlists,
-                accountOrder(state).pinned,
-              )
-            : visibleLibrary,
-          state.playlists,
-          accountOrder(state).pinned,
-          state.library_folders,
-        );
+  const pinnedIds = accountOrder(state).pinned;
+  const libraryEntries: LibraryEntry[] = useMemo(
+    () =>
+      libraryQuery || (libraryFilter !== "" && libraryFilter !== "playlists")
+        ? visibleLibrary.map((playlist) => ({ kind: "playlist", playlist }))
+        : libraryTree(
+            librarySort === "custom"
+              ? customOrder(visibleLibrary, state.playlists, pinnedIds)
+              : visibleLibrary,
+            state.playlists,
+            pinnedIds,
+            state.library_folders,
+          ),
+    [
+      libraryQuery,
+      libraryFilter,
+      visibleLibrary,
+      librarySort,
+      state.playlists,
+      pinnedIds,
+      state.library_folders,
+    ],
+  );
   type FolderEntry = Extract<LibraryEntry, { kind: "folder" }>;
   let openFolder: FolderEntry | undefined;
   if (!libraryQuery && (libraryFilter === "" || libraryFilter === "playlists"))
@@ -4026,9 +4053,6 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       </button>
     );
   };
-  // Playlists, folders, albums and artists in one list, ordered like
-  // Spotify's Recents with pinned playlists on top.
-  const pinnedIds = accountOrder(state).pinned;
   type LibraryRow =
     | { entry: LibraryEntry; row?: undefined; local?: undefined }
     | {
@@ -4042,51 +4066,66 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     libraryFilter !== "downloaded" &&
     showingPlaylists &&
     "local files".includes(libraryQuery.trim().toLowerCase());
-  const entryFacts = (entry: LibraryEntry): LibraryFacts =>
-    entry.kind === "playlist"
-      ? {
-          recent: entryRecency(entry, recency),
-          added: entryAdded(entry),
-          name: entry.playlist.name,
-          creator: entry.playlist.owner.display_name ?? entry.playlist.owner.id,
-        }
-      : {
-          recent: entryRecency(entry, recency),
-          added: entryAdded(entry),
-          name: entry.folder.name,
-          creator: "",
-        };
-  const libraryRows = sortLibrary<LibraryRow>(
+  const entryFacts = useCallback(
+    (entry: LibraryEntry): LibraryFacts =>
+      entry.kind === "playlist"
+        ? {
+            recent: entryRecency(entry, recency),
+            added: entryAdded(entry),
+            name: entry.playlist.name,
+            creator: entry.playlist.owner.display_name ?? entry.playlist.owner.id,
+          }
+        : {
+            recent: entryRecency(entry, recency),
+            added: entryAdded(entry),
+            name: entry.folder.name,
+            creator: "",
+          },
+    [recency],
+  );
+  const libraryRows = useMemo(
+    () =>
+      sortLibrary<LibraryRow>(
+        [
+          ...libraryEntries.map((entry) => ({ entry })),
+          ...(showingLocal ? [{ local: true as const }] : []),
+          ...collectionRows.map((row) => ({ row })),
+        ],
+        librarySort,
+        (item) => {
+          if (item.local) {
+            const time = recency[LOCAL_FILES] ?? 0;
+            return { recent: time, added: time, name: "Local Files", creator: "" };
+          }
+          if (item.entry) return entryFacts(item.entry);
+          const { kind, item: saved } = item.row;
+          const time = recency[saved.uri ?? ""] ?? 0;
+          return {
+            recent: time,
+            added: time,
+            name: saved.name,
+            creator:
+              kind === "album"
+                ? ((saved as Album).artists ?? [])
+                    .map((artist) => artist.name)
+                    .join(", ")
+                : saved.name,
+          };
+        },
+        ({ entry, local }) =>
+          local
+            ? pinnedIds.includes(LOCAL_FILES)
+            : entry?.kind === "playlist" && pinnedIds.includes(entry.playlist.id),
+      ),
     [
-      ...libraryEntries.map((entry) => ({ entry })),
-      ...(showingLocal ? [{ local: true as const }] : []),
-      ...collectionRows.map((row) => ({ row })),
+      libraryEntries,
+      showingLocal,
+      collectionRows,
+      librarySort,
+      recency,
+      entryFacts,
+      pinnedIds,
     ],
-    librarySort,
-    (item) => {
-      if (item.local) {
-        const time = recency[LOCAL_FILES] ?? 0;
-        return { recent: time, added: time, name: "Local Files", creator: "" };
-      }
-      if (item.entry) return entryFacts(item.entry);
-      const { kind, item: saved } = item.row;
-      const time = recency[saved.uri ?? ""] ?? 0;
-      return {
-        recent: time,
-        added: time,
-        name: saved.name,
-        creator:
-          kind === "album"
-            ? ((saved as Album).artists ?? [])
-                .map((artist) => artist.name)
-                .join(", ")
-            : saved.name,
-      };
-    },
-    ({ entry, local }) =>
-      local
-        ? pinnedIds.includes(LOCAL_FILES)
-        : entry?.kind === "playlist" && pinnedIds.includes(entry.playlist.id),
   );
   const localFilesRow = (
     <div className="library-row library-local" key="local-files">
@@ -4207,19 +4246,16 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       width = Math.round(
         Math.max(300, Math.min(520, window.innerWidth - event.clientX - 8)),
       );
-      setRightDrag(width);
+      workspaceRef.current?.style.setProperty("--right-width", `${width}px`);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       if (width !== null) updateSettings({ now_playing_width: width });
-      setRightDrag(null);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  // Like Spotify: drag the library's edge to resize it; drag far enough
-  // left to collapse it to covers, and back out to expand it again.
   const resizeLeft = (event: React.PointerEvent) => {
     event.currentTarget.setPointerCapture(event.pointerId);
     const left =
@@ -4232,18 +4268,21 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         updateSettings({ compact_library: compact });
       if (!compact) {
         kept = Math.round(Math.max(250, Math.min(480, width)));
-        setLeftDrag(kept);
+        workspaceRef.current?.style.setProperty("--left-width", `${kept}px`);
       }
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       if (kept !== null) updateSettings({ library_width: kept });
-      setLeftDrag(null);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
+  const libraryIds = useMemo(
+    () => new Set(state.playlists.map((item) => item.id)),
+    [state.playlists],
+  );
   const showTrackList =
     state.route !== "home" && (!entity?.artist || displayTracks.length > 0);
   const listedTracks =
@@ -4901,6 +4940,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         )}
       </header>
       <div
+        ref={workspaceRef}
         className="workspace"
         style={
           {
@@ -5156,7 +5196,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               }
               canvasUrl={state.canvas_url}
               playlists={wrappedPlaylists}
-              libraryIds={new Set(state.playlists.map((item) => item.id))}
+              libraryIds={libraryIds}
               lyrics={
                 sidebar ? undefined : (
                   <TimedLyricsPreview state={state} onPlayer={play} />

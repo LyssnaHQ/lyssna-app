@@ -147,6 +147,27 @@ export const titleSize = (title: string) =>
 export const coverFade = (settings: Settings) =>
   settings.cover_animation !== false && !settings.reduce_motion;
 
+const coverCallbacks = new WeakMap<Element, (width: number) => void>();
+let sharedCoverObserver: ResizeObserver | undefined;
+function observeCoverResize(
+  element: Element,
+  callback: (width: number) => void,
+) {
+  if (!sharedCoverObserver) {
+    sharedCoverObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        coverCallbacks.get(entry.target)?.(entry.contentRect.width);
+      }
+    });
+  }
+  coverCallbacks.set(element, callback);
+  sharedCoverObserver.observe(element);
+  return () => {
+    coverCallbacks.delete(element);
+    sharedCoverObserver?.unobserve(element);
+  };
+}
+
 export const Cover = memo(function Cover({
   images,
   className = "",
@@ -192,10 +213,8 @@ export const Cover = memo(function Cover({
       setSourceSoon(element, url);
     }
     if (!parent) return;
-    // A cover laid out small (a compact view) and then enlarged needs a
-    // bigger size; it never steps down.
-    const observer = new ResizeObserver(([entry]) => {
-      const pixels = Math.ceil(entry.contentRect.width * devicePixelRatio);
+    return observeCoverResize(parent, (boxWidth) => {
+      const pixels = Math.ceil(boxWidth * devicePixelRatio);
       if (pixels <= widest) return;
       widest = pixels;
       const bigger = artworkFor(images, pixels);
@@ -203,8 +222,6 @@ export const Cover = memo(function Cover({
       attempted.current.add(bigger);
       setSourceSoon(element, bigger);
     });
-    observer.observe(parent);
-    return () => observer.disconnect();
   }, [sources]);
   const inner = src ? (
     <>
@@ -4601,7 +4618,7 @@ export function QueuePanel({
       () => wake((count) => count + 1),
       1600,
     );
-  });
+  }, [early, track?.uri, raw, state.details.queued, held]);
   useEffect(() => () => clearTimeout(holdTimer.current), []);
   // Rows are keyed by song and repeat count, so the next song keeps its key
   // when it becomes Now playing and can slide up into that slot.

@@ -5,6 +5,7 @@ import { PINNABLE_EFFECTS } from "./toolbar-icons";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -3228,13 +3229,21 @@ export function SettingsWindow({
       y: pointer ? event.clientY : bottom,
     });
   };
-  const hiding = {
-    allow: !!settings.settings_allow_hiding,
-    buttons: settings.settings_hide_buttons !== false,
-    hidden,
-    hide: (id: string) =>
-      onSettings({ hidden_settings: [...new Set([...hidden, id])] }),
-  };
+  const hiding = useMemo(
+    () => ({
+      allow: !!settings.settings_allow_hiding,
+      buttons: settings.settings_hide_buttons !== false,
+      hidden,
+      hide: (id: string) =>
+        onSettings({ hidden_settings: [...new Set([...hidden, id])] }),
+    }),
+    [
+      settings.settings_allow_hiding,
+      settings.settings_hide_buttons,
+      hidden,
+      onSettings,
+    ],
+  );
   if (hiding.allow)
     sections.push([
       "Advanced",
@@ -3359,13 +3368,7 @@ export function SettingsWindow({
           unread={unreadTabs}
           onMenu={openReadMenu}
         />
-        <div
-          className="lyrics-settings-scroll"
-          ref={scroll}
-          onScroll={(event) => {
-            if (!searching) writePlace(tab, event.currentTarget.scrollTop);
-          }}
-        >
+        <div className="lyrics-settings-scroll" ref={scroll}>
           <HiddenSettings.Provider value={hiding}>
             <UnreadSettings.Provider value={unread}>
             <SettingsQuery.Provider value={query}>

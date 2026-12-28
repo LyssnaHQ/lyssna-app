@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ChevronDown, Heart } from "lucide-react";
 import type { Playlist, Track } from "./types";
 import { contextRoute, groupRecents, type RecentGroup } from "./recents";
 import { Cover, ExplicitBadge, artistNames } from "./components";
 import { formatTime } from "./state";
 
-function describe(group: RecentGroup, playlists: Playlist[]) {
+function describe(group: RecentGroup, playlistMap: Map<string, Playlist>) {
   const first = group.tracks[0];
   const count = `${group.tracks.length} song${group.tracks.length === 1 ? "" : "s"} played`;
   const route = contextRoute(group.context);
@@ -18,7 +18,7 @@ function describe(group: RecentGroup, playlists: Playlist[]) {
       images: first.album.images,
     };
   if (route?.startsWith("playlist:")) {
-    const playlist = playlists.find((item) => `playlist:${item.id}` === route);
+    const playlist = playlistMap.get(route);
     return {
       title: playlist?.name || "Playlist",
       detail: `${count} · Playlist${playlist?.owner.display_name ? ` · ${playlist.owner.display_name}` : ""}`,
@@ -38,7 +38,7 @@ function describe(group: RecentGroup, playlists: Playlist[]) {
 }
 
 /** Listening history grouped by day and by what it played from. */
-export function RecentsPage({
+export const RecentsPage = memo(function RecentsPage({
   tracks,
   playlists,
   loading,
@@ -52,6 +52,14 @@ export function RecentsPage({
   onPlay: (track: Track, index: number) => void;
 }) {
   const days = useMemo(() => groupRecents(tracks), [tracks]);
+  const playlistMap = useMemo(
+    () => new Map(playlists.map((item) => [`playlist:${item.id}`, item])),
+    [playlists],
+  );
+  const trackIndices = useMemo(
+    () => new Map(tracks.map((track, index) => [track, index])),
+    [tracks],
+  );
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   return (
     <div className="recents-page">
@@ -68,7 +76,7 @@ export function RecentsPage({
         <section key={day.label} className="recents-day">
           <h2>{day.label}</h2>
           {day.groups.map((group) => {
-            const info = describe(group, playlists);
+            const info = describe(group, playlistMap);
             const route = contextRoute(group.context);
             const key = `${group.tracks[0].added_at}:${group.context}`;
             const open = expanded.has(key);
@@ -115,7 +123,7 @@ export function RecentsPage({
                 {open && (
                   <ol className="recents-tracks">
                     {group.tracks.map((track) => {
-                      const index = tracks.indexOf(track);
+                      const index = trackIndices.get(track) ?? -1;
                       return (
                         <li
                           key={`${track.added_at}:${track.uri}`}
@@ -155,4 +163,4 @@ export function RecentsPage({
       ))}
     </div>
   );
-}
+});

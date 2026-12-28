@@ -57,6 +57,10 @@ export function ProfilePage({
     rpc<UserProfilePage>("user_profile", { user })
       .then((result) => {
         if (!live || result.id !== user) return;
+        if (pages.size >= 32) {
+          const oldest = pages.keys().next().value;
+          if (oldest !== undefined) pages.delete(oldest);
+        }
         pages.set(user, result);
         setPage(result);
       })

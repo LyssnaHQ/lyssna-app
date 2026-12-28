@@ -38,6 +38,8 @@ export function bindOverlayScrollbar(
   let hoverFrame = 0;
   let clientX = 0;
   let clientY = 0;
+  let cachedRailRect: { right: number; top: number; bottom: number } | null =
+    null;
   const onPointerMove = (event: PointerEvent) => {
     if (
       event.pointerType === "touch" ||
@@ -50,14 +52,14 @@ export function bindOverlayScrollbar(
     if (hoverFrame) return;
     hoverFrame = view.requestAnimationFrame(() => {
       hoverFrame = 0;
-      const { right, top, bottom } = rail.getBoundingClientRect();
-      const distance = right - clientX;
+      const bounds = (cachedRailRect ??= rail.getBoundingClientRect());
+      const distance = bounds.right - clientX;
       rail.toggleAttribute(
         "data-near-edge",
         distance >= 0 &&
           distance <= REVEAL_DISTANCE &&
-          clientY >= top &&
-          clientY <= bottom,
+          clientY >= bounds.top &&
+          clientY <= bounds.bottom,
       );
     });
   };
@@ -73,6 +75,8 @@ export function bindOverlayScrollbar(
   let extent = 0;
   let thumbHeight = 0;
   let measureFrame = 0;
+  let lastFadeStart = -1;
+  let lastFadeEnd = -1;
   let drag:
     | { pointerId: number; top: number; travel: number; grabOffset: number }
     | undefined;
@@ -82,19 +86,22 @@ export function bindOverlayScrollbar(
     if (extent > 0 && !drag)
       rail.valueAsNumber = Math.max(0, Math.min(100, (top / extent) * 100));
     if (fadeEdges && extent > 1) {
-      node.style.setProperty(
-        "--scroll-fade-start",
-        `${Math.max(0, Math.min(EDGE_FADE_HEIGHT, top))}px`,
-      );
-      node.style.setProperty(
-        "--scroll-fade-end",
-        `${Math.max(0, Math.min(EDGE_FADE_HEIGHT, extent - top))}px`,
-      );
+      const fs = Math.max(0, Math.min(EDGE_FADE_HEIGHT, top));
+      const fe = Math.max(0, Math.min(EDGE_FADE_HEIGHT, extent - top));
+      if (fs !== lastFadeStart) {
+        lastFadeStart = fs;
+        node.style.setProperty("--scroll-fade-start", `${fs}px`);
+      }
+      if (fe !== lastFadeEnd) {
+        lastFadeEnd = fe;
+        node.style.setProperty("--scroll-fade-end", `${fe}px`);
+      }
     }
   };
 
   const measure = () => {
     measureFrame = 0;
+    cachedRailRect = null;
     extent = node.scrollHeight - node.clientHeight;
     if (fadeEdges) node.toggleAttribute("data-scroll-fade", extent > 1);
     if (extent <= 1 || !node.isConnected) {
@@ -130,31 +137,40 @@ export function bindOverlayScrollbar(
         }
       }
     }
+    const height = Math.max(0, end - start);
+    if (height <= 0) {
+      rail.hidden = true;
+      return;
+    }
+    let rightOffset = 0;
     if (alignRight) {
       const scaleX = anchor.width / area.offsetWidth || 1;
       const areaRightBorder =
         area.offsetWidth - area.clientLeft - area.clientWidth;
       const nodeRightBorder =
         node.offsetWidth - node.clientLeft - node.clientWidth;
-      const right = Math.max(
+      rightOffset = Math.max(
         0,
         (anchor.right - viewport.right) / scaleX -
           areaRightBorder +
           nodeRightBorder,
       );
-      rail.style.setProperty("--overlay-scroll-right", `${right}px`);
+      rail.style.setProperty("--overlay-scroll-right", `${rightOffset}px`);
+      cachedRailRect = {
+        right: anchor.right - rightOffset * scaleX,
+        top: anchor.top + start * scale,
+        bottom: anchor.top + end * scale,
+      };
+    } else {
+      cachedRailRect = {
+        right: anchor.right,
+        top: anchor.top + start * scale,
+        bottom: anchor.top + end * scale,
+      };
     }
     rail.style.setProperty("--overlay-scroll-top", `${start}px`);
-    rail.style.setProperty(
-      "--overlay-scroll-height",
-      `${Math.max(0, end - start)}px`,
-    );
+    rail.style.setProperty("--overlay-scroll-height", `${height}px`);
     rail.hidden = false;
-    const height = rail.clientHeight;
-    if (height <= 0) {
-      rail.hidden = true;
-      return;
-    }
     const maxThumb = Math.max(
       MIN_THUMB_HEIGHT,
       Math.min(height * MAX_THUMB_RATIO, MAX_THUMB_HEIGHT),
@@ -367,12 +383,34 @@ export function installOverlayScrollbars(root: HTMLElement = document.body) {
     }
   };
   let pending = 0;
-  const observer = new MutationObserver(() => {
+  const queueSync = () => {
     if (!pending)
       pending = requestAnimationFrame(() => {
         pending = 0;
         sync();
       });
+  };
+  const observer = new MutationObserver((records) => {
+    let relevant = false;
+    for (const record of records) {
+      for (const node of record.removedNodes) {
+        if (node.nodeType === 1) {
+          relevant = true;
+          break;
+        }
+      }
+      if (relevant) break;
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        const el = node as HTMLElement;
+        if (el.matches(SCROLLERS) || el.querySelector(SCROLLERS)) {
+          relevant = true;
+          break;
+        }
+      }
+      if (relevant) break;
+    }
+    if (relevant) queueSync();
   });
   observer.observe(root, { childList: true, subtree: true });
   sync();

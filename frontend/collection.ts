@@ -1,4 +1,3 @@
-import * as engine from "./lyric-engine";
 import type { Track, TrackFacts } from "./types";
 export interface SongFilters {
   query: string;
@@ -98,6 +97,69 @@ export function genresFor(track: Track, facts: Record<string, TrackFacts>) {
     ? facts[track.uri].genres
     : track.artists.flatMap((artist) => artist.genres ?? []);
 }
+const MINUTE_MS = 60_000;
+const YEAR_MS = 365.25 * 86_400_000;
+
+function shuffleKey(seed: number, uri: string, index: number): number {
+  let hash = (2_166_136_261 ^ seed) >>> 0;
+  const key = `${uri}:${index}`;
+  for (let i = 0; i < key.length; i++) {
+    hash = Math.imul(hash ^ key.charCodeAt(i), 16_777_619) >>> 0;
+  }
+  return hash;
+}
+
+function naturalCmp(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  const la = a.length;
+  const lb = b.length;
+  while (i < la && j < lb) {
+    const ca = a.charCodeAt(i);
+    const cb = b.charCodeAt(j);
+    if (ca >= 48 && ca <= 57 && cb >= 48 && cb <= 57) {
+      let ia = i;
+      while (ia < la && a.charCodeAt(ia) >= 48 && a.charCodeAt(ia) <= 57) ia++;
+      let jb = j;
+      while (jb < lb && b.charCodeAt(jb) >= 48 && b.charCodeAt(jb) <= 57) jb++;
+      let sa = i;
+      while (sa < ia && a.charCodeAt(sa) === 48) sa++;
+      let sb = j;
+      while (sb < jb && b.charCodeAt(sb) === 48) sb++;
+      const lenDiff = ia - sa - (jb - sb);
+      if (lenDiff !== 0) return lenDiff;
+      for (let k = 0; k < ia - sa; k++) {
+        const diff = a.charCodeAt(sa + k) - b.charCodeAt(sb + k);
+        if (diff !== 0) return diff;
+      }
+      i = ia;
+      j = jb;
+    } else {
+      const laCh = a[i].toLowerCase();
+      const lbCh = b[j].toLowerCase();
+      if (laCh !== lbCh) return laCh < lbCh ? -1 : 1;
+      i++;
+      j++;
+    }
+  }
+  return i === la ? (j === lb ? 0 : -1) : 1;
+}
+
+function lengthBand(name?: string): [number, number] | null {
+  switch (name) {
+    case "under3":
+      return [0, 3 * MINUTE_MS];
+    case "3to5":
+      return [3 * MINUTE_MS, 5 * MINUTE_MS];
+    case "5to10":
+      return [5 * MINUTE_MS, 10 * MINUTE_MS];
+    case "over10":
+      return [10 * MINUTE_MS, Infinity];
+    default:
+      return null;
+  }
+}
+
 export function collectionTracks(
   tracks: Track[],
   facts: Record<string, TrackFacts>,
@@ -105,42 +167,127 @@ export function collectionTracks(
   now = Date.now(),
 ) {
   if (!tracks.length) return [];
-  if (
-    !filters.query.trim() &&
-    !filters.genre &&
-    !filters.age &&
-    !filters.length &&
-    filters.sort === "order"
-  ) {
+  const needle = filters.query.trim().toLowerCase();
+  const genre = filters.genre;
+  const age = filters.age;
+  const band = lengthBand(filters.length);
+  const sort = filters.sort;
+  if (!needle && !genre && !age && !band && sort === "order") {
     return tracks;
   }
-  const rows = tracks.map((track) => {
-    const release = Date.parse(
-      track.album.release_date || facts[track.uri]?.release_date || "",
-    );
-    const added = Date.parse(track.added_at || "");
-    const plays = facts[track.uri]?.plays;
-    return {
-      uri: track.uri,
-      name: track.name,
-      album: track.album.name,
-      artists: track.artists.map((artist) => artist.name).join(" "),
-      genres: genresFor(track, facts),
-      duration_ms: track.duration_ms,
-      ...(Number.isFinite(release) && { release_ms: release }),
-      ...(Number.isFinite(added) && { added_ms: added }),
-      ...(plays != null && Number.isFinite(plays) && { plays }),
-    };
+
+  const kept: number[] = [];
+  for (let index = 0; index < tracks.length; index++) {
+    const track = tracks[index];
+    if (needle) {
+      let matched =
+        track.name.toLowerCase().includes(needle) ||
+        track.album.name.toLowerCase().includes(needle);
+      if (!matched) {
+        let artists = "";
+        for (let a = 0; a < track.artists.length; a++) {
+          artists += (a ? " " : "") + track.artists[a].name;
+        }
+        matched = `${track.name} ${track.album.name} ${artists}`
+          .toLowerCase()
+          .includes(needle);
+      }
+      if (!matched) continue;
+    }
+    if (genre) {
+      const genres = genresFor(track, facts);
+      const matches =
+        genre === "unknown" ? genres.length === 0 : genres.includes(genre);
+      if (!matches) continue;
+    }
+    if (age) {
+      const rel = Date.parse(
+        track.album.release_date || facts[track.uri]?.release_date || "",
+      );
+      if (!Number.isFinite(rel)) continue;
+      const years = (now - rel) / YEAR_MS;
+      if (!Number.isFinite(years)) continue;
+      const ok =
+        age === "year"
+          ? years <= 1
+          : age === "five"
+            ? years > 1 && years <= 5
+            : age === "ten"
+              ? years > 5 && years <= 10
+              : age === "older"
+                ? years > 10
+                : true;
+      if (!ok) continue;
+    }
+    if (band) {
+      if (!(track.duration_ms >= band[0] && track.duration_ms < band[1]))
+        continue;
+    }
+    kept.push(index);
+  }
+
+  if (sort === "order") {
+    return kept.map((index) => tracks[index]);
+  }
+
+  if (sort === "random") {
+    const seed = (filters.seed ?? 0) | 0;
+    const keys = new Uint32Array(tracks.length);
+    for (const index of kept) {
+      keys[index] = shuffleKey(seed, tracks[index].uri, index);
+    }
+    kept.sort((a, b) => keys[a] - keys[b] || a - b);
+    return kept.map((index) => tracks[index]);
+  }
+
+  if (
+    sort === "title_asc" ||
+    sort === "title_desc" ||
+    sort === "album_asc" ||
+    sort === "album_desc"
+  ) {
+    const desc = sort.endsWith("_desc");
+    const byAlbum = sort.startsWith("album_");
+    kept.sort((a, b) => {
+      const sa = byAlbum ? tracks[a].album.name : tracks[a].name;
+      const sb = byAlbum ? tracks[b].album.name : tracks[b].name;
+      const ord = desc ? naturalCmp(sb, sa) : naturalCmp(sa, sb);
+      return ord || a - b;
+    });
+    return kept.map((index) => tracks[index]);
+  }
+
+  const values = new Float64Array(tracks.length);
+  for (const index of kept) {
+    const track = tracks[index];
+    let val = NaN;
+    if (sort === "longest" || sort === "shortest") {
+      val = Number.isFinite(track.duration_ms) ? track.duration_ms : NaN;
+    } else if (sort === "popular") {
+      const plays = facts[track.uri]?.plays;
+      val = plays != null && Number.isFinite(plays) ? plays : NaN;
+    } else if (sort === "recent" || sort === "added_oldest") {
+      val = Date.parse(track.added_at || "");
+    } else {
+      val = Date.parse(
+        track.album.release_date || facts[track.uri]?.release_date || "",
+      );
+    }
+    values[index] = val;
+  }
+  const ascending =
+    sort === "oldest" || sort === "added_oldest" || sort === "shortest";
+  kept.sort((a, b) => {
+    const va = values[a];
+    const vb = values[b];
+    const fa = Number.isFinite(va);
+    const fb = Number.isFinite(vb);
+    if (fa && fb) {
+      const diff = ascending ? va - vb : vb - va;
+      return diff !== 0 ? diff : a - b;
+    }
+    if (fa !== fb) return fa ? -1 : 1;
+    return a - b;
   });
-  const indices = engine.filterSortCollection(
-    JSON.stringify(rows),
-    filters.query,
-    filters.genre,
-    filters.age,
-    filters.length ?? "",
-    filters.sort,
-    (filters.seed ?? 0) | 0,
-    now,
-  );
-  return Array.from(indices, (index) => tracks[index]);
+  return kept.map((index) => tracks[index]);
 }

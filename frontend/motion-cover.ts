@@ -40,6 +40,10 @@ function lookUp(track: Track): Promise<string | null> {
         throw error;
       },
     );
+    if (found.size >= 256) {
+      const oldest = found.keys().next().value;
+      if (oldest !== undefined) found.delete(oldest);
+    }
     found.set(key, pending);
   }
   return pending;

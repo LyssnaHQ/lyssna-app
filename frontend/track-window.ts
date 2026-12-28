@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** Lists longer than this render only the rows near the viewport. */
-export const WINDOW_MIN_ROWS = 200;
+export const WINDOW_MIN_ROWS = 80;
 const OVERSCAN = 24;
 const BLOCK = 8;
 
@@ -100,19 +100,26 @@ export function useRowWindow(
     const list = table.current;
     if (!windowed || !scroll || !list) return;
     let frame = 0;
+    let cachedListTop = rowsTop(scroll, list);
+    let dirtyLayout = true;
     const update = () => {
       frame = 0;
       if (!scroll.isConnected || !list.isConnected) return;
-      const sample = list.querySelector<HTMLElement>(".track-row");
-      const exact = sample?.getBoundingClientRect().height || sample?.offsetHeight || 0;
-      if (exact > 0 && Math.abs(exact - rowHeight.current) > 0.05) {
-        rowHeight.current = exact;
-        setMeasuredHeight(exact);
+      if (dirtyLayout) {
+        dirtyLayout = false;
+        const sample = list.querySelector<HTMLElement>(".track-row");
+        const exact =
+          sample?.getBoundingClientRect().height || sample?.offsetHeight || 0;
+        if (exact > 0 && Math.abs(exact - rowHeight.current) > 0.05) {
+          rowHeight.current = exact;
+          setMeasuredHeight(exact);
+        }
+        cachedListTop = rowsTop(scroll, list);
       }
       const next = rowRange(
         scroll.scrollTop,
         scroll.clientHeight,
-        rowsTop(scroll, list),
+        cachedListTop,
         rowHeight.current,
         count,
       );
@@ -123,10 +130,15 @@ export function useRowWindow(
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
+    const scheduleLayout = () => {
+      dirtyLayout = true;
+      schedule();
+    };
     update();
     scroll.addEventListener("scroll", schedule, { passive: true });
-    const sizes = new ResizeObserver(schedule);
+    const sizes = new ResizeObserver(scheduleLayout);
     sizes.observe(scroll);
+    sizes.observe(list);
     return () => {
       cancelAnimationFrame(frame);
       scroll.removeEventListener("scroll", schedule);
