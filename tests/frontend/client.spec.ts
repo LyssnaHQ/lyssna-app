@@ -5971,7 +5971,8 @@ test("lyrics wrap at narrow widths; countdown and unsung syllables follow song t
           .last()
           .evaluate((element) => element.scrollWidth - element.clientWidth),
       )
-      .toBeLessThanOrEqual(2);
+      // Each piece's paint reaches a clear 0.35em past its letters.
+      .toBeLessThanOrEqual(16);
   }
   await page.evaluate(
     (uri) =>
@@ -12852,6 +12853,7 @@ test("lyrics toolbar sits over the cover art and follows it when flipped", async
       return transition;
     };
   });
+  await wakeToolbar(page);
   await page
     .getByRole("toolbar", { name: "Lyrics" })
     .getByTitle("Artwork on the right", { exact: true })
@@ -13047,7 +13049,7 @@ test("lyrics toolbar fades in on pointer movement and out a second later", async
   await page.setViewportSize({ width: 1600, height: 1000 });
   await startClient(page);
   await page.getByTitle("Lyrics", { exact: true }).click();
-  const toolbar = page.getByRole("toolbar", { name: "Lyrics" });
+  const toolbar = page.locator(".lyrics-toolbar");
   const lyrics = page.locator(".lyrics-page");
   const opacity = () =>
     toolbar.evaluate((element) => Number(getComputedStyle(element).opacity));
@@ -13058,6 +13060,7 @@ test("lyrics toolbar fades in on pointer movement and out a second later", async
   // Still pointer: it fades after a second.
   await expect.poll(opacity, { timeout: 4000 }).toBe(0);
   // Resting on the toolbar keeps it, darkened but still see-through.
+  await wakeToolbar(page);
   await toolbar.hover();
   await expect.poll(opacity).toBe(1);
   await page.waitForTimeout(1300);
@@ -24571,6 +24574,10 @@ test("TTML Creator lays right-to-left lines out the way they read", async ({
   await startClient(page);
   await playLyricTrack(page, false);
   const creator = await openTtmlCreator(page);
+  await creator
+    .getByRole("group", { name: "Sync mode" })
+    .getByRole("button", { name: "Word", exact: true })
+    .click();
   const card = creator.locator(".ttml-card").first();
   const units = card.locator(".ttml-unit");
   await expect(card).toHaveAttribute("dir", "ltr");
@@ -30425,7 +30432,7 @@ test("lyrics page pops Up next in for the last 30 seconds and skips to it", asyn
   );
   await page.getByTitle("Lyrics", { exact: true }).click();
   const card = page.locator(".lyrics-up-next");
-  await expect(page.locator(".lyric-end-credits")).toBeVisible();
+  await expect(page.locator(".lyric-pinned-footer")).toBeVisible();
   await expect(card).toHaveCount(0);
   await page.evaluate(
     ({ track, playback }) =>
