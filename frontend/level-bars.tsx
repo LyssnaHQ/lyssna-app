@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { rpc } from "./bridge";
-import { frameDue } from "./frame-cap";
 import { onWindowShown, windowShown } from "./volume-duck";
 
 type Listener = (levels: number[]) => void;
@@ -76,7 +75,6 @@ export function LevelBars({
     let step = getComputedStyle(box).alignItems === "center" ? 2 : 1;
     let visible = true;
     let frame = 0;
-    let drawnAt = 0;
     let stopLevels: (() => void) | undefined;
 
     const measure = () => {
@@ -96,14 +94,9 @@ export function LevelBars({
       }
     };
 
-    const draw = (now: number) => {
+    const draw = () => {
       frame = 0;
       if (!visible || !windowShown()) return;
-      if (!frameDue(drawnAt, now)) {
-        frame = requestAnimationFrame(draw);
-        return;
-      }
-      drawnAt = now;
       for (let index = 0; index < bars.length; index++) {
         const gap = targets[index] - shown[index];
         shown[index] += gap * (gap > 0 ? 0.55 : 0.2);

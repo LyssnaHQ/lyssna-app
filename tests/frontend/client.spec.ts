@@ -675,10 +675,18 @@ test("playing bars follow this computer's audio levels", async ({ page }) => {
   await expect
     .poll(() =>
       bars.evaluateAll((items) =>
-        items.map((item) => (item as HTMLElement).getAttribute("data-level")),
+        items.map((item) => {
+          const box = item.parentElement!;
+          const step = getComputedStyle(box).alignItems === "center" ? 2 : 1;
+          const room = (box.clientHeight - 3) / step;
+          const steps = ((item as HTMLElement).offsetHeight - 3) / step;
+          return [0.9, 0, 0.419].findIndex(
+            (level) => Math.round(level * room) === steps,
+          );
+        }),
       ),
     )
-    .toEqual(["0.900", "0.000", "0.419"]);
+    .toEqual([0, 1, 2]);
 });
 
 test("standby speakers are labelled and a failed transfer keeps controls on the active device", async ({

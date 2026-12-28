@@ -162,12 +162,12 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
           const slot = width / shown.length;
           const bar = Math.max(1, slot * VISUALISER_BAR_FILL);
           const wide = Math.round(bar);
-          const riseAlpha = 1 - 0.5 ** (seconds * 60);
-          const fallAlpha = 1 - 0.88 ** (seconds * 60);
           for (let index = 0; index < shown.length; index++) {
             const target = live.current ? (targets[index] ?? 0) : 0;
             const gap = target - shown[index];
-            shown[index] += gap * (gap > 0 ? riseAlpha : fallAlpha);
+            // Per frame on purpose: easing by elapsed time dulls the bars on
+            // high refresh rate screens.
+            shown[index] += gap * (gap > 0 ? 0.5 : 0.12);
             if (shown[index] > 0.002) active = true;
             else shown[index] = 0;
             const tall = Math.round(shown[index] * height);
