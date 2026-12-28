@@ -3029,14 +3029,12 @@ impl Desktop {
                             }
                         }
                         Event::SavedMany(items) => {
-                            stream_deck::note_saved_many(&items);
                             emit(json!({
                                 "type": "saved_many",
                                 "items": items.into_iter().collect::<std::collections::HashMap<_, _>>()
                             }));
                         }
                         Event::Saved { uri, saved } => {
-                            stream_deck::note_saved(&uri, saved);
                             emit(json!({"type":"saved","uri":uri,"saved":saved}));
                         }
                         Event::Devices(devices) => {

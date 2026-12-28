@@ -20,7 +20,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::Manager;
+use tauri::{Listener, Manager};
 
 #[path = "local_control.rs"]
 mod local_control;
@@ -127,24 +127,29 @@ struct Shared {
     unmuted: Option<u8>,
 }
 
-static STREAM_DECK: std::sync::OnceLock<Arc<(Mutex<Shared>, std::sync::Condvar)>> =
-    std::sync::OnceLock::new();
-
-pub(super) fn note_saved(uri: &str, saved: bool) {
-    if let Some(hub) = STREAM_DECK.get()
-        && let Ok(mut shared) = hub.0.lock()
-    {
-        shared.saved.insert(uri.to_owned(), saved);
+/// The songs a `saved` or `saved_many` event reports, and whether each is liked.
+fn saved_changes(payload: &str) -> Vec<(String, bool)> {
+    // Most events are something else; skip parsing those.
+    if !payload.contains(r#""type":"saved"#) {
+        return Vec::new();
     }
-}
-
-pub(super) fn note_saved_many(items: &[(String, bool)]) {
-    if let Some(hub) = STREAM_DECK.get()
-        && let Ok(mut shared) = hub.0.lock()
-    {
-        for (uri, saved) in items {
-            shared.saved.insert(uri.clone(), *saved);
-        }
+    let Ok(value) = serde_json::from_str::<Value>(payload) else {
+        return Vec::new();
+    };
+    match value["type"].as_str() {
+        Some("saved") => value["uri"]
+            .as_str()
+            .zip(value["saved"].as_bool())
+            .map(|(uri, saved)| (uri.to_owned(), saved))
+            .into_iter()
+            .collect(),
+        Some("saved_many") => value["items"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(uri, saved)| Some((uri.clone(), saved.as_bool()?)))
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -164,7 +169,19 @@ pub(super) fn start(app: tauri::AppHandle) -> Result<()> {
     )?;
 
     let hub = Arc::new((Mutex::new(Shared::default()), std::sync::Condvar::new()));
-    let _ = STREAM_DECK.set(hub.clone());
+    // Liked Songs status arrives with the app's own library events, from
+    // Spotify and YouTube Music alike.
+    {
+        let hub = hub.clone();
+        app.listen_any("lyssna", move |event| {
+            let changes = saved_changes(event.payload());
+            if !changes.is_empty()
+                && let Ok(mut shared) = hub.0.lock()
+            {
+                shared.saved.extend(changes);
+            }
+        });
+    }
     // Follow the player and tell the plugin what changed, parked with zero
     // wakeups whenever no Stream Deck plugin is connected.
     {
@@ -611,6 +628,22 @@ fn next_repeat(current: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn liked_songs_are_read_from_library_events() {
+        let one = json!({"type": "saved", "uri": "ytm:track:a", "saved": true});
+        assert_eq!(
+            saved_changes(&one.to_string()),
+            [("ytm:track:a".to_owned(), true)]
+        );
+        let many = json!({"type": "saved_many", "items": {"spotify:track:b": false}});
+        assert_eq!(
+            saved_changes(&many.to_string()),
+            [("spotify:track:b".to_owned(), false)]
+        );
+        let other = json!({"type": "notice", "message": "saved"});
+        assert!(saved_changes(&other.to_string()).is_empty());
+    }
 
     #[test]
     fn keys_must_match_exactly() {
