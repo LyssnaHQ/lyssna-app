@@ -176,6 +176,49 @@ export function trackWindow(
   Object.assign(motion, { x, y, vx, vy });
 }
 
+const EMPTY_U8 = new Uint8Array(0);
+const EMPTY_F32 = new Float32Array(0);
+
+/** Runs step + rotation limit + visualiser collisions + word bounces in one WASM call. */
+export function stepFrame(
+  bodies: Body[],
+  dt: number,
+  field: Field,
+  window: WindowMotion,
+  exiting: Body[],
+  options: {
+    maxRotation: number;
+    rotationSpeed: number;
+    bounceWords: boolean;
+    canCollide?: Uint8Array;
+    visualiser?: { heights: Float32Array; rise: Float32Array; width: number };
+    bars?: Rect;
+  },
+) {
+  const { visualiser, bars } = options;
+  const values = engine.stepGravityFrame(
+    pack(bodies),
+    dt,
+    fieldValues(field),
+    window.vx,
+    window.vy,
+    pack(exiting),
+    options.maxRotation,
+    options.rotationSpeed,
+    options.bounceWords,
+    visualiser && bars && options.canCollide ? options.canCollide : EMPTY_U8,
+    visualiser && bars ? visualiser.heights : EMPTY_F32,
+    visualiser && bars ? visualiser.rise : EMPTY_F32,
+    visualiser ? visualiser.width : 0,
+    bars ? bars.left : 0,
+    bars ? bars.top : 0,
+    bars ? bars.right : 0,
+    bars ? bars.bottom : 0,
+  );
+  unpack(bodies, values);
+  unpack(exiting, values, bodies.length * VALUES);
+}
+
 /** Advances shown words by dt seconds. Words fading out still feel window
  * throws but otherwise stay where they are. */
 export function step(

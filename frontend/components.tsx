@@ -782,15 +782,25 @@ export function lyricMoments(
   const early = settings.lyrics_early_scroll
     ? (settings.lyrics_early_scroll_ms ?? 200)
     : 0;
+  const gravity = !!settings.space_gravity;
   const marks = new Set<number>();
   for (const line of lyrics.lines) {
     for (const at of [line.start_ms, line.end_ms, vocalEnd(line)]) {
       marks.add(at);
       if (early) marks.add(at - early);
+      if (gravity) marks.add(at - 180);
     }
-    for (const word of line.words) {
-      marks.add(word.start_ms);
-      marks.add(word.end_ms);
+    if (gravity) {
+      for (const word of line.words) {
+        marks.add(word.start_ms);
+        marks.add(word.end_ms);
+      }
+      if (line.reading) {
+        for (const word of line.reading.words) marks.add(word.start_ms);
+      }
+      if (line.translatedLine) {
+        for (const word of line.translatedLine.words) marks.add(word.start_ms);
+      }
     }
   }
   for (const item of vocalGaps(lyrics.lines)) {
@@ -809,7 +819,7 @@ export function lyricMoments(
       if (sorted[middle] <= time) low = middle + 1;
       else high = middle;
     }
-    return `${low}:${Math.floor(time / LYRIC_RENDER_MS)}`;
+    return `${low}:${Math.floor(time / 1000)}`;
   };
 }
 
@@ -1008,10 +1018,12 @@ export function LyricsDisplay({
   // notes it only when none is known, and a spot the scroll still sits on
   // is kept, or growth read before it is corrected would be taken as rest.
   const noteHeldRest = (container: HTMLElement, settled: boolean) => {
+    if (!holdEnd.current && !container.hasAttribute("data-hold-end")) {
+      heldEnd.current = null;
+      return;
+    }
     const above = container.querySelector(":scope > .lyric-end-credits")
       ?.previousElementSibling as HTMLElement | null | undefined;
-    // Re-checked as the scroll moves: pinned credits left behind by a
-    // scroll back up were drawn over the lines below them.
     if (above) {
       const rest = heldEnd.current;
       const anchored = !!rest && Math.abs(container.scrollTop - rest.top) < 2;
@@ -1075,21 +1087,16 @@ export function LyricsDisplay({
       list.unshift({ start: introFrom, end: first.start_ms, after: -1 });
     return new Map(list.map((item) => [item.after, item]));
   }, [lyrics, introFrom]);
-  const found =
-    lyrics.synced && selected === undefined
-      ? vocalGap(lyrics.lines, followPosition)
-      : undefined;
+  const found = useMemo(() => {
+    if (!lyrics.synced || selected !== undefined) return undefined;
+    for (const item of gaps.values()) {
+      if (followPosition >= item.start && followPosition < item.end) return item;
+    }
+    return undefined;
+  }, [gaps, lyrics.synced, selected, followPosition]);
   const intro = gaps.get(-1);
-  const gap =
-    found?.after === -1 ||
-    (!found &&
-      intro &&
-      lyrics.synced &&
-      selected === undefined &&
-      followPosition >= intro.start &&
-      followPosition < intro.end)
-      ? intro
-      : found;
+  const gap = found?.after === -1 ? intro : found;
+  const follows = lyrics.synced && playing && !cueLine ? readTime : undefined;
   const waitingDots = (item: VocalGap) => {
     const visible = gap?.start === item.start;
     return (
@@ -1097,9 +1104,11 @@ export function LyricsDisplay({
         key={item.start}
         ref={visible ? waiting : undefined}
         gap={item}
-        // Song time only matters near the pause; held still elsewhere, a
-        // countdown far off does not render again every frame.
-        time={engine.countdownTime(item.start, item.end, positionMs)}
+        time={
+          visible && follows
+            ? item.start
+            : engine.countdownTime(item.start, item.end, positionMs)
+        }
         readTime={visible ? readTime : undefined}
         playing={playing}
         reduceMotion={settings.reduce_motion}
@@ -1134,8 +1143,14 @@ export function LyricsDisplay({
   const positionJumped = engine.positionJumped(lastPosition.current, lyricTime);
   if (positionJumped) jumped.current = true;
   lastPosition.current = lyricTime;
-  // New springs pick up the animator preset's curves and tuning.
-  const tuning = JSON.stringify(settings.lyrics_animator ?? {});
+  const tuning = useMemo(
+    () => JSON.stringify(settings.lyrics_animator ?? {}),
+    [settings.lyrics_animator],
+  );
+  const hasDuet = useMemo(
+    () => lyrics.lines.some((line) => line.opposite),
+    [lyrics],
+  );
   const appleStyle =
     presetOf(settings.lyrics_animator) === "AppleStyle" &&
     lyrics.synced &&
@@ -1163,9 +1178,9 @@ export function LyricsDisplay({
   useLayoutEffect(() => {
     if (!lyrics.synced) return;
     if (positionJumped || cueLine) animator.current?.reset();
-    animator.current?.update(lyricTime);
-  }, [lyricTime, cueLine, lyrics, settings.reduce_motion]);
-  const follows = lyrics.synced && playing && !cueLine ? readTime : undefined;
+    if (!follows || positionJumped || cueLine)
+      animator.current?.update(lyricTime);
+  }, [lyricTime, follows, positionJumped, cueLine, lyrics, settings.reduce_motion]);
   useLayoutEffect(() => {
     animator.current?.follow(follows);
     return () => animator.current?.follow(undefined);
@@ -1243,6 +1258,7 @@ export function LyricsDisplay({
       scroller.position = container.scrollTop;
     const tick = (time: number) => {
       frame = 0;
+      if (!windowShown()) return;
       if (!frameDue(last, time)) {
         frame = requestAnimationFrame(tick);
         return;
@@ -1274,10 +1290,10 @@ export function LyricsDisplay({
         settings.lyrics_minimal && !compact && container.closest(".immersive")
           ? 0.4
           : 0.28;
-      container.style.setProperty(
-        "--lead-top",
-        `${engine.leadTop(card, compact, !!stacked, container.clientHeight, opening, focus, lines.current[0]?.offsetHeight ?? 0)}px`,
-      );
+      const leadTopPx = `${engine.leadTop(card, compact, !!stacked, container.clientHeight, opening, focus, lines.current[0]?.offsetHeight ?? 0)}px`;
+      if (container.style.getPropertyValue("--lead-top") !== leadTopPx) {
+        container.style.setProperty("--lead-top", leadTopPx);
+      }
       scroller.target = engine.scrollTarget(
         line.offsetTop,
         line.offsetHeight,
@@ -1484,6 +1500,7 @@ export function LyricsDisplay({
   }, [positionMs, following]);
   useEffect(() => {
     if (following || !lyrics.synced) return;
+    if (performance.now() - browsedAt.current < 750) return;
     const container = scroll.current,
       line = lines.current[primary];
     if (!container || !line) return;
@@ -1510,26 +1527,51 @@ export function LyricsDisplay({
     () => (singerColours ? resolveSongVoices(lyrics.lines) : undefined),
     [lyrics, singerColours],
   );
-  // Like Lyssna Lyrics: a singer's tint holds while the line is sung, then
-  // fades linearly on song time, so pausing mid-fade freezes it.
   const voiceFades = !!songVoices && lyrics.synced && !settings.reduce_motion;
   const voiceFadeClock = playing && !cueLine ? readTime : undefined;
+  const voicedLines = useMemo(() => {
+    if (!songVoices) return [];
+    const list: { index: number; end: number }[] = [];
+    for (let index = 0; index < lyrics.lines.length; index++) {
+      if (songVoices[index]?.lineRgb) {
+        list.push({ index, end: song.vocalEnd(index) });
+      }
+    }
+    return list;
+  }, [lyrics, songVoices, song]);
+  const lyricTimeRef = useRef(lyricTime);
+  lyricTimeRef.current = lyricTime;
+  const voiceFadeDep = voiceFadeClock ? 0 : lyricTime;
   useLayoutEffect(() => {
-    if (!voiceFades) return;
+    if (!voiceFades || !voicedLines.length) return;
     const painted = new Set<HTMLElement>();
+    const mains = new Map<number, HTMLElement>();
     let frame = 0;
-    const paint = () => {
-      const time = voiceFadeClock?.() ?? lyricTime;
+    let last = 0;
+    const paint = (now = performance.now()) => {
+      frame = 0;
+      if (!windowShown()) return;
+      if (voiceFadeClock && !frameDue(last, now)) {
+        frame = requestAnimationFrame(paint);
+        return;
+      }
+      last = now;
+      const time = voiceFadeClock?.() ?? lyricTimeRef.current;
       let pending = false;
       const seen = new Set<HTMLElement>();
-      lyrics.lines.forEach((_, index) => {
-        if (!songVoices?.[index]?.lineRgb) return;
-        const since = time - song.vocalEnd(index);
-        if (since < 0 || since >= VOICE_FADE_MS) return;
-        const main = lines.current[index]?.querySelector<HTMLElement>(
-          ".lyric-main",
-        );
-        if (!main) return;
+      for (let i = 0; i < voicedLines.length; i++) {
+        const { index, end } = voicedLines[i];
+        const since = time - end;
+        if (since < 0 || since >= VOICE_FADE_MS) continue;
+        let main = mains.get(index);
+        if (!main || !main.isConnected) {
+          const found = lines.current[index]?.querySelector<HTMLElement>(
+            ".lyric-main",
+          );
+          if (!found) continue;
+          mains.set(index, found);
+          main = found;
+        }
         pending = true;
         seen.add(main);
         painted.add(main);
@@ -1537,20 +1579,25 @@ export function LyricsDisplay({
           "--voice-presence",
           (1 - since / VOICE_FADE_MS).toFixed(4),
         );
-      });
+      }
       for (const main of painted) {
         if (seen.has(main)) continue;
         main.style.removeProperty("--voice-presence");
         painted.delete(main);
       }
-      frame = pending && voiceFadeClock ? requestAnimationFrame(paint) : 0;
+      if (pending && voiceFadeClock) frame = requestAnimationFrame(paint);
     };
+    const wake = () => {
+      if (windowShown() && !frame) paint();
+    };
+    const stopShown = onWindowShown(wake);
     paint();
     return () => {
+      stopShown();
       cancelAnimationFrame(frame);
       for (const main of painted) main.style.removeProperty("--voice-presence");
     };
-  }, [voiceFades, voiceFadeClock, lyricTime, lyrics, songVoices]);
+  }, [voiceFades, voiceFadeClock, voiceFadeDep, voicedLines]);
   const scrollingWriters = useRef<HTMLDivElement>(null);
   const writersScroll = footerMode === "no_writers" && writerNames.length > 0;
   useLayoutEffect(() => {
@@ -1588,7 +1635,7 @@ export function LyricsDisplay({
   if (lyrics.instrumental) return null;
   return (
     <div
-      className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${flipDuet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${lyrics.lines.some((line) => line.opposite) ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(flipDuet || !!settings.lyrics_right_align) ? "credits-right" : ""}`}
+      className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${flipDuet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${hasDuet ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(flipDuet || !!settings.lyrics_right_align) ? "credits-right" : ""}`}
       data-following={following}
       data-rainbow-lyrics={rainbowMode(rainbow, settings.reduce_motion)}
       data-apple-style={appleStyle || undefined}
@@ -1621,7 +1668,7 @@ export function LyricsDisplay({
           setAtEnd(
             node.scrollTop + node.clientHeight >= node.scrollHeight - 24,
           );
-          noteHeldRest(node, false);
+          if (!scroller.running) noteHeldRest(node, false);
           if (!following)
             setReturnDirection(
               node.scrollTop > scroller.target ? "up" : "down",
@@ -1690,12 +1737,16 @@ export function LyricsDisplay({
                 // even after the next line takes over, so the pen finishes
                 // at the singing's pace; then it keeps all its ink. Lines
                 // not being sung hold still, so they skip rendering.
-                time={song.highlighterTime(
-                  index,
-                  highlighter,
-                  playing,
-                  lyricTime,
-                )}
+                time={
+                  playing && follows && highlighter
+                    ? line.start_ms
+                    : song.highlighterTime(
+                        index,
+                        highlighter,
+                        playing,
+                        lyricTime,
+                      )
+                }
                 readTime={highlighter ? follows : undefined}
                 translation={translationMode(settings) === "inline"}
               />
@@ -2643,7 +2694,14 @@ function creditsInView(container: HTMLElement, above: HTMLElement) {
 const subpixelHolds = new WeakMap<HTMLElement, Animation>();
 // Firefox does not fold an enclosing iframe's CSS zoom into devicePixelRatio,
 // while WebRender still snaps the scrolled layer to screen pixels.
+let cachedZoomScale: number | null = null;
+if (typeof window !== "undefined") {
+  window.addEventListener("resize", () => {
+    cachedZoomScale = null;
+  });
+}
 function zoomedScrollScale() {
+  if (cachedZoomScale !== null) return cachedZoomScale;
   const dpr = window.devicePixelRatio || 1;
   try {
     const frame = window.frameElement;
@@ -2655,10 +2713,10 @@ function zoomedScrollScale() {
         Math.abs(zoom - 1) > 0.001 &&
         Math.abs(dpr - parentDpr) < 0.01
       )
-        return dpr * zoom;
+        return (cachedZoomScale = dpr * zoom);
     }
   } catch {}
-  return 0;
+  return (cachedZoomScale = 0);
 }
 const scrollScale = () => zoomedScrollScale() || window.devicePixelRatio || 1;
 const devicePixel = () => 1 / scrollScale();
@@ -2928,13 +2986,8 @@ function SongLyricsPage({
   const offset = lyricOffset(state.settings, state.playback.item?.uri);
   const durationMs = state.playback.item?.duration_ms ?? 0;
   const seekStepMs = Math.min(250, Math.max(50, durationMs / 1500));
-  // Space Gravity moves with song time on every frame; plain lyrics render
-  // as lines and words change and their animator moves words in between.
   const moments = useMemo(
-    () =>
-      state.settings.space_gravity
-        ? undefined
-        : lyricMoments(state.lyrics, state.settings),
+    () => lyricMoments(state.lyrics, state.settings),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       state.lyrics,

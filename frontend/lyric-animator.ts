@@ -16,6 +16,7 @@ interface Piece {
   element: HTMLElement;
   /** Last value written per style property, to skip redundant writes. */
   written: Map<string, string>;
+  glowed?: boolean;
 }
 interface Syllable {
   /** Steps this syllable's springs in Rust; the word comes first in
@@ -24,6 +25,7 @@ interface Syllable {
   pieces: Piece[];
   start: number;
   end: number;
+  primed?: boolean;
   /** The whole word's time, when its letters ripple in Apple Music Style. */
   ripple?: { start: number; end: number };
 }
@@ -55,12 +57,18 @@ function show(target: Piece, values: Float64Array, at: number) {
   }
   if (!Number.isNaN(scale)) write(target, "scale", scale.toFixed(4));
   if (!Number.isNaN(lift)) write(target, "translate", `0 ${lift.toFixed(4)}em`);
-  if (!Number.isNaN(radius))
-    write(
-      target,
-      "--glow",
-      `0 0 ${Math.max(4, radius).toFixed(2)}px rgb(var(--voice-rgb, var(--lyric-glow-rgb, 255 255 255)) / ${opacity.toFixed(1)}%)`,
-    );
+  if (!Number.isNaN(radius)) {
+    if (opacity >= 0.05) target.glowed = true;
+    // Skip invisible 0% drop-shadow GPU blur passes on unsung syllables;
+    // keep the property once lit so settling text doesn't subpixel-snap.
+    if (target.glowed) {
+      write(
+        target,
+        "--glow",
+        `0 0 ${Math.max(4, radius).toFixed(2)}px rgb(var(--voice-rgb, var(--lyric-glow-rgb, 255 255 255)) / ${opacity.toFixed(1)}%)`,
+      );
+    }
+  }
 }
 
 const smoothRamp = (value: number) => {
@@ -348,12 +356,8 @@ export class LyricAnimator {
       .forEach((node) => node.style.removeProperty("--glow"));
     this.layered.delete(index);
   }
-  private dropOldLayers() {
+  private dropOldLayers(reached: number) {
     if (!this.layered.size) return;
-    let reached = -1;
-    this.lyrics.lines.forEach((line, index) => {
-      if (line.start_ms <= this.time) reached = index;
-    });
     for (const index of this.layered)
       if (index < reached - LAYERED_LINES || index > reached)
         this.unlayer(index);
@@ -437,45 +441,48 @@ export class LyricAnimator {
   private step(seconds: number): boolean {
     const time = this.time,
       simple = this.simple,
-      // Words get their layers just before they are sung, or the first one's
-      // opening frames are spent building them.
       entry =
         time +
         (this.clock && !simple && !this.appleStyle && !this.reduceMotion
           ? ENTRY_LEAD_MS
           : 0);
     let moving = false;
-    this.lyrics.lines.forEach((line, index) => {
-      if (line.words.length || this.estimatedWords) return;
-      const position = engine.lineWipe(
-        line.start_ms,
-        this.ends[index],
-        time,
-        simple,
-      );
-      if (!Number.isNaN(position) || this.wiping.has(index))
-        this.wipe(index, position);
-    });
-    if (!simple) this.dropOldLayers();
-    this.lyrics.lines.forEach((line, index) => {
-      if (!line.words.length && !this.estimatedWords) return;
+    let reached = -1;
+    const lines = this.lyrics.lines;
+    const memory = engine.wasmMemory();
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (line.start_ms <= time) reached = index;
+      const hasWords = line.words.length > 0 || this.estimatedWords;
+      if (!hasWords) {
+        if (
+          (line.start_ms <= time && time < this.ends[index]) ||
+          this.wiping.has(index)
+        ) {
+          const position = engine.lineWipe(
+            line.start_ms,
+            this.ends[index],
+            time,
+            simple,
+          );
+          if (!Number.isNaN(position) || this.wiping.has(index))
+            this.wipe(index, position);
+        }
+        continue;
+      }
       const active = line.start_ms <= entry && time < this.ends[index];
       let syllables = this.live.get(index);
-      if (!active && !syllables) return;
-      // After a seek back, lines not reached yet snap to their resting
-      // styles instead of settling.
+      if (!active && !syllables) continue;
       if (syllables && entry < line.start_ms) {
         this.release(index, syllables);
-        return;
+        continue;
       }
       if (!syllables) {
         syllables = this.build(index);
-        if (!syllables) return;
+        if (!syllables) continue;
         this.live.set(index, syllables);
         if (!simple) {
           this.layered.delete(index);
-          // Its text keeps its own layer until it rests, as a line ending
-          // otherwise redraws mid-spring and its words jump.
           this.line(index)?.setAttribute("data-settling", "");
         }
       }
@@ -484,19 +491,32 @@ export class LyricAnimator {
         else
           for (const syllable of syllables)
             animateAppleStyle(syllable, time, this.reduceMotion);
-        return;
+        continue;
       }
       let awake = false;
       for (const syllable of syllables) {
-        awake = syllable.motion.step(time, seconds, this.reduceMotion) || awake;
-        const values = syllable.motion.values();
-        syllable.pieces.forEach((piece, part) =>
-          show(piece, values, part * VALUES),
-        );
+        const stepped = syllable.motion.step(time, seconds, this.reduceMotion);
+        awake = stepped || awake;
+        if (
+          !stepped &&
+          syllable.primed &&
+          !this.reduceMotion &&
+          time + 250 < syllable.start
+        ) {
+          continue;
+        }
+        syllable.primed = true;
+        const ptr = syllable.motion.valuesPtr();
+        const len = syllable.motion.valuesLen();
+        const values = new Float64Array(memory.buffer, ptr, len);
+        for (let part = 0; part < syllable.pieces.length; part++) {
+          show(syllable.pieces[part], values, part * VALUES);
+        }
       }
       moving ||= awake;
       if (!awake && !active) this.release(index, syllables, !simple);
-    });
+    }
+    if (!simple) this.dropOldLayers(reached);
     return moving;
   }
 }

@@ -91,6 +91,13 @@ export const LyricCountdown = memo(function LyricCountdown({
   const shown = visible && countdownVisible(gap, at);
   const springs = useRef<CountdownSprings>(null);
   springs.current ??= new CountdownSprings();
+  useEffect(() => {
+    const owned = springs.current;
+    return () => {
+      owned?.dispose();
+      if (springs.current === owned) springs.current = null;
+    };
+  }, []);
   const lastDots = useRef<CountdownDot[] | null>(null);
   // Avoid racing the rAF loop's spring clock during live playback re-renders.
   const dots =
