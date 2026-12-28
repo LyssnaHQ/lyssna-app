@@ -892,6 +892,7 @@ impl Settings {
         self.lyrics_sources_layout = crate::lyric_sources::LAYOUT;
     }
     pub fn load() -> Result<Self> {
+        flush_saved();
         let path = data_dir()?.join("settings.json");
         let mut settings: Self = if path.exists() {
             serde_json::from_slice(&fs::read(&path)?)
@@ -992,6 +993,7 @@ mod async_save {
 
     struct Pending {
         next: Option<(PathBuf, Settings)>,
+        writing: bool,
         flushing: bool,
     }
 
@@ -1002,6 +1004,7 @@ mod async_save {
             let pair = (
                 Mutex::new(Pending {
                     next: None,
+                    writing: false,
                     flushing: false,
                 }),
                 Condvar::new(),
@@ -1022,25 +1025,25 @@ mod async_save {
                                 };
                             }
                             if !guard.flushing {
-                                let (g, _) = match cvar
-                                    .wait_timeout(guard, Duration::from_millis(200))
-                                {
-                                    Ok(res) => res,
-                                    Err(_) => return,
-                                };
+                                let (g, _) =
+                                    match cvar.wait_timeout(guard, Duration::from_millis(200)) {
+                                        Ok(res) => res,
+                                        Err(_) => return,
+                                    };
                                 guard = g;
                             }
+                            guard.writing = true;
                             guard.next.take()
                         };
                         if let Some((dir, settings)) = job {
                             let _ = write_settings_file(&dir, &settings);
                         }
-                        if let Ok(mut guard) = lock.lock()
-                            && guard.next.is_none()
-                            && guard.flushing
-                        {
-                            guard.flushing = false;
-                            cvar.notify_all();
+                        if let Ok(mut guard) = lock.lock() {
+                            guard.writing = false;
+                            if guard.next.is_none() {
+                                guard.flushing = false;
+                                cvar.notify_all();
+                            }
                         }
                     }
                 });
@@ -1061,11 +1064,11 @@ mod async_save {
             return;
         };
         if let Ok(mut guard) = lock.lock()
-            && guard.next.is_some()
+            && (guard.next.is_some() || guard.writing)
         {
             guard.flushing = true;
             cvar.notify_all();
-            while guard.flushing || guard.next.is_some() {
+            while guard.flushing {
                 guard = match cvar.wait(guard) {
                     Ok(g) => g,
                     Err(_) => return,
@@ -1080,6 +1083,7 @@ fn schedule_settings_write(directory: std::path::PathBuf, settings: Settings) {
     async_save::schedule(directory, settings);
 }
 
+/// Writes settings still waiting, so what is on disk is current.
 pub fn flush_saved() {
     #[cfg(not(test))]
     async_save::flush();
