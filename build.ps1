@@ -326,6 +326,9 @@ try {
     $env:LYSSNA_LOCAL_BUILD = '1'
     $previousSourceCommit = $env:LYSSNA_SOURCE_COMMIT
     $env:LYSSNA_SOURCE_COMMIT = $sourceCommit
+    # Releases compile each crate as one unit, which takes several times longer.
+    $previousCodegenUnits = $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS
+    $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
     $builtExe = Join-Path $repoRoot 'target\release\lyssna.exe'
     $targetDirectory = Join-Path $repoRoot 'target'
     try {
@@ -352,6 +355,7 @@ try {
     finally {
         Remove-Item Env:LYSSNA_LOCAL_BUILD -ErrorAction SilentlyContinue
         $env:LYSSNA_SOURCE_COMMIT = $previousSourceCommit
+        $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = $previousCodegenUnits
     }
 
     if (-not (Test-Path -LiteralPath $builtExe)) {
