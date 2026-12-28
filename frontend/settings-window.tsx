@@ -2085,7 +2085,7 @@ export function SettingsWindow({
               }
               keywords="youtube music ytm google provider account connect"
             >
-              {connected ? (
+              {connected || connecting ? (
                 <button
                   className="pill outline"
                   onClick={() =>
@@ -2094,20 +2094,19 @@ export function SettingsWindow({
                     })
                   }
                 >
-                  <LogOut size={14} />
-                  Disconnect
+                  {connected && <LogOut size={14} />}
+                  {connected ? "Disconnect" : "Cancel"}
                 </button>
               ) : (
                 <button
                   className="pill"
-                  disabled={connecting}
                   onClick={() =>
                     void onCall("connect_provider", {
                       provider: "youtube_music",
                     })
                   }
                 >
-                  {connecting ? "Connecting..." : "Connect YouTube Music"}
+                  Connect YouTube Music
                 </button>
               )}
             </SettingRow>
