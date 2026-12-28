@@ -11,6 +11,8 @@ import { IS_MAC, MODIFIER } from "./platform";
 import { useBackgroundBrightness } from "./ambience";
 import { useMacMenu } from "./mac-menu";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -108,7 +110,9 @@ import {
 } from "./toolbar-icons";
 import { HomePage, Shelf } from "./HomePage";
 import { ScrollRow } from "./scroll-row";
-import { WrappedView } from "./WrappedView";
+const WrappedView = lazy(() =>
+  import("./WrappedView").then((m) => ({ default: m.WrappedView })),
+);
 import { WrappedResume } from "./WrappedResume";
 import { loadWrapped } from "./wrapped";
 import { SearchPage } from "./SearchPage";
@@ -130,7 +134,9 @@ import { usePlaylistColumns } from "./playlist-columns";
 import { useStandIns } from "./stand-ins";
 import { menuArrows } from "./menu-keys";
 import { Welcome } from "./welcome";
-import { ShortcutsDialog } from "./shortcuts-dialog";
+const ShortcutsDialog = lazy(() =>
+  import("./shortcuts-dialog").then((m) => ({ default: m.ShortcutsDialog })),
+);
 import {
   browseService as shownService,
   emptyState,
@@ -209,12 +215,16 @@ import {
 } from "./library-order";
 import { useAppFonts } from "./custom-fonts";
 import { UpdatePrompt } from "./update-prompt";
-import { ReviewPanel } from "./review-panel";
+const ReviewPanel = lazy(() =>
+  import("./review-panel").then((m) => ({ default: m.ReviewPanel })),
+);
 import { reviewEditor } from "./review-editor";
 import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
 import { ConnectionPill } from "./connection-pill";
-import { NightlyDialog } from "./nightly-dialog";
+const NightlyDialog = lazy(() =>
+  import("./nightly-dialog").then((m) => ({ default: m.NightlyDialog })),
+);
 import { Confetti } from "./confetti";
 import { PulledSyncsNotice } from "./pulled-syncs-notice";
 import { GlassBackdrop } from "./liquid-glass";
@@ -241,16 +251,19 @@ import {
   songAndArtist,
   trackIds,
 } from "./spotify-plus";
-import {
-  lastSettingsTab,
-  SettingsWindow,
-  type SettingsTab,
-} from "./settings-window";
+import { lastSettingsTab, type SettingsTab } from "./settings-place";
+const SettingsWindow = lazy(() =>
+  import("./settings-window").then((m) => ({ default: m.SettingsWindow })),
+);
 import { AppMenu, type AppMenuGroup } from "./app-menu";
-import { AboutDialog } from "./about-dialog";
+const AboutDialog = lazy(() =>
+  import("./about-dialog").then((m) => ({ default: m.AboutDialog })),
+);
 import { presetOf } from "./animator-tuning";
 import { setBackgroundFrameCap, setFrameCap } from "./frame-cap";
-import { AnimatorPanel } from "./animator-settings";
+const AnimatorPanel = lazy(() =>
+  import("./animator-settings").then((m) => ({ default: m.AnimatorPanel })),
+);
 import {
   NextIcon,
   PauseIcon,
@@ -261,7 +274,10 @@ import {
 } from "./player-icons";
 import { GlassRefractionFilter } from "./glass-refraction";
 import { RecentsPage } from "./recents-page";
-import { WhatsNewPanel, type ReleaseMenu } from "./whats-new-panel";
+import type { ReleaseMenu } from "./whats-new-panel";
+const WhatsNewPanel = lazy(() =>
+  import("./whats-new-panel").then((m) => ({ default: m.WhatsNewPanel })),
+);
 import { useUnseenReleases, watchReleases } from "./whats-new-feed";
 import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications, useNotifications } from "./lyssna-notifications";
@@ -292,12 +308,17 @@ const holdingKey = (tracks: Track[]) =>
     .map((track) => track.uri)
     .filter((uri) => uri.startsWith("spotify:track:"))
     .join();
-import { LoadTtml, type LoadMode, type SavedLyrics } from "./load-ttml";
+import type { LoadMode, SavedLyrics } from "./load-ttml";
+const LoadTtml = lazy(() =>
+  import("./load-ttml").then((m) => ({ default: m.LoadTtml })),
+);
 
 // Lyssna roles whose uploads skip review; only these get "Submit to Lyssna" in Load TTML.
 const PUBLISHING_ROLES = ["uploader", "reviewer", "moderator", "admin"];
 import type { BulkLyric } from "./bulk-ttml";
-import { TtmlCreator } from "./ttml-creator";
+const TtmlCreator = lazy(() =>
+  import("./ttml-creator").then((m) => ({ default: m.TtmlCreator })),
+);
 import { dismissDraft, draftPreview, onDraftDismissed } from "./ttml-working";
 import {
   clearTemporaryLoad,
@@ -5177,7 +5198,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             />
           )}
           {center === "wrapped" && state.profile ? (
-            <WrappedView
+            <Suspense fallback={null}>
+              <WrappedView
               account={state.profile.id}
               playingUri={state.playback.item?.uri}
               playing={state.playback.is_playing}
@@ -5242,8 +5264,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               }}
               onClose={() => setCenter("browse")}
             />
+            </Suspense>
           ) : center === "ttml" ? (
-            <TtmlCreator
+            <Suspense fallback={null}>
+              <TtmlCreator
               state={state}
               onPlayer={play}
               onToggle={toggle}
@@ -5318,6 +5342,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 )
               }
             />
+            </Suspense>
           ) : center === "lyrics" ? (
             <ReviewQuoteArea
               uri={state.playback.item?.uri}
@@ -6875,7 +6900,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             <div className="panel-resizer" onPointerDown={resizeRight} />
             {reviewing ? (
               <aside className="now-playing review-sidebar">
-                <ReviewPanel
+                <Suspense fallback={null}>
+                  <ReviewPanel
                   key={String(canReview(lyssnaMember.current))}
                   reviewer={canReview(lyssnaMember.current)}
                   waiting={reviewWaiting}
@@ -6910,10 +6936,12 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   notify={notify}
                   onClose={() => toggleSide("review")}
                 />
+                </Suspense>
               </aside>
             ) : panel === "whats-new" ? (
               <aside className="now-playing review-sidebar">
-                <WhatsNewPanel
+                <Suspense fallback={null}>
+                  <WhatsNewPanel
                   account={state.profile?.id}
                   ready={state.native_ready}
                   saved={state.saved}
@@ -6926,6 +6954,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   onMenu={openTrackOrAlbumMenu}
                   onClose={() => toggleSide("whats-new")}
                 />
+                </Suspense>
               </aside>
             ) : panel === "queue" ? (
               <QueuePanel
@@ -7869,6 +7898,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           </form>
         </div>
       )}
+      <Suspense fallback={null}>
       {shortcutsOpen && (
         <ShortcutsDialog
           shortcuts={shortcuts}
@@ -8034,6 +8064,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           }
         />
       )}
+      </Suspense>
       {editDialog && (
         <div className="modal-backdrop" {...dismissOnBackdrop(() => setEditDialog(null))}>
           <form
@@ -8356,14 +8387,16 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       {sessionScreen(state) === "client" && <PulledSyncsNotice />}
       <Welcome screen={sessionScreen(state)} />
       {firstBuildOpen && installingNightly && (
-        <NightlyDialog
-          report={state.nightly ?? null}
-          starting={false}
-          onStart={() => void call("nightly_build")}
-          onCancelBuild={() => void call("nightly_cancel")}
-          onHide={() => setFirstBuildOpen(false)}
-          onLog={() => void call("nightly_log")}
-        />
+        <Suspense fallback={null}>
+          <NightlyDialog
+            report={state.nightly ?? null}
+            starting={false}
+            onStart={() => void call("nightly_build")}
+            onCancelBuild={() => void call("nightly_cancel")}
+            onHide={() => setFirstBuildOpen(false)}
+            onLog={() => void call("nightly_log")}
+          />
+        </Suspense>
       )}
       {state.toast && (
         <div

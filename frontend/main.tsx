@@ -2,37 +2,39 @@ import "./storage-migration";
 import React from "react";
 // Default lyrics typeface: Inter (SIL OFL), with optical sizes for display text.
 import "@fontsource-variable/inter/opsz.css";
-// Interface typeface: Metropolis (public domain), Latin weights in use.
-import "@fontsource/metropolis/latin-400.css";
-import "@fontsource/metropolis/latin-500.css";
-import "@fontsource/metropolis/latin-600.css";
-import "@fontsource/metropolis/latin-700.css";
-import "@fontsource/metropolis/latin-800.css";
-import "@fontsource/metropolis/latin-900.css";
+// Interface typeface: Metropolis (public domain), woff2-only Latin weights.
+import "./metropolis.css";
 import "./vazirmatn.css";
 import { createRoot } from "react-dom/client";
-import App from "./App";
 import "./fullscreen-lyrics.css";
 import { installOverlayScrollbars } from "./overlay-scrollbar";
-import { LyricsPopout, POPOUT_VIEW } from "./lyrics-popout";
-import { CINEMA_VIEW, CinemaLyrics } from "./cinema";
-import { SETUP_VIEW, Setup } from "./setup";
 import { startDataReset } from "./settings-reset";
+
 installOverlayScrollbars();
-// The lyrics popout and Cinema windows load the same page with their own
-// view.
+
+// Load only the requested window's view chunk so popout, Cinema and Setup
+// avoid parsing the full App bundle.
 const view = new URLSearchParams(location.search).get("view");
 const dataReset = view ? undefined : await startDataReset();
+
+async function renderView() {
+  if (view === "setup") {
+    const { Setup } = await import("./setup");
+    return <Setup />;
+  }
+  if (view === "lyrics-popout") {
+    const { LyricsPopout } = await import("./lyrics-popout");
+    return <LyricsPopout />;
+  }
+  if (view === "cinema") {
+    const { CinemaLyrics } = await import("./cinema");
+    return <CinemaLyrics />;
+  }
+  const { default: App } = await import("./App");
+  return <App dataReset={dataReset?.finished} />;
+}
+
+const rootElement = await renderView();
 createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    {view === SETUP_VIEW ? (
-      <Setup />
-    ) : view === POPOUT_VIEW ? (
-      <LyricsPopout />
-    ) : view === CINEMA_VIEW ? (
-      <CinemaLyrics />
-    ) : (
-      <App dataReset={dataReset?.finished} />
-    )}
-  </React.StrictMode>,
+  <React.StrictMode>{rootElement}</React.StrictMode>,
 );

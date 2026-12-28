@@ -146,7 +146,8 @@ strip = true
 inherits = "release"
 lto = true
 codegen-units = 1
-opt-level = "s"
+opt-level = "z"
+panic = "abort"
 
 # The spectrogram runs per tile while scrolling, so it is built for speed.
 [profile.wasm.package.creator-web]

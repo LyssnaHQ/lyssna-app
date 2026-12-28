@@ -6,8 +6,10 @@ import { contextName } from "./playing-context";
 import { fillFromKnown, knownTracks } from "./queue-fill";
 import { IS_MAC } from "./platform";
 import {
+  lazy,
   memo,
   Fragment,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -23,7 +25,11 @@ import { artworkFor, isLocalCover } from "./artwork";
 import { useCanvasSource } from "./canvas-source";
 import { LyricsCanvas } from "./canvas-lyrics";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
-import { SpaceGravityLyrics } from "./space-gravity-lyrics";
+const SpaceGravityLyrics = lazy(() =>
+  import("./space-gravity-lyrics").then((m) => ({
+    default: m.SpaceGravityLyrics,
+  })),
+);
 import { displayLyrics, syllableMode } from "./word-sync";
 import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
@@ -286,7 +292,9 @@ export const Cover = memo(function Cover({
 });
 import { Ambience } from "./ambience";
 import { LyricsVisualiser } from "./lyrics-visualiser";
-import { SeasonalEffects } from "./seasonal-effects";
+const SeasonalEffects = lazy(() =>
+  import("./seasonal-effects").then((m) => ({ default: m.SeasonalEffects })),
+);
 import { seasonalSettings, useWinter } from "./new-year";
 import { onWindowShown, windowShown } from "./volume-duck";
 import type { VisualiserFrame } from "./visualiser-frame";
@@ -3504,17 +3512,19 @@ function SongLyricsPage({
       )}
       {track &&
         (seasonal.snowfall || seasonal.countdown || seasonal.fireworks) && (
-          <SeasonalEffects
-            snowfall={winter}
-            settings={seasonal}
-            trackKey={track.uri}
-            playing={state.playback.is_playing}
-            lines={state.lyrics?.lines}
-            read={readTime}
-            playerVolume={readPlayerVolume}
-            onVolume={(volume) => onPlayer({ command: "volume", volume })}
-            elsewhere={playingElsewhere(state)}
-          />
+          <Suspense fallback={null}>
+            <SeasonalEffects
+              snowfall={winter}
+              settings={seasonal}
+              trackKey={track.uri}
+              playing={state.playback.is_playing}
+              lines={state.lyrics?.lines}
+              read={readTime}
+              playerVolume={readPlayerVolume}
+              onVolume={(volume) => onPlayer({ command: "volume", volume })}
+              elsewhere={playingElsewhere(state)}
+            />
+          </Suspense>
         )}
       {state.settings.lyrics_visualiser && (
         <LyricsVisualiser
@@ -3619,7 +3629,8 @@ function SongLyricsPage({
           </div>
           <div className="lyrics-body">
             {lyrics && gravity ? (
-              <SpaceGravityLyrics
+              <Suspense fallback={null}>
+                <SpaceGravityLyrics
                 lyrics={lyrics}
                 time={current}
                 readTime={wait ? undefined : readTime}
@@ -3668,6 +3679,7 @@ function SongLyricsPage({
                   </>
                 }
               />
+              </Suspense>
             ) : lyrics ? (
               <LyricsDisplay
                 lyrics={lyrics}
