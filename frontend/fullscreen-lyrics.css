@@ -441,6 +441,7 @@
   --lyrics-dock-lift: 136px;
 }
 .immersive .lyrics-page[data-always-show] .lyrics-fullscreen-controls {
+  visibility: visible;
   opacity: 1;
   pointer-events: auto;
 }
