@@ -488,7 +488,9 @@ function stored<T>(
   valid: (value: unknown) => boolean,
 ) {
   try {
-    const value = JSON.parse(localStorage.getItem(key) ?? "null");
+    const value =
+      pendingStores.get(key)?.value ??
+      JSON.parse(localStorage.getItem(key) ?? "null");
     return valid(value) ? (value as T) : fallback;
   } catch {
     return fallback;
@@ -525,11 +527,13 @@ function useStored<T>(
   key: string,
   fallback: T,
   valid: (value: unknown) => boolean,
+  dragged = false,
 ) {
   const [value, setValue] = useState<T>(() => stored(key, fallback, valid));
   const set = (next: T) => {
     setValue(next);
-    storeDebounced(key, next);
+    if (dragged) storeDebounced(key, next);
+    else store(key, next);
   };
   return [value, set] as const;
 }
@@ -800,8 +804,14 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     "lyssna.ttml-spectrum-height",
     240,
     isNumber,
+    true,
   );
-  const [gain, setGain] = useStored("lyssna.ttml-spectrum-gain", 0.5, isNumber);
+  const [gain, setGain] = useStored(
+    "lyssna.ttml-spectrum-gain",
+    0.5,
+    isNumber,
+    true,
+  );
   const [palette, setPalette] = useStored<Palette>(
     PALETTE_KEY,
     "icy",
