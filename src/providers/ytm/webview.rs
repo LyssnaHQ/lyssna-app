@@ -86,6 +86,21 @@ pub fn clear_ytm_data_dir() -> Result<()> {
     Ok(())
 }
 
+/// The message a page posted through `__lyssnaYtmPost`. The message is JSON
+/// inside a JSON string, so its escapes rule out borrowing it as `&str`.
+#[cfg(any(windows, test))]
+fn posted_payload(params: &str) -> Option<std::borrow::Cow<'_, str>> {
+    #[derive(serde::Deserialize)]
+    struct Binding<'a> {
+        #[serde(borrow)]
+        name: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        payload: std::borrow::Cow<'a, str>,
+    }
+    let binding: Binding = serde_json::from_str(params).ok()?;
+    (binding.name == "__lyssnaYtmPost").then_some(binding.payload)
+}
+
 /// Manages the lifecycle of the `"ytm-engine"` WebView window.
 pub struct YtmWebView {
     app: AppHandle,
@@ -369,17 +384,8 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
                     } else {
                         String::new()
                     };
-                    #[derive(serde::Deserialize)]
-                    struct CdpBinding<'a> {
-                        #[serde(borrow)]
-                        name: &'a str,
-                        #[serde(borrow)]
-                        payload: &'a str,
-                    }
-                    if let Ok(binding) = serde_json::from_str::<CdpBinding<'_>>(&params)
-                        && binding.name == "__lyssnaYtmPost"
-                    {
-                        bridge_for_cdp.on_message(&source, binding.payload);
+                    if let Some(payload) = posted_payload(&params) {
+                        bridge_for_cdp.on_message(&source, &payload);
                     }
                     Ok(())
                 }));
@@ -564,5 +570,24 @@ fn set_off_screen(hwnd: windows::Win32::Foundation::HWND, on: bool) {
             let _ = ShowWindow(hwnd, SW_HIDE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !flags);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::posted_payload;
+
+    #[test]
+    fn reads_messages_with_escaped_quotes() {
+        let message = r#"{"type":"ready","signedIn":true}"#;
+        let params = serde_json::json!({
+            "name": "__lyssnaYtmPost",
+            "payload": message,
+            "executionContextId": 3
+        })
+        .to_string();
+        assert_eq!(posted_payload(&params).as_deref(), Some(message));
+        let other = serde_json::json!({"name": "other", "payload": message}).to_string();
+        assert_eq!(posted_payload(&other), None);
     }
 }
