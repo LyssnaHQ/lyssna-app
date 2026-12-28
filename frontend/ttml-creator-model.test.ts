@@ -305,6 +305,18 @@ describe("TTML Creator model", () => {
     });
   });
 
+  it("ends a lead line onto the backing vocal below it", () => {
+    const lines = parseText("one two\n(ooh)\nthree");
+    const last = { line: 0, unit: 1 };
+    const below = { line: 1, unit: 0 };
+    expect(markEnd(lines, { line: 0, unit: 0 }, 400).cursor).toEqual(last);
+    const ended = markEnd(lines, last, 700);
+    expect(ended.cursor).toEqual(below);
+    expect(ended.lines[1].units[0].start).toBeUndefined();
+    const byLine = markLine(lines, last, "start", 500).lines;
+    expect(markLine(byLine, last, "end", 700).cursor).toEqual(below);
+  });
+
   it("goes from a backing vocal to the line below it", () => {
     const lines = parseText("one\n(ooh)\ntwo\nthree\n(aah)\n(hey)");
     const backing = { line: 1, unit: 0 };

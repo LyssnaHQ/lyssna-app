@@ -1146,7 +1146,7 @@ export function markLine(
       cursor: at,
     };
   if (start === undefined || time <= start) return { lines, cursor: at };
-  const next = adjacentLine(lines, at, 1, true);
+  const next = adjacentLine(lines, at, 1, action === "next");
   const ended = setLineTiming(lines, at.line, { start, end: time });
   return {
     lines:
@@ -1331,12 +1331,12 @@ export function markEnd(
         ...(part === 0 && unit.start === undefined && { start: time }),
         ...startPiece(unit, part + 1, time),
       }),
-      cursor: nextCursor(lines, at, true) ?? at,
+      cursor: nextCursor(lines, at) ?? at,
     };
   const start = Math.min(unit.start ?? time, time);
   return {
     lines: patch(lines, at, { start, end: time }),
-    cursor: nextCursor(lines, at, true) ?? at,
+    cursor: nextCursor(lines, at) ?? at,
   };
 }
 
@@ -1380,7 +1380,8 @@ export function markNext(
 ): { lines: CreatorLine[]; cursor: Cursor } {
   const ended = markEnd(lines, at, time);
   const next = nextCursor(lines, at, true);
-  if (!next || reachesTimedLead(lines, at, next)) return ended;
+  if (!next) return { lines: ended.lines, cursor: at };
+  if (reachesTimedLead(lines, at, next)) return ended;
   return { lines: markStart(ended.lines, next, time), cursor: next };
 }
 
