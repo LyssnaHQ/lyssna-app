@@ -52,15 +52,9 @@ pub fn keep_webview_level(
             let mut seen = HashMap::new();
             loop {
                 let _ = sweep(&devices, &load, &save, &mut seen);
-                if seen.is_empty() {
-                    // No WebView2 audio session exists; OnSessionCreated wakes
-                    // us instantaneously when one starts, avoiding 2s process snapshots.
-                    if wake.recv().is_err() {
-                        break;
-                    }
-                } else {
-                    let _ = wake.recv_timeout(POLL);
-                }
+                // Polled even with no session seen: outputs connected later
+                // send no notifications.
+                let _ = wake.recv_timeout(POLL);
                 while wake.try_recv().is_ok() {}
             }
         });
