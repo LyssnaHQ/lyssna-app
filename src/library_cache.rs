@@ -90,8 +90,7 @@ pub fn save_info(account: &str, incoming: BrowseInfo) -> BrowseInfo {
                 info: value.clone(),
             },
         );
-        static INFO_SAVES: std::sync::atomic::AtomicUsize =
-            std::sync::atomic::AtomicUsize::new(0);
+        static INFO_SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         if INFO_SAVES
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .is_multiple_of(32)

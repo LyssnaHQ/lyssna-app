@@ -474,7 +474,10 @@ pub fn constrain(body: &mut Body, field: &Field) {
         }
     }
     let touches_hard = intersects(body, field.cover.as_ref())
-        || field.blockers.iter().any(|rect| intersects(body, Some(rect)));
+        || field
+            .blockers
+            .iter()
+            .any(|rect| intersects(body, Some(rect)));
     if !touches_hard {
         clamp_to_area(body, field, &mut hit, EDGE_PADDING);
         return;
