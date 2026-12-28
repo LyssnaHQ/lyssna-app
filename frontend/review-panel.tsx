@@ -597,8 +597,28 @@ function ReviewDetail({
     readReviewDraftText(replyKey).slice(0, NOTE_LIMIT),
   );
   const currentReply = useRef(reply);
+  const draftTimers = useRef(new Map<string, { timer: number; value: string }>());
+  const scheduleDraftSave = useCallback((key: string, value: string) => {
+    const existing = draftTimers.current.get(key);
+    if (existing) window.clearTimeout(existing.timer);
+    const timer = window.setTimeout(() => {
+      draftTimers.current.delete(key);
+      saveReviewDraftText(key, value);
+    }, 250);
+    draftTimers.current.set(key, { timer, value });
+  }, []);
+  useEffect(() => {
+    const map = draftTimers.current;
+    return () => {
+      for (const [key, entry] of map) {
+        window.clearTimeout(entry.timer);
+        saveReviewDraftText(key, entry.value);
+      }
+      map.clear();
+    };
+  }, []);
   const updateReply = (text: string) => {
-    saveReviewDraftText(replyKey, text);
+    scheduleDraftSave(replyKey, text);
     currentReply.current = text;
     setReply(text);
   };
@@ -611,11 +631,11 @@ function ReviewDetail({
   const updateDecision = useCallback(
     (patch: Partial<ReviewDecisionDraft>) => {
       const next = { ...currentDecision.current, ...patch };
-      saveReviewDraftText(decisionKey, JSON.stringify(next));
+      scheduleDraftSave(decisionKey, JSON.stringify(next));
       currentDecision.current = next;
       setDecisionDraft(next);
     },
-    [decisionKey],
+    [decisionKey, scheduleDraftSave],
   );
   const [quoteTooLong, setQuoteTooLong] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -716,14 +736,17 @@ function ReviewDetail({
       live = false;
     };
   }, [id, provider]);
+  const headRevisionId = submission.head_revision_id;
+  const baseRevisionId = submission.base_revision_id;
+  const submissionKind = submission.kind;
   useEffect(() => {
     let live = true;
-    if (submission.head_revision_id && !instrumental)
-      revisionTtml(submission.head_revision_id).then(
+    if (headRevisionId && !instrumental)
+      revisionTtml(headRevisionId).then(
         (text) => {
           if (!live) return;
           setTtml(text);
-          setTtmlHead(submission.head_revision_id);
+          setTtmlHead(headRevisionId);
         },
         (error) => {
           if (!live) return;
@@ -750,7 +773,7 @@ function ReviewDetail({
     return () => {
       live = false;
     };
-  }, [submission, id, instrumental]);
+  }, [headRevisionId, id, instrumental]);
   useEffect(() => {
     if (!ttml) return;
     let live = true;
@@ -763,29 +786,28 @@ function ReviewDetail({
     };
   }, [ttml, duration]);
   useEffect(() => {
-    if (!ttml || submission.kind !== "edit" || !submission.base_revision_id)
+    if (!ttml || submissionKind !== "edit" || !baseRevisionId)
       return setDiff(null);
+    if (!preview) return;
     let live = true;
     const lines = (lyrics: Lyrics) =>
       lyrics.lines
         .filter((line) => !line.background)
         .map((line) => ({ text: line.text, startMs: line.start_ms }));
-    revisionTtml(submission.base_revision_id)
-      .then((base) =>
-        Promise.all([parse.current(base, 0), parse.current(ttml, 0)]),
-      )
+    revisionTtml(baseRevisionId)
+      .then((base) => parse.current(base, 0))
       .then(
-        ([before, after]) => {
+        (before) => {
           if (!live) return;
-          setDiff(diffLines(lines(before), lines(after)));
-          setKinds(editKinds(before, after));
+          setDiff(diffLines(lines(before), lines(preview)));
+          setKinds(editKinds(before, preview));
         },
         () => live && setDiff(null),
       );
     return () => {
       live = false;
     };
-  }, [ttml, submission]);
+  }, [ttml, preview, submissionKind, baseRevisionId]);
 
   const seek = uri
     ? (positionMs: number) =>

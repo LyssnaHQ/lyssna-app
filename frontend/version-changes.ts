@@ -45,15 +45,21 @@ export function versionChanges(
   earlier: VersionLine[],
   current: VersionLine[],
 ): VersionChange[] {
-  const key = (line: VersionLine) => line.text.toLowerCase();
+  const earlierKeys = earlier.map((line) => line.text.toLowerCase());
+  const currentKeys = current.map((line) => line.text.toLowerCase());
   const width = current.length + 1;
   const same = new Uint16Array((earlier.length + 1) * width);
-  for (let i = earlier.length - 1; i >= 0; i--)
-    for (let j = current.length - 1; j >= 0; j--)
-      same[i * width + j] =
-        key(earlier[i]) === key(current[j])
-          ? same[(i + 1) * width + j + 1] + 1
-          : Math.max(same[(i + 1) * width + j], same[i * width + j + 1]);
+  for (let i = earlier.length - 1; i >= 0; i--) {
+    const ek = earlierKeys[i];
+    const rOff = i * width;
+    const nextOff = (i + 1) * width;
+    for (let j = current.length - 1; j >= 0; j--) {
+      same[rOff + j] =
+        ek === currentKeys[j]
+          ? same[nextOff + j + 1] + 1
+          : Math.max(same[nextOff + j], same[rOff + j + 1]);
+    }
+  }
   const changes: VersionChange[] = [];
   let i = 0;
   let j = 0;
@@ -65,7 +71,7 @@ export function versionChanges(
     while (
       i < earlier.length &&
       j < current.length &&
-      key(earlier[i]) !== key(current[j])
+      earlierKeys[i] !== currentKeys[j]
     ) {
       if (same[(i + 1) * width + j] >= same[i * width + j + 1]) i++;
       else j++;

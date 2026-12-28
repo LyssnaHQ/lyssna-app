@@ -3172,7 +3172,11 @@ export interface TtmlParagraph {
   section?: SongSection;
 }
 
+const ttmlParagraphsCache = new WeakMap<CreatorLine[], TtmlParagraph[]>();
+
 export function ttmlParagraphs(lines: CreatorLine[]): TtmlParagraph[] {
+  const cached = ttmlParagraphsCache.get(lines);
+  if (cached) return cached;
   const paragraphs: TtmlParagraph[] = [];
   let section: SongSection | undefined;
   lines.forEach((line, index) => {
@@ -3192,6 +3196,7 @@ export function ttmlParagraphs(lines: CreatorLine[]): TtmlParagraph[] {
     else paragraphs.push({ lead: index, backgrounds: [], section });
     section = undefined;
   });
+  ttmlParagraphsCache.set(lines, paragraphs);
   return paragraphs;
 }
 

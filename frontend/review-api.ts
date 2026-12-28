@@ -710,41 +710,69 @@ const RETIMED_MS = 40;
 /** What an edit changes line by line: lines matched by their words, and
  *  matched lines flagged when their timing moved. */
 export function diffLines(base: DiffLine[], head: DiffLine[]): DiffRow[] {
-  const key = (line: DiffLine) => line.text.trim().toLowerCase();
-  const rows = base.length;
-  const cols = head.length;
-  const lengths = Array.from({ length: rows + 1 }, () =>
-    new Array<number>(cols + 1).fill(0),
-  );
-  for (let row = rows - 1; row >= 0; row--)
-    for (let col = cols - 1; col >= 0; col--)
-      lengths[row][col] =
-        key(base[row]) === key(head[col])
-          ? lengths[row + 1][col + 1] + 1
-          : Math.max(lengths[row + 1][col], lengths[row][col + 1]);
+  const baseKeys = base.map((line) => line.text.trim().toLowerCase());
+  const headKeys = head.map((line) => line.text.trim().toLowerCase());
+  const sameRow = (b: DiffLine, h: DiffLine): DiffRow => ({
+    kind: "same",
+    text: h.text,
+    retimed:
+      b.startMs !== undefined &&
+      h.startMs !== undefined &&
+      Math.abs(b.startMs - h.startMs) > RETIMED_MS,
+  });
+  let prefix = 0;
+  const minLen = Math.min(base.length, head.length);
+  while (prefix < minLen && baseKeys[prefix] === headKeys[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    baseKeys[base.length - 1 - suffix] === headKeys[head.length - 1 - suffix]
+  )
+    suffix++;
+
+  const rows = base.length - prefix - suffix;
+  const cols = head.length - prefix - suffix;
   const out: DiffRow[] = [];
-  let row = 0;
-  let col = 0;
-  while (row < rows && col < cols) {
-    if (key(base[row]) === key(head[col])) {
-      const before = base[row].startMs;
-      const after = head[col].startMs;
-      out.push({
-        kind: "same",
-        text: head[col].text,
-        retimed:
-          before !== undefined &&
-          after !== undefined &&
-          Math.abs(before - after) > RETIMED_MS,
-      });
-      row++;
-      col++;
-    } else if (lengths[row + 1][col] >= lengths[row][col + 1])
-      out.push({ kind: "removed", text: base[row++].text });
-    else out.push({ kind: "added", text: head[col++].text });
+  for (let i = 0; i < prefix; i++) out.push(sameRow(base[i], head[i]));
+
+  if (rows > 0 && cols > 0) {
+    const width = cols + 1;
+    const lengths = new Uint16Array((rows + 1) * width);
+    for (let row = rows - 1; row >= 0; row--) {
+      const bk = baseKeys[prefix + row];
+      const rOff = row * width;
+      const nextOff = (row + 1) * width;
+      for (let col = cols - 1; col >= 0; col--) {
+        lengths[rOff + col] =
+          bk === headKeys[prefix + col]
+            ? lengths[nextOff + col + 1] + 1
+            : Math.max(lengths[nextOff + col], lengths[rOff + col + 1]);
+      }
+    }
+    let row = 0;
+    let col = 0;
+    while (row < rows && col < cols) {
+      if (baseKeys[prefix + row] === headKeys[prefix + col]) {
+        out.push(sameRow(base[prefix + row], head[prefix + col]));
+        row++;
+        col++;
+      } else if (lengths[(row + 1) * width + col] >= lengths[row * width + col + 1])
+        out.push({ kind: "removed", text: base[prefix + row++].text });
+      else out.push({ kind: "added", text: head[prefix + col++].text });
+    }
+    while (row < rows)
+      out.push({ kind: "removed", text: base[prefix + row++].text });
+    while (col < cols)
+      out.push({ kind: "added", text: head[prefix + col++].text });
+  } else {
+    for (let i = 0; i < rows; i++)
+      out.push({ kind: "removed", text: base[prefix + i].text });
+    for (let j = 0; j < cols; j++)
+      out.push({ kind: "added", text: head[prefix + j].text });
   }
-  while (row < rows) out.push({ kind: "removed", text: base[row++].text });
-  while (col < cols) out.push({ kind: "added", text: head[col++].text });
+
+  for (let i = 0; i < suffix; i++)
+    out.push(sameRow(base[base.length - suffix + i], head[head.length - suffix + i]));
   return out;
 }
 
@@ -777,30 +805,23 @@ export function editKinds(
 ): { kind: EditKind; lines: number }[] {
   const base = before.lines;
   const head = after.lines;
-  const width = head.length + 1;
-  const best = new Uint16Array((base.length + 1) * width);
-  for (let i = base.length - 1; i >= 0; i--)
-    for (let j = head.length - 1; j >= 0; j--)
-      best[i * width + j] =
-        lineKey(base[i]) === lineKey(head[j])
-          ? best[(i + 1) * width + j + 1] + 1
-          : Math.max(best[(i + 1) * width + j], best[i * width + j + 1]);
+  const baseKeys = base.map(lineKey);
+  const headKeys = head.map(lineKey);
+  let prefix = 0;
+  const minLen = Math.min(base.length, head.length);
+  while (prefix < minLen && baseKeys[prefix] === headKeys[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    baseKeys[base.length - 1 - suffix] === headKeys[head.length - 1 - suffix]
+  )
+    suffix++;
 
   const counts = new Map<EditKind, number>();
   const add = (kind: EditKind) => counts.set(kind, (counts.get(kind) ?? 0) + 1);
   const unmatched = (line: Line) =>
     add(line.background ? "Background vocals" : "Lyrics");
-  let i = 0;
-  let j = 0;
-  while (i < base.length && j < head.length) {
-    if (lineKey(base[i]) !== lineKey(head[j])) {
-      if (best[(i + 1) * width + j] >= best[i * width + j + 1])
-        unmatched(base[i++]);
-      else unmatched(head[j++]);
-      continue;
-    }
-    const a = base[i++];
-    const b = head[j++];
+  const comparePair = (a: Line, b: Line) => {
     if (
       (a.section ?? "") !== (b.section ?? "") ||
       (a.section_singer ?? "") !== (b.section_singer ?? "")
@@ -828,9 +849,46 @@ export function editKinds(
       add("Timing");
     if (a.translation.trim() !== b.translation.trim()) add("Translations");
     if (a.romanization.trim() !== b.romanization.trim()) add("Romanization");
+  };
+
+  for (let i = 0; i < prefix; i++) comparePair(base[i], head[i]);
+
+  const rows = base.length - prefix - suffix;
+  const cols = head.length - prefix - suffix;
+  if (rows > 0 && cols > 0) {
+    const width = cols + 1;
+    const best = new Uint16Array((rows + 1) * width);
+    for (let i = rows - 1; i >= 0; i--) {
+      const bk = baseKeys[prefix + i];
+      const rOff = i * width;
+      const nextOff = (i + 1) * width;
+      for (let j = cols - 1; j >= 0; j--) {
+        best[rOff + j] =
+          bk === headKeys[prefix + j]
+            ? best[nextOff + j + 1] + 1
+            : Math.max(best[nextOff + j], best[rOff + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < rows && j < cols) {
+      if (baseKeys[prefix + i] !== headKeys[prefix + j]) {
+        if (best[(i + 1) * width + j] >= best[i * width + j + 1])
+          unmatched(base[prefix + i++]);
+        else unmatched(head[prefix + j++]);
+        continue;
+      }
+      comparePair(base[prefix + i++], head[prefix + j++]);
+    }
+    while (i < rows) unmatched(base[prefix + i++]);
+    while (j < cols) unmatched(head[prefix + j++]);
+  } else {
+    for (let i = 0; i < rows; i++) unmatched(base[prefix + i]);
+    for (let j = 0; j < cols; j++) unmatched(head[prefix + j]);
   }
-  while (i < base.length) unmatched(base[i++]);
-  while (j < head.length) unmatched(head[j++]);
+
+  for (let i = 0; i < suffix; i++)
+    comparePair(base[base.length - suffix + i], head[head.length - suffix + i]);
   return EDIT_KINDS.filter((kind) => counts.has(kind)).map((kind) => ({
     kind,
     lines: counts.get(kind)!,

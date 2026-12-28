@@ -501,6 +501,26 @@ function store(key: string, value: unknown) {
     // Settings still apply for this session.
   }
 }
+const pendingStores = new Map<string, { value: unknown; timer: number }>();
+function storeDebounced(key: string, value: unknown, delayMs = 200) {
+  const existing = pendingStores.get(key);
+  if (existing) window.clearTimeout(existing.timer);
+  const timer = window.setTimeout(() => {
+    pendingStores.delete(key);
+    store(key, value);
+  }, delayMs);
+  pendingStores.set(key, { value, timer });
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    for (const [key, entry] of pendingStores) {
+      window.clearTimeout(entry.timer);
+      store(key, entry.value);
+    }
+    pendingStores.clear();
+  });
+}
+
 function useStored<T>(
   key: string,
   fallback: T,
@@ -509,7 +529,7 @@ function useStored<T>(
   const [value, setValue] = useState<T>(() => stored(key, fallback, valid));
   const set = (next: T) => {
     setValue(next);
-    store(key, next);
+    storeDebounced(key, next);
   };
   return [value, set] as const;
 }
@@ -522,11 +542,11 @@ interface PaintedTile {
   palette32: Uint32Array;
   gain: number;
   volumeScale: VolumeScale;
-  image: ImageData;
-  pixels32: Uint32Array;
 }
 
 const paintedTiles = new WeakMap<Float32Array, PaintedTile>();
+let scratchImage: ImageData | null = null;
+let scratchPixels32: Uint32Array | null = null;
 
 function tileCanvasFor(
   data: Float32Array,
@@ -550,18 +570,23 @@ function tileCanvasFor(
   if (canvas.height !== ROWS) canvas.height = ROWS;
   const context = canvas.getContext("2d");
   if (!context) return null;
-  let image = entry?.image;
-  let pixels32 = entry?.pixels32;
-  if (!image || !pixels32 || entry?.columns !== columns) {
-    image = context.createImageData(columns, ROWS);
-    pixels32 = new Uint32Array(image.data.buffer);
+  if (!scratchImage || !scratchPixels32 || scratchImage.width !== columns || scratchImage.height !== ROWS) {
+    scratchImage = context.createImageData(columns, ROWS);
+    scratchPixels32 = new Uint32Array(scratchImage.data.buffer);
   }
-  fillSpectrogramPixels(data, pixels32, palette32, gain, volumeScale);
-  context.putImageData(image, 0, 0);
-  entry = { canvas, columns, palette32, gain, volumeScale, image, pixels32 };
+  fillSpectrogramPixels(data, scratchPixels32, palette32, gain, volumeScale);
+  context.putImageData(scratchImage, 0, 0);
+  entry = { canvas, columns, palette32, gain, volumeScale };
   paintedTiles.set(data, entry);
   return canvas;
 }
+
+const BUILTIN_PALETTE_GRADIENTS = new Map(
+  PALETTES.filter((p) => p.id !== "custom").map((p) => [
+    p.id,
+    paletteGradient(paletteStops(p.id, DEFAULT_STOPS)),
+  ]),
+);
 
 interface BandItem {
   key: number;
@@ -946,6 +971,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const ruler = useRef<HTMLCanvasElement>(null);
   const rulerDrawn = useRef<{
     left: number;
+    span: number;
     zoom: number;
     width: number;
     duration: number;
@@ -984,6 +1010,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
         element.style.transform = nextTransform;
       }
     };
+    const zooming = Math.abs(target.current.zoom - nextZoom) >= 1;
     const last = rulerDrawn.current;
     if (
       last &&
@@ -991,16 +1018,20 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
       last.width === viewWidth &&
       last.duration === viewDuration &&
       last.scale === scale &&
+      (!zooming ? last.span >= viewWidth * 3 || viewWidth === 0 : true) &&
       Math.max(0, nextScroll) >= last.left &&
-      nextScroll <= last.left + viewWidth * 2
+      nextScroll + viewWidth <= last.left + last.span
     ) {
       slide(last.left);
       return;
     }
-    const left = Math.max(0, Math.floor(nextScroll - viewWidth));
-    const rulerSpan = viewWidth * 3;
+    const left = zooming
+      ? Math.max(0, Math.floor(nextScroll))
+      : Math.max(0, Math.floor(nextScroll - viewWidth));
+    const rulerSpan = zooming ? viewWidth : viewWidth * 3;
     rulerDrawn.current = {
       left,
+      span: rulerSpan,
       zoom: nextZoom,
       width: viewWidth,
       duration: viewDuration,
@@ -1043,11 +1074,15 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     }
     if (line) {
       if (line.style.display !== "") line.style.display = "";
-      line.style.transform = `translate3d(${hover.x}px, 0, 0)`;
+      const nextTransform = `translate3d(${hover.x}px, 0, 0)`;
+      if (line.style.transform !== nextTransform)
+        line.style.transform = nextTransform;
     }
     if (tip) {
       if (tip.style.display !== "") tip.style.display = "";
-      tip.style.transform = `translate3d(${hover.x}px, 0, 0) translateX(-50%)`;
+      const nextTipTransform = `translate3d(${hover.x}px, 0, 0) translateX(-50%)`;
+      if (tip.style.transform !== nextTipTransform)
+        tip.style.transform = nextTipTransform;
       const hoverMs = ((nextScroll + hover.x) / nextZoom) * 1000;
       const { height: h, pitchScale: ps } = hoverEnvRef.current;
       const pHeight = h - RULER;
@@ -1610,41 +1645,49 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   shownTiles.current = visible;
   useEffect(() => {
     if (!width || failed === source) return;
-    const heardIn = (index: number) =>
-      covered ? `|${coveredIn(covered, index)}` : "";
-    for (let index = firstTile; index <= lastTile; index++) {
-      const key = `${source}|${index}|${detail}${scaleTag}${heardIn(index)}`;
-      if (tiles.has(key) || asked.has(key)) continue;
-      asked.add(key);
-      loadTile(index, detail, ROWS)
-        .then((data) => {
-          if (data.length === detail * ROWS) {
-            keep(
-              key,
-              data,
-              covered ? `${source}|${index}${scaleTag}` : undefined,
-              detail,
+    const fetchTiles = () => {
+      const heardIn = (index: number) =>
+        covered ? `|${coveredIn(covered, index)}` : "";
+      for (let index = firstTile; index <= lastTile; index++) {
+        const key = `${source}|${index}|${detail}${scaleTag}${heardIn(index)}`;
+        if (tiles.has(key) || asked.has(key)) continue;
+        asked.add(key);
+        loadTile(index, detail, ROWS)
+          .then((data) => {
+            if (data.length === detail * ROWS) {
+              keep(
+                key,
+                data,
+                covered ? `${source}|${index}${scaleTag}` : undefined,
+                detail,
+              );
+              failures.current = 0;
+              setLoaded((count) => count + 1);
+            }
+          })
+          .catch(() => {
+            // Spotify can drop the connection as a song starts, failing every
+            // part asked for at once.
+            if (sourceRef.current !== source || retry.current !== undefined)
+              return;
+            if (failures.current >= RETRIES) return setFailed(source);
+            retry.current = window.setTimeout(
+              () => {
+                retry.current = undefined;
+                setAttempt((count) => count + 1);
+              },
+              1500 * 2 ** failures.current++,
             );
-            failures.current = 0;
-            setLoaded((count) => count + 1);
-          }
-        })
-        .catch(() => {
-          // Spotify can drop the connection as a song starts, failing every
-          // part asked for at once.
-          if (sourceRef.current !== source || retry.current !== undefined)
-            return;
-          if (failures.current >= RETRIES) return setFailed(source);
-          retry.current = window.setTimeout(
-            () => {
-              retry.current = undefined;
-              setAttempt((count) => count + 1);
-            },
-            1500 * 2 ** failures.current++,
-          );
-        })
-        .finally(() => asked.delete(key));
+          })
+          .finally(() => asked.delete(key));
+      }
+    };
+    const zooming = Math.abs(target.current.zoom - zoom) >= 1;
+    if (zooming) {
+      const timer = window.setTimeout(fetchTiles, 120);
+      return () => window.clearTimeout(timer);
     }
+    fetchTiles();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     uri,
@@ -1995,14 +2038,14 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   const fromMs = (windowLeft / zoom) * 1000;
   const toMs = ((windowLeft + windowSpan) / zoom) * 1000;
   const lanes = useMemo(() => {
-    const roman = shownLines.some(
+    const roman = lines.some(
       (line) => line.romanization || line.units.some((unit) => unit.roman),
     );
     return vocalLanes(
-      shownLines,
+      lines,
       Math.floor((height - RULER) / (roman ? 38 : 26)),
     );
-  }, [shownLines, height]);
+  }, [lines, height]);
   const bands = useMemo<BandItem[]>(
     () =>
       shownLines.flatMap((line, lineIndex) => {
@@ -2139,6 +2182,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
     const startY = event.clientY;
     const startHeight = height;
     let next = startHeight;
+    let resizeFrame = 0;
     const move = (moved: PointerEvent) => {
       next = Math.round(
         Math.max(
@@ -2149,10 +2193,18 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
           ),
         ),
       );
-      setHeight(next);
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        setHeight(next);
+      });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
+      if (resizeFrame) {
+        cancelAnimationFrame(resizeFrame);
+        resizeFrame = 0;
+      }
       setHeight(next);
     };
     window.addEventListener("pointermove", move);
@@ -2457,9 +2509,9 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
                 >
                   <i
                     style={{
-                      background: paletteGradient(
-                        paletteStops(each.id, customStops),
-                      ),
+                      background:
+                        BUILTIN_PALETTE_GRADIENTS.get(each.id) ??
+                        paletteGradient(paletteStops(each.id, customStops)),
                     }}
                   />
                   {each.name}
