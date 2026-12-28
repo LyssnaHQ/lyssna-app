@@ -846,7 +846,6 @@ const CreatorLineRow = memo(function CreatorLineRow({
       />
     </>
   );
-  const pickHandlers = act().pickProps(lineIndex);
   return (
     <Fragment>
       {line.part && (
@@ -919,7 +918,10 @@ const CreatorLineRow = memo(function CreatorLineRow({
           (showSync && lineSync && !hasWordTiming(line)) || undefined
         }
         dir={creatorDirection(line)}
-        {...pickHandlers}
+        onMouseDown={(event) => act().pickProps(lineIndex).onMouseDown(event)}
+        onClickCapture={(event) =>
+          act().pickProps(lineIndex).onClickCapture(event)
+        }
         onContextMenu={(event) => act().openLineMenu(event, lineIndex)}
         className={`ttml-card ttml-line${voiceClass(VOICE_CLASS, lineVoiceIdx)}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${isCurrent ? " current" : ""}${line.units.length ? "" : " empty"}${isPlayingLine || isSingingLine ? " playing" : ""}${isPicked ? " picked" : ""}${isLineDragging ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
         onClick={(event) => {
