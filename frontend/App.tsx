@@ -1,4 +1,9 @@
 import { volumeDuck } from "./volume-duck";
+import {
+  clearLivePosition,
+  livePosition,
+  publishLivePosition,
+} from "./live-position";
 import { dismissOnBackdrop } from "./backdrop";
 import { isThisComputer } from "./local-device";
 import { followPlaying, type PlayingRow } from "./playing-row";
@@ -1382,6 +1387,30 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           void preloadImage(imageOf(event.info.images));
           void preloadImage(event.info.overview?.header_image);
         }
+        if (event.type === "native_position") {
+          const cur = rawStateRef.current;
+          if (
+            event.playing === undefined &&
+            !event.seeked &&
+            !cur.pending &&
+            cur.playback.is_playing &&
+            event.uri === cur.playback.item?.uri
+          ) {
+            publishLivePosition({
+              uri: event.uri,
+              position_ms: event.position_ms,
+              observed_at:
+                typeof event.observed_at === "number" &&
+                Number.isFinite(event.observed_at)
+                  ? event.observed_at
+                  : Date.now(),
+            });
+            return;
+          }
+          clearLivePosition();
+        } else if (event.type === "playback") {
+          clearLivePosition();
+        }
         dispatch(event);
       };
       try {
@@ -2359,9 +2388,18 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         Math.max(75, (state.settings.ui_zoom_percent ?? DEFAULT_ZOOM) + step),
       ),
     });
-  const songPosition = () =>
-    (state.playback.progress_ms ?? 0) +
-    (state.playback.is_playing ? Date.now() - state.observed_at : 0);
+  const songPosition = () => {
+    const live = livePosition();
+    const useLive =
+      !!live &&
+      live.uri === state.playback.item?.uri &&
+      live.observed_at > state.observed_at;
+    const progress = useLive
+      ? live.position_ms
+      : (state.playback.progress_ms ?? 0);
+    const observed = useLive ? live.observed_at : state.observed_at;
+    return progress + (state.playback.is_playing ? Date.now() - observed : 0);
+  };
   const volume = state.playback.device.volume_percent ?? 100;
   const signedIn = !!state.profile;
   const menuGroups: AppMenuGroup[] = [

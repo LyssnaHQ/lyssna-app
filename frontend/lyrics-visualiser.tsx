@@ -32,6 +32,8 @@ function wakeSpectrum() {
   }
 }
 
+export const hasSpectrumListeners = () => spectrumListeners.size > 0;
+
 /** Shared 30 Hz spectrum subscription so visualiser and snowfall share one IPC poll. */
 export function listenToSpectrum(listener: SpectrumListener) {
   spectrumListeners.add(listener);

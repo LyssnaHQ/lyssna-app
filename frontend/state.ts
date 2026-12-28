@@ -851,6 +851,8 @@ export function reducer(state: AppState, action: Action): AppState {
         playback: action.playback,
         settings:
           action.playback.device.volume_percent != null &&
+          action.playback.device.volume_percent !==
+            state.settings.volume_percent &&
           (isThisComputer(state, action.playback.device) ||
             (state.settings.soloist &&
               action.playback.device.name === "Lyssna Player"))
@@ -984,6 +986,11 @@ export function reducer(state: AppState, action: Action): AppState {
     case "saved_many":
       return { ...state, saved: { ...state.saved, ...action.items } };
     case "settings": {
+      if (
+        action.settings === state.settings ||
+        sameSettings(state.settings, action.settings)
+      )
+        return state;
       const next = { ...state, settings: action.settings };
       const service = browseService(next);
       if (service === browseService(state)) return next;
@@ -1040,6 +1047,27 @@ export function reducer(state: AppState, action: Action): AppState {
     default:
       return state;
   }
+}
+
+function sameSettings(a: AppState["settings"], b: AppState["settings"]) {
+  const keysA = Object.keys(a) as (keyof AppState["settings"])[];
+  const keysB = Object.keys(b) as (keyof AppState["settings"])[];
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    const va = a[key];
+    const vb = b[key];
+    if (va === vb) continue;
+    if (
+      va &&
+      vb &&
+      typeof va === "object" &&
+      typeof vb === "object" &&
+      JSON.stringify(va) === JSON.stringify(vb)
+    )
+      continue;
+    return false;
+  }
+  return true;
 }
 export function position(
   playback: AppState["playback"],

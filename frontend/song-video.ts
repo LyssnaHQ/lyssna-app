@@ -6,8 +6,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { isThisComputer } from "./local-device";
-import { listen } from "@tauri-apps/api/event";
-import { rpc } from "./bridge";
+import { rpc, subscribe as subscribeEvents } from "./bridge";
+import { hasLevelListeners } from "./level-bars";
+import { clearLivePosition, publishLivePosition } from "./live-position";
+import { hasSpectrumListeners } from "./lyrics-visualiser";
+import { windowShown } from "./volume-duck";
 import type { AppState } from "./state";
 import type { PlayerRequest } from "./types";
 import {
@@ -180,41 +183,68 @@ export function useSongVideo(state: AppState) {
     };
   }, [key, uri, result]);
 
+  const uriRef = useRef(uri);
+  uriRef.current = uri;
+
   useEffect(() => {
     let disposed = false;
-    const unlisten = listen<{
-      type?: string;
-      video_id?: string;
-      playing?: boolean;
-      position_ms?: number;
-      duration_ms?: number;
-      observed_at?: number;
-    }>("lyssna", ({ payload }) => {
+    const unlisten = subscribeEvents((raw) => {
+      const payload = raw as {
+        type?: string;
+        video_id?: string;
+        playing?: boolean;
+        position_ms?: number;
+        duration_ms?: number;
+        observed_at?: number;
+        seeked?: boolean;
+      };
       if (disposed || !payload) return;
       if (payload.type === "video_audio" && payload.video_id) {
         const nextPos = payload.position_ms ?? 0;
         const nextAt = payload.observed_at ?? Date.now();
+        const nextPlaying = !!payload.playing;
+        const nextDuration = payload.duration_ms ?? 0;
         const prev = clockRef.current;
         const prevExpected = prev
           ? prev.positionMs +
             (prev.playing ? Math.max(0, nextAt - prev.observedAt) : 0)
           : nextPos;
         const jumped =
-          Boolean((payload as { seeked?: boolean }).seeked) ||
+          Boolean(payload.seeked) ||
           (prev &&
             prev.videoId === payload.video_id &&
             Math.abs(nextPos - prevExpected) > 1500);
         if (jumped) setClockRevision((r) => r + 1);
-        setClock({
+        const nextClock = {
           videoId: payload.video_id,
-          playing: !!payload.playing,
+          playing: nextPlaying,
           positionMs: nextPos,
-          durationMs: payload.duration_ms ?? 0,
+          durationMs: nextDuration,
           observedAt: nextAt,
-        });
+        };
+        const steady =
+          !!prev &&
+          !jumped &&
+          prev.videoId === nextClock.videoId &&
+          prev.playing === nextClock.playing &&
+          prev.playing &&
+          prev.durationMs === nextClock.durationMs;
+        clockRef.current = nextClock;
+        if (steady && uriRef.current) {
+          publishLivePosition({
+            uri: uriRef.current,
+            position_ms: nextPos,
+            observed_at: nextAt,
+          });
+        } else {
+          clearLivePosition();
+          setClock(nextClock);
+        }
       } else if (payload.type === "video_audio_stopped") {
+        clearLivePosition();
         setClock(null);
       } else if (payload.type === "video_audio_ended") {
+        clearLivePosition();
         setClock(null);
         void rpc("player", { request: { command: "next" } }).catch(
           () => undefined,
@@ -354,7 +384,13 @@ export function useSongVideo(state: AppState) {
     let busy = false;
     const timer = window.setInterval(() => {
       const clock = clockRef.current;
-      if (busy || !clock?.playing) return;
+      if (
+        busy ||
+        !clock?.playing ||
+        !windowShown() ||
+        (!hasLevelListeners() && !hasSpectrumListeners())
+      )
+        return;
       busy = true;
       const at = clock.positionMs + (Date.now() - clock.observedAt) - meterShift;
       void rpc("video_meters", { uri: meterUri, positionMs: Math.max(0, at) })

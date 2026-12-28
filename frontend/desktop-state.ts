@@ -1,7 +1,8 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import { isThisComputer } from "./local-device";
 import { rpc, subscribe } from "./bridge";
 import { setBackgroundFrameCap, setFrameCap } from "./frame-cap";
+import { clearLivePosition, publishLivePosition } from "./live-position";
 import { emptyState, reducer, type Action, type AppState } from "./state";
 import type { PlayerRequest, Snapshot } from "./types";
 import { setWindowActivity, setWindowPosition } from "./window-activity";
@@ -10,6 +11,8 @@ import { setWindowActivity, setWindowPosition } from "./window-activity";
  *  desktop's snapshot, then the same events the main window follows. */
 export function useDesktopState() {
   const [state, dispatch] = useReducer(reducer, emptyState);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
     const syncActivity = () =>
       setWindowActivity({
@@ -35,11 +38,37 @@ export function useDesktopState() {
           syncActivity();
           return;
         }
-        if (bootstrapped) dispatch(event);
-        else pending.push(event);
+        if (bootstrapped) {
+          if (event.type === "native_position") {
+            const cur = stateRef.current;
+            if (
+              event.playing === undefined &&
+              !event.seeked &&
+              !cur.pending &&
+              cur.playback.is_playing &&
+              event.uri === cur.playback.item?.uri
+            ) {
+              publishLivePosition({
+                uri: event.uri,
+                position_ms: event.position_ms,
+                observed_at:
+                  typeof event.observed_at === "number" &&
+                  Number.isFinite(event.observed_at)
+                    ? event.observed_at
+                    : Date.now(),
+              });
+              return;
+            }
+            clearLivePosition();
+          } else if (event.type === "playback") {
+            clearLivePosition();
+          }
+          dispatch(event);
+        } else pending.push(event);
       });
       const snapshot = await rpc<Snapshot>("bootstrap");
       if (disposed) return;
+      clearLivePosition();
       dispatch({ type: "bootstrap", snapshot });
       bootstrapped = true;
       pending.splice(0).forEach(dispatch);

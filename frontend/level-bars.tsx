@@ -35,6 +35,8 @@ export function shape(ratio: number, floor: number) {
   return stretched ** 1.6 * 0.9;
 }
 
+export const hasLevelListeners = () => listeners.size > 0;
+
 export function listenToLevels(listener: Listener) {
   listeners.add(listener);
   if (!stopShownWatch) stopShownWatch = onWindowShown(wakePoll);

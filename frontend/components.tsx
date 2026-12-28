@@ -34,6 +34,7 @@ import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
 import { SLIDE_END } from "./layout-transition";
+import { livePosition, onLivePosition } from "./live-position";
 import { onWindowActivity, windowActivity } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import { OverlayScrollbar } from "./overlay-scrollbar-view";
@@ -697,16 +698,53 @@ export function usePlaybackClock(
     (state.local_device_name
       ? isThisComputer(state, state.playback.device)
       : true) || state.playback.device.id === "ytm";
+  const rate = native ? (state.playback_rate ?? 1) : 1;
   const now = performance.now();
+  const live = livePosition();
+  const useLive =
+    !!live &&
+    live.uri === state.playback.item?.uri &&
+    live.observed_at > state.observed_at;
+  const observedPlayback = useLive
+    ? { ...state.playback, progress_ms: live.position_ms }
+    : state.playback;
+  const observedAt = useLive ? live.observed_at : state.observed_at;
   clock.observe(
-    state.playback,
-    state.observed_at,
+    observedPlayback,
+    observedAt,
     state.clock_revision,
     now,
     Date.now(),
     native,
-    native ? (state.playback_rate ?? 1) : 1,
+    rate,
   );
+  const clockInputs = useRef({
+    playback: state.playback,
+    revision: state.clock_revision,
+    native,
+    rate,
+  });
+  clockInputs.current = {
+    playback: state.playback,
+    revision: state.clock_revision,
+    native,
+    rate,
+  };
+  useEffect(() => {
+    return onLivePosition((pos) => {
+      const inputs = clockInputs.current;
+      if (pos.uri !== inputs.playback.item?.uri) return;
+      clock.observe(
+        { ...inputs.playback, progress_ms: pos.position_ms },
+        pos.observed_at,
+        inputs.revision,
+        performance.now(),
+        Date.now(),
+        inputs.native,
+        inputs.rate,
+      );
+    });
+  }, [clock]);
   useEffect(() => {
     setTime(performance.now());
     if (!state.playback.is_playing) return;
