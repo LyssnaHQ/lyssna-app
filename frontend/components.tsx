@@ -1728,7 +1728,7 @@ export function LyricsDisplay({
           setAtEnd(
             node.scrollTop + node.clientHeight >= node.scrollHeight - 24,
           );
-          if (!scroller.running) noteHeldRest(node, false);
+          noteHeldRest(node, false);
           if (!following)
             setReturnDirection(
               node.scrollTop > scroller.target ? "up" : "down",
