@@ -1095,6 +1095,8 @@ export const detectLineSync = (lines: CreatorLine[]) =>
   lines.some((line) => line.units.length && line.lineTiming) &&
   !lines.some(hasWordTiming);
 
+/** `samePart` passes over backing vocals, unless leaving one: that goes to
+ * the line below, however far off the next backing vocal is. */
 export function adjacentLine(
   lines: CreatorLine[],
   at: Cursor,
@@ -1104,11 +1106,17 @@ export function adjacentLine(
   for (let line = at.line + step; lines[line]; line += step)
     if (
       lines[line].units.length &&
-      (!samePart || lines[line].background === lines[at.line]?.background)
+      (!samePart || !lines[line].background || lines[at.line]?.background)
     )
       return { line, unit: 0 };
   return null;
 }
+
+/** Whether a tap leaves a backing vocal for a lead line timed earlier. */
+const reachesTimedLead = (lines: CreatorLine[], at: Cursor, next: Cursor) =>
+  !!lines[at.line].background &&
+  !lines[next.line].background &&
+  !!lineSpan(lines[next.line]);
 
 const setLineTiming = (
   lines: CreatorLine[],
@@ -1142,7 +1150,10 @@ export function markLine(
   const ended = setLineTiming(lines, at.line, { start, end: time });
   return {
     lines:
-      action === "next" && next && !hasWordTiming(lines[next.line])
+      action === "next" &&
+      next &&
+      !hasWordTiming(lines[next.line]) &&
+      !reachesTimedLead(lines, at, next)
         ? setLineTiming(ended, next.line, startedLine(lines[next.line], time))
         : ended,
     cursor: next ?? at,
@@ -1178,7 +1189,6 @@ export function progress(lines: CreatorLine[]) {
   };
 }
 
-/** `samePart` skips from lead line to lead line, or backing to backing. */
 export function nextCursor(
   lines: CreatorLine[],
   at: Cursor,
@@ -1370,7 +1380,7 @@ export function markNext(
 ): { lines: CreatorLine[]; cursor: Cursor } {
   const ended = markEnd(lines, at, time);
   const next = nextCursor(lines, at, true);
-  if (!next) return ended;
+  if (!next || reachesTimedLead(lines, at, next)) return ended;
   return { lines: markStart(ended.lines, next, time), cursor: next };
 }
 
