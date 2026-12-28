@@ -1666,15 +1666,24 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     let _ = app.emit("ytm-ad-frame", frame);
                 }
                 crate::providers::ytm::YtmBridgeEvent::AudioMeters { levels, spectrum } => {
-                    let accepts = inner
-                        .coordinator
-                        .lock()
-                        .is_ok_and(|c| c.accepts_event(crate::providers::ProviderId::YouTubeMusic));
-                    if accepts {
-                        crate::audio::set_external_meters(levels, spectrum);
+                    if !crate::audio::meters_wanted() {
+                        if YTM_METERS_ON.swap(false, Ordering::AcqRel) {
+                            let _ = inner
+                                .ytm_bridge
+                                .send_command("setMetersEnabled", vec![json!(false)]);
+                        }
+                    } else {
+                        let accepts = inner
+                            .coordinator
+                            .lock()
+                            .is_ok_and(|c| c.accepts_event(crate::providers::ProviderId::YouTubeMusic));
+                        if accepts {
+                            crate::audio::set_external_meters(levels, spectrum);
+                        }
                     }
                 }
                 crate::providers::ytm::YtmBridgeEvent::Disconnected => {
+                    YTM_METERS_ON.store(false, Ordering::Release);
                     crate::audio::clear_external_meters();
                     inner.ytm_library_generation.fetch_add(1, Ordering::AcqRel);
                     if let Ok(mut ytm) = inner.ytm_playlists.lock() {
@@ -1777,7 +1786,11 @@ fn watch_soloist(inner: Arc<Inner>, app: tauri::AppHandle) {
             {
                 take_over(&inner, &app, &id);
             }
-            thread::sleep(Duration::from_secs(1));
+            if status.is_none() && !inner.soloist_takeover.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_secs(4));
+            } else {
+                thread::sleep(Duration::from_secs(1));
+            }
         }
     });
 }
@@ -2200,7 +2213,13 @@ impl Desktop {
                 let _ = app.emit("lyssna", value);
             };
             while !pump.stopped.load(Ordering::Relaxed) {
-                let _ = wakes.recv_timeout(Duration::from_millis(50));
+                let has_queued = pump.queued_native.lock().is_ok_and(|q| q.is_some());
+                let wait = if has_queued {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_secs(2)
+                };
+                let _ = wakes.recv_timeout(wait);
                 while let Ok(event) = worker.events.try_recv() {
                     let Ok(mut snapshot) = pump.snapshot.lock() else {
                         return;
@@ -3006,12 +3025,16 @@ impl Desktop {
                                 });
                             }
                         }
-                        Event::SavedMany(items) => emit(json!({
-                            "type": "saved_many",
-                            "items": items.into_iter().collect::<std::collections::HashMap<_, _>>()
-                        })),
+                        Event::SavedMany(items) => {
+                            stream_deck::note_saved_many(&items);
+                            emit(json!({
+                                "type": "saved_many",
+                                "items": items.into_iter().collect::<std::collections::HashMap<_, _>>()
+                            }));
+                        }
                         Event::Saved { uri, saved } => {
-                            emit(json!({"type":"saved","uri":uri,"saved":saved}))
+                            stream_deck::note_saved(&uri, saved);
+                            emit(json!({"type":"saved","uri":uri,"saved":saved}));
                         }
                         Event::Devices(devices) => {
                             emit(json!({"type":"devices","devices":devices}))
@@ -6661,12 +6684,30 @@ fn ttml_presence(
     crate::ttml_presence::set(presence.filter(|_| enabled));
     Ok(())
 }
+static YTM_METERS_ON: AtomicBool = AtomicBool::new(false);
+
+fn ensure_ytm_meters_on(state: &Desktop) {
+    if state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::YouTubeMusic)
+        && !YTM_METERS_ON.swap(true, Ordering::AcqRel)
+    {
+        let _ = state
+            .0
+            .ytm_bridge
+            .send_command("setMetersEnabled", vec![json!(true)]);
+    }
+}
+
 #[tauri::command]
-fn audio_levels() -> [u8; 3] {
+fn audio_levels(state: State<'_, Desktop>) -> [u8; 3] {
+    ensure_ytm_meters_on(&state);
     crate::audio::levels()
 }
 #[tauri::command]
-fn audio_spectrum() -> Vec<u8> {
+fn audio_spectrum(state: State<'_, Desktop>) -> Vec<u8> {
+    ensure_ytm_meters_on(&state);
     crate::audio::spectrum().to_vec()
 }
 #[tauri::command]
@@ -6858,7 +6899,7 @@ async fn video_meters(
     position_ms: f64,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
-    if !uri.starts_with("spotify:track:") {
+    if !uri.starts_with("spotify:track:") || !crate::audio::meters_wanted() {
         return Ok(());
     }
     let controls = state.0.controls.clone();

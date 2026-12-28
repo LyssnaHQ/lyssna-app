@@ -323,7 +323,14 @@ pub fn find_tempos(onsets: &[Onset], hint: Option<TapFit>) -> Vec<Candidate> {
     let mut coarse = Vec::with_capacity(coarse_count + 1);
     let step_turn = 2.0 * PI * COARSE_STEP / 60_000.0;
     let min_turn = 2.0 * PI * minimum / 60_000.0;
-    let mut phasors: Vec<Vec<(f64, f64, f64, f64, f64)>> = windows
+    struct Phasor {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+        w: f64,
+    }
+    let mut phasors: Vec<Vec<Phasor>> = windows
         .iter()
         .map(|window| {
             window
@@ -332,7 +339,13 @@ pub fn find_tempos(onsets: &[Onset], hint: Option<TapFit>) -> Vec<Candidate> {
                 .map(|hit| {
                     let (y, x) = (hit.at * min_turn).sin_cos();
                     let (dy, dx) = (hit.at * step_turn).sin_cos();
-                    (x, y, dx, dy, hit.weight)
+                    Phasor {
+                        x,
+                        y,
+                        dx,
+                        dy,
+                        w: hit.weight,
+                    }
                 })
                 .collect()
         })
@@ -342,7 +355,7 @@ pub fn find_tempos(onsets: &[Onset], hint: Option<TapFit>) -> Vec<Candidate> {
     while bpm < maximum {
         let period = 60_000.0 / bpm;
         let turn = 2.0 * PI / period;
-        let resync = step_index > 0 && step_index % 64 == 0;
+        let resync = step_index > 0 && step_index.is_multiple_of(64);
         let (mut real, mut imaginary) = (0.0, 0.0);
         let (mut power, mut harmonic_power) = (0.0, 0.0);
         let (mut best_power, mut best_phase) = (0.0, 0.0);
@@ -351,16 +364,16 @@ pub fn find_tempos(onsets: &[Onset], hint: Option<TapFit>) -> Vec<Candidate> {
             for (hit, entry) in window.hits.iter().zip(group.iter_mut()) {
                 if resync {
                     let (y, x) = (hit.at * turn).sin_cos();
-                    entry.0 = x;
-                    entry.1 = y;
+                    entry.x = x;
+                    entry.y = y;
                 }
-                let (x, y, dx, dy, w) = *entry;
+                let Phasor { x, y, dx, dy, w } = *entry;
                 x_sum += w * x;
                 y_sum += w * y;
                 harmonic_x += w * (x * x - y * y);
                 harmonic_y += w * (2.0 * x * y);
-                entry.0 = x * dx - y * dy;
-                entry.1 = y * dx + x * dy;
+                entry.x = x * dx - y * dy;
+                entry.y = y * dx + x * dy;
             }
             let window_power = x_sum * x_sum + y_sum * y_sum;
             if window_power - window.noise > best_power {

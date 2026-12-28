@@ -902,6 +902,11 @@
       return;
     }
 
+    if (command === "setMetersEnabled") {
+      setMetersEnabled(Boolean(args[0]));
+      return;
+    }
+
     const ytmStore = getStore();
     const playerApi = getPlayerApi();
     if (!playerApi) return;
@@ -1897,7 +1902,54 @@
     }
   }
 
+  let meterBinsSampleRate = 0;
+  let meterBinsFftSize = 0;
+  let meterBins = null;
+  let metersEnabled = false;
+  let meterTimer = null;
+
+  function ensureMeterBins(sampleRate, fftSize, bufLen) {
+    if (meterBins && meterBinsSampleRate === sampleRate && meterBinsFftSize === fftSize) {
+      return meterBins;
+    }
+    const hzPerBin = sampleRate / fftSize;
+    const lowHz = 40;
+    const highHz = 16000;
+    const specs = new Array(SPECTRUM_BARS);
+    for (let i = 0; i < SPECTRUM_BARS; i++) {
+      const f0 = lowHz * Math.pow(highHz / lowHz, i / SPECTRUM_BARS);
+      const f1 = lowHz * Math.pow(highHz / lowHz, (i + 1) / SPECTRUM_BARS);
+      const from = Math.max(1, Math.floor(f0 / hzPerBin));
+      const to = Math.min(bufLen, Math.max(from + 1, Math.ceil(f1 / hzPerBin)));
+      const tilt = 3.0 * Math.log2(f0 / lowHz);
+      specs[i] = [from, to, tilt];
+    }
+    const band = (minHz, maxHz, liftDb) => {
+      const from = Math.max(1, Math.floor(minHz / hzPerBin));
+      const to = Math.min(bufLen, Math.max(from + 1, Math.ceil(maxHz / hzPerBin)));
+      return [from, to, liftDb];
+    };
+    meterBins = {
+      specs,
+      bands: [band(20, 200, 0), band(200, 2500, 6), band(2500, 16000, 14)],
+    };
+    meterBinsSampleRate = sampleRate;
+    meterBinsFftSize = fftSize;
+    return meterBins;
+  }
+
+  function setMetersEnabled(enabled) {
+    metersEnabled = enabled;
+    if (enabled) {
+      if (!meterTimer) meterTimer = setInterval(sampleAudioMeters, 33);
+    } else if (meterTimer) {
+      clearInterval(meterTimer);
+      meterTimer = null;
+    }
+  }
+
   function sampleAudioMeters() {
+    if (!metersEnabled) return;
     try {
       const video = findActiveVideo();
       const ytmStore = getStore();
@@ -1929,50 +1981,40 @@
       const volCompDb = Math.min(48, Math.max(0, -20 * Math.log10(linearGain)));
 
       analyser.getFloatFrequencyData(freqDbBuf);
-      const sampleRate = audioCtx.sampleRate || 48000;
-      const hzPerBin = sampleRate / analyser.fftSize;
-      const lowHz = 40;
-      const highHz = 16000;
+      const { specs, bands } = ensureMeterBins(
+        audioCtx.sampleRate || 48000,
+        analyser.fftSize,
+        freqDbBuf.length,
+      );
       const spectrum = new Array(SPECTRUM_BARS);
       let anySignal = false;
       for (let i = 0; i < SPECTRUM_BARS; i++) {
-        const f0 = lowHz * Math.pow(highHz / lowHz, i / SPECTRUM_BARS);
-        const f1 = lowHz * Math.pow(highHz / lowHz, (i + 1) / SPECTRUM_BARS);
-        const from = Math.max(1, Math.floor(f0 / hzPerBin));
-        const to = Math.min(freqDbBuf.length, Math.max(from + 1, Math.ceil(f1 / hzPerBin)));
+        const [from, to, tilt] = specs[i];
         let peakDb = -120;
         for (let b = from; b < to; b++) {
           if (freqDbBuf[b] > peakDb) peakDb = freqDbBuf[b];
         }
-        const octaves = Math.log2(f0 / lowHz);
-        const db = peakDb + volCompDb + 3.0 * octaves;
+        const db = peakDb + volCompDb + tilt;
         const bar = Math.round(Math.max(0, Math.min(1, (db + 72.0) / 80.0)) * 255);
         spectrum[i] = bar;
         if (bar > 0) anySignal = true;
       }
 
-      function bandLevel(minHz, maxHz, liftDb) {
-        const from = Math.max(1, Math.floor(minHz / hzPerBin));
-        const to = Math.min(freqDbBuf.length, Math.max(from + 1, Math.ceil(maxHz / hzPerBin)));
+      const levels = [0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        const [from, to, liftDb] = bands[i];
         let peakDb = -120;
         for (let b = from; b < to; b++) {
           if (freqDbBuf[b] > peakDb) peakDb = freqDbBuf[b];
         }
-        return Math.round(Math.max(0, Math.min(1, (peakDb + volCompDb + liftDb + 72.0) / 72.0)) * 255);
+        levels[i] = Math.round(Math.max(0, Math.min(1, (peakDb + volCompDb + liftDb + 72.0) / 72.0)) * 255);
       }
-      const levels = [
-        bandLevel(20, 200, 0),
-        bandLevel(200, 2500, 6),
-        bandLevel(2500, 16000, 14),
-      ];
       if (anySignal || levels[0] > 0 || levels[1] > 0 || levels[2] > 0 || !lastMetersZero) {
         lastMetersZero = !(anySignal || levels[0] > 0 || levels[1] > 0 || levels[2] > 0);
         postToHost({ type: "audioMeters", levels, spectrum });
       }
     } catch (_err) {}
   }
-
-  setInterval(sampleAudioMeters, 33);
 
   // --- TTML Creator decoded audio cache, waveform peaks, PCM slices & clip playback ---
   const decodedAudioCache = new Map(); // videoId -> { buffer: AudioBuffer, fromMseBytes: number }

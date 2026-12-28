@@ -41,13 +41,26 @@ pub fn keep_webview_level(
             if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
                 return;
             }
+            let Ok(devices) = (unsafe {
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            }) else {
+                return;
+            };
             let (created, wake) = std::sync::mpsc::channel();
             // Kept alive so their notifications keep arriving.
-            let _managers = watch_new_sessions(created);
+            let _managers = watch_new_sessions(&devices, created);
             let mut seen = HashMap::new();
             loop {
-                let _ = sweep(&load, &save, &mut seen);
-                let _ = wake.recv_timeout(POLL);
+                let _ = sweep(&devices, &load, &save, &mut seen);
+                if seen.is_empty() {
+                    // No WebView2 audio session exists; OnSessionCreated wakes
+                    // us instantaneously when one starts, avoiding 2s process snapshots.
+                    if wake.recv().is_err() {
+                        break;
+                    }
+                } else {
+                    let _ = wake.recv_timeout(POLL);
+                }
                 while wake.try_recv().is_ok() {}
             }
         });
@@ -68,15 +81,13 @@ impl IAudioSessionNotification_Impl for SessionCreated_Impl {
 
 /// A WebView2 session starts at Windows' remembered level, often full volume,
 /// so it is caught as it is created rather than at the next poll.
-fn watch_new_sessions(created: std::sync::mpsc::Sender<()>) -> Vec<IAudioSessionManager2> {
+fn watch_new_sessions(
+    devices: &IMMDeviceEnumerator,
+    created: std::sync::mpsc::Sender<()>,
+) -> Vec<IAudioSessionManager2> {
     let mut managers = Vec::new();
     let notification: IAudioSessionNotification = SessionCreated(created).into();
     unsafe {
-        let Ok(devices) =
-            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
-        else {
-            return managers;
-        };
         let Ok(endpoints) = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
             return managers;
         };
@@ -98,6 +109,7 @@ fn watch_new_sessions(created: std::sync::mpsc::Sender<()>) -> Vec<IAudioSession
 }
 
 fn sweep(
+    devices: &IMMDeviceEnumerator,
     load: &impl Fn() -> Option<f32>,
     save: &impl Fn(f32),
     seen: &mut HashMap<String, f32>,
@@ -108,7 +120,6 @@ fn sweep(
     }
     let mut live = HashSet::new();
     unsafe {
-        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let endpoints = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         for index in 0..endpoints.GetCount()? {
             let Ok(manager) = endpoints

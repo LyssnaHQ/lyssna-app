@@ -20,7 +20,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{Listener, Manager};
+use tauri::Manager;
 
 #[path = "local_control.rs"]
 mod local_control;
@@ -127,6 +127,27 @@ struct Shared {
     unmuted: Option<u8>,
 }
 
+static STREAM_DECK: std::sync::OnceLock<Arc<(Mutex<Shared>, std::sync::Condvar)>> =
+    std::sync::OnceLock::new();
+
+pub(super) fn note_saved(uri: &str, saved: bool) {
+    if let Some(hub) = STREAM_DECK.get()
+        && let Ok(mut shared) = hub.0.lock()
+    {
+        shared.saved.insert(uri.to_owned(), saved);
+    }
+}
+
+pub(super) fn note_saved_many(items: &[(String, bool)]) {
+    if let Some(hub) = STREAM_DECK.get()
+        && let Ok(mut shared) = hub.0.lock()
+    {
+        for (uri, saved) in items {
+            shared.saved.insert(uri.clone(), *saved);
+        }
+    }
+}
+
 pub(super) fn start(app: tauri::AppHandle) -> Result<()> {
     let listener =
         TcpListener::bind(("127.0.0.1", 0)).context("Stream Deck control unavailable")?;
@@ -142,52 +163,34 @@ pub(super) fn start(app: tauri::AppHandle) -> Result<()> {
         json!({"port": port, "key": key, "protocol": 2}).to_string(),
     )?;
 
-    let shared = Arc::new(Mutex::new(Shared::default()));
-    // Liked Songs status arrives with the app's own library events.
+    let hub = Arc::new((Mutex::new(Shared::default()), std::sync::Condvar::new()));
+    let _ = STREAM_DECK.set(hub.clone());
+    // Follow the player and tell the plugin what changed, parked with zero
+    // wakeups whenever no Stream Deck plugin is connected.
     {
-        let shared = shared.clone();
-        app.listen_any("lyssna", move |event| {
-            let Ok(value) = serde_json::from_str::<Value>(event.payload()) else {
-                return;
-            };
-            let Ok(mut shared) = shared.lock() else {
-                return;
-            };
-            match value["type"].as_str() {
-                Some("saved") => {
-                    if let (Some(uri), Some(saved)) =
-                        (value["uri"].as_str(), value["saved"].as_bool())
-                    {
-                        shared.saved.insert(uri.to_owned(), saved);
-                    }
-                }
-                Some("saved_many") => {
-                    if let Some(items) = value["items"].as_object() {
-                        for (uri, saved) in items {
-                            if let Some(saved) = saved.as_bool() {
-                                shared.saved.insert(uri.clone(), saved);
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        });
-    }
-    // Follow the player and tell the plugin what changed.
-    {
-        let shared = shared.clone();
+        let hub = hub.clone();
         let app = app.clone();
         thread::spawn(move || {
             let mut asked = String::new();
             let mut lyrics_seen = None;
             loop {
-                thread::sleep(Duration::from_millis(250));
+                {
+                    let Ok(guard) = hub.0.lock() else {
+                        return;
+                    };
+                    if guard.clients.is_empty() {
+                        let Ok(_guard) = hub.1.wait_while(guard, |s| s.clients.is_empty()) else {
+                            return;
+                        };
+                    }
+                }
                 let Some(desktop) = app.try_state::<Desktop>() else {
+                    thread::sleep(Duration::from_millis(250));
                     continue;
                 };
                 let (next, lyrics, lyrics_status) = {
                     let Ok(snapshot) = lock(&desktop.0.snapshot) else {
+                        thread::sleep(Duration::from_millis(250));
                         continue;
                     };
                     // Lyrics are rebuilt only when the song or its lyrics
@@ -209,7 +212,7 @@ pub(super) fn start(app: tauri::AppHandle) -> Result<()> {
                         .commands
                         .send(Command::SavedStatus(vec![track.uri.clone()]));
                 }
-                let Ok(mut shared) = shared.lock() else {
+                let Ok(mut shared) = hub.0.lock() else {
                     continue;
                 };
                 let mut next = next;
@@ -234,16 +237,18 @@ pub(super) fn start(app: tauri::AppHandle) -> Result<()> {
                     let line = shared.lyrics.clone();
                     send(&mut shared, &line, 1);
                 }
+                drop(shared);
+                thread::sleep(Duration::from_millis(250));
             }
         });
     }
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let app = app.clone();
-            let shared = shared.clone();
+            let hub = hub.clone();
             let key = key.clone();
             thread::spawn(move || {
-                let _ = serve(stream, &app, &shared, &key);
+                let _ = serve(stream, &app, &hub.0, &hub.1, &key);
             });
         }
     });
@@ -412,6 +417,7 @@ fn serve(
     stream: TcpStream,
     app: &tauri::AppHandle,
     shared: &Mutex<Shared>,
+    clients_ready: &std::sync::Condvar,
     key: &str,
 ) -> Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -466,6 +472,7 @@ fn serve(
             protocol,
             stream: writer,
         });
+        clients_ready.notify_all();
         id
     };
     let mut control = local_control::Session::new(app, shared, id);

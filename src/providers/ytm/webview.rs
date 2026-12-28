@@ -369,11 +369,17 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
                     } else {
                         String::new()
                     };
-                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&params)
-                        && value.get("name").and_then(|v| v.as_str()) == Some("__lyssnaYtmPost")
-                        && let Some(payload) = value.get("payload").and_then(|v| v.as_str())
+                    #[derive(serde::Deserialize)]
+                    struct CdpBinding<'a> {
+                        #[serde(borrow)]
+                        name: &'a str,
+                        #[serde(borrow)]
+                        payload: &'a str,
+                    }
+                    if let Ok(binding) = serde_json::from_str::<CdpBinding<'_>>(&params)
+                        && binding.name == "__lyssnaYtmPost"
                     {
-                        bridge_for_cdp.on_message(&source, payload);
+                        bridge_for_cdp.on_message(&source, binding.payload);
                     }
                     Ok(())
                 }));

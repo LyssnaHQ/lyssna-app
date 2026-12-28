@@ -149,6 +149,7 @@ struct ControlConnection {
     session: Arc<Mutex<Option<Session>>>,
     dj_requests: crate::dj::transport::Requests,
     volume: Arc<AtomicU32>,
+    volume_wake: Arc<tokio::sync::Notify>,
     sender: async_channel::UnboundedSender<PlayerAction>,
     ready: Arc<AtomicBool>,
     loaded: Arc<AtomicBool>,
@@ -178,6 +179,7 @@ struct PlaybackServices<'a> {
     playlists: &'a mut async_channel::UnboundedReceiver<PlaylistRead>,
     metadata: &'a mut async_channel::UnboundedReceiver<MetadataRead>,
     latest_volume: &'a AtomicU32,
+    volume_wake: &'a tokio::sync::Notify,
     shared_session: &'a Mutex<Option<Session>>,
     loaded: &'a AtomicBool,
     queue_snapshot: &'a Mutex<Option<Vec<QueueEntry>>>,
@@ -264,6 +266,7 @@ impl NativeControls {
             session: Default::default(),
             dj_requests: Default::default(),
             volume: Arc::new(AtomicU32::new(100)),
+            volume_wake: Arc::new(tokio::sync::Notify::new()),
             sender,
             ready: Arc::new(AtomicBool::new(true)),
             loaded: Arc::new(AtomicBool::new(true)),
@@ -1049,6 +1052,7 @@ impl NativeControls {
             connection
                 .volume
                 .store(u32::from(value.min(100)), Ordering::Release);
+            connection.volume_wake.notify_one();
             return Ok(());
         }
         let loading = matches!(
@@ -2600,11 +2604,14 @@ impl NativePlayer {
         let (metadata_sender, mut metadata) = async_channel::unbounded_channel();
         let shared_session = Arc::new(Mutex::new(None));
         let devices = Arc::new(Mutex::new(librespot_connect::ConnectedDevices::default()));
-        let volume = crate::config::Settings::load()
+        let settings = crate::config::Settings::load().ok();
+        let volume = settings
+            .as_ref()
             .map(|settings| settings.volume_percent.min(100))
             .unwrap_or(100);
         let latest_volume = Arc::new(AtomicU32::new(u32::from(volume)));
-        if let Ok(settings) = crate::config::Settings::load() {
+        let volume_wake = Arc::new(tokio::sync::Notify::new());
+        if let Some(settings) = settings {
             audio_buffer.set_crossfade(settings.active_crossfade_seconds());
             audio_buffer.set_crossfade_picked(settings.crossfade_picked);
             audio_buffer.output.request(settings.audio_output);
@@ -2618,6 +2625,7 @@ impl NativePlayer {
                 session: shared_session.clone(),
                 dj_requests: Default::default(),
                 volume: latest_volume.clone(),
+                volume_wake: volume_wake.clone(),
                 sender,
                 ready: ready.clone(),
                 loaded: loaded.clone(),
@@ -2709,6 +2717,7 @@ impl NativePlayer {
                                 playlists: &mut playlists,
                                 metadata: &mut metadata,
                                 latest_volume: &latest_volume,
+                                volume_wake: &volume_wake,
                                 shared_session: &shared_session,
                                 loaded: &loaded,
                                 queue_snapshot: &queue_snapshot,
@@ -2761,6 +2770,7 @@ impl NativePlayer {
                                 playlists: &mut playlists,
                                 metadata: &mut metadata,
                                 latest_volume: &latest_volume,
+                                volume_wake: &volume_wake,
                                 shared_session: &shared_session,
                                 loaded: &loaded,
                                 queue_snapshot: &queue_snapshot,
@@ -2873,6 +2883,7 @@ async fn run(
         playlists,
         metadata,
         latest_volume,
+        volume_wake,
         shared_session,
         loaded,
         queue_snapshot,
@@ -3053,7 +3064,6 @@ async fn run(
     // must not be resumed as if the listener had picked them.
     let mut jam_following = false;
     let mut unavailable = crate::playback_intent::UnavailableWatch::default();
-    let mut intent_tick = tokio::time::interval(Duration::from_millis(20));
     let mut session_watch = tokio::time::interval(Duration::from_secs(1));
     let mut internet_watch = tokio::time::interval(Duration::from_secs(2));
     let mut dj_prewarm = tokio::time::interval(Duration::from_secs(300));
@@ -3073,6 +3083,29 @@ async fn run(
     // A load Spotify Connect never starts would leave Play doing nothing.
     let mut load_due: Option<std::time::Instant> = None;
     loop {
+        let mut next_deadline: Option<std::time::Instant> = load_due;
+        let mut consider = |instant: std::time::Instant| {
+            next_deadline = Some(match next_deadline {
+                Some(current) => current.min(instant),
+                None => instant,
+            });
+        };
+        if let Some((_, changed)) = volume_sync {
+            consider(changed + Duration::from_millis(180));
+        }
+        if let Some(due) = unavailable.next_deadline() {
+            consider(due);
+        }
+        if let Some(due) = intent.next_deadline() {
+            consider(due);
+        }
+        if audio_playing {
+            consider(std::time::Instant::now() + Duration::from_millis(100));
+        }
+        let has_deadline = next_deadline.is_some();
+        let deadline_sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(
+            next_deadline.unwrap_or_else(std::time::Instant::now),
+        ));
         tokio::select! {
             prepared = &mut resume_preparation, if !resume_prepared => {
                 resume_prepared = true;
@@ -3086,7 +3119,8 @@ async fn run(
                 }
             }
             Some(request) = metadata.recv() => serve_metadata(&session, request),
-            _=intent_tick.tick()=>{},
+            _ = volume_wake.notified() => {},
+            _ = deadline_sleep, if has_deadline => {},
             _=dj_prewarm.tick(),if audio_playing=>{let _=spirc.prewarm_dj();},
             Some(())=audible_seeks.recv()=>{if let Some((uri,position_ms))=pending_seek.take(){emit(NativeEvent::Position{uri,position_ms,playing:Some(audio_playing),seeked:true});}}
             Some(request) = playlists.recv() => serve_playlist(&session, request),
@@ -3926,6 +3960,7 @@ mod tests {
             status: Arc::default(),
             session: Arc::default(),
             volume: Arc::new(AtomicU32::new(u32::MAX)),
+            volume_wake: Arc::new(tokio::sync::Notify::new()),
             sender,
             ready: Arc::new(AtomicBool::new(true)),
             loaded: Arc::new(AtomicBool::new(false)),
@@ -4338,6 +4373,7 @@ mod tests {
                 status: Arc::new(Mutex::new(Some(NativeEvent::Ready("device".into())))),
                 session: Arc::default(),
                 volume: Arc::new(AtomicU32::new(u32::MAX)),
+                volume_wake: Arc::new(tokio::sync::Notify::new()),
                 sender,
                 ready: Arc::new(AtomicBool::new(true)),
                 loaded: Arc::new(AtomicBool::new(true)),
@@ -4766,6 +4802,7 @@ mod tests {
             status: status.clone(),
             session: Arc::default(),
             volume: Arc::new(AtomicU32::new(u32::MAX)),
+            volume_wake: Arc::new(tokio::sync::Notify::new()),
             sender,
             ready: ready.clone(),
             loaded: loaded.clone(),

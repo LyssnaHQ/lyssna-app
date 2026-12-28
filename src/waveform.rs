@@ -202,6 +202,9 @@ pub(crate) fn decode_creator_file(bytes: Vec<u8>) -> Result<Vec<i16>> {
 
 /// Meters the song at `at_ms` while a music video plays its sound instead.
 pub(crate) fn meter_track(session: &Session, uri: &str, at_ms: f64) -> Result<()> {
+    if !crate::audio::meters_wanted() {
+        return Ok(());
+    }
     let stereo = track_pcm(session, uri)?;
     let span =
         crate::audio::METER_FRAMES as f64 * 1000.0 / f64::from(librespot_playback::SAMPLE_RATE);
