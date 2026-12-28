@@ -1003,6 +1003,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
             match event {
                 crate::providers::ytm::YtmBridgeEvent::Ready { signed_in }
                 | crate::providers::ytm::YtmBridgeEvent::AuthChanged { signed_in } => {
+                    // A freshly loaded page starts with its meters off.
+                    YTM_METERS_ON.store(false, Ordering::Release);
                     let restoring = inner.restoring_ytm.swap(false, Ordering::AcqRel);
                     if !signed_in {
                         let was_connected = inner
@@ -1673,10 +1675,9 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 .send_command("setMetersEnabled", vec![json!(false)]);
                         }
                     } else {
-                        let accepts = inner
-                            .coordinator
-                            .lock()
-                            .is_ok_and(|c| c.accepts_event(crate::providers::ProviderId::YouTubeMusic));
+                        let accepts = inner.coordinator.lock().is_ok_and(|c| {
+                            c.accepts_event(crate::providers::ProviderId::YouTubeMusic)
+                        });
                         if accepts {
                             crate::audio::set_external_meters(levels, spectrum);
                         }
@@ -2218,7 +2219,8 @@ impl Desktop {
                 let wait = if has_queued {
                     Duration::from_millis(50)
                 } else {
-                    Duration::from_secs(2)
+                    // Not every sender of events wakes this loop.
+                    Duration::from_millis(250)
                 };
                 let _ = wakes.recv_timeout(wait);
                 while let Ok(event) = worker.events.try_recv() {
