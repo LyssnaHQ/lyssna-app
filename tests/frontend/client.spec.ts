@@ -28962,6 +28962,7 @@ test("TTML Creator Sync follows the playing line", async ({ page }) => {
   await expect
     .poll(() => list.evaluate((element) => element.scrollTop))
     .toBeGreaterThan(200);
+  await page.keyboard.press("Escape");
   await page.mouse.up();
 
   await page.evaluate(() => {
@@ -33307,6 +33308,137 @@ test("TTML Creator drags section headings, and whole sections with Shift", async
   });
   await page.keyboard.up("Shift");
   await expect.poll(shape).toEqual(["Chorus", "two", "one", "Verse", "four"]);
+});
+
+test("TTML Creator scrolls with the wheel while a line is being moved", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  await creator.getByRole("button", { name: "Edit as text" }).click();
+  await creator
+    .getByLabel("Lyrics text")
+    .fill(
+      Array.from({ length: 300 }, (_, index) => `line ${index + 1}`).join("\n"),
+    );
+  await creator.getByRole("button", { name: "Done" }).click();
+  const list = creator.locator(".ttml-lines");
+  const top = () => list.evaluate((element) => element.scrollTop);
+  const box = (await list.boundingBox())!;
+  const x = box.x + 200;
+  const y = box.y + box.height / 2;
+  const lift = async (line: number) => {
+    const grip = (await creator
+      .locator(`.ttml-line[data-line="${line}"] .ttml-card-number`)
+      .boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 4 });
+    await expect(page.locator(".ttml-drag-ghost")).toHaveText(
+      `line ${line + 1}`,
+    );
+  };
+
+  await lift(1);
+  for (let turn = 0; turn < 10; turn++) {
+    await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(80);
+  }
+  await expect.poll(top).toBeGreaterThan(5000);
+  await page.waitForTimeout(400);
+  // Off the list, the wheel still scrolls it.
+  const inside = await top();
+  await page.mouse.move(x, box.y - 40);
+  await page.mouse.wheel(0, 600);
+  await expect.poll(top).toBeGreaterThan(inside + 400);
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(300);
+  const marked = creator.locator(".drop-before, .drop-after");
+  await expect(marked).toHaveCount(1);
+  const row = Number(await marked.getAttribute("data-line"));
+  const after = (await marked.getAttribute("class"))!.includes("drop-after");
+  const before = await top();
+  await page.mouse.up();
+  const landed = after ? row : row - 1;
+  await expect(
+    creator.locator(`.ttml-line[data-line="${landed}"] .ttml-word`),
+  ).toHaveText(["line", "2"]);
+  await expect(page.locator(".ttml-drag-ghost")).toHaveCount(0);
+  await page.waitForTimeout(600);
+  expect(Math.abs((await top()) - before)).toBeLessThan(80);
+
+  await list.evaluate((element) => (element.scrollTop = 0));
+  await expect(
+    creator.locator('.ttml-line[data-line="1"] .ttml-word'),
+  ).toHaveText(["line", "3"]);
+  const grip = creator.locator('.ttml-line[data-line="0"] .ttml-card-number');
+  await grip.hover();
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 4 });
+  await expect(page.locator(".ttml-drag-ghost")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ttml-drag-ghost")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(
+    creator.locator('.ttml-line[data-line="0"] .ttml-word'),
+  ).toHaveText(["line", "1"]);
+});
+
+test("TTML Creator stays put when the song is paused mid-edit", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  const creator = await openTtmlCreator(page);
+  const first = creator.locator('.ttml-line[data-line="0"]');
+  const report = (is_playing: boolean, progress_ms: number) =>
+    page.evaluate(
+      ([is_playing, progress_ms]) =>
+        (window as any).__clientTest.emit({
+          type: "playback",
+          changed: false,
+          observed_at: Date.now(),
+          playback: {
+            is_playing,
+            progress_ms,
+            shuffle_state: false,
+            repeat_state: "track",
+            device: {
+              name: "Lyssna (test)",
+              id: "local-device",
+              is_active: true,
+            },
+            item: {
+              id: "0123456789abcdefghijkl",
+              uri: "spotify:track:0123456789abcdefghijkl",
+              name: "Come & Go (with Marshmello)",
+              artists: [{ id: "a", name: "Juice WRLD" }],
+              album: {
+                id: "0123456789abcdefghijkl",
+                name: "Album",
+                images: [],
+              },
+              duration_ms: 180000,
+            },
+          },
+        }),
+      [is_playing, progress_ms] as const,
+    );
+  await first.hover();
+  const box = first.locator(".ttml-chip-add");
+  await box.fill("half a thou");
+  await report(true, 70_500);
+  const playing = creator.locator(".ttml-line.playing");
+  await expect(playing).toHaveAttribute("data-line", "20");
+  // Pressing Pause leaves the box while the song is still moving on.
+  await box.blur();
+  await report(true, 75_500);
+  await expect(playing).not.toHaveAttribute("data-line", "20");
+  await report(false, 75_600);
+  await page.waitForTimeout(700);
+  await expect(first).toBeInViewport();
+  await expect(box).toHaveValue("half a thou");
 });
 
 test("TTML Creator types an em dash with Alt+-", async ({ page }) => {

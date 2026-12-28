@@ -2204,6 +2204,18 @@
   line-height: 20px;
   white-space: nowrap;
 }
+.ttml-drag-ghost.carried {
+  top: 0;
+  z-index: 80;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.ttml-lines.carrying {
+  cursor: grabbing;
+  user-select: none;
+}
 .ttml-creator .ttml-space.chosen {
   color: #fff;
   background: #ffffff2e;

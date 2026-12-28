@@ -1,5 +1,6 @@
 import { clippedTitle } from "./clipped-title";
 import { isThisComputer } from "./local-device";
+import { carryDrag, wheeledLately } from "./pointer-drag";
 import { voicesOf } from "./song-parts";
 import { resolveSongVoices, voiceStyleFor } from "./voice-colors";
 import {
@@ -519,6 +520,13 @@ function selectedLineIndexes(
 const isTextInput = (target: unknown): target is HTMLInputElement =>
   target instanceof HTMLInputElement &&
   /^(text|search|number|password|email|url|tel)$/.test(target.type);
+
+const holdsTyping = (row: Element) =>
+  [...row.querySelectorAll("input")].some(
+    (box) =>
+      box === document.activeElement ||
+      (isTextInput(box) && box.value !== box.defaultValue),
+  );
 
 const meta = (track: Track): SongMeta => ({
   name: track.name,
@@ -3081,14 +3089,57 @@ export function TtmlCreator({
   const [drag, setDrag] = useState<Drag | null>(null);
   const [drop, setDrop] = useState("");
   const dragScroll = useRef({ speed: 0, frame: 0 });
+  const mouse = useRef<number | null>(null);
+  const carried = useRef<{ ghost?: HTMLElement; wheeledAt: number } | null>(
+    null,
+  );
+  const stopCarrying = useRef<() => void>(undefined);
   useEffect(() => {
     const scroll = dragScroll.current;
-    return () => cancelAnimationFrame(scroll.frame);
+    return () => {
+      cancelAnimationFrame(scroll.frame);
+      stopCarrying.current?.();
+    };
   }, []);
   const endDrag = () => {
     setDrag(null);
     setDrop("");
     dragScroll.current.speed = 0;
+  };
+  const carry = (event: ReactDragEvent<HTMLDivElement>) => {
+    // Touch and selected text keep the browser's own drag.
+    if (
+      !event.nativeEvent.isTrusted ||
+      mouse.current === null ||
+      !(event.target instanceof HTMLElement) ||
+      !event.target.draggable
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const holding: NonNullable<typeof carried.current> = { wheeledAt: 0 };
+    carried.current = holding;
+    stopCarrying.current = carryDrag(
+      event.currentTarget,
+      event.nativeEvent,
+      mouse.current,
+      {
+        onMove: (x, y) => {
+          if (holding.ghost)
+            holding.ghost.style.transform = `translate(${x + 12}px, ${y + 16}px)`;
+        },
+        onWheel: () => {
+          holding.wheeledAt = Date.now();
+          dragScroll.current.speed = 0;
+        },
+        onEnd: () => {
+          holding.ghost?.remove();
+          carried.current = null;
+          stopCarrying.current = undefined;
+          endDrag();
+        },
+      },
+    );
   };
   const scrollWhileDragging = (event: ReactDragEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -3096,6 +3147,10 @@ export function TtmlCreator({
     const reach = (distance: number) =>
       Math.min(1, 1 - distance / edge) ** 2 * 22;
     const scroll = dragScroll.current;
+    if (carried.current && wheeledLately(carried.current.wheeledAt)) {
+      scroll.speed = 0;
+      return;
+    }
     scroll.speed =
       event.clientY - box.top < edge
         ? -reach(event.clientY - box.top)
@@ -3114,29 +3169,42 @@ export function TtmlCreator({
     };
     scroll.frame = requestAnimationFrame(step);
   };
+  const dragLabel = (next: Drag) => {
+    if (next.kind === "heading") return lines[next.line]?.part ?? "";
+    if (next.kind === "space") return "Space";
+    if (next.kind === "line")
+      return next.selected.size > 1
+        ? `${next.selected.size} lines`
+        : lineWords(lines[next.line]) || `Line ${next.line + 1}`;
+    if (next.group)
+      return [...next.group]
+        .sort((a, b) => a.line - b.line || a.unit - b.unit)
+        .map((at) => lines[at.line]?.units[at.unit]?.text ?? "")
+        .join(" ");
+    // Shows the whole word being moved, not just the block under the pointer.
+    const units = lines[next.at.line]?.units ?? [];
+    const { start, end } = wordBounds(units, next.at.unit);
+    return units
+      .slice(start, end)
+      .map((unit) => unit.text)
+      .join("");
+  };
   const startDrag = (event: ReactDragEvent, next: Drag) => {
     event.stopPropagation();
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", "");
-    if (next.kind === "word") {
-      // Shows every word being moved, not just the block under the pointer.
-      const units = lines[next.at.line]?.units ?? [];
-      const { start, end } = wordBounds(units, next.at.unit);
-      const text = next.group
-        ? [...next.group]
-            .sort((a, b) => a.line - b.line || a.unit - b.unit)
-            .map((at) => lines[at.line]?.units[at.unit]?.text ?? "")
-            .join(" ")
-        : units
-            .slice(start, end)
-            .map((unit) => unit.text)
-            .join("");
+    if (carried.current || next.kind === "word") {
       const ghost = document.createElement("div");
       ghost.className = "ttml-drag-ghost";
-      ghost.textContent = text;
+      ghost.textContent = dragLabel(next);
       document.body.append(ghost);
-      event.dataTransfer.setDragImage(ghost, 12, 16);
-      setTimeout(() => ghost.remove());
+      if (carried.current) {
+        ghost.classList.add("carried");
+        carried.current.ghost = ghost;
+      } else {
+        event.dataTransfer.setDragImage(ghost, 12, 16);
+        setTimeout(() => ghost.remove());
+      }
     }
     setDrag(next);
   };
@@ -3164,6 +3232,7 @@ export function TtmlCreator({
     event.preventDefault();
     event.stopPropagation();
     endDrag();
+    scrolledAt.current = Date.now();
     restructure(next);
   };
   const dragLines = (event: ReactDragEvent, line: number) => {
@@ -3196,9 +3265,12 @@ export function TtmlCreator({
     event.preventDefault();
     event.stopPropagation();
     endDrag();
+    scrolledAt.current = Date.now();
     const result = moveSectionHeading(lines, from, before);
     if (!result) return;
     const moved = (index: number) => result.positions[index] ?? index;
+    // The list stays where the drop was made.
+    if (moved(cursor.line) !== cursor.line) clickedLine.current = true;
     setLines(result.lines);
     setCursor((at) =>
       clampCursor(result.lines, { ...at, line: moved(at.line) }),
@@ -3235,6 +3307,8 @@ export function TtmlCreator({
       ),
     );
     pickedFrom.current = result.order.indexOf(moving.line);
+    if (result.order.indexOf(cursor.line) !== cursor.line)
+      clickedLine.current = true;
     setCursor((at) =>
       clampCursor(result.lines, { ...at, line: result.order.indexOf(at.line) }),
     );
@@ -4411,7 +4485,15 @@ export function TtmlCreator({
         typedIn.current = event.target;
     };
     const forget = (event: FocusEvent) => {
-      if (typedIn.current === event.target) typedIn.current = undefined;
+      const box = event.target as Element;
+      // Clicking Pause leaves the box before the song stops, and the next
+      // line must not pull the list away in between.
+      if (
+        typedIn.current === box ||
+        box.matches(".ttml-chip-edit, .ttml-inline-word")
+      )
+        scrolledAt.current = Date.now();
+      if (typedIn.current === box) typedIn.current = undefined;
     };
     document.addEventListener("input", remember, true);
     document.addEventListener("focusout", forget, true);
@@ -4834,6 +4916,8 @@ export function TtmlCreator({
           if (!element.classList.contains("ttml-line-slot"))
             heights.current.set(index, entry.boundingClientRect.height);
           if (entry.isIntersecting === seen.has(index)) continue;
+          // Taking the line away would drop what's typed in it.
+          if (!entry.isIntersecting && holdsTyping(element)) continue;
           changed = true;
           if (entry.isIntersecting) seen.add(index);
           else seen.delete(index);
@@ -5114,7 +5198,13 @@ export function TtmlCreator({
     geniusPanelWas.current = false;
     const timer = window.setTimeout(() => {
       const { followLine, isPlaying } = following.current;
-      if (isPlaying && followLine >= 0 && !geniusPanelRef.current)
+      if (
+        isPlaying &&
+        followLine >= 0 &&
+        !geniusPanelRef.current &&
+        !workingRef.current &&
+        !typingInCreator()
+      )
         centre(followLine);
     }, 3000);
     return () => window.clearTimeout(timer);
@@ -6770,6 +6860,11 @@ export function TtmlCreator({
               setGroup([]);
               setSpaces([]);
             }}
+            onPointerDownCapture={(event) => {
+              mouse.current =
+                event.pointerType === "mouse" ? event.pointerId : null;
+            }}
+            onDragStartCapture={carry}
             onDragEnd={endDrag}
             onDragOverCapture={(event) => drag && scrollWhileDragging(event)}
             // Gaps between cards and rows not drawn yet still take a line.
