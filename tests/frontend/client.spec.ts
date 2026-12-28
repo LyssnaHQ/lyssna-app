@@ -19123,21 +19123,28 @@ test("highlighter tip glides and ink stays through the next line", async ({
     .locator(".highlighter-piece")
     .last()
     .evaluate((piece) => piece.getBoundingClientRect().right);
+  // Every frame is kept, as the glide is over in a few of them.
+  await page.evaluate(() => {
+    const seen: number[] = ((window as any).__tipPath = []);
+    const sample = () => {
+      const tip = document.querySelector(
+        ".lyrics-page .lyric-line .highlighter-tip",
+      );
+      if (tip) seen.push(tip.getBoundingClientRect().right);
+      if (seen.length < 60) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
   await at(9500);
-  const next = await page.evaluate(
-    () =>
-      new Promise<number>((resolve) =>
-        requestAnimationFrame(() =>
-          resolve(
-            document
-              .querySelector(".lyrics-page .lyric-line .highlighter-tip")!
-              .getBoundingClientRect().right,
-          ),
-        ),
-      ),
-  );
-  expect(next).toBeLessThan(end - 4);
-  expect(next).toBeGreaterThanOrEqual(before - 1);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__tipPath.length))
+    .toBe(60);
+  const path: number[] = await page.evaluate(() => (window as any).__tipPath);
+  const rest = path.at(-1)!;
+  expect(Math.min(...path)).toBeGreaterThanOrEqual(before - 1);
+  expect(
+    path.filter((x) => x > before + 0.5 && x < rest - 0.5).length,
+  ).toBeGreaterThan(1);
   await expect.poll(width).toBeGreaterThan(end - 14);
 
   await expect(page.locator(".lyrics-page .lyric-line").nth(1)).toHaveClass(
