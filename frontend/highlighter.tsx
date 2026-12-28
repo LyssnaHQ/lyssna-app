@@ -5,10 +5,12 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { frameDue } from "./frame-cap";
 import type { AnimatedWord } from "./lyric-motion";
 import { animatedLetters, appleWordTiming } from "./lyric-word";
 import { joinsLetters } from "./text-direction";
 import type { Line } from "./types";
+import { onWindowShown, windowShown } from "./volume-duck";
 
 /* Highlighter: a lyrics player where a marker pen highlights each line as
  * it is sung, after a screen recording of a highlighter-style lyrics
@@ -290,8 +292,8 @@ function laneShade(
   for (const stretch of lane.stretches) {
     const piece = pieces[stretch.index];
     if (time <= piece.start_ms) continue;
-    // Ink soaks in over the time since the pen reached the stretch.
-    const soaked = 1 - Math.exp(-(time - piece.start_ms) / 700);
+    const age = time - piece.start_ms;
+    const soaked = age >= 3500 ? 1 : 1 - Math.exp(-age / 700);
     const depth =
       inkDepth(stretch.width, piece.end_ms - piece.start_ms) * soaked;
     stops.push([(stretch.left + stretch.right) / 2 - offset, depth]);
@@ -454,6 +456,51 @@ function movingOutline(sections: InkSection[], left: number, top: number, tall: 
   return { x, y, width, height, tip, clip: `path("${open}${upper}${turn}${lower}${close}")` };
 }
 
+const styleCache = new WeakMap<HTMLElement, Record<string, string>>();
+let grainInstalled = false;
+
+function ensureGrainTexture() {
+  if (grainInstalled || typeof document === "undefined") return;
+  grainInstalled = true;
+  try {
+    const size = 140;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const image = ctx.createImageData(size, size);
+    const data = image.data;
+    let state = 0x9e3779b9;
+    for (let i = 0; i < data.length; i += 4) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      data[i] = 0;
+      data[i + 1] = 0;
+      data[i + 2] = 0;
+      data[i + 3] = ((state >>> 24) * 26) >>> 8;
+    }
+    ctx.putImageData(image, 0, 0);
+    document.documentElement.style.setProperty(
+      "--highlighter-grain",
+      `url("${canvas.toDataURL("image/png")}")`,
+    );
+  } catch {
+    // Headless/jsdom environment without 2D canvas.
+  }
+}
+
+function setStyle(el: HTMLElement, key: string, value: string, custom = false) {
+  let map = styleCache.get(el);
+  if (!map) {
+    map = Object.create(null) as Record<string, string>;
+    styleCache.set(el, map);
+  }
+  if (map[key] === value) return;
+  map[key] = value;
+  if (custom) el.style.setProperty(key, value);
+  else (el.style as unknown as Record<string, string>)[key] = value;
+}
+
 /** Shows the ink revealed up to `path`, bending the band under moving words. */
 function paint(
   ink: HTMLElement,
@@ -463,6 +510,7 @@ function paint(
   time: number,
   seed: number,
 ) {
+  ensureGrainTexture();
   const { em } = layout;
   const lead = INK_LEAD_EM * em,
     tail = INK_TAIL_EM * em,
@@ -476,9 +524,11 @@ function paint(
     const tip =
       (row.firstElementChild as HTMLElement | null) ??
       row.appendChild(document.createElement("span"));
-    tip.className = "highlighter-tip";
+    if (tip.className !== "highlighter-tip" && !tip.classList.contains("highlighter-tip"))
+      tip.className = "highlighter-tip";
     const band = (row.children[1] as HTMLElement | undefined) ?? row.appendChild(document.createElement("span"));
-    band.className = "highlighter-stroke";
+    if (band.className !== "highlighter-stroke")
+      band.className = "highlighter-stroke";
     const width = lane.right - lane.left,
       height = lane.bottom - lane.top;
     const reveal = Math.max(0, Math.min(width, path - lane.start));
@@ -486,17 +536,13 @@ function paint(
       full = width + lead + tail,
       top = lane.top + height * 0.09,
       tall = height * 0.84;
-    // The ink's edge sits exactly on the letter being sung. Its margins
-    // grow in over the first and last half em, so a row starts from
-    // nothing and ends without a hop.
     const ramp = 0.5 * em;
     const opening = lead * Math.min(1, reveal / ramp),
       closing = tail * Math.max(0, Math.min(1, (reveal - width + ramp) / ramp));
     const end = lead + reveal + closing;
-    // A hand drifts a little across a row.
     const tilt = laneTilt(seed + index),
       angle = Number(tilt) * Math.PI / 180;
-    const stroke = `translate(${left}px, ${top}px) rotate(${tilt}deg) skewX(${INK_SKEW}deg)`;
+    const stroke = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px) rotate(${tilt}deg) skewX(${INK_SKEW}deg)`;
     const start = lead - opening;
     const sections: InkSection[] = [];
     for (const [slot, stretch] of lane.stretches.entries()) {
@@ -514,29 +560,44 @@ function paint(
     const mask = `${laneMask(lane, origin, pieces, em, time)}, ${WAVER}`;
     const size = `100% 100%, ${(2.8 * em).toFixed(1)}px 100%`;
     const place = `0 0, ${((wobble(seed - index) + 0.5) * 2.8 * em).toFixed(1)}px 0`;
-    band.style.transform = outline ? `${stroke} translate(${outline.x}px, ${outline.y}px)` : stroke;
-    band.style.width = `${outline?.width ?? full}px`;
-    band.style.height = `${outline?.height ?? tall}px`;
-    band.style.clipPath = outline?.clip
-      ?? `inset(0 ${Math.max(0, full - end).toFixed(1)}px 0 ${start.toFixed(1)}px round ${(0.14 * em).toFixed(1)}px)`;
-    band.style.setProperty("--shade", shade);
-    band.style.maskImage = band.style.webkitMaskImage = mask;
-    band.style.maskSize = band.style.webkitMaskSize = size;
-    band.style.maskPosition = band.style.webkitMaskPosition = place;
-    // The tip rides just past the ink's edge, so a finished word ends with
-    // the tip after its last letter rather than on it.
+    setStyle(
+      band,
+      "transform",
+      outline
+        ? `${stroke} translate(${outline.x.toFixed(2)}px, ${outline.y.toFixed(2)}px)`
+        : stroke,
+    );
+    setStyle(band, "width", `${(outline?.width ?? full).toFixed(2)}px`);
+    setStyle(band, "height", `${(outline?.height ?? tall).toFixed(2)}px`);
+    setStyle(
+      band,
+      "clipPath",
+      outline?.clip ??
+        `inset(0 ${Math.max(0, full - end).toFixed(1)}px 0 ${start.toFixed(1)}px round ${(0.14 * em).toFixed(1)}px)`,
+    );
+    setStyle(band, "--shade", shade, true);
+    setStyle(band, "maskImage", mask);
+    setStyle(band, "webkitMaskImage", mask);
+    setStyle(band, "maskSize", size);
+    setStyle(band, "webkitMaskSize", size);
+    setStyle(band, "maskPosition", place);
+    setStyle(band, "webkitMaskPosition", place);
     const tipHeight = outline ? outline.tip.bottom - outline.tip.top : tall;
     const nibWidth = nib * (tipHeight / tall);
     const along = (outline?.tip.x ?? end) - nibWidth * (0.12 / 0.42);
-    tip.style.transform = `${stroke} translate(${along}px, ${outline?.tip.top ?? 0}px)`;
-    tip.style.width = `${nibWidth}px`;
-    tip.style.height = `${tipHeight}px`;
-    tip.style.setProperty(
-      "--tip-opacity",
-      `${Math.min(1, (opening + reveal) / nibWidth)}`,
+    setStyle(
+      tip,
+      "transform",
+      `${stroke} translate(${along.toFixed(2)}px, ${(outline?.tip.top ?? 0).toFixed(2)}px)`,
     );
-    // Only the row being drawn keeps its tip; a finished row's fades out
-    // as the pen moves on, rather than vanishing.
+    setStyle(tip, "width", `${nibWidth.toFixed(2)}px`);
+    setStyle(tip, "height", `${tipHeight.toFixed(2)}px`);
+    setStyle(
+      tip,
+      "--tip-opacity",
+      Math.min(1, (opening + reveal) / nibWidth).toFixed(3),
+      true,
+    );
     tip.classList.toggle("lifted", index !== shown.length - 1);
   });
 }
@@ -546,22 +607,44 @@ function paint(
  *  when the Highlighter is enabled midway through a song. */
 const queued = new Map<object, () => () => void>();
 let flushing = 0;
-function batched(key: object, read: () => () => void) {
-  queued.set(key, read);
-  if (flushing) return;
-  flushing = requestAnimationFrame(() => {
+let lastFlush = 0;
+let stopBatchWatch: (() => void) | undefined;
+
+function scheduleFlush() {
+  if (flushing || !queued.size || !windowShown()) return;
+  flushing = requestAnimationFrame((now) => {
     flushing = 0;
+    if (!windowShown()) return;
+    if (!frameDue(lastFlush, now)) {
+      scheduleFlush();
+      return;
+    }
+    lastFlush = now;
     const jobs = [...queued.values()];
     queued.clear();
     jobs.map((read) => read()).forEach((write) => write());
+    if (!queued.size) {
+      stopBatchWatch?.();
+      stopBatchWatch = undefined;
+    }
   });
+}
+
+function batched(key: object, read: () => () => void) {
+  queued.set(key, read);
+  if (!stopBatchWatch) stopBatchWatch = onWindowShown(scheduleFlush);
+  scheduleFlush();
 }
 
 function cancelBatched(key: object) {
   queued.delete(key);
-  if (flushing && !queued.size) {
-    cancelAnimationFrame(flushing);
-    flushing = 0;
+  if (!queued.size) {
+    if (flushing) {
+      cancelAnimationFrame(flushing);
+      flushing = 0;
+    }
+    stopBatchWatch?.();
+    stopBatchWatch = undefined;
   }
 }
 
@@ -661,21 +744,28 @@ export const HighlighterWords = memo(function HighlighterWords({
       if (floating || latest.current !== -Infinity) step();
     });
     observer.observe(element);
+    let writingInk = false;
     const moving = new MutationObserver(() => {
-      if (latest.current !== -Infinity) step();
+      if (!writingInk && latest.current !== -Infinity) step();
     });
     const spans = element.querySelectorAll<HTMLElement>(".highlighter-piece");
     const fills = new Float64Array(spans.length).fill(-1);
     fill.current = (position) => {
-      spans.forEach((span, index) => {
-        const piece = pieces[index];
-        const value = inkAt(piece, position, piece.sungEnd ?? piece.end_ms);
-        if (fills[index] === value) return;
-        fills[index] = value;
-        span.style.setProperty("--ink", `${value}`);
-        if (span.hasAttribute("data-sync-layer"))
-          span.style.setProperty("--sync-ink", `${(value * 100).toFixed(2)}%`);
-      });
+      writingInk = true;
+      try {
+        spans.forEach((span, index) => {
+          const piece = pieces[index];
+          const value = inkAt(piece, position, piece.sungEnd ?? piece.end_ms);
+          if (fills[index] === value) return;
+          fills[index] = value;
+          span.style.setProperty("--ink", `${value}`);
+          span.toggleAttribute("data-inked", value >= 1);
+          if (span.hasAttribute("data-sync-layer"))
+            span.style.setProperty("--sync-ink", `${(value * 100).toFixed(2)}%`);
+        });
+      } finally {
+        writingInk = false;
+      }
     };
     for (const piece of spans) {
       moving.observe(piece, { attributes: true, attributeFilter: ["style"] });

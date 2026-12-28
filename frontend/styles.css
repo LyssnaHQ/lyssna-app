@@ -4354,6 +4354,7 @@ small {
   transition: none;
 }
 .lyric-wait i {
+  position: relative;
   display: block;
   width: var(--dot-size);
   height: var(--dot-size);
@@ -4363,9 +4364,16 @@ small {
   opacity: var(--dot-opacity);
   transform: translateY(calc(var(--dot-lift) * var(--dot-lyric-size) * -1))
     scale(var(--dot-scale));
-  /* A compact halo follows the fork's text-shadow rather than a wide bloom. */
-  box-shadow: 0 0 calc(4px + var(--dot-glow) * 6px)
-    rgb(255 255 255 / calc(var(--dot-glow) * 0.9));
+}
+.lyric-wait i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 10px rgb(255 255 255 / 0.9);
+  opacity: var(--dot-glow);
+  transform: scale(calc(0.85 + var(--dot-glow) * 0.15));
+  pointer-events: none;
 }
 .reduce-motion .lyric-wait i {
   animation: none;
@@ -8803,7 +8811,7 @@ button.contributor-avatar {
 .lyric-line.active .highlighter-piece {
   -webkit-text-fill-color: light-dark(#000, #fff);
 }
-.lyric-line.active .highlighter-piece[style*="--ink: 1"] {
+.lyric-line.active .highlighter-piece[data-inked] {
   -webkit-text-fill-color: color-mix(
     in srgb,
     light-dark(#000, #fff) 90%,
@@ -8831,11 +8839,9 @@ button.contributor-avatar {
   transform-origin: 0 0;
 }
 .highlighter-stroke {
-  /* How dark the ink has turned (set per row), fine grain, then the ink. */
   background:
     var(--shade, none),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.1 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23g)'/%3E%3C/svg%3E")
-      0 0 / 140px 140px,
+    var(--highlighter-grain, none) 0 0 / 140px 140px,
     var(--highlighter-ink);
   /* Felt lays a little more ink along the top and bottom edges. */
   box-shadow:
