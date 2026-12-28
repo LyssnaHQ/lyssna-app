@@ -3,6 +3,8 @@ import { canvasHeld, offerCanvas, useCanvasFrame } from "./canvas-frame";
 import { IS_MAC } from "./platform";
 import { useCanvasSource } from "./canvas-source";
 import { frameDue } from "./frame-cap";
+import { SLIDE_END } from "./layout-transition";
+import { onWindowShown, windowShown } from "./volume-duck";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
 
 const AMBIENT_WIDTH = 80;
@@ -127,8 +129,12 @@ function LyricsCanvasVideo({
   useEffect(() => {
     const element = video.current;
     if (!element || !src) return;
-    if (playing && !held) void element.play().catch(() => {});
-    else element.pause();
+    const sync = () => {
+      if (playing && !held && windowShown()) void element.play().catch(() => {});
+      else element.pause();
+    };
+    sync();
+    return onWindowShown(sync);
   }, [playing, src, held]);
   useEffect(() => {
     const element = video.current;
@@ -177,10 +183,37 @@ function paintBackdrop(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
   });
   if (!context) return;
   let frame = 0;
+  let videoFrame = 0;
   let last = 0;
   let lastTime = -1;
   let primed = false;
+  type VideoWithCallback = HTMLVideoElement & {
+    requestVideoFrameCallback?: (cb: (now: number) => void) => number;
+    cancelVideoFrameCallback?: (id: number) => void;
+  };
+  const vfc = video as VideoWithCallback;
+  const cancelScheduled = () => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    if (videoFrame && vfc.cancelVideoFrameCallback) {
+      vfc.cancelVideoFrameCallback(videoFrame);
+      videoFrame = 0;
+    }
+  };
+  const schedule = () => {
+    if (!video.isConnected || video.paused || video.ended || !windowShown())
+      return;
+    if (vfc.requestVideoFrameCallback) {
+      videoFrame = vfc.requestVideoFrameCallback((now) => {
+        videoFrame = 0;
+        draw(now);
+      });
+    } else {
+      frame = requestAnimationFrame(draw);
+    }
+  };
   const draw = (now: number) => {
+    frame = 0;
     if (
       (!primed ||
         (now - last >= AMBIENT_INTERVAL_MS &&
@@ -189,7 +222,7 @@ function paintBackdrop(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
       video.readyState >= 2 &&
       video.videoWidth > 0 &&
       video.videoHeight > 0 &&
-      !document.hidden
+      windowShown()
     ) {
       last = now;
       lastTime = video.currentTime;
@@ -200,8 +233,6 @@ function paintBackdrop(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
         ) * 1.3;
       const width = video.videoWidth * scale;
       const height = video.videoHeight * scale;
-      if (!IS_MAC) context.filter = AMBIENT_FILTER;
-      // Blending frames softens changes in colour across cuts.
       context.globalAlpha = primed ? 0.3 : 1;
       context.drawImage(
         video,
@@ -213,14 +244,15 @@ function paintBackdrop(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
       if (!primed) canvas.dataset.painted = "";
       primed = true;
     }
-    if (video.isConnected && !video.paused && !video.ended)
-      frame = requestAnimationFrame(draw);
+    schedule();
   };
   const start = () => {
-    cancelAnimationFrame(frame);
+    cancelScheduled();
+    if (!windowShown()) return;
     frame = requestAnimationFrame(draw);
   };
   const resize = () => {
+    if (canvas.closest(".workspace[data-sliding]")) return;
     const height = Math.max(
       1,
       Math.round(
@@ -230,24 +262,27 @@ function paintBackdrop(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
     if (canvas.width === AMBIENT_WIDTH && canvas.height === height) return;
     canvas.width = AMBIENT_WIDTH;
     canvas.height = height;
-    // Resizing clears the canvas. Redraw even if playback is paused.
+    if (!IS_MAC) context.filter = AMBIENT_FILTER;
     primed = false;
     delete canvas.dataset.painted;
-    cancelAnimationFrame(frame);
+    cancelScheduled();
     draw(performance.now());
   };
+  if (!IS_MAC) context.filter = AMBIENT_FILTER;
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
+  window.addEventListener(SLIDE_END, resize);
   const videoEvents = ["playing", "loadeddata", "seeked"];
   for (const event of videoEvents) video.addEventListener(event, start);
-  document.addEventListener("visibilitychange", start);
+  const stopShown = onWindowShown(start);
   resize();
   start();
   return () => {
-    cancelAnimationFrame(frame);
+    cancelScheduled();
     observer.disconnect();
+    window.removeEventListener(SLIDE_END, resize);
     for (const event of videoEvents) video.removeEventListener(event, start);
-    document.removeEventListener("visibilitychange", start);
+    stopShown();
     delete canvas.dataset.painted;
   };
 }

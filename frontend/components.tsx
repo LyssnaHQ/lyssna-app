@@ -269,6 +269,7 @@ import { Ambience } from "./ambience";
 import { LyricsVisualiser } from "./lyrics-visualiser";
 import { SeasonalEffects } from "./seasonal-effects";
 import { seasonalSettings, useWinter } from "./new-year";
+import { onWindowShown, windowShown } from "./volume-duck";
 import type { VisualiserFrame } from "./visualiser-frame";
 export { Ambience };
 
@@ -285,7 +286,7 @@ export function MotionVideo({ url }: { url: string }) {
     element.src = url;
     let visible = false;
     const update = () => {
-      if (visible && !document.hidden) void element.play().catch(() => {});
+      if (visible && windowShown()) void element.play().catch(() => {});
       else element.pause();
     };
     const observer = new IntersectionObserver((entries) => {
@@ -293,10 +294,10 @@ export function MotionVideo({ url }: { url: string }) {
       update();
     });
     observer.observe(element);
-    document.addEventListener("visibilitychange", update);
+    const stopShown = onWindowShown(update);
     return () => {
       observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
+      stopShown();
       element.pause();
       element.removeAttribute("src");
       element.load();
@@ -3770,7 +3771,7 @@ function CanvasArtwork({
     if (!element || !src) return;
     let visible = true;
     const update = () => {
-      if (playing && visible && !document.hidden && !reduceMotion)
+      if (playing && visible && windowShown() && !reduceMotion)
         void element.play().catch(() => {});
       else element.pause();
     };
@@ -3781,11 +3782,11 @@ function CanvasArtwork({
       update();
     });
     observer.observe(element);
-    document.addEventListener("visibilitychange", update);
+    const stopShown = onWindowShown(update);
     update();
     return () => {
       observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
+      stopShown();
       element.pause();
     };
   }, [src, playing, reduceMotion]);

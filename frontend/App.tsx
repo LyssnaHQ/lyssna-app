@@ -4401,14 +4401,15 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       }}
     >
       {state.settings.liquid_glass && <GlassRefractionFilter />}
-      {state.settings.liquid_glass && (
-        <GlassBackdrop
-          track={state.playback.item}
-          playing={state.playback.is_playing}
-          reduceMotion={state.settings.reduce_motion}
-          animatedCovers={state.settings.animated_covers !== false}
-        />
-      )}
+      {state.settings.liquid_glass &&
+        !(immersive && center === "lyrics" && state.playback.item) && (
+          <GlassBackdrop
+            track={state.playback.item}
+            playing={state.playback.is_playing}
+            reduceMotion={state.settings.reduce_motion}
+            animatedCovers={state.settings.animated_covers !== false}
+          />
+        )}
       <header
         className={`topbar ${sessionScreen(state) === "client" ? "" : "signed-out"}`}
         // Empty top-bar space moves the window, but only once the pointer
