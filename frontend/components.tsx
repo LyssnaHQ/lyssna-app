@@ -1602,9 +1602,6 @@ export function LyricsDisplay({
     }
     return list;
   }, [lyrics, songVoices, song]);
-  const lyricTimeRef = useRef(lyricTime);
-  lyricTimeRef.current = lyricTime;
-  const voiceFadeDep = voiceFadeClock ? 0 : lyricTime;
   useLayoutEffect(() => {
     if (!voiceFades || !voicedLines.length) return;
     const painted = new Set<HTMLElement>();
@@ -1619,7 +1616,7 @@ export function LyricsDisplay({
         return;
       }
       last = now;
-      const time = voiceFadeClock?.() ?? lyricTimeRef.current;
+      const time = voiceFadeClock?.() ?? lyricTime;
       let pending = false;
       const seen = new Set<HTMLElement>();
       for (let i = 0; i < voicedLines.length; i++) {
@@ -1660,7 +1657,7 @@ export function LyricsDisplay({
       cancelAnimationFrame(frame);
       for (const main of painted) main.style.removeProperty("--voice-presence");
     };
-  }, [voiceFades, voiceFadeClock, voiceFadeDep, voicedLines]);
+  }, [voiceFades, voiceFadeClock, lyricTime, voicedLines]);
   const scrollingWriters = useRef<HTMLDivElement>(null);
   const writersScroll = footerMode === "no_writers" && writerNames.length > 0;
   useLayoutEffect(() => {
@@ -2606,22 +2603,6 @@ function DJLyricsPage({
       onMouseMove={wakeTools}
       onKeyDownCapture={wakeTools}
       onMouseLeave={sleepTools}
-      onFocus={(event) => {
-        const el = page.current;
-        if (!el) return;
-        const target = event.target as HTMLElement | null;
-        if (target?.matches?.(":focus-visible")) {
-          el.setAttribute("data-focus-awake", "");
-        }
-      }}
-      onBlur={(event) => {
-        const el = page.current;
-        if (!el) return;
-        const next = event.relatedTarget as HTMLElement | null;
-        if (!next || !el.contains(next) || !next.matches?.(":focus-visible")) {
-          el.removeAttribute("data-focus-awake");
-        }
-      }}
     >
       {children}
       <Ambience
@@ -3461,22 +3442,6 @@ function SongLyricsPage({
       onMouseMove={wakeTools}
       onKeyDownCapture={wakeTools}
       onMouseLeave={sleepTools}
-      onFocus={(event) => {
-        const el = page.current;
-        if (!el) return;
-        const target = event.target as HTMLElement | null;
-        if (target?.matches?.(":focus-visible")) {
-          el.setAttribute("data-focus-awake", "");
-        }
-      }}
-      onBlur={(event) => {
-        const el = page.current;
-        if (!el) return;
-        const next = event.relatedTarget as HTMLElement | null;
-        if (!next || !el.contains(next) || !next.matches?.(":focus-visible")) {
-          el.removeAttribute("data-focus-awake");
-        }
-      }}
     >
       {(!immersive || canvas || narrow || state.settings.lyrics_hide_artwork) &&
         children}

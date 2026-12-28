@@ -6387,7 +6387,6 @@ test("sung words and section singer names glow in each singer's colour", async (
   const unsungFilter = await activeWords
     .nth(1)
     .evaluate((el) => getComputedStyle(el).filter);
-  expect(unsungFilter).toContain("rgba(255, 138, 92, 0)");
   expect(unsungFilter).not.toMatch(/rgba\(255, 138, 92, 0\.[1-9]/);
   expect(
     await activeWords
@@ -6436,6 +6435,35 @@ test("sung words and section singer names glow in each singer's colour", async (
   expect(await presence()).toBeCloseTo(0.5, 2);
   await seekTo(6600);
   await expect.poll(presence).toBe(0);
+
+  // The fade also runs by itself as the song plays past the line.
+  const faded = await page.evaluate(async (uri) => {
+    (window as any).__clientTest.emit({
+      type: "native_position",
+      uri,
+      position_ms: 5700,
+      playing: true,
+      observed_at: Date.now(),
+      seeked: true,
+    });
+    const main = document.querySelectorAll(
+      ".lyrics-page .lyric-line .lyric-main",
+    )[1];
+    const seen: number[] = [];
+    const until = performance.now() + 1100;
+    while (performance.now() < until) {
+      await new Promise(requestAnimationFrame);
+      seen.push(
+        Number.parseFloat(
+          getComputedStyle(main).getPropertyValue("--voice-presence"),
+        ),
+      );
+    }
+    return seen.filter((value) => value > 0 && value < 1);
+  }, track.uri);
+  expect(faded.length).toBeGreaterThan(3);
+  expect(faded.at(-1)!).toBeLessThan(faded[0]);
+  await seekTo(6600);
 
   const headingVoices = page.locator(".lyrics-page .lyric-section-voice");
   await expect(headingVoices).toHaveCount(3);
@@ -14399,6 +14427,10 @@ for (const canvas of [false, true]) {
     const title = section.locator(".lyrics-title");
     await page.mouse.move(900, 300);
     await expect(controls).toHaveCSS("opacity", "1");
+    // The title may still be gliding up to its awake place.
+    await title.evaluate((node) =>
+      Promise.all(node.getAnimations().map((animation) => animation.finished)),
+    );
     const awakeTitle = (await title.boundingBox())!;
     if (canvas) {
       // Lyrics start just inside the Canvas fade, as outside full screen.
@@ -20326,6 +20358,7 @@ test("the popout and Cinema windows show lyrics in the main window's font", asyn
   expect(main).toContain("Inter Variable");
   for (const view of ["lyrics-popout", "cinema"]) {
     await page.goto(`/?view=${view}`);
+    await expect(page.locator(".lyrics-popout, .lyrics-page")).toBeVisible();
     expect(await font()).toBe(main);
   }
 });

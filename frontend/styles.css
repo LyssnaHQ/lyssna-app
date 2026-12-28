@@ -8399,7 +8399,7 @@ button.contributor-avatar {
   translate: var(--clock-shift, 0) calc(-1 * var(--lyrics-dock-lift, 0px));
   transition: translate 350ms cubic-bezier(0.2, 0.7, 0.25, 1) 200ms;
 }
-.immersive .lyrics-page:is([data-tools="awake"], [data-seeking="true"], [data-focus-awake]) .new-year-countdown[data-dock="canvas"] {
+.immersive .lyrics-page:is([data-tools="awake"], [data-seeking="true"], :has(:focus-visible)) .new-year-countdown[data-dock="canvas"] {
   transition: translate 220ms cubic-bezier(0.2, 0.7, 0.25, 1);
 }
 .new-year-countdown[data-dock="cover"] {
@@ -8729,10 +8729,10 @@ button.contributor-avatar {
   mask-image: linear-gradient(
     var(--canvas-direction),
     transparent calc(var(--canvas-width) - 8%),
-    #0002 calc(var(--canvas-width) - 4%),
-    #0008 calc(var(--canvas-width) - 1%),
-    #000d calc(var(--canvas-width) + 2%),
-    #000 calc(var(--canvas-width) + 6%)
+    #0002 calc(var(--canvas-width) - 5%),
+    #0008 calc(var(--canvas-width) - 2%),
+    #000d calc(var(--canvas-width) + 1%),
+    #000 calc(var(--canvas-width) + 5%)
   );
 }
 /* An instrumental's Canvas fades out over its outer 38% on each side. The
@@ -8750,6 +8750,27 @@ button.contributor-avatar {
     #0008 calc(var(--edge) + var(--canvas-width) * 0.86),
     #000 calc(var(--edge) + var(--canvas-width) * 0.96)
   );
+}
+.canvas-lyrics:not(.narrow, .no-artwork) > .lyrics-visualiser + .lyrics-album::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: calc(var(--canvas-width) + 3%);
+  height: 46%;
+  z-index: -1;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  mask-image: linear-gradient(var(--canvas-direction), #000 72%, transparent);
+}
+.canvas-lyrics.artwork-right .lyrics-visualiser + .lyrics-album::before {
+  left: auto;
+  right: 0;
+}
+.canvas-lyrics.instrumental .lyrics-visualiser + .lyrics-album::before {
+  width: var(--canvas-width);
+  left: calc((100% - var(--canvas-width)) / 2);
+  mask-image: linear-gradient(to right, transparent, #000 30% 70%, transparent);
 }
 .canvas-lyrics:is(.lyrics-outro, .ytm-fullscreen-video) > .lyrics-visualiser,
 .immersive .canvas-lyrics.video-background > .lyrics-visualiser {
