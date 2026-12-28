@@ -456,7 +456,6 @@ function trailCurve(
   b: TrailPose,
   fraction: number,
   dt?: number,
-  trim = 0,
 ) {
   const start = a.exit,
     end = b.entry;
@@ -480,7 +479,7 @@ function trailCurve(
     return cubicCommand(start, first, second, end, fraction);
   }
   const trail = (link.trail ??= new GravityLinkTrail());
-  return trail.draw(start, first, second, end, out, into, dt, fraction, trim);
+  return trail.draw(start, first, second, end, out, into, dt, fraction);
 }
 
 const TRAIL_DELAY_MS = 2280;
@@ -512,12 +511,11 @@ function paintPass(
   geometry: string,
   width: number,
   trim: number,
-  useDash: boolean,
 ) {
   let path = link.path;
   if (!path) {
     path = sheet.ownerDocument.createElementNS(SVG, "path");
-    if (useDash) path.setAttribute("pathLength", "1");
+    path.setAttribute("pathLength", "1");
     sheet.append(path);
     link.path = path;
   }
@@ -527,16 +525,11 @@ function paintPass(
   }
   const size = `${width.toFixed(1)}px`;
   if (path.style.strokeWidth !== size) path.style.strokeWidth = size;
-  if (useDash) {
-    const dash = trim > 0 ? `${(1 - trim).toFixed(4)} 2` : "none";
-    const offset = trim > 0 ? (-trim).toFixed(4) : "0";
-    if (link.dash !== dash || link.offset !== offset) {
-      path.style.strokeDasharray = link.dash = dash;
-      path.style.strokeDashoffset = link.offset = offset;
-    }
-  } else if (link.dash && link.dash !== "none") {
-    path.style.strokeDasharray = link.dash = "none";
-    path.style.strokeDashoffset = link.offset = "0";
+  const dash = trim > 0 ? `${(1 - trim).toFixed(4)} 2` : "none";
+  const offset = trim > 0 ? (-trim).toFixed(4) : "0";
+  if (link.dash !== dash || link.offset !== offset) {
+    path.style.strokeDasharray = link.dash = dash;
+    path.style.strokeDashoffset = link.offset = offset;
   }
 }
 
@@ -609,15 +602,9 @@ function drawLinks(
       const b = pose(link.to.key)!;
       const midpoint = interpolatePoint(a.entry, a.exit, 0.5);
       const curveFrac = Math.min(1, reveal / link.wordAt);
-      let geometry = "";
-      const directTrim = dt !== undefined;
-      if (directTrim && trim > 0) {
-        geometry = trailCurve(link, a, b, curveFrac, dt, trim);
-      } else {
-        geometry = `M${coordinates(midpoint)}L${coordinates(a.exit)}`;
-        geometry += trailCurve(link, a, b, curveFrac, dt, 0);
-      }
-      if (reveal >= link.wordAt && geometry) {
+      let geometry = `M${coordinates(midpoint)}L${coordinates(a.exit)}`;
+      geometry += trailCurve(link, a, b, curveFrac, dt);
+      if (reveal >= link.wordAt) {
         const throughWord = (reveal - link.wordAt) / (1 - link.wordAt);
         const joinsNext = index + 1 < run.length;
         const tip = interpolatePoint(
@@ -627,15 +614,7 @@ function drawLinks(
         );
         geometry += `L${coordinates(tip)}`;
       }
-      if (!geometry) continue;
-      paintPass(
-        sheet,
-        link,
-        geometry,
-        Math.min(a.band, b.band) * width,
-        trim,
-        !directTrim,
-      );
+      paintPass(sheet, link, geometry, Math.min(a.band, b.band) * width, trim);
       drawn.set(link.from.key, link);
     }
   }
@@ -917,6 +896,7 @@ export function SpaceGravityLyrics({
     let frame = 0,
       renderFrame = 0,
       last = frameWindow.performance.now(),
+      fieldAt = 0,
       fieldDirty = true,
       slideMeasureUntil = 0,
       field: GravityField | undefined,
@@ -969,8 +949,10 @@ export function SpaceGravityLyrics({
         !field ||
         canvas !== lastCanvas ||
         fieldDirty ||
+        now - fieldAt > 1000 ||
         now < slideMeasureUntil
       ) {
+        fieldAt = now;
         fieldDirty = false;
         measured = true;
         lastCanvas = canvas;
