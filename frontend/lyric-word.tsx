@@ -40,6 +40,9 @@ export function animatedLetters(
   return !joinsLetters(text) && isEmphasis(word, text) ? Array.from(text) : [];
 }
 
+/** Letters past which one timed piece, such as a whole phrase, may wrap. */
+const LONG_CHUNK = 20;
+
 /** Shared static text; LyricAnimator drives its syllables and held letters. */
 export const LyricWord = memo(function LyricWord({
   words,
@@ -88,7 +91,7 @@ export const LyricWord = memo(function LyricWord({
           return (
             <span
               key={part}
-              className={`lyric-syllable ${letters.length ? "emphasis" : ""} ${joined}${word.sung_by ? ` sung-${word.sung_by}` : ""}`}
+              className={`lyric-syllable ${letters.length ? "emphasis" : ""} ${joined}${text.length > LONG_CHUNK ? " long-chunk" : ""}${word.sung_by ? ` sung-${word.sung_by}` : ""}`}
               style={
                 voiceRgb ? ({ "--voice-rgb": voiceRgb } as CSSProperties) : undefined
               }

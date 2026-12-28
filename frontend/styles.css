@@ -4064,6 +4064,12 @@ small {
   white-space: pre;
   transform-origin: center 75%;
 }
+/* Only these may break: at fractional scales a shorter one could drop its
+   last letter onto a second line. */
+.lyric-syllable.long-chunk {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .lyric-line.active .lyric-syllable {
   translate: 0 0.01em;
 }
