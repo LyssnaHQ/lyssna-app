@@ -6,7 +6,7 @@ import "@fontsource-variable/inter/opsz.css";
 import "./metropolis.css";
 import "./vazirmatn.css";
 import { createRoot } from "react-dom/client";
-import "./fullscreen-lyrics.css";
+import "./all-styles";
 import { installOverlayScrollbars } from "./overlay-scrollbar";
 import { startDataReset } from "./settings-reset";
 
