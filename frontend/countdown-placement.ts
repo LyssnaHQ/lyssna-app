@@ -93,6 +93,16 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
         bottom: pageH - coverBottom + width * 0.05,
         size,
       });
+      // Controls that always show hold the cover's foot, so sit above them.
+      const held = page.querySelector<HTMLElement>(
+        page.dataset.alwaysShow === "time"
+          ? ".lyrics-media .lyrics-glass-seek"
+          : ".lyrics-media .lyrics-fullscreen-buttons",
+      );
+      const heldTop = held?.offsetWidth
+        ? (cover.bottom - held.getBoundingClientRect().top) / zoom
+        : 0;
+      set({ lift: Math.max(0, heldTop) });
       mark("compact");
       mark("dock", "cover");
       const below = album.offsetTop + album.offsetHeight;
@@ -122,7 +132,7 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
       schedule();
     }
     const changes = new MutationObserver(observe);
-    changes.observe(page, { attributes: true, attributeFilter: ["class"] });
+    changes.observe(page, { attributes: true, attributeFilter: ["class", "data-always-show"] });
     const album = page.querySelector(".lyrics-album");
     if (album) changes.observe(album, { childList: true, subtree: true });
     window.addEventListener(SLIDE_END, schedule);

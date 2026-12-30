@@ -8510,13 +8510,17 @@ button.contributor-avatar {
 [data-dock="cover"] > .new-year-clock {
   margin-left: 0;
 }
+.immersive
+  .lyrics-page[data-always-show]
+  > .new-year-countdown[data-dock="cover"] {
+  translate: 0 calc(-1 * var(--clock-lift));
+}
 /* The full screen controls take the cover's foot, so the clock waits under
    the title until they hide. */
 .immersive
   .lyrics-page:is(
     [data-tools="awake"],
     [data-seeking="true"],
-    [data-always-show],
     :has(:focus-visible)
   )
   > .new-year-countdown[data-dock="cover"] {
@@ -8557,11 +8561,13 @@ button.contributor-avatar {
   border-radius: 8px;
   background: linear-gradient(transparent 38%, light-dark(#fffc, #000c) 88%);
 }
+.immersive .lyrics-page[data-always-show] > .new-year-shade[data-dock="cover"] {
+  background: linear-gradient(transparent 20%, light-dark(#fffc, #000c) 72%);
+}
 .immersive
   .lyrics-page:is(
     [data-tools="awake"],
     [data-seeking="true"],
-    [data-always-show],
     :has(:focus-visible)
   )
   > .new-year-shade[data-dock="cover"],
