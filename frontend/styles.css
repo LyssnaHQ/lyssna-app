@@ -8475,19 +8475,27 @@ button.contributor-avatar {
 [data-dock="canvas"]:not(:has(> .new-year-clock)) > .new-year-next {
   grid-area: 3 / 1 / auto / -1;
 }
-/* An instrumental's Canvas is centred, so its clock stacks up the middle. */
+/* An instrumental's Canvas is centred, so its clock is too: the time over its
+   line, with the year and the next cities sharing one row. */
 .instrumental > .new-year-countdown[data-dock="canvas"] {
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(var(--clock-size) * 0.24) 1em;
   font-size: max(12px, calc(var(--clock-size) * 0.29));
 }
-.instrumental > .new-year-countdown[data-dock="canvas"] > * {
-  grid-area: auto;
-  align-self: auto;
+.instrumental > [data-dock="canvas"] > .new-year-clock {
+  justify-content: center;
+  width: 100%;
   margin-left: 0;
 }
 .instrumental > [data-dock="canvas"] > .new-year-world {
   width: calc(var(--clock-size) * 4.55);
+  margin-inline: calc(50% - var(--clock-size) * 2.275);
+}
+.instrumental > [data-dock="canvas"] > :is(.new-year-label, .new-year-next) {
+  order: 1;
+  align-self: center;
 }
 /* The toolbar shares that corner, so the clock steps below it. */
 :is(.immersive .lyrics-page, .lyrics-page:not(.toolbar-bottom)):is(
@@ -8576,6 +8584,7 @@ button.contributor-avatar {
 }
 .instrumental > .new-year-shade[data-dock="canvas"] {
   width: 100%;
+  height: max(22%, 150px);
   mask-image: linear-gradient(to right, transparent 15%, #000 40% 60%, transparent 85%);
 }
 .new-year-shade[data-dock="cover"] {

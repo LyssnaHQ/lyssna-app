@@ -77,7 +77,7 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
           width,
           top: Math.min(48, Math.max(20, edge)),
           size: centred
-            ? Math.min(pageW * 0.06, pageH * 0.08, 92)
+            ? Math.min(pageW * 0.045, pageH * 0.055, 64)
             : compact
               ? Math.min(44, width / 8)
               : width / 11,
