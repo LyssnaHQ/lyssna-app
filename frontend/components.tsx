@@ -3538,8 +3538,7 @@ function SongLyricsPage({
       onKeyDownCapture={wakeTools}
       onMouseLeave={sleepTools}
     >
-      {(!immersive || canvas || narrow || state.settings.lyrics_hide_artwork) &&
-        children}
+      {children}
       {(background === "animated" || background === "static") && (
         <Ambience
           track={track}
@@ -3625,10 +3624,6 @@ function SongLyricsPage({
                   motion={motion}
                   onClick={() => onAlbum(track.album)}
                 />
-                {immersive &&
-                  !narrow &&
-                  !state.settings.lyrics_hide_artwork &&
-                  children}
                 {!narrow &&
                   !state.settings.lyrics_hide_artwork &&
                   fullscreenControls}

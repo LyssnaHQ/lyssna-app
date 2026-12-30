@@ -47,8 +47,6 @@
   :is(.lyrics-fullscreen-controls, .lyrics-toolbar) {
   pointer-events: auto;
 }
-/* Full screen moves the toolbar into the artwork, out of reach of the
-   page's direct-child wake rule, so it shows here with the controls. */
 .immersive
   .lyrics-page:is(
     [data-tools="awake"],
@@ -133,16 +131,6 @@
   );
   opacity: var(--lyrics-controls-opacity);
   transition: opacity 250ms ease;
-}
-.immersive .lyrics-media > .lyrics-toolbar {
-  top: 4cqw;
-  left: 50%;
-  right: auto;
-  translate: -50% 0;
-  justify-content: center;
-  flex-wrap: wrap;
-  width: max-content;
-  max-width: calc(100% - 32px);
 }
 .immersive .lyrics-media .lyrics-fullscreen-controls {
   position: absolute;
