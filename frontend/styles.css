@@ -8454,9 +8454,20 @@ button.contributor-avatar {
   align-self: start;
 }
 [data-dock="canvas"] > .new-year-next {
+  display: contents;
+}
+[data-dock="canvas"] > .new-year-next > time {
+  grid-area: 1 / 2;
+  align-self: start;
+  justify-self: end;
+}
+[data-dock="canvas"] > .new-year-next > .new-year-cities {
   grid-area: 1 / 2;
   align-self: end;
-  gap: 0.6em;
+  justify-content: space-between;
+  width: 100%;
+  /* Flags are taller than capitals: this sets the names on the digits' line. */
+  margin-bottom: -0.086em;
 }
 [data-dock="canvas"] > .new-year-world {
   grid-area: 2 / 1 / auto / -1;
@@ -8465,14 +8476,19 @@ button.contributor-avatar {
 [data-dock="canvas"][data-compact] {
   font-size: 12px;
 }
-[data-dock="canvas"][data-compact] > .new-year-next {
+[data-dock="canvas"][data-compact] > .new-year-next > .new-year-cities {
   grid-area: 3 / 1 / auto / -1;
+}
+/* Too little room beside the digits for both on one line. */
+[data-dock="canvas"][data-compact="tight"] > .new-year-next > time {
+  align-self: end;
+  justify-self: start;
 }
 /* The last cities have no time left to count to. */
 [data-dock="canvas"]:not(:has(> .new-year-clock)) > .new-year-label {
   grid-area: 1 / 1 / auto / -1;
 }
-[data-dock="canvas"]:not(:has(> .new-year-clock)) > .new-year-next {
+[data-dock="canvas"]:not(:has(> .new-year-clock)) > .new-year-next > .new-year-cities {
   grid-area: 3 / 1 / auto / -1;
 }
 /* An instrumental's Canvas is centred, so its clock is too: the time over its
@@ -8496,6 +8512,14 @@ button.contributor-avatar {
 .instrumental > [data-dock="canvas"] > :is(.new-year-label, .new-year-next) {
   order: 1;
   align-self: center;
+}
+.instrumental > [data-dock="canvas"] > .new-year-next {
+  display: flex;
+}
+.instrumental > [data-dock="canvas"] > .new-year-next > * {
+  align-self: center;
+  width: auto;
+  margin-bottom: 0;
 }
 /* The toolbar shares that corner, so the clock steps below it. */
 :is(.immersive .lyrics-page, .lyrics-page:not(.toolbar-bottom)):is(
@@ -8736,6 +8760,11 @@ button.contributor-avatar {
   align-items: center;
   gap: 0.75em;
   max-width: 100%;
+}
+.new-year-cities {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
 }
 .new-year-place {
   display: inline-flex;

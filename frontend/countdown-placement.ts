@@ -35,11 +35,7 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
       const art = page.querySelector<HTMLElement>(
         canvas ? ".lyrics-canvas-cover" : ".lyrics-media > .cover",
       );
-      if (
-        !album ||
-        !art?.offsetWidth ||
-        page.matches(".narrow, .no-artwork")
-      ) {
+      if (!album || !art?.offsetWidth || page.matches(".narrow, .no-artwork")) {
         mark("dock");
         return;
       }
@@ -82,7 +78,10 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
               ? Math.min(44, width / 8)
               : width / 11,
         });
-        mark("compact", compact && !centred ? "" : undefined);
+        mark(
+          "compact",
+          compact && !centred ? (width < 370 ? "tight" : "") : undefined,
+        );
         mark("dock", "canvas");
         return;
       }
