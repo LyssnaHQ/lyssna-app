@@ -13151,6 +13151,80 @@ test("closing and opening Now playing resizes the page as it slides", async ({
   await expect(panel).toHaveCount(1);
 });
 
+test("closing and opening Now playing keeps the current lyric in place", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.evaluate((uri) => {
+    const host = (window as any).__clientTest;
+    host.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "LRCLIB",
+        synced: true,
+        instrumental: false,
+        lines: Array.from({ length: 40 }, (_, at) => ({
+          text: "Every word of this long line wraps somewhere else when the page gets wider",
+          start_ms: at * 3000,
+          end_ms: at * 3000 + 3000,
+          translation: "",
+          romanization: "",
+          background: false,
+          opposite: false,
+          words: [],
+        })),
+      },
+    });
+    host.emit({
+      type: "native_position",
+      uri,
+      position_ms: 61000,
+      playing: false,
+      observed_at: Date.now(),
+    });
+  }, track.uri);
+  await expect(page.locator(".lyrics-page .lyric-line.active")).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  const slide = () =>
+    page.evaluate(async () => {
+      const line = document.querySelector<HTMLElement>(
+        ".lyrics-page .lyric-line.active",
+      )!;
+      const centre = () => {
+        const box = line.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      const start = centre(),
+        height = line.offsetHeight;
+      let furthest = 0,
+        rewrapped = false;
+      document
+        .querySelector<HTMLElement>('.player-bar [title="Now playing"]')!
+        .click();
+      const until = performance.now() + 1200;
+      while (performance.now() < until) {
+        await new Promise(requestAnimationFrame);
+        // After this frame's layout and resize callbacks.
+        await new Promise((done) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = done;
+          channel.port2.postMessage(0);
+        });
+        furthest = Math.max(furthest, Math.abs(centre() - start));
+        rewrapped ||= line.offsetHeight !== height;
+      }
+      return { furthest, rewrapped };
+    });
+  for (let toggle = 0; toggle < 2; toggle++) {
+    const { furthest, rewrapped } = await slide();
+    expect(rewrapped).toBe(true);
+    expect(furthest).toBeLessThan(3);
+  }
+});
+
 test("lyrics toolbar icons animate their parts on hover", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await startClient(page);

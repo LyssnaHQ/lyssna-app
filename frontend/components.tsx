@@ -1335,6 +1335,8 @@ export function LyricsDisplay({
         noteHeldRest(container, true);
       }
     };
+    let fitted = container.clientWidth,
+      aimed = NaN;
     const retarget = () => {
       const stacked = container
         .closest(".lyrics-page")
@@ -1463,6 +1465,10 @@ export function LyricsDisplay({
                 onPixelGrid(scroller.target - container.scrollTop),
         ),
       );
+      const rewrapped = container.clientWidth !== fitted;
+      const shift = scroller.target - aimed;
+      fitted = container.clientWidth;
+      aimed = scroller.target;
       if (!following) {
         scroller.velocity = 0;
         restScroll(container);
@@ -1471,8 +1477,17 @@ export function LyricsDisplay({
         );
         return;
       }
+      // Opening a side panel rewraps the lyrics. The current line stays where
+      // it is on screen, and a scroll already under way carries on from there.
+      if (rewrapped && frame) {
+        scroller.position += shift;
+        scroller.shiftGlide(shift);
+        presentScroll(container, scroller.position);
+        return;
+      }
       if (
         reworded ||
+        rewrapped ||
         !placed.current ||
         (compact && settings.lyrics_compact_snap && jumped.current) ||
         performance.now() - placedAt.current < 400
