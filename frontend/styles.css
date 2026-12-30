@@ -8556,6 +8556,27 @@ button.contributor-avatar {
 [data-dock="cover"] > .new-year-clock {
   margin-left: 0;
 }
+/* The year and the next city's time sit at either end of the digits. */
+[data-dock="cover"]:has(> .new-year-next > time) {
+  grid-template-columns: repeat(2, calc(var(--clock-size) * 2.275));
+  column-gap: 0;
+  justify-content: center;
+}
+[data-dock="cover"]:has(> .new-year-next > time) > .new-year-label {
+  justify-self: start;
+}
+[data-dock="cover"]:has(> .new-year-next > time) > .new-year-next {
+  display: contents;
+}
+[data-dock="cover"] > .new-year-next > time {
+  grid-area: 1 / 2;
+  align-self: center;
+  justify-self: end;
+}
+[data-dock="cover"]:has(> .new-year-next > time) > :is(.new-year-clock, .new-year-world),
+[data-dock="cover"] > .new-year-next:has(> time) > .new-year-cities {
+  grid-column: 1 / -1;
+}
 /* The full screen controls take the cover's foot, so the clock waits under
    the title until they hide. */
 .immersive

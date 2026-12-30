@@ -65,9 +65,10 @@ export function Cities({ places }: { places: Place[] }) {
       };
       const text = parseFloat(style.fontSize);
       const digits = parseFloat(style.getPropertyValue("--clock-size")) || 34;
-      const centred = !!clock.closest(".instrumental");
+      const canvas = clock.dataset.dock === "canvas";
+      const centred = canvas && !!clock.closest(".instrumental");
       let next;
-      if (clock.dataset.dock === "canvas" && !centred) {
+      if (canvas && !centred) {
         const compact = "compact" in clock.dataset;
         next = fitCities(
           places,
@@ -78,10 +79,11 @@ export function Cities({ places }: { places: Place[] }) {
           measure,
         );
       } else {
-        const beside = [
-          row.nextElementSibling,
-          centred ? clock.querySelector(".new-year-label") : null,
-        ].reduce(
+        const beside = (
+          centred
+            ? [row.nextElementSibling, clock.querySelector(".new-year-label")]
+            : []
+        ).reduce(
           (sum, node) =>
             sum + (node instanceof HTMLElement ? node.offsetWidth + text : 0),
           0,
