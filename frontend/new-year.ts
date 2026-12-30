@@ -59,10 +59,11 @@ function gimmick(value: unknown): Gimmick | undefined {
 
 const HOUR = 3_600_000;
 
-/** When a season is on anywhere on Earth, from UTC+14 to UTC-12. */
-export function seasonSpan({ starts, ends }: Season) {
+/** The countdown opens with the listener's own last day of the year, a full
+ *  24 hours out, and runs until the season is over everywhere on Earth. */
+export function countdownSpan(ends: string, midnight: number) {
   return {
-    from: Date.parse(starts + "Z") - 14 * HOUR,
+    from: midnight - 24 * HOUR,
     until: Date.parse(ends + "Z") + 12 * HOUR,
   };
 }
@@ -253,7 +254,7 @@ export function useNewYear(enabled = true) {
   const [, update] = useState(0);
   const { from, until } =
     event?.fits && event.countdown_to
-      ? seasonSpan(event)
+      ? countdownSpan(event.ends, localGimmickTime(event.countdown_to))
       : { from: NaN, until: NaN };
   const now = Date.now();
   const on = from <= now && now < until;

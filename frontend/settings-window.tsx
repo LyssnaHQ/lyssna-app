@@ -2987,7 +2987,7 @@ export function SettingsWindow({
               "lyrics_new_year_countdown",
               seasonal.countdown,
               "New Year countdown",
-              "Count down to local midnight and follow the next cities until every time zone reaches New Year.",
+              "Count down the last 24 hours to local midnight, then follow the next cities until every time zone reaches New Year.",
               "seasonal clock",
             ),
             seasonalFlag(
