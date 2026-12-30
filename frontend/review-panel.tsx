@@ -56,6 +56,7 @@ import {
   type ReviewDraft,
   type ReviewOpen,
 } from "./review-editor";
+import { hasUnsentCorrections } from "./review-corrections";
 import { formatReviewQuote } from "./review-quotes";
 import {
   NOTE_LIMIT,
@@ -821,10 +822,28 @@ function ReviewDetail({
         : editing || opening || head !== submission.head_revision_id
           ? "Close this sync in the TTML Creator to restore lines."
           : undefined;
+  const [unsent, setUnsent] = useState(false);
+  useEffect(() => {
+    const check = () =>
+      setUnsent(!editing && !!uri && hasUnsentCorrections(uri, id, head));
+    check();
+    // The editor saves its draft up to 400ms after the last change.
+    const timer = window.setTimeout(check, 600);
+    return () => window.clearTimeout(timer);
+  }, [editing, uri, id, head]);
   const canDecide = (instrumental || !!ttml) && lock.free;
   const decide = async (action: ReviewAction, withEdits = false) => {
     if (busy || submission.status !== "pending" || !canDecide) return;
     if (withEdits && (!editing?.changed || editing.uploadBlock)) return;
+    if (
+      action === "approve" &&
+      !editing &&
+      uri &&
+      hasUnsentCorrections(uri, id, head)
+    ) {
+      setUnsent(true);
+      return;
+    }
     setBusy(true);
     deciding.current = true;
     setDecisionError("");
@@ -1344,18 +1363,26 @@ function ReviewDetail({
               This quote would go over the 2,000-character note limit.
             </p>
           )}
+          {outcome === "approve" && unsent && (
+            <p className="review-empty" role="alert">
+              Your corrections haven't been sent. Open this sync in the editor,
+              then use Fix and approve.
+            </p>
+          )}
           <div className="review-buttons">
             {outcome === "approve" ? (
               <>
                 <button
                   className="review-confirm"
-                  disabled={busy || !canDecide || !!editing?.edited}
+                  disabled={busy || !canDecide || !!editing?.edited || unsent}
                   title={
                     !lock.free
                       ? "Take over the review to decide"
                       : editing?.edited
                         ? "You corrected this in the editor. Use Fix and approve, or reset to the submitted lyrics to approve them as they are"
-                        : undefined
+                        : unsent
+                          ? "Open it in the editor to send or reset your corrections"
+                          : undefined
                   }
                   onClick={() => void decide("approve")}
                 >

@@ -73,6 +73,7 @@ import {
   PilcrowLeft,
   PilcrowRight,
 } from "lucide-react";
+import { openedLines, sameLines } from "./review-corrections";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
 import { feedbackChanged } from "./submission-feedback";
 import { sectionsForUpload, youtubeMusicUploadBlock } from "./ttml-submission";
@@ -426,23 +427,6 @@ interface HistoryStep {
   timedAt?: Cursor;
   draft?: DraftState;
 }
-
-const serialized = new WeakMap<CreatorLine, string>();
-const serializedLine = (line: CreatorLine) => {
-  let text = serialized.get(line);
-  if (text === undefined) {
-    text = JSON.stringify(line);
-    serialized.set(line, text);
-  }
-  return text;
-};
-const sameLines = (a: CreatorLine[], b: CreatorLine[]) =>
-  a === b ||
-  (a.length === b.length &&
-    a.every(
-      (line, index) =>
-        line === b[index] || serializedLine(line) === serializedLine(b[index]),
-    ));
 
 type LineDrag = {
   kind: "line";
@@ -1455,8 +1439,6 @@ interface ReviewEdit extends DraftReview {
   /** What the editor makes of the submission untouched. */
   baseline?: string;
 }
-const openedLines = ({ sent, colors }: DraftReview) =>
-  colors ? applyVoicePalette(joinHyphenated(sent), new Map(colors)) : sent;
 // A decided submission is no longer open, so the song's own Check and Submit return.
 reviewEditor.onDecided(forgetReview);
 

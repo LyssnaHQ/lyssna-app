@@ -32622,6 +32622,40 @@ test("Fix and approve saves the corrections before publishing them", async ({
   expect(await commandArgs(page, "lyssna_submit")).toEqual([]);
 });
 
+test("Approve stays blocked in the preview while corrections are unsent", async ({
+  page,
+}) => {
+  await hostSubmission(page);
+  await startClient(page);
+  await playLyricTrack(page);
+  await page.getByRole("button", { name: /^Lyssna(, |$)/ }).click();
+  const panel = page.getByRole("region", { name: "Lyssna", exact: true });
+  await panel.getByRole("button", { name: /Come & Go/ }).click();
+  await answerSubmittedLines(page);
+  await panel.getByRole("button", { name: "Open in editor" }).click();
+  const creator = page.getByRole("region", { name: "TTML Creator" });
+  const words = creator.locator(".ttml-card .ttml-word");
+  await expect(words).toHaveText(["submitted", "line"]);
+  await panel.getByRole("radio", { name: "Approve" }).click();
+  await words.nth(1).click();
+  await page.keyboard.press("Delete");
+  await expect(words).toHaveText(["submitted"]);
+  await creator.getByRole("button", { name: "Show preview" }).click();
+  await expect(creator).toHaveCount(0);
+  const approve = panel.getByRole("button", { name: "Approve", exact: true });
+  await expect(panel.getByRole("alert")).toContainText(
+    "Your corrections haven't been sent.",
+  );
+  await expect(approve).toBeDisabled();
+
+  await page.getByRole("button", { name: "Back to Creator" }).click();
+  await expect(words).toHaveText(["submitted"]);
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Fix and approve" }),
+  ).toBeEnabled();
+});
+
 test("a review's corrections stay tied to it after a restart", async ({
   page,
 }) => {
