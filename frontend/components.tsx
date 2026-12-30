@@ -31,7 +31,11 @@ const SpaceGravityLyrics = lazy(() =>
   })),
 );
 import { displayLyrics, syllableMode } from "./word-sync";
-import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
+import {
+  resolveSongVoices,
+  wordVoiceRgb,
+  type HeadingVoice,
+} from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
 import { useTimingAnalysis } from "./song-analysis";
 import { UnisonCredit } from "./unison-profile";
@@ -2338,12 +2342,18 @@ const LyricRow = memo(function LyricRow({
   readTime?: () => number;
   translation?: boolean;
 }) {
+  const sharedLine =
+    !!voiceRgb &&
+    !highlighter &&
+    line.words.some(
+      (word) => (wordVoiceRgb(word, voiceRgbs) ?? voiceRgb) !== voiceRgb,
+    );
   return (
     <button
       ref={action.ref}
       data-line-start={line.start_ms}
       data-line-end={line.end_ms}
-      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${voiceRgb && voiceTail ? "voice-tail" : ""} ${past ? "past" : ""}`}
+      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${sharedLine ? "shared-line" : ""} ${voiceRgb && voiceTail ? "voice-tail" : ""} ${past ? "past" : ""}`}
       style={
         {
           "--blur": `${blur}px`,

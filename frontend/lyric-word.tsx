@@ -62,8 +62,14 @@ export const LyricWord = memo(function LyricWord({
   // Cursive letters only join inside one run of text, so the whole word
   // moves as one box while each syllable still paints its own fill.
   const cursive = words.some((word) => joinsLetters(word.text));
+  const glowRgb = words[0] && wordVoiceRgb(words[0], voiceRgbs);
   return (
-    <span className="lyric-word-group">
+    <span
+      className="lyric-word-group"
+      style={
+        glowRgb ? ({ "--word-glow-rgb": glowRgb } as CSSProperties) : undefined
+      }
+    >
       {whitespace}
       <span
         className="lyric-word"

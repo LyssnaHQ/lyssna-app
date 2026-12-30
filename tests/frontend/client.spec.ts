@@ -6491,10 +6491,20 @@ test("sung words and section singer names glow in each singer's colour", async (
     .poll(() =>
       lines
         .nth(1)
-        .locator(".lyric-main")
+        .locator(".lyric-word-group")
+        .first()
         .evaluate((el) => getComputedStyle(el).filter),
     )
     .toMatch(/rgba\(199, 155, 255, 0\.[456]/);
+  // Another singer's words on the line glow only in that singer's colour.
+  await expect(lines.nth(1).locator(".lyric-main")).toHaveCSS("filter", "none");
+  expect(
+    await lines
+      .nth(1)
+      .locator(".lyric-word-group")
+      .last()
+      .evaluate((el) => getComputedStyle(el).filter),
+  ).toMatch(/rgba\(255, 138, 92, 0\.[456]/);
   const unsungFilter = await activeWords
     .nth(1)
     .evaluate((el) => getComputedStyle(el).filter);

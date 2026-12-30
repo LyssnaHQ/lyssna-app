@@ -4438,6 +4438,19 @@ small {
     0 0 11px rgb(var(--voice-rgb) / calc(var(--voice-presence) * 0.52))
   );
 }
+/* Singers sharing a line each glow in their own colour, word by word. */
+.lyric-line.shared-line.has-voice .lyric-main {
+  filter: none;
+}
+.lyric-line:is(.active, .voice-tail).shared-line .lyric-main .lyric-word-group {
+  filter: drop-shadow(
+    0 0 11px
+      rgb(
+        var(--word-glow-rgb, var(--voice-rgb)) /
+          calc(var(--voice-presence) * 0.52)
+      )
+  );
+}
 /* Italics and display fonts can paint beyond their advance width. Keep that
    ink inside the gradient without widening syllables or changing line wraps.
    Gradient stops stay relative to the original text width, excluding bleed. */
