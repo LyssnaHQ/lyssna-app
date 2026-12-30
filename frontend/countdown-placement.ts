@@ -76,9 +76,13 @@ export function useCountdownPlacement(docked: boolean, trackId: string) {
           edge: centred ? (pageW - width) / 2 : edge,
           width,
           top: Math.min(48, Math.max(20, edge)),
-          size: compact ? Math.min(44, width / 8) : width / 11,
+          size: centred
+            ? Math.min(pageW * 0.06, pageH * 0.08, 92)
+            : compact
+              ? Math.min(44, width / 8)
+              : width / 11,
         });
-        mark("compact", compact ? "" : undefined);
+        mark("compact", compact && !centred ? "" : undefined);
         mark("dock", "canvas");
         return;
       }
