@@ -43,6 +43,13 @@ jobs:
             libssl-dev \
             patchelf \
             xdg-utils
+          # The AppImage can only bundle the media plugins installed here.
+          sudo apt-get install -y \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-libav \
+            gstreamer1.0-alsa
       - name: Install Rust
         run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt
       - uses: actions/setup-node@v7.1.0
