@@ -456,7 +456,8 @@ export class LyricAnimator {
       const hasWords = line.words.length > 0 || this.estimatedWords;
       if (!hasWords) {
         if (
-          (line.start_ms <= time && time < this.ends[index]) ||
+          // Early scroll lights the line up to a second before it starts.
+          (line.start_ms - 1000 <= time && time < this.ends[index]) ||
           this.wiping.has(index)
         ) {
           const position = engine.lineWipe(
