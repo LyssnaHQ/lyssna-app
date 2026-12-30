@@ -25843,6 +25843,19 @@ test("TTML Creator names sections from Genius without touching timings", async (
     sectionDialog.getByRole("combobox", { name: /^Singer / }),
   ).toHaveCount(1);
   await first.fill("Someone");
+  // The list button sits inside the singer's box, clear of the name.
+  const swap = sectionDialog.getByRole("button", {
+    name: /^(Show|Hide) singer 1 suggestions$/,
+  });
+  await swap.hover();
+  const [boxed, arrow] = await Promise.all([
+    sectionDialog.locator(".ttml-singer-box").boundingBox(),
+    swap.boundingBox(),
+  ]);
+  expect(
+    Math.abs(boxed!.y + boxed!.height / 2 - (arrow!.y + arrow!.height / 2)),
+  ).toBeLessThan(0.6);
+  expect(arrow!.height).toBeLessThan(boxed!.height);
   await saveSection();
   await expect(creator.locator(".ttml-part").nth(2)).toHaveText(
     "Bridge - Someone",
