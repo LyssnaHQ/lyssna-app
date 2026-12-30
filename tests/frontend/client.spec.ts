@@ -14676,7 +14676,8 @@ for (const canvas of [false, true]) {
         Math.abs(heart.x + heart.width / 2 - (cover.x + cover.width / 2)),
       ).toBeLessThan(4);
       const toolbar = (await section.locator(".lyrics-toolbar").boundingBox())!;
-      expect(toolbar.y).toBeGreaterThan(cover.y);
+      // It stays in the page's corner, clear of the cover.
+      expect(toolbar.y + toolbar.height).toBeLessThan(cover.y);
       // Both time labels reserve the duration's width, so the seek bar
       // keeps its length while the elapsed time changes.
       const times = controls.locator(".lyrics-fullscreen-times time");
@@ -17640,9 +17641,11 @@ test("compact full screen centres its controls and drops the time bar when idle"
   const section = page.locator(".lyrics-page.narrow");
   const play = section.getByRole("button", { name: "Play", exact: true });
   const seek = section.locator(".lyrics-glass-seek");
+  const buttons = section.locator(".lyrics-fullscreen-buttons");
+  // The page ignores the pointer until the full screen transition ends.
+  await page.waitForFunction(() => !(document as any).activeViewTransition);
   await page.mouse.move(800, 450);
   await page.mouse.move(801, 451);
-  const buttons = section.locator(".lyrics-fullscreen-buttons");
   await expect(buttons).toHaveCSS("opacity", "1");
   const box = (await play.boundingBox())!;
   expect(Math.abs(box.x + box.width / 2 - 800)).toBeLessThan(2);
