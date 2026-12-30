@@ -1712,9 +1712,18 @@ export function LyricsDisplay({
   const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
   const pinnedLayer = useRef<HTMLDivElement>(null);
+  const sungSection = useRef(-1);
+  sungSection.current = lyrics.synced
+    ? lyrics.lines.slice(0, primary + 1).filter((line) => line.section).length -
+      1
+    : -1;
   const drawPinned = useCallback(() => {
     if (scroll.current && pinnedLayer.current)
-      drawPinnedHeadings(scroll.current, pinnedLayer.current);
+      drawPinnedHeadings(
+        scroll.current,
+        pinnedLayer.current,
+        sungSection.current,
+      );
   }, []);
   const pinned = pinSections && showSections;
   // After every render: new words, pauses and settings all move the rows.

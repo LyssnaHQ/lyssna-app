@@ -6336,11 +6336,25 @@ test("the current section's heading stays at the top of the lyrics page", async 
       },
     });
   }, track.uri);
+  const sing = (position: number) =>
+    page.evaluate(
+      ({ uri, position }) =>
+        (window as any).__clientTest.emit({
+          type: "native_position",
+          uri,
+          position_ms: position,
+          playing: false,
+          observed_at: Date.now(),
+          seeked: true,
+        }),
+      { uri: track.uri, position },
+    );
+  await sing(18500);
   await page.getByTitle("Lyrics", { exact: true }).click();
   const scroll = page.locator(".lyrics-page .lyric-scroll");
   const rows = scroll.locator(":scope > .lyric-section");
   const shown = page.locator(
-    ".lyric-pinned-sections > .lyric-section[data-shown]",
+    ".lyric-pinned-sections > .lyric-section[data-shown]:not([data-ended])",
   );
   await expect(rows).toHaveCount(2);
   const box = (await scroll.boundingBox())!;
@@ -6381,6 +6395,15 @@ test("the current section's heading stays at the top of the lyrics page", async 
   await place(0, 300);
   await expect(shown).toHaveCount(0);
   await expect(rows.first()).toHaveCSS("opacity", "1");
+  // Once the chorus is sung, its own heading in view is the only one.
+  await page.getByRole("button", { name: "Return to current lyric" }).click();
+  await expect(shown).toHaveText(["Verse 1·Kai West"]);
+  await sing(24500);
+  await expect(shown).toHaveCount(0);
+  await expect(rows.nth(1)).toBeInViewport();
+  await expect(
+    page.locator(".lyric-pinned-sections > .lyric-section").first(),
+  ).toBeHidden();
 });
 
 test("sung words and section singer names glow in each singer's colour", async ({

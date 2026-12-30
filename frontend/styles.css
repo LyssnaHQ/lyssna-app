@@ -4052,6 +4052,13 @@ small {
 .lyric-pinned-sections > .lyric-section[data-shown] {
   visibility: visible;
 }
+.lyric-pinned-sections > .lyric-section[data-ended] {
+  opacity: 0 !important;
+  visibility: hidden;
+  transition:
+    opacity 0.3s ease,
+    visibility 0s linear 0.3s;
+}
 .lyric-section-dot {
   margin-inline: 0.45em;
 }
