@@ -6343,7 +6343,7 @@ export function TtmlCreator({
       throw new Error("Play the submission's song to save your corrections.");
     if (uploadBlock) throw new Error(uploadBlock);
     const draft = automations.sections
-      ? await sectionsForUpload(lines, track)
+      ? await sectionsForUpload(lines, track, automations.singers)
       : lines;
     const upload = renderReviewTtml(withSuggestions(draft)) ?? reviewTtml;
     const result = await saveReviewTtml(
@@ -6717,7 +6717,7 @@ export function TtmlCreator({
   const prepareUpload = async (track: Track) => {
     const submitted = current.current;
     const draft = automations.sections
-      ? await sectionsForUpload(lines, track)
+      ? await sectionsForUpload(lines, track, automations.singers)
       : lines;
     const upload =
       renderReviewTtml(withSuggestions(draft)) ??
@@ -6738,7 +6738,13 @@ export function TtmlCreator({
         assist: assistReport(
           draft === lines
             ? submitted.assist
-            : withAssist(submitted.assist, ["genius_sections"]),
+            : withAssist(submitted.assist, [
+                "genius_sections",
+                ...(importedFeatures(draft).includes("genius_voices") &&
+                !importedFeatures(lines).includes("genius_voices")
+                  ? ["genius_voices" as const]
+                  : []),
+              ]),
           draft,
           upload,
         ),
