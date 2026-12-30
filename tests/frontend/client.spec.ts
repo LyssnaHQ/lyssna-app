@@ -6323,8 +6323,9 @@ test("the current section's heading stays at the top of the lyrics page", async 
         instrumental: false,
         lines: Array.from({ length: 30 }, (_, index) => ({
           text: `Walking home beside the river ${index + 1}`,
-          start_ms: index * 2000,
-          end_ms: index * 2000 + 2000,
+          // Six seconds of dots before the chorus.
+          start_ms: index * 2000 + (index >= 12 ? 6000 : 0),
+          end_ms: index * 2000 + 2000 + (index >= 12 ? 6000 : 0),
           words: [],
           background: false,
           opposite: index >= 12,
@@ -6398,7 +6399,13 @@ test("the current section's heading stays at the top of the lyrics page", async 
   // Once the chorus is sung, its own heading in view is the only one.
   await page.getByRole("button", { name: "Return to current lyric" }).click();
   await expect(shown).toHaveText(["Verse 1·Kai West"]);
-  await sing(24500);
+  // It goes as the wait for the chorus begins, and stays away as it is sung.
+  await sing(23500);
+  await expect(shown).toHaveText(["Verse 1·Kai West"]);
+  await sing(26000);
+  await expect(page.locator(".lyrics-page .lyric-wait:not([aria-hidden=true])")).toBeVisible();
+  await expect(shown).toHaveCount(0);
+  await sing(30500);
   await expect(shown).toHaveCount(0);
   await expect(rows.nth(1)).toBeInViewport();
   await expect(

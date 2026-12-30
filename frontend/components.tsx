@@ -1717,8 +1717,13 @@ export function LyricsDisplay({
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
   const pinnedLayer = useRef<HTMLDivElement>(null);
   const sungSection = useRef(-1);
+  // The dots before a new section already count as part of it.
+  const reached =
+    gap && lyrics.lines[gap.after + 1]?.section
+      ? Math.max(primary, gap.after + 1)
+      : primary;
   sungSection.current = lyrics.synced
-    ? lyrics.lines.slice(0, primary + 1).filter((line) => line.section).length -
+    ? lyrics.lines.slice(0, reached + 1).filter((line) => line.section).length -
       1
     : -1;
   const drawPinned = useCallback(() => {
