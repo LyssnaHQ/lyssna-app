@@ -281,6 +281,7 @@ const WhatsNewPanel = lazy(() =>
 import { useUnseenReleases, watchReleases } from "./whats-new-feed";
 import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications, useNotifications } from "./lyssna-notifications";
+import type { SongQueue } from "./discography-queue";
 import { DiscographyPage } from "./discography-page";
 import { AlternatePicker } from "./alternate-picker";
 import {
@@ -1844,8 +1845,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     if (state.profile && state.native_ready && metadataKeys.length)
       void rpc("prefetch_metadata", { keys: metadataKeys }).catch(() => {});
   }, [state.profile?.id, state.native_ready, metadataSignature]);
+  const playRequests = useRef(0);
   const play = useCallback(
     (request: PlayerRequest) => {
+      if (!["volume", "shuffle", "repeat"].includes(request.command))
+        playRequests.current++;
       if (creatorTransport.current?.handle(request)) return;
       if (controlSongVideo(request)) return;
       if (request.command === "volume") volumeDuck.noticed();
@@ -1898,6 +1902,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       });
     },
     [target, updateSettings],
+  );
+  /** Plays a song whose list is still loading, unless something else is
+   *  asked for first. */
+  const playQueued = useCallback(
+    async (track: Track, loading: Promise<SongQueue | undefined>) => {
+      if (!playable(track)) return;
+      const request = ++playRequests.current;
+      dispatch({ type: "play_requested", track });
+      const queue = await loading;
+      if (playRequests.current !== request) return;
+      if (queue) play({ command: "play_uris", ...queue, track });
+      else dispatch({ type: "play_failed" });
+    },
+    [play],
   );
   const playRef = useRef(play);
   playRef.current = play;
@@ -5558,9 +5576,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 }
                 ready={anyProviderReady}
                 onOpenAlbum={openAlbum}
-                onPlay={(context, uri) =>
-                  play({ command: "play_home", context, uri })
-                }
+                onPlay={(context) => play({ command: "play_home", context })}
+                onPlaySong={playQueued}
               />
             </div>
           ) : state.route === "browse" || state.route.startsWith("browse:") ? (

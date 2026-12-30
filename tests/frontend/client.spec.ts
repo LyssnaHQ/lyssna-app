@@ -20146,6 +20146,14 @@ test("the discography page lists each release with its songs", async ({
             [{ ...track, uri: "spotify:track:vampire", name: "Vampire Bat" }],
             { "spotify:track:vampire": 16051998 },
           ],
+          bbbbbbbbbbbbbbbbbbbbbb: [
+            [
+              { ...track, uri: "spotify:track:opener", name: "Opener" },
+              { ...track, uri: "spotify:track:vampire", name: "Vampire Bat" },
+              { ...track, uri: "spotify:track:closer", name: "Closer" },
+            ],
+            {},
+          ],
         },
       };
     },
@@ -20174,9 +20182,14 @@ test("the discography page lists each release with its songs", async ({
       ),
     )
     .toMatchObject({
-      command: "play_home",
-      context: "spotify:album:aaaaaaaaaaaaaaaaaaaaaa",
-      uri: "spotify:track:vampire",
+      command: "play_uris",
+      uris: [
+        "spotify:track:vampire",
+        "spotify:track:opener",
+        "spotify:track:vampire",
+        "spotify:track:closer",
+      ],
+      offset: 0,
     });
   // The filter narrows to one kind of release.
   await discography.getByRole("button", { name: "All" }).click();
@@ -20185,6 +20198,26 @@ test("the discography page lists each release with its songs", async ({
   await expect(discography.locator(".discography-release-title")).toHaveText(
     "Dreamland",
   );
+  // Only the releases the filter shows are played, from the clicked row.
+  await discography.locator(".discography-track").nth(2).dblclick();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).__clientTest.commands
+            .filter((entry: any) => entry.command === "player")
+            .at(-1)?.args.request,
+      ),
+    )
+    .toMatchObject({
+      command: "play_uris",
+      uris: [
+        "spotify:track:opener",
+        "spotify:track:vampire",
+        "spotify:track:closer",
+      ],
+      offset: 1,
+    });
   // A release's play button plays it on this computer.
   await discography.getByRole("button", { name: "Play Dreamland" }).click();
   await expect

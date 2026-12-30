@@ -4,17 +4,17 @@ import { ChevronDown, Play } from "lucide-react";
 import { rpc } from "./bridge";
 import { Cover } from "./components";
 import { albumMatches, albumTypeLabel } from "./album-type";
+import {
+  loadDiscographyQueue,
+  loadedSongs,
+  loadReleases,
+  releaseId,
+  releaseSongs,
+  type SongQueue,
+  type Songs,
+} from "./discography-queue";
 import { formatTime } from "./state";
 import type { Album, Track } from "./types";
-
-type Songs = { tracks: Track[]; streams: Record<string, number> };
-/** Songs already loaded, by release, so returning to a discography is
- *  instant. Bounded: the oldest entries go first. */
-const loaded = new Map<string, Songs>();
-function remember(id: string, songs: Songs) {
-  loaded.set(id, songs);
-  if (loaded.size > 300) loaded.delete(loaded.keys().next().value!);
-}
 
 const FILTERS = [
   ["all", "All"],
@@ -31,13 +31,15 @@ export function DiscographyPage({
   ready,
   onOpenAlbum,
   onPlay,
+  onPlaySong,
 }: {
   artistId: string;
   artistName: string;
   ready: boolean;
   onOpenAlbum: (album: Album) => void;
-  /** Plays a release, from a chosen song when one is given. */
-  onPlay: (release: string, track?: string) => void;
+  onPlay: (release: string) => void;
+  /** Plays a song, then the rest of the page below it. */
+  onPlaySong: (track: Track, queue: Promise<SongQueue | undefined>) => void;
 }) {
   const [releases, setReleases] = useState<Album[] | null>(null);
   const [error, setError] = useState("");
@@ -58,6 +60,15 @@ export function DiscographyPage({
   const shown = (releases ?? []).filter((release) =>
     albumMatches(release.album_type, filter),
   );
+  // Playing a song queues the whole page: have it ready before the click.
+  useEffect(() => {
+    if (!releases) return;
+    let current = true;
+    void loadReleases(releases, 3, () => current);
+    return () => {
+      current = false;
+    };
+  }, [releases]);
   return (
     <div className="discography-page">
       <header className="discography-header">
@@ -110,8 +121,12 @@ export function DiscographyPage({
             // The first releases load at once; the rest as they come near.
             eager={index < 6}
             onOpen={() => onOpenAlbum(release)}
-            onPlay={(track) =>
-              onPlay(release.uri ?? `spotify:album:${release.id}`, track)
+            onPlay={() => onPlay(release.uri ?? `spotify:album:${release.id}`)}
+            onPlaySong={(track, row) =>
+              onPlaySong(
+                { ...track, album: release },
+                loadDiscographyQueue(shown, release, row),
+              )
             }
           />
         ))
@@ -127,16 +142,18 @@ function DiscographyRelease({
   eager,
   onOpen,
   onPlay,
+  onPlaySong,
 }: {
   release: Album;
   eager: boolean;
   onOpen: () => void;
-  onPlay: (track?: string) => void;
+  onPlay: () => void;
+  onPlaySong: (track: Track, row: number) => void;
 }) {
   const section = useRef<HTMLElement>(null);
-  const id = release.id || release.uri?.split(":")[2];
+  const id = releaseId(release);
   const [songs, setSongs] = useState<Songs | null>(
-    () => (id && loaded.get(id)) || null,
+    () => loadedSongs(id) ?? null,
   );
   const [near, setNear] = useState(eager);
   useEffect(() => {
@@ -157,11 +174,8 @@ function DiscographyRelease({
   useEffect(() => {
     if (!near || !id || songs) return;
     let current = true;
-    rpc<[Track[], Record<string, number>]>("release_tracks", { id })
-      .then(([tracks, streams]) => {
-        remember(id, { tracks, streams });
-        if (current) setSongs({ tracks, streams });
-      })
+    releaseSongs(id)
+      .then((songs) => current && setSongs(songs))
       .catch(() => current && setSongs({ tracks: [], streams: {} }));
     return () => {
       current = false;
@@ -190,7 +204,7 @@ function DiscographyRelease({
           <button
             className="discography-release-play"
             aria-label={`Play ${release.name}`}
-            onClick={() => onPlay()}
+            onClick={onPlay}
           >
             <Play size={18} fill="currentColor" />
           </button>
@@ -208,7 +222,7 @@ function DiscographyRelease({
             key={track.uri}
             className="discography-track"
             role="row"
-            onDoubleClick={() => onPlay(track.uri)}
+            onDoubleClick={() => onPlaySong(track, index)}
           >
             <span className="discography-track-number">
               <span>{index + 1}</span>
@@ -216,7 +230,7 @@ function DiscographyRelease({
                 className="row-play"
                 aria-label={`Play ${track.name}`}
                 title="Play"
-                onClick={() => onPlay(track.uri)}
+                onClick={() => onPlaySong(track, index)}
               >
                 <Play size={17} fill="currentColor" />
               </button>
