@@ -25648,12 +25648,16 @@ test("TTML Creator names sections from Genius without touching timings", async (
   await expect(creator.locator(".ttml-part")).toHaveCount(2);
 });
 
-test("a new TTML Creator draft gets sections, duet sides and a tempo by itself", async ({
+for (const suggested of [true, false])
+test(`a new TTML Creator draft gets sections, ${suggested ? "duet sides" : "no duet sides by default"} and a tempo by itself`, async ({
   page,
 }) => {
   test.slow();
-  await page.addInitScript(() => {
+  await page.addInitScript((suggested) => {
     const host = window as any;
+    // The old key, which no longer counts.
+    localStorage.setItem("lyssna.ttml-suggest-duet", "1");
+    if (suggested) localStorage.setItem("lyssna.ttml-suggested-duet", "1");
     host.__lyssnaAccount = { id: "me", role: "user" };
     host.__geniusAlign = (request: any) => {
       if (request.mode !== "sections") throw "Unexpected request";
@@ -25690,7 +25694,7 @@ test("a new TTML Creator draft gets sections, duet sides and a tempo by itself",
         },
       };
     };
-  });
+  }, suggested);
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -25714,7 +25718,7 @@ test("a new TTML Creator draft gets sections, duet sides and a tempo by itself",
       .nth(line)
       .getByRole("button", { name: "Duet" });
   // Marshmello sings most of the lines, so Juice WRLD takes the second side.
-  await expect(duet(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(duet(0)).toHaveAttribute("aria-pressed", String(suggested));
   await expect(duet(4)).toHaveAttribute("aria-pressed", "false");
   await page.getByTitle("Show the spectrogram").click();
   await expect(

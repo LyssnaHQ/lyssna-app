@@ -63,6 +63,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   "creator-auto-format": { revision: 1 },
   "creator-auto-explicit": { revision: 1 },
   "creator-auto-pause": { revision: 1 },
+  "suggest-duet": { revision: 1, label: "Updated" },
   predictive: { revision: 1, label: "Updated" },
   "creator-buttons-files": { revision: 1 },
   "creator-buttons-timing": { revision: 1 },

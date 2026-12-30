@@ -393,7 +393,8 @@ const LINE_GUESS_PX = 72;
 const OFFSET_KEY = "lyssna.ttml-offset";
 const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
 const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
-const SUGGEST_DUET_KEY = "lyssna.ttml-suggest-duet";
+// Renamed from "suggest-duet" so everyone starts with it off.
+const SUGGEST_DUET_KEY = "lyssna.ttml-suggested-duet";
 const PRIMARY_SHARE_KEY = "lyssna.ttml-duet-primary-share";
 const NO_COLORS: ReturnType<typeof useStoredVoiceColors>["stored"] = new Map();
 const ESTIMATED_NOTE =
@@ -2179,7 +2180,7 @@ export function TtmlCreator({
     setAllowed(start === "always");
   };
   const [suggestDuet, setSuggestDuet] = useState(
-    () => readStorage(SUGGEST_DUET_KEY) !== "0",
+    () => readStorage(SUGGEST_DUET_KEY) === "1",
   );
   const [primaryShare, setPrimaryShare] = useState(() => {
     const share = Number(
@@ -8311,7 +8312,7 @@ export function TtmlCreator({
           suggestDuet={suggestDuet}
           onSuggestDuet={(on) => {
             setSuggestDuet(on);
-            writeStorage(SUGGEST_DUET_KEY, on ? null : "0");
+            writeStorage(SUGGEST_DUET_KEY, on ? "1" : null);
           }}
           primaryShare={primaryShare}
           onPrimaryShare={(share) => {

@@ -309,7 +309,6 @@ const FIELDS: [path: string, suffix: string, stored: Stored][] = [
     "classic_tabs",
     "predict_after_pause",
     "replay_on_double_click",
-    "suggest_duet",
     "auto_split_new_drafts",
     "auto_detect_bpm",
     "show_fix_ing_splits",
