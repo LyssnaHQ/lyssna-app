@@ -357,6 +357,15 @@ export function SeasonalEffects({
       )}
       {showClock && !spotlight && (
         <div
+          key="shade"
+          className="new-year-shade"
+          data-motion={!reduceMotion || undefined}
+          data-leaving={exiting || undefined}
+          aria-hidden="true"
+        />
+      )}
+      {showClock && !spotlight && (
+        <div
           key="clock"
           ref={clockRef}
           className="new-year-countdown"

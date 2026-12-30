@@ -17,7 +17,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   lyrics_snow_music: { revision: 1 },
   lyrics_snow_frost: { revision: 1 },
   lyrics_snow_glow: { revision: 1 },
-  lyrics_new_year_countdown: { revision: 2, label: "Updated" },
+  lyrics_new_year_countdown: { revision: 3, label: "Updated" },
   lyrics_new_year_fireworks: { revision: 2, label: "Updated" },
   lyrics_new_year_firework_volume: { revision: 5, label: "Updated" },
   lyrics_new_year_lower_music: { revision: 3, label: "Updated" },

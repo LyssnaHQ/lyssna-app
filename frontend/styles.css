@@ -8428,42 +8428,145 @@ button.contributor-avatar {
 .toolbar-bottom .new-year-countdown {
   top: 24px;
 }
+/* Along the top of a Canvas: the time, then the year over the next cities,
+   and midnight's way around the world beneath both. */
 .new-year-countdown[data-dock="canvas"] {
-  top: auto;
-  bottom: var(--clock-bottom);
+  --clock-drop: 0px;
+  top: var(--clock-top);
   left: var(--clock-edge);
-  max-width: 38%;
+  grid-template-columns: calc(var(--clock-size) * 4.84) minmax(0, 1fr);
+  column-gap: calc(var(--clock-size) * 0.24);
+  align-items: center;
+  width: var(--clock-width);
+  max-width: none;
+  font-size: calc(var(--clock-size) * 0.267);
+  translate: 0 var(--clock-drop);
 }
-.artwork-right .new-year-countdown[data-dock="canvas"] {
+.artwork-right:not(.instrumental) > .new-year-countdown[data-dock="canvas"] {
   left: auto;
   right: var(--clock-edge);
-  justify-items: end;
 }
-.lyrics-page .new-year-countdown[data-centred] {
-  --clock-shift: -50%;
-  left: var(--clock-edge);
-  right: auto;
-  width: max-content;
-  max-width: 90%;
-  justify-items: center;
-  translate: -50% 0;
+[data-dock="canvas"] > .new-year-clock {
+  grid-area: 1 / 1;
 }
-:is([data-centred], [data-dock="cover"]) > .new-year-clock {
-  margin-left: 0;
+[data-dock="canvas"] > .new-year-label {
+  grid-area: 1 / 2;
+  align-self: start;
 }
-.immersive .lyrics-page .new-year-countdown[data-dock="canvas"] {
-  translate: var(--clock-shift, 0) calc(-1 * var(--lyrics-dock-lift, 0px));
-  transition: translate 350ms cubic-bezier(0.2, 0.7, 0.25, 1) 200ms;
+[data-dock="canvas"] > .new-year-next {
+  grid-area: 1 / 2;
+  align-self: end;
+  gap: 0.6em;
 }
-.immersive .lyrics-page:is([data-tools="awake"], [data-seeking="true"], :has(:focus-visible)) .new-year-countdown[data-dock="canvas"] {
-  transition: translate 220ms cubic-bezier(0.2, 0.7, 0.25, 1);
+[data-dock="canvas"] > .new-year-world {
+  grid-area: 2 / 1 / auto / -1;
+  width: 100%;
+}
+[data-dock="canvas"][data-compact] {
+  font-size: 12px;
+}
+[data-dock="canvas"][data-compact] > .new-year-next {
+  grid-area: 3 / 1 / auto / -1;
+}
+/* The last cities have no time left to count to. */
+[data-dock="canvas"]:not(:has(> .new-year-clock)) > .new-year-label {
+  grid-area: 1 / 1 / auto / -1;
+}
+[data-dock="canvas"]:not(:has(> .new-year-clock)) > .new-year-next {
+  grid-area: 3 / 1 / auto / -1;
+}
+/* The toolbar shares that corner, so the clock steps below it. */
+:is(.immersive .lyrics-page, .lyrics-page:not(.toolbar-bottom)):is(
+    [data-tools="awake"],
+    :has(> .lyrics-toolbar:hover),
+    :has(> .lyrics-toolbar:focus-within),
+    :has(> .lyrics-toolbar [aria-expanded="true"])
+  )
+  > .new-year-countdown[data-dock="canvas"],
+.immersive
+  .lyrics-page:is([data-seeking="true"], :has(:focus-visible))
+  > .new-year-countdown[data-dock="canvas"] {
+  --clock-drop: calc(76px - var(--clock-top));
+}
+.immersive.windowed
+  .lyrics-page:is(
+    [data-tools="awake"],
+    [data-seeking="true"],
+    :has(:focus-visible)
+  )
+  > .new-year-countdown[data-dock="canvas"] {
+  --clock-drop: calc(104px - var(--clock-top));
 }
 .new-year-countdown[data-dock="cover"] {
-  top: var(--clock-top);
+  top: auto;
+  bottom: var(--clock-bottom);
   left: var(--clock-edge);
   width: var(--clock-width);
   max-width: none;
   justify-items: center;
+  font-size: max(11px, calc(var(--clock-size) * 0.29));
+  transform-origin: top;
+}
+[data-dock="cover"] > .new-year-clock {
+  margin-left: 0;
+}
+/* The full screen controls take the cover's foot, so the clock waits under
+   the title until they hide. */
+.immersive
+  .lyrics-page:is(
+    [data-tools="awake"],
+    [data-seeking="true"],
+    [data-always-show],
+    :has(:focus-visible)
+  )
+  > .new-year-countdown[data-dock="cover"] {
+  translate: 0 var(--clock-away);
+  scale: var(--clock-away-scale);
+  opacity: var(--clock-away-shown);
+}
+.new-year-shade {
+  position: absolute;
+  z-index: 3;
+  display: none;
+  pointer-events: none;
+}
+.new-year-shade[data-dock="canvas"] {
+  display: block;
+  top: 0;
+  left: 0;
+  width: calc(var(--clock-edge) + var(--clock-width) * 1.15);
+  height: max(33%, 200px);
+  background: linear-gradient(light-dark(#fffc, #000c), transparent);
+  mask-image: linear-gradient(to right, #000 60%, transparent);
+}
+.artwork-right:not(.instrumental) > .new-year-shade[data-dock="canvas"] {
+  left: auto;
+  right: 0;
+  mask-image: linear-gradient(to left, #000 60%, transparent);
+}
+.instrumental > .new-year-shade[data-dock="canvas"] {
+  width: 100%;
+  mask-image: linear-gradient(to right, transparent 15%, #000 40% 60%, transparent 85%);
+}
+.new-year-shade[data-dock="cover"] {
+  display: block;
+  top: var(--clock-cover);
+  left: var(--clock-edge);
+  width: var(--clock-width);
+  height: var(--clock-width);
+  border-radius: 8px;
+  background: linear-gradient(transparent 38%, light-dark(#fffc, #000c) 88%);
+}
+.immersive
+  .lyrics-page:is(
+    [data-tools="awake"],
+    [data-seeking="true"],
+    [data-always-show],
+    :has(:focus-visible)
+  )
+  > .new-year-shade[data-dock="cover"],
+.new-year-shade[data-leaving] {
+  opacity: 0;
 }
 /* No artwork to sit by: just the time, in the corner clear of the lyrics. */
 :is(.narrow, .no-artwork) .new-year-countdown {
@@ -8476,6 +8579,9 @@ button.contributor-avatar {
 }
 :is(.narrow, .no-artwork).toolbar-bottom .new-year-countdown {
   bottom: 72px;
+}
+.narrow[data-tools="awake"]:not(.toolbar-bottom) > .new-year-countdown {
+  translate: -40px 0;
 }
 :is(.narrow, .no-artwork) :is(.new-year-world, .new-year-next) {
   display: none;
@@ -8717,9 +8823,15 @@ button.contributor-avatar {
     animation: new-year-roll-out 0.26s ease-in;
   }
   .new-year-countdown[data-motion] {
-    transition: opacity 0.6s ease;
+    transition:
+      opacity 0.6s ease,
+      translate 0.35s cubic-bezier(0.2, 0.7, 0.25, 1),
+      scale 0.35s cubic-bezier(0.2, 0.7, 0.25, 1);
   }
-  .new-year-countdown[data-motion][data-leaving] {
+  .new-year-shade[data-motion] {
+    transition: opacity 0.4s ease;
+  }
+  .lyrics-page > .new-year-countdown[data-motion][data-leaving][data-leaving] {
     opacity: 0;
   }
   [data-motion] .new-year-world > b::after {
