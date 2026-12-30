@@ -6309,7 +6309,8 @@ test("the current section's heading stays at the top of the lyrics page", async 
 }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await startClient(page);
-  await page.evaluate((uri) => {
+  const emitLyrics = (verseEnd = 24000) =>
+  page.evaluate(({ uri, verseEnd }) => {
     const heads: Record<number, [string, string]> = {
       0: ["Verse 1", "Kai West"],
       12: ["Chorus", "Dante"],
@@ -6325,7 +6326,7 @@ test("the current section's heading stays at the top of the lyrics page", async 
           text: `Walking home beside the river ${index + 1}`,
           // Six seconds of dots before the chorus.
           start_ms: index * 2000 + (index >= 12 ? 6000 : 0),
-          end_ms: index * 2000 + 2000 + (index >= 12 ? 6000 : 0),
+          end_ms: index === 11 ? verseEnd : index * 2000 + 2000 + (index >= 12 ? 6000 : 0),
           words: [],
           background: false,
           opposite: index >= 12,
@@ -6336,7 +6337,8 @@ test("the current section's heading stays at the top of the lyrics page", async 
         })),
       },
     });
-  }, track.uri);
+  }, { uri: track.uri, verseEnd });
+  await emitLyrics();
   const sing = (position: number) =>
     page.evaluate(
       ({ uri, position }) =>
@@ -6406,6 +6408,13 @@ test("the current section's heading stays at the top of the lyrics page", async 
   await expect(page.locator(".lyrics-page .lyric-wait:not([aria-hidden=true])")).toBeVisible();
   await expect(shown).toHaveCount(0);
   await sing(30500);
+  await expect(shown).toHaveCount(0);
+  // A verse still being sung over the chorus keeps its heading until it ends.
+  await emitLyrics(32000);
+  await sing(30500);
+  await expect(page.locator(".lyrics-page .lyric-line.active")).toHaveCount(2);
+  await expect(shown).toHaveText(["Verse 1·Kai West"]);
+  await sing(32500);
   await expect(shown).toHaveCount(0);
   await expect(rows.nth(1)).toBeInViewport();
   await expect(

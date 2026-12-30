@@ -1722,8 +1722,18 @@ export function LyricsDisplay({
     gap && lyrics.lines[gap.after + 1]?.section
       ? Math.max(primary, gap.after + 1)
       : primary;
+  // A section lasts until its own vocals end, even as the next one starts.
+  const unfinished = cueLine
+    ? -1
+    : lyrics.lines.findIndex(
+        (line, index) =>
+          index < reached &&
+          line.start_ms <= lyricTime &&
+          lyricTime < song.vocalEnd(index),
+      );
+  const sungLine = unfinished < 0 ? reached : unfinished;
   sungSection.current = lyrics.synced
-    ? lyrics.lines.slice(0, reached + 1).filter((line) => line.section).length -
+    ? lyrics.lines.slice(0, sungLine + 1).filter((line) => line.section).length -
       1
     : -1;
   const drawPinned = useCallback(() => {
