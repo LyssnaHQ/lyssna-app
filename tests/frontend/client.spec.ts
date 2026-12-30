@@ -17605,6 +17605,13 @@ test("full screen can keep the time or controls up while idle", async ({
   await expect(
     section.locator(".lyrics-media .lyrics-fullscreen-like"),
   ).toHaveCount(1);
+  const heart = section.locator(".lyrics-media .lyrics-fullscreen-like");
+  await page.mouse.move(900, 300);
+  await page.mouse.move(901, 301);
+  await expect(section).toHaveAttribute("data-tools", "awake");
+  await expect(heart).toHaveCSS("opacity", "0");
+  await section.locator(".lyrics-media").hover();
+  await expect(heart).toHaveCSS("opacity", "1");
   await expect(
     section.locator(".lyrics-media").getByRole("button", { name: "Pause" }),
   ).toHaveCount(0);

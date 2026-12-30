@@ -164,6 +164,19 @@
   margin: 0;
   filter: drop-shadow(0 4px 18px #0000008c);
 }
+/* The heart covers the artwork, so it waits for the pointer to be over it.
+   The volume hangs off the cover's side and does not count. */
+.immersive
+  .lyrics-page
+  .lyrics-media:is(:not(:hover), :has(.lyrics-fullscreen-volume:hover))
+  .lyrics-fullscreen-buttons
+  .lyrics-fullscreen-like:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+.immersive .lyrics-media .lyrics-fullscreen-buttons .lyrics-fullscreen-like {
+  transition: opacity 250ms ease;
+}
 .immersive
   .lyrics-media
   .lyrics-fullscreen-buttons
