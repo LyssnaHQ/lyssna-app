@@ -3867,12 +3867,20 @@ small {
   /* The bottom edge fades in and out instead of switching at the end. */
   --lyric-end-alpha: 0;
   mask-image: linear-gradient(
-    transparent,
-    #000 10%,
+    transparent var(--section-room),
+    #000 calc(var(--section-room) + 10%),
     #000 88%,
     rgb(0 0 0 / var(--lyric-end-alpha))
   );
-  transition: --lyric-end-alpha 0.45s ease;
+  transition:
+    --lyric-end-alpha 0.45s ease,
+    --section-room 0.3s ease;
+}
+/* Room above the lyrics for the pinned section heading. */
+@property --section-room {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 @property --lyric-end-alpha {
   syntax: "<number>";
@@ -4021,6 +4029,28 @@ small {
   > :is(.lyric-line, .lyric-section) {
   --blur: 0px !important;
   transition-property: opacity;
+}
+/* The current section's heading stays at the top of the lyrics page, drawn
+   over the lyrics so their fade does not reach it. */
+.lyric-section[data-pinned] {
+  opacity: 0;
+}
+.lyric-pinned-sections {
+  position: absolute;
+  inset: 0 calc(var(--lyric-size) * 0.35) auto;
+  z-index: 1;
+  pointer-events: none;
+}
+.lyric-pinned-sections > .lyric-section {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  visibility: hidden;
+  transition: none;
+}
+.lyric-pinned-sections > .lyric-section[data-shown] {
+  visibility: visible;
 }
 .lyric-section-dot {
   margin-inline: 0.45em;

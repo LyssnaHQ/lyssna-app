@@ -35,6 +35,7 @@ import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
 import { useTimingAnalysis } from "./song-analysis";
 import { UnisonCredit } from "./unison-profile";
+import { drawPinnedHeadings } from "./pinned-sections";
 import { rainbowMode, watchRainbowRows } from "./rainbow-text";
 import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
@@ -943,6 +944,7 @@ export function LyricsDisplay({
   writers = [],
   upNext,
   songStartMs = 0,
+  pinSections = false,
 }: {
   lyrics: Lyrics;
   positionMs: number;
@@ -958,6 +960,8 @@ export function LyricsDisplay({
   writers?: string[];
   /** Sits beside the credits at the end of the lyrics. */
   upNext?: ReactNode;
+  /** Keeps the current section's heading at the top as it scrolls off. */
+  pinSections?: boolean;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
@@ -1707,6 +1711,28 @@ export function LyricsDisplay({
   ]);
   const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
+  const pinnedLayer = useRef<HTMLDivElement>(null);
+  const drawPinned = useCallback(() => {
+    if (scroll.current && pinnedLayer.current)
+      drawPinnedHeadings(scroll.current, pinnedLayer.current);
+  }, []);
+  const pinned = pinSections && showSections;
+  // After every render: new words, pauses and settings all move the rows.
+  useLayoutEffect(drawPinned);
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    if (!pinned || !container) return;
+    const observer = new ResizeObserver(drawPinned);
+    observer.observe(container);
+    for (const copy of pinnedLayer.current?.children ?? [])
+      observer.observe(copy);
+    return () => {
+      observer.disconnect();
+      container.style.removeProperty("--section-room");
+      for (const row of container.querySelectorAll("[data-pinned]"))
+        row.removeAttribute("data-pinned");
+    };
+  }, [pinned, lyrics, drawPinned]);
   if (lyrics.instrumental) return null;
   return (
     <div
@@ -1744,6 +1770,7 @@ export function LyricsDisplay({
             node.scrollTop + node.clientHeight >= node.scrollHeight - 24,
           );
           noteHeldRest(node, false);
+          drawPinned();
           if (!following)
             setReturnDirection(
               node.scrollTop > scroller.target ? "up" : "down",
@@ -1847,6 +1874,25 @@ export function LyricsDisplay({
           <div ref={endSpace} className="lyric-end-space" aria-hidden="true" />
         )}
       </div>
+      {pinned && (
+        <div
+          ref={pinnedLayer}
+          className="lyric-pinned-sections"
+          aria-hidden="true"
+        >
+          {lyrics.lines.map(
+            (line, index) =>
+              line.section && (
+                <SectionHeading
+                  key={`${line.start_ms}-${index}`}
+                  line={line}
+                  blur={0}
+                  voices={songVoices?.[index]?.headingVoices}
+                />
+              ),
+          )}
+        </div>
+      )}
       {!compact && (
         <OverlayScrollbar
           scroll={scroll}
@@ -3673,6 +3719,7 @@ function SongLyricsPage({
                   state.playback.item?.uri,
                 )}
                 upNext={upNextCard}
+                pinSections
                 onSeek={(ms) =>
                   onPlayer({
                     command: "seek",

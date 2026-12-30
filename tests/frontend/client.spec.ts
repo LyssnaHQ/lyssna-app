@@ -6281,7 +6281,7 @@ test("section headings name each section and its singers above its first line", 
     track.uri,
   );
   await page.getByTitle("Lyrics", { exact: true }).click();
-  const headings = page.locator(".lyrics-page .lyric-section");
+  const headings = page.locator(".lyrics-page .lyric-scroll > .lyric-section");
   await expect(headings).toHaveText([
     "Verse 1·Kai West",
     "Chorus·Kai West, Kai West & Dante, Dante",
@@ -6302,6 +6302,85 @@ test("section headings name each section and its singers above its first line", 
     page.locator(".lyrics-page .lyric-line").first().boundingBox(),
   ]);
   expect(heading!.y + heading!.height).toBeLessThanOrEqual(line!.y + 1);
+});
+
+test("the current section's heading stays at the top of the lyrics page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await startClient(page);
+  await page.evaluate((uri) => {
+    const heads: Record<number, [string, string]> = {
+      0: ["Verse 1", "Kai West"],
+      12: ["Chorus", "Dante"],
+    };
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Test",
+        synced: true,
+        instrumental: false,
+        lines: Array.from({ length: 30 }, (_, index) => ({
+          text: `Walking home beside the river ${index + 1}`,
+          start_ms: index * 2000,
+          end_ms: index * 2000 + 2000,
+          words: [],
+          background: false,
+          opposite: index >= 12,
+          ...(heads[index] && {
+            section: heads[index][0],
+            section_singer: heads[index][1],
+          }),
+        })),
+      },
+    });
+  }, track.uri);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  const scroll = page.locator(".lyrics-page .lyric-scroll");
+  const rows = scroll.locator(":scope > .lyric-section");
+  const shown = page.locator(
+    ".lyric-pinned-sections > .lyric-section[data-shown]",
+  );
+  await expect(rows).toHaveCount(2);
+  const box = (await scroll.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 1);
+  /** Scrolls until heading `row` sits `top` pixels down the view. */
+  const place = (row: number, top: number) =>
+    scroll.evaluate(
+      (node, [row, top]) => {
+        const heading = node.querySelectorAll<HTMLElement>(
+          ":scope > .lyric-section",
+        )[row];
+        node.scrollTop = heading.offsetTop - top;
+      },
+      [row, top],
+    );
+  await place(0, -300);
+  await expect(shown).toHaveText(["Verse 1·Kai West"]);
+  const rest = (await shown.boundingBox())!;
+  expect(rest.y - box.y).toBeGreaterThan(8);
+  expect(rest.y - box.y).toBeLessThan(40);
+  // Lines up with where it sits among the lyrics.
+  const row = (await rows.first().boundingBox())!;
+  expect(Math.abs(rest.x - row.x)).toBeLessThan(1);
+  expect(Math.abs(rest.width - row.width)).toBeLessThan(1);
+  // The next heading pushes it up, moving with the lyrics.
+  await place(1, 45);
+  await expect(shown).toHaveCount(2);
+  expect((await shown.first().boundingBox())!.y).toBeLessThan(rest.y);
+  const [copy, original] = await Promise.all([
+    shown.nth(1).boundingBox(),
+    rows.nth(1).boundingBox(),
+  ]);
+  expect(Math.abs(copy!.y - original!.y)).toBeLessThan(1);
+  await place(1, -200);
+  await expect(shown).toHaveText(["Chorus·Dante"]);
+  await expect(shown).toHaveCSS("text-align", "right");
+  await place(0, 300);
+  await expect(shown).toHaveCount(0);
+  await expect(rows.first()).toHaveCSS("opacity", "1");
 });
 
 test("sung words and section singer names glow in each singer's colour", async ({
@@ -6474,7 +6553,7 @@ test("sung words and section singer names glow in each singer's colour", async (
   expect(faded.at(-1)!).toBeLessThan(faded[0]);
   await seekTo(6600);
 
-  const headingVoices = page.locator(".lyrics-page .lyric-section-voice");
+  const headingVoices = page.locator(".lyrics-page .lyric-scroll .lyric-section-voice");
   await expect(headingVoices).toHaveCount(3);
   const shadows = await headingVoices.evaluateAll((nodes) =>
     nodes.map((node) => getComputedStyle(node).textShadow),
@@ -6492,7 +6571,7 @@ test("sung words and section singer names glow in each singer's colour", async (
       }),
     emptyState.settings,
   );
-  await expect(page.locator(".lyrics-page .lyric-section")).toHaveCount(0);
+  await expect(page.locator(".lyrics-page .lyric-scroll > .lyric-section")).toHaveCount(0);
   await expect(lines.nth(0)).not.toHaveClass(/has-voice/);
   await expect(lines.nth(1)).not.toHaveClass(/has-voice/);
 
@@ -6510,7 +6589,7 @@ test("sung words and section singer names glow in each singer's colour", async (
     emptyState.settings,
   );
   await expect(lines.nth(1)).toHaveClass(/has-voice/);
-  await expect(page.locator(".lyrics-page .lyric-section")).toHaveCount(0);
+  await expect(page.locator(".lyrics-page .lyric-scroll > .lyric-section")).toHaveCount(0);
 });
 
 test("fullscreen moves lyrics right and Escape restores normal layout", async ({
@@ -17069,7 +17148,7 @@ test("Persian duet lines read right to left on both sides", async ({
     "--sweep-angle",
     "270deg",
   );
-  const sections = display.locator(".lyric-section");
+  const sections = display.locator(".lyric-scroll > .lyric-section");
   await expect(sections.nth(0)).toHaveCSS("direction", "rtl");
   await expect(sections.nth(0)).toHaveCSS("text-align", "right");
   await expect(sections.nth(1)).toHaveCSS("direction", "rtl");
