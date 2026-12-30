@@ -466,6 +466,15 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* The times lay out through display: contents, which ignores opacity. */
+.immersive
+  .lyrics-page[data-always-show="controls"]
+  .lyrics-media
+  .lyrics-fullscreen-times
+  time {
+  opacity: var(--lyrics-controls-opacity);
+  transition: opacity 250ms ease;
+}
 /* Full screen volume, as the fork's: a frosted pill beside the cover,
    filled white from the bottom with its speaker inside the end of the fill,
    that grows wider while used. Below the controls it lies flat. */
