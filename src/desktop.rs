@@ -1246,8 +1246,21 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                     true,
                                 );
                             }
-                        } else if snapshot.details.artists.is_empty() && !track.artists.is_empty() {
+                        } else if snapshot.details.artists.len() < track.artists.len() {
+                            // A new song can be reported with its artists still joined
+                            // into one name.
                             snapshot.details.artists = track.artists.clone();
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({
+                                    "type": "playing_details",
+                                    "uri": track.uri,
+                                    "details": snapshot.details,
+                                }),
+                            );
+                            if snapshot.lyrics.is_none() {
+                                let _ = inner.commands.send(Command::FetchLyrics(track.clone()));
+                            }
                         }
                         let _ = app.emit(
                             "lyssna",

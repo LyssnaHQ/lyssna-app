@@ -10,6 +10,6 @@ pub mod webview;
 
 pub use bridge::{YtmBridge, YtmBridgeEvent, YtmLiveState};
 pub use protocol::{
-    YtmAlbumRef, YtmLikeStatus, YtmQueueItem, YtmQueueSnapshot, YtmRepeatMode, YtmSignal,
-    YtmThumbnail, YtmVideoDetails, YtmVideoState, YtmVideoType,
+    YtmAlbumRef, YtmArtistRef, YtmLikeStatus, YtmQueueItem, YtmQueueSnapshot, YtmRepeatMode,
+    YtmSignal, YtmThumbnail, YtmVideoDetails, YtmVideoState, YtmVideoType,
 };

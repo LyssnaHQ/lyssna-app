@@ -455,6 +455,34 @@
     return null;
   }
 
+  // The song's artists, each with a channel ID when they have a page. The names
+  // sit before the first bullet, with separators in the UI language between
+  // them. Empty when they aren't known: an upload names its uploader there and
+  // an episode its show.
+  function extractArtists(renderer) {
+    const byline = renderer?.longBylineText?.runs || renderer?.shortBylineText?.runs;
+    const videoType =
+      renderer?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs
+        ?.watchEndpointMusicConfig?.musicVideoType;
+    if (!Array.isArray(byline)) return [];
+    if (videoType === "MUSIC_VIDEO_TYPE_PODCAST_EPISODE") return [];
+    const bullet = byline.findIndex((run) => String(run?.text || "").trim() === "•");
+    const artists = [];
+    for (const [index, run] of (bullet < 0 ? byline : byline.slice(0, bullet)).entries()) {
+      const name = String(run?.text || "").trim();
+      const browse = run?.navigationEndpoint?.browseEndpoint;
+      const pageType =
+        browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+      if (pageType && pageType !== "MUSIC_PAGE_TYPE_ARTIST") return [];
+      // Names and separators alternate, so an unlinked name is at an even place.
+      const unlinked = index % 2 === 0 && videoType !== "MUSIC_VIDEO_TYPE_UGC";
+      if (name && (pageType || unlinked)) {
+        artists.push({ id: pageType && browse.browseId ? String(browse.browseId) : null, name });
+      }
+    }
+    return artists;
+  }
+
   // The songs the listener queued, in order. YouTube Music keeps them in its
   // one list with the rest, so they are found again by their videoIds.
   let userQueued = [];
@@ -531,6 +559,7 @@
       videoId: String(renderer.videoId),
       title: textRuns(renderer.title),
       author: textRuns(renderer.shortBylineText),
+      artists: extractArtists(renderer),
       duration,
       durationMs: parseDurationMs(duration),
       selected: Boolean(renderer.selected),
@@ -1524,30 +1553,23 @@
         let hasFullMetadata = false;
 
         const rawItems = Array.isArray(state.queue?.items) ? state.queue.items : [];
-        const selectedItem = rawItems.map(unwrapQueueRenderer).find((r) => r && r.selected);
-        if (selectedItem && selectedItem.videoId === vd.videoId) {
+        // A new song can be reported before the queue marks it as selected.
+        const matching = rawItems
+          .map(unwrapQueueRenderer)
+          .filter((r) => r && r.videoId === vd.videoId);
+        const selectedItem = matching.find((r) => r.selected) || matching[0];
+        let artists = [];
+        if (selectedItem) {
           hasFullMetadata = true;
           const fullTitle = textRuns(selectedItem.title);
           if (fullTitle) title = fullTitle;
           const fullThumbs = mapThumbnails(selectedItem.thumbnail);
           if (fullThumbs.length > 0) thumbnails = fullThumbs;
           album = extractAlbumFromByline(selectedItem);
-          const runs =
-            (selectedItem.longBylineText && selectedItem.longBylineText.runs) ||
-            (selectedItem.shortBylineText && selectedItem.shortBylineText.runs) ||
-            [];
-          for (const run of runs) {
-            const browse = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint;
-            const pageType =
-              browse &&
-              browse.browseEndpointContextSupportedConfigs &&
-              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig &&
-              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType;
-            if (pageType === "MUSIC_PAGE_TYPE_ARTIST" && browse.browseId) {
-              channelId = String(browse.browseId);
-              if (run.text && run.text.trim()) author = run.text.trim();
-              break;
-            }
+          artists = extractArtists(selectedItem);
+          if (artists.length > 0) {
+            author = artists[0].name;
+            channelId = artists[0].id;
           }
         }
 
@@ -1570,6 +1592,7 @@
             title,
             author,
             channelId,
+            artists,
             album,
             lengthSeconds: Number(vd.lengthSeconds) || 0,
             thumbnails,

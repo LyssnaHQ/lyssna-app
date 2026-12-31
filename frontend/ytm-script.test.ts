@@ -11,10 +11,11 @@ type Item = ReturnType<typeof song>;
 const idOf = (item: Item) => item.playlistPanelVideoRenderer.videoId;
 
 /** Runs the script over a page with YouTube Music's store and queue. */
-function page(ids: string[]) {
+function page(ids: string[], videoDetails?: object) {
   const posts: any[] = [];
   const listeners: (() => void)[] = [];
   const requests: any[] = [];
+  const playerEvents = new Map<string, (event: unknown) => void>();
   let state: any = {
     queue: {
       items: ids.map((id, index) => song(id, index === 0)),
@@ -51,7 +52,11 @@ function page(ids: string[]) {
     },
   };
   const player = {
-    playerApi: { getPlayerResponse: () => null, addEventListener() {} },
+    playerApi: {
+      getPlayerResponse: () => (videoDetails ? { videoDetails } : null),
+      addEventListener: (name: string, listener: (event: unknown) => void) =>
+        playerEvents.set(name, listener),
+    },
   };
   class CustomEvent {
     detail: any;
@@ -97,6 +102,9 @@ function page(ids: string[]) {
   });
   vi.advanceTimersByTime(300);
   return {
+    posts,
+    update,
+    playerEvent: (name: string, event: unknown) => playerEvents.get(name)?.(event),
     requests,
     send: async (command: string, ...args: unknown[]) => {
       window.__LYSSNA_YTM_RECEIVE__({ type: "command", command, args });
@@ -165,5 +173,96 @@ describe("the YouTube Music queue", () => {
     await ytm.send("queueAdd", { videoId: "y" });
     await ytm.send("queueClear");
     expect(ytm.shown()).toEqual({ next: ["b", "c"], queued: 0 });
+  });
+});
+
+describe("YouTube Music's artists", () => {
+  const run = (text: string, pageType?: string, browseId?: string) =>
+    pageType
+      ? {
+          text,
+          navigationEndpoint: {
+            browseEndpoint: {
+              browseId,
+              browseEndpointContextSupportedConfigs: {
+                browseEndpointContextMusicConfig: { pageType },
+              },
+            },
+          },
+        }
+      : { text };
+  const artist = (name: string) =>
+    run(name, "MUSIC_PAGE_TYPE_ARTIST", `UC${name}`);
+  const entry = (videoId: string, type: string, byline: unknown[]): any => ({
+    playlistPanelVideoRenderer: {
+      videoId,
+      title: { runs: [{ text: "Try Everything" }] },
+      longBylineText: { runs: byline },
+      shortBylineText: { runs: byline },
+      navigationEndpoint: {
+        watchEndpoint: {
+          watchEndpointMusicSupportedConfigs: {
+            watchEndpointMusicConfig: { musicVideoType: `MUSIC_VIDEO_TYPE_${type}` },
+          },
+        },
+      },
+    },
+  });
+  const album = [run(" • "), run("Zootopia", "MUSIC_PAGE_TYPE_ALBUM", "MPREb_z"), run(" • "), run("2016")];
+
+  const queued = async (item: any) => {
+    vi.useFakeTimers();
+    const ytm = page(["playing"]);
+    await vi.advanceTimersByTimeAsync(2000);
+    ytm.update([item]);
+    return ytm.posts.filter((post) => post.type === "storeState").at(-1).queue.items[0];
+  };
+
+  it("lists each artist whatever word joins them", async () => {
+    const item = await queued(
+      entry("a", "ATV", [artist("Shakira"), run(" a\u00a0"), artist("Disney"), ...album]),
+    );
+    expect(item.artists).toEqual([
+      { id: "UCShakira", name: "Shakira" },
+      { id: "UCDisney", name: "Disney" },
+    ]);
+  });
+
+  it("keeps an artist who has no page", async () => {
+    const item = await queued(
+      entry("a", "ATV", [run("ordinary mondays"), run(", "), artist("Disney"), ...album]),
+    );
+    expect(item.artists).toEqual([
+      { id: null, name: "ordinary mondays" },
+      { id: "UCDisney", name: "Disney" },
+    ]);
+  });
+
+  it("doesn't take an uploader or a show for an artist", async () => {
+    const uploader = run("SILLYCOW", "MUSIC_PAGE_TYPE_USER_CHANNEL", "UCup");
+    for (const item of [
+      entry("a", "UGC", [uploader, run(" • "), run("823K views")]),
+      entry("a", "UGC", [run("SILLYCOW"), run(" • "), run("823K views")]),
+      entry("a", "PODCAST_EPISODE", [run("5d ago"), run(" • "), run("A show")]),
+    ])
+      expect((await queued(item)).artists).toEqual([]);
+  });
+
+  it("names the playing song's artists before the queue selects it", async () => {
+    vi.useFakeTimers();
+    const ytm = page(["before"], {
+      videoId: "a",
+      title: "Try Everything",
+      author: "Shakira a\u00a0Disney",
+      channelId: "UCShakira",
+    });
+    ytm.update([
+      song("before", true),
+      entry("a", "ATV", [artist("Shakira"), run(" a\u00a0"), artist("Disney"), ...album]),
+    ]);
+    ytm.playerEvent("onVideoDataChange", { playertype: 1, type: "dataloaded" });
+    const { details } = ytm.posts.filter((post) => post.type === "videoDetails").at(-1);
+    expect(details.author).toBe("Shakira");
+    expect(details.artists.map((one: any) => one.name)).toEqual(["Shakira", "Disney"]);
   });
 });

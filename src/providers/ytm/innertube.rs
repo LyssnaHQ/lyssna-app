@@ -12,7 +12,7 @@ use crate::{
         ProviderId,
         ytm::{
             YtmBridge,
-            protocol::{YtmQueueItem, YtmThumbnail, YtmVideoDetails},
+            protocol::{YtmAlbumRef, YtmArtistRef, YtmQueueItem, YtmThumbnail, YtmVideoDetails},
         },
         ytm_entity_id, ytm_track_uri,
     },
@@ -179,20 +179,45 @@ pub fn strip_artist_from_title(title: &str, artist: &str) -> String {
     title.to_owned()
 }
 
-/// Converts live `YtmVideoDetails` from the YTM WebView player into a Lyssna `Track`.
-pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
-    let images = map_proto_thumbs(&details.thumbnails);
-    let artist = Artist {
-        id: details.channel_id.as_deref().map(ytm_entity_id),
-        uri: details
-            .channel_id
-            .as_deref()
-            .map(|id| format!("ytm:artist:{id}"))
-            .unwrap_or_default(),
-        name: details.author.clone(),
+/// A song's artists. With none known, `author` is the one name there is: an
+/// uploader, or several artists joined in the UI language.
+fn listed_artists(artists: &[YtmArtistRef], author: &str, channel_id: Option<&str>) -> Vec<Artist> {
+    let artist = |name: &str, id: Option<&str>| Artist {
+        id: id.map(ytm_entity_id),
+        uri: id.map(|id| format!("ytm:artist:{id}")).unwrap_or_default(),
+        name: name.to_owned(),
         provider: Some(ProviderId::YouTubeMusic),
         ..Default::default()
     };
+    if !artists.is_empty() {
+        artists
+            .iter()
+            .map(|one| artist(&one.name, one.id.as_deref()))
+            .collect()
+    } else if author.is_empty() {
+        Vec::new()
+    } else {
+        vec![artist(author, channel_id)]
+    }
+}
+
+/// The title without whichever of its artists it starts or ends with.
+fn title_without_artists(title: &str, artists: &[Artist]) -> String {
+    artists
+        .iter()
+        .map(|artist| strip_artist_from_title(title, &artist.name))
+        .find(|stripped| stripped != title.trim())
+        .unwrap_or_else(|| title.trim().to_owned())
+}
+
+/// Converts live `YtmVideoDetails` from the YTM WebView player into a Lyssna `Track`.
+pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
+    let images = map_proto_thumbs(&details.thumbnails);
+    let artists = listed_artists(
+        &details.artists,
+        &details.author,
+        details.channel_id.as_deref(),
+    );
     let album = Album {
         id: details.album.as_ref().map(|a| ytm_entity_id(&a.id)),
         uri: details
@@ -206,7 +231,7 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
             .map(|a| a.text.clone())
             .unwrap_or_default(),
         images: images.clone(),
-        artists: vec![artist.clone()],
+        artists: artists.clone(),
         release_date: details.release_date.clone().unwrap_or_default(),
         provider: Some(ProviderId::YouTubeMusic),
         ..Default::default()
@@ -214,12 +239,8 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
     Track {
         id: Some(ytm_entity_id(&details.video_id)),
         uri: ytm_track_uri(&details.video_id),
-        name: strip_artist_from_title(&details.title, &details.author),
-        artists: if details.author.is_empty() {
-            Vec::new()
-        } else {
-            vec![artist]
-        },
+        name: title_without_artists(&details.title, &artists),
+        artists,
         album,
         duration_ms: (details.length_seconds.max(0.0) * 1000.0).round() as u64,
         provider: Some(ProviderId::YouTubeMusic),
@@ -231,11 +252,7 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
 /// Converts a YTM queue entry into a Lyssna `Track` for the Queue panel.
 pub fn queue_item_to_track(item: &YtmQueueItem) -> Track {
     let images = map_proto_thumbs(&item.thumbnails);
-    let artist = Artist {
-        name: item.author.clone(),
-        provider: Some(ProviderId::YouTubeMusic),
-        ..Default::default()
-    };
+    let artists = listed_artists(&item.artists, &item.author, None);
     let album = Album {
         id: item.album.as_ref().map(|a| ytm_entity_id(&a.id)),
         uri: item
@@ -255,12 +272,8 @@ pub fn queue_item_to_track(item: &YtmQueueItem) -> Track {
     Track {
         id: Some(ytm_entity_id(&item.video_id)),
         uri: ytm_track_uri(&item.video_id),
-        name: strip_artist_from_title(&item.title, &item.author),
-        artists: if item.author.is_empty() {
-            Vec::new()
-        } else {
-            vec![artist]
-        },
+        name: title_without_artists(&item.title, &artists),
+        artists,
         album,
         duration_ms: if item.duration_ms > 0 {
             item.duration_ms
@@ -1430,6 +1443,63 @@ fn public_next(video_id: &str) -> Option<std::sync::Arc<Value>> {
     }
     cache.insert(video_id.to_owned(), (Instant::now(), next.clone()));
     Some(next)
+}
+
+/// The song as YouTube Music's public English page names it. The signed-in page
+/// translates names, and joins several artists with the word for "and". An
+/// upload has no artists here, only its uploader.
+pub(crate) fn public_english_track(video_id: &str) -> Option<Track> {
+    english_track_from_next(&*public_next(video_id)?, video_id)
+}
+
+fn english_track_from_next(next: &Value, video_id: &str) -> Option<Track> {
+    let item = next
+        .pointer(
+            "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents",
+        )?
+        .as_array()?
+        .iter()
+        .filter_map(|item| {
+            item.get("playlistPanelVideoRenderer").or_else(|| {
+                item.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer")
+            })
+        })
+        .find(|item| item.get("videoId").and_then(Value::as_str) == Some(video_id))?;
+    let kind = item
+        .pointer("/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let byline = item.pointer("/longBylineText/runs")?.as_array()?;
+    let text = |run: &Value| run["text"].as_str().unwrap_or_default().trim().to_owned();
+    let mut artists = Vec::new();
+    let mut album = None;
+    let mut past_artists = false;
+    for (index, run) in byline.iter().enumerate() {
+        let name = text(run);
+        let link = run.get("navigationEndpoint");
+        let page = link.and_then(browse_page_type);
+        let id = link.and_then(browse_id).map(str::to_owned);
+        past_artists |= name == "•";
+        if page == Some("MUSIC_PAGE_TYPE_ALBUM") {
+            album = id.map(|id| YtmAlbumRef { id, text: name });
+        } else if !past_artists
+            && !name.is_empty()
+            && (page == Some("MUSIC_PAGE_TYPE_ARTIST")
+                || (page.is_none() && index % 2 == 0 && kind == "MUSIC_VIDEO_TYPE_ATV"))
+        {
+            artists.push(YtmArtistRef { id, name });
+        }
+    }
+    let mut track = queue_item_to_track(&YtmQueueItem {
+        video_id: video_id.to_owned(),
+        title: text_runs(&item["title"]),
+        artists,
+        album,
+        duration: text_runs(&item["lengthText"]),
+        ..Default::default()
+    });
+    track.ytm_video_type = Some(super::YtmVideoType::from_ytm_str(kind));
+    (!track.name.is_empty()).then_some(track)
 }
 
 fn music_video_type_from_next<'a>(next: &'a Value, video_id: &str) -> Option<&'a str> {
@@ -5635,6 +5705,93 @@ mod tests {
         assert!(
             ts0 > ts1,
             "Today timestamp should sort newer than Yesterday"
+        );
+    }
+
+    #[test]
+    fn a_track_lists_each_of_its_artists() {
+        let details: YtmVideoDetails = serde_json::from_value(json!({
+            "videoId": "230sI_WxO7Y", "title": "Try Everything", "author": "Shakira",
+            "channelId": "UCshakira", "videoType": "MUSIC_AUDIO",
+            "artists": [{ "id": "UCshakira", "name": "Shakira" }, { "id": null, "name": "Disney" }]
+        }))
+        .unwrap();
+        let item: YtmQueueItem = serde_json::from_value(json!({
+            "videoId": "230sI_WxO7Y", "title": "Try Everything",
+            "author": "Shakira a\u{a0}Disney",
+            "artists": [{ "id": "UCshakira", "name": "Shakira" }, { "id": null, "name": "Disney" }]
+        }))
+        .unwrap();
+        for track in [video_details_to_track(&details), queue_item_to_track(&item)] {
+            let names: Vec<_> = track.artists.iter().map(|one| one.name.as_str()).collect();
+            assert_eq!(names, ["Shakira", "Disney"]);
+            assert_eq!(track.artists[0].uri, "ytm:artist:UCshakira");
+            assert_eq!(track.artists[1].id, None);
+        }
+
+        let upload = YtmVideoDetails {
+            video_id: "nHlzLv_a6bs".into(),
+            title: "SILLYCOW - Try Everything".into(),
+            author: "SILLYCOW".into(),
+            channel_id: Some("UCuploader".into()),
+            ..Default::default()
+        };
+        let track = video_details_to_track(&upload);
+        assert_eq!(track.name, "Try Everything");
+        assert_eq!(track.artists.len(), 1);
+        assert_eq!(track.artists[0].uri, "ytm:artist:UCuploader");
+    }
+
+    #[test]
+    fn the_english_page_names_each_artist() {
+        let link = |page: &str, id: &str| {
+            json!({ "browseEndpoint": { "browseId": id, "browseEndpointContextSupportedConfigs": {
+                "browseEndpointContextMusicConfig": { "pageType": page } } } })
+        };
+        let next = |kind: &str, byline: Value| {
+            json!({ "contents": { "singleColumnMusicWatchNextResultsRenderer": { "tabbedRenderer": {
+                "watchNextTabbedResultsRenderer": { "tabs": [{ "tabRenderer": { "content": {
+                "musicQueueRenderer": { "content": { "playlistPanelRenderer": { "contents": [{
+                "playlistPanelVideoRenderer": {
+                    "videoId": "230sI_WxO7Y",
+                    "title": { "runs": [{ "text": "Try Everything" }] },
+                    "lengthText": { "runs": [{ "text": "3:17" }] },
+                    "longBylineText": { "runs": byline },
+                    "navigationEndpoint": { "watchEndpoint": { "watchEndpointMusicSupportedConfigs": {
+                        "watchEndpointMusicConfig": { "musicVideoType": kind } } } }
+                } }] } } } } } }] } } } } })
+        };
+        let song = next(
+            "MUSIC_VIDEO_TYPE_ATV",
+            json!([
+                { "text": "Shakira", "navigationEndpoint": link("MUSIC_PAGE_TYPE_ARTIST", "UCshakira") },
+                { "text": " & " },
+                { "text": "Disney" },
+                { "text": " • " },
+                { "text": "Zootopia", "navigationEndpoint": link("MUSIC_PAGE_TYPE_ALBUM", "MPREb_z") },
+                { "text": " • " },
+                { "text": "2016" }
+            ]),
+        );
+        let track = english_track_from_next(&song, "230sI_WxO7Y").unwrap();
+        let names: Vec<_> = track.artists.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Shakira", "Disney"]);
+        assert_eq!(track.album.name, "Zootopia");
+        assert_eq!(track.duration_ms, 197_000);
+
+        let upload = next(
+            "MUSIC_VIDEO_TYPE_UGC",
+            json!([
+                { "text": "SILLYCOW", "navigationEndpoint": link("MUSIC_PAGE_TYPE_USER_CHANNEL", "UCup") },
+                { "text": " • " },
+                { "text": "823K views" }
+            ]),
+        );
+        let track = english_track_from_next(&upload, "230sI_WxO7Y").unwrap();
+        assert!(track.artists.is_empty());
+        assert_eq!(
+            track.ytm_video_type,
+            Some(super::super::YtmVideoType::MusicVideo)
         );
     }
 }

@@ -396,6 +396,15 @@ pub struct YtmAlbumRef {
     pub text: String,
 }
 
+/// One of a song's artists. Those without a YouTube Music page have no ID.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtmArtistRef {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtmVideoDetails {
@@ -406,6 +415,9 @@ pub struct YtmVideoDetails {
     pub author: String,
     #[serde(default)]
     pub channel_id: Option<String>,
+    /// Empty when only `author` is known, such as an upload's channel.
+    #[serde(default)]
+    pub artists: Vec<YtmArtistRef>,
     #[serde(default)]
     pub album: Option<YtmAlbumRef>,
     #[serde(default)]
@@ -438,6 +450,9 @@ pub struct YtmQueueItem {
     pub title: String,
     #[serde(default)]
     pub author: String,
+    /// Empty when only `author` is known, such as an upload's channel.
+    #[serde(default)]
+    pub artists: Vec<YtmArtistRef>,
     #[serde(default)]
     pub duration: String,
     #[serde(default)]
