@@ -560,7 +560,7 @@ pub(crate) fn ytm_title_candidates(raw_title: &str, raw_artist: &str) -> Vec<Str
             let tail_clean = strip_quotes(tail);
             if !artist_norm.is_empty() && alnum_words(head_clean) == artist_norm {
                 push(tail_clean);
-            } else {
+            } else if !crate::providers::aggregate::names_another_version(tail) {
                 push(head_clean);
             }
         }
@@ -568,16 +568,46 @@ pub(crate) fn ytm_title_candidates(raw_title: &str, raw_artist: &str) -> Vec<Str
     out
 }
 
+/// A credit as written, and each name in it when it joins several.
+fn credited_names(credit: &str) -> Vec<String> {
+    let mut parts = vec![credit.to_lowercase()];
+    for separator in [
+        ",",
+        " & ",
+        " x ",
+        " and ",
+        " feat. ",
+        " ft. ",
+        " starring ",
+        " = ",
+        "(cv",
+        "（cv",
+        " cv ",
+    ] {
+        parts = parts
+            .iter()
+            .flat_map(|part| part.split(separator))
+            .map(str::to_owned)
+            .collect();
+    }
+    parts.push(credit.to_owned());
+    parts
+        .iter()
+        .map(|name| alnum_words(name))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// Names must be equal: "Nightcore" and "Nightcore Reality" are two artists.
 fn ytm_artist_matches(candidate_artists: &[&str], artists: &[String]) -> bool {
-    artists.iter().any(|artist| {
-        let target = alnum_words(artist);
-        !target.is_empty()
-            && candidate_artists.iter().any(|name| {
-                let norm = alnum_words(name);
-                !norm.is_empty()
-                    && (norm == target || norm.contains(&target) || target.contains(&norm))
-            })
-    })
+    let wanted: Vec<String> = artists
+        .iter()
+        .flat_map(|name| credited_names(name))
+        .collect();
+    candidate_artists
+        .iter()
+        .flat_map(|name| credited_names(name))
+        .any(|name| wanted.contains(&name))
 }
 
 /// Whether every artist of a candidate is one of the song's.
@@ -588,15 +618,18 @@ fn only_its_artists(candidate_artists: &[&str], artists: &[String]) -> bool {
     })
 }
 
+/// A song is the recording itself, so another length is another version.
+const SONG_SLACK_MS: u64 = 3_000;
+/// Music videos with skits or outros can differ from studio cuts by 30-60s.
+const VIDEO_SLACK_MS: u64 = 90_000;
+
 fn pick_best_ytm_catalogue_isrcs(
     items: &[CatalogueTrack],
     title_norms: &[String],
     artists: &[String],
     duration_ms: u64,
+    slack_ms: u64,
 ) -> Vec<String> {
-    const STRICT_SLACK_MS: u64 = 3_000;
-    // Music videos (e.g. official videos with skits/outros) can differ from studio cuts by 30-60s.
-    const VIDEO_SLACK_MS: u64 = 90_000;
     const MAX_ISRCS: usize = 4;
 
     struct Match {
@@ -621,7 +654,7 @@ fn pick_best_ytm_catalogue_isrcs(
             (d, Some(item_d)) if d > 0 && item_d > 0 => d.abs_diff(item_d),
             _ => 0,
         };
-        if diff > VIDEO_SLACK_MS {
+        if diff > slack_ms {
             continue;
         }
         let codes = normalized(&item.isrcs);
@@ -634,7 +667,7 @@ fn pick_best_ytm_catalogue_isrcs(
             lead: credited
                 .first()
                 .is_some_and(|first| ytm_artist_matches(&[*first], artists)),
-            strict_len: diff <= STRICT_SLACK_MS,
+            strict_len: diff <= SONG_SLACK_MS,
             diff,
             codes,
         });
@@ -686,6 +719,7 @@ fn pick_best_musicbrainz_isrcs(
     title_norms: &[String],
     artists: &[String],
     duration_ms: u64,
+    slack_ms: u64,
 ) -> Option<Vec<String>> {
     recordings
         .iter()
@@ -721,7 +755,7 @@ fn pick_best_musicbrainz_isrcs(
             };
             let codes = normalized(&rec.isrcs);
             let others = artists.len() > 1 && !rec.credit.iter().all(known);
-            (diff <= 30_000 && !codes.is_empty()).then_some((others, diff, codes))
+            (diff <= slack_ms && !codes.is_empty()).then_some((others, diff, codes))
         })
         .min_by_key(|(others, diff, _)| (*others, *diff))
         .map(|(_, _, codes)| codes)
@@ -791,6 +825,7 @@ fn ytm_isrcs(
         artists: Vec<String>,
         titles: Vec<String>,
         norms: Vec<String>,
+        slack: u64,
     }
     let searches: Vec<Search> = searches
         .iter()
@@ -803,6 +838,13 @@ fn ytm_isrcs(
                 artists,
                 titles,
                 norms,
+                slack: if track.ytm_video_type
+                    == Some(crate::providers::ytm::YtmVideoType::MusicAudio)
+                {
+                    SONG_SLACK_MS
+                } else {
+                    VIDEO_SLACK_MS
+                },
             })
         })
         .collect();
@@ -811,12 +853,18 @@ fn ytm_isrcs(
         artists,
         titles,
         norms,
+        slack,
     } in &searches
     {
         for title in titles {
             if let Ok(items) = resolve(&recording_fields(title, artists, track)) {
-                let codes =
-                    pick_best_ytm_catalogue_isrcs(&items, norms, artists, track.duration_ms);
+                let codes = pick_best_ytm_catalogue_isrcs(
+                    &items,
+                    norms,
+                    artists,
+                    track.duration_ms,
+                    *slack,
+                );
                 if !codes.is_empty() {
                     return codes;
                 }
@@ -828,12 +876,18 @@ fn ytm_isrcs(
         artists,
         titles,
         norms,
+        slack,
     } in &searches
     {
         for title in titles {
             if let Ok(found) = musicbrainz(title, artists)
-                && let Some(codes) =
-                    pick_best_musicbrainz_isrcs(&found, norms, artists, track.duration_ms)
+                && let Some(codes) = pick_best_musicbrainz_isrcs(
+                    &found,
+                    norms,
+                    artists,
+                    track.duration_ms,
+                    (*slack).min(30_000),
+                )
             {
                 return codes;
             }
@@ -1411,7 +1465,8 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let codes = pick_best_ytm_catalogue_isrcs(&items, &title_norms, &[artist], 265_000);
+        let codes =
+            pick_best_ytm_catalogue_isrcs(&items, &title_norms, &[artist], 265_000, VIDEO_SLACK_MS);
         assert_eq!(
             codes,
             vec![
@@ -1573,10 +1628,56 @@ mod tests {
                 &try_everything(),
                 &["try everything".into()],
                 &["SILLYCOW".into()],
-                202_000
+                202_000,
+                VIDEO_SLACK_MS
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn a_nightcore_song_never_takes_the_original() {
+        let found = |title: &str, artist: &str, length: u64, kind| {
+            let mut song = ytm_song(title, &[artist], length);
+            song.ytm_video_type = Some(kind);
+            ytm_isrcs(
+                &ytm_searches(&song, None),
+                |_| {
+                    Ok(serde_json::from_value::<Resolved>(serde_json::json!({
+                        "kind": "search",
+                        "tracks": [
+                            { "title": "Hometown Smile", "artists": ["Bahjat"],
+                              "duration_ms": 214_000, "isrcs": ["GBMJG1717304"] },
+                            { "title": "Truth or Dare", "artists": ["Nightcore Reality"],
+                              "duration_ms": 157_500, "isrcs": ["TCAEL1969381"] }
+                        ]
+                    }))?
+                    .tracks)
+                },
+                |_, _| Ok(Vec::new()),
+            )
+        };
+        use crate::providers::ytm::YtmVideoType::{MusicAudio, MusicVideo};
+        for kind in [MusicAudio, MusicVideo] {
+            assert!(found("Hometown Smile - Nightcore Edit", "Bahjat", 185_000, kind).is_empty());
+            assert!(found("Truth or Dare", "Nightcore", 156_000, kind).is_empty());
+        }
+        // Without the suffix, only a song's length gives another version away.
+        assert!(found("Hometown Smile", "Bahjat", 185_000, MusicAudio).is_empty());
+        assert_eq!(
+            found("Hometown Smile", "Bahjat", 185_000, MusicVideo),
+            ["GBMJG1717304"]
+        );
+    }
+
+    #[test]
+    fn a_joined_credit_matches_each_name_in_it() {
+        let matches = |credit: &str, name: &str| ytm_artist_matches(&[name], &[credit.to_owned()]);
+        assert!(matches("fran (CV:Lynn)", "Lynn"));
+        assert!(matches("Sheryl Nome starring May'n", "May’n"));
+        assert!(matches("Kurt Hugo Schneider, Blake Rose", "Blake Rose"));
+        assert!(!matches("Nightcore", "Nightcore Reality"));
+        assert!(!matches("Nightcore Reality", "Nightcore"));
     }
 
     #[test]
