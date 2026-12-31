@@ -415,7 +415,22 @@ impl Worker {
             };
             let mut next_poll = Instant::now() + Duration::from_secs(4);
             loop {
-                match receive_commands.recv_timeout(Duration::from_millis(250)) {
+                let wait = if backend
+                    .spotify
+                    .as_ref()
+                    .is_some_and(|api| !api.cooling_down())
+                {
+                    let now = Instant::now();
+                    let until_poll = next_poll.saturating_duration_since(now);
+                    if backend.library_refresh.due(now) {
+                        Duration::ZERO
+                    } else {
+                        until_poll.min(Duration::from_secs(15))
+                    }
+                } else {
+                    Duration::from_secs(15)
+                };
+                match receive_commands.recv_timeout(wait) {
                     Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Ok(command) => {
                         if let Command::NativeLogin {

@@ -57,11 +57,14 @@ pub(crate) struct CreatorStream {
     end: usize,
     stretch: Option<TimeStretch>,
     pending: Vec<f32>,
+    scratch: Vec<f32>,
     read: usize,
     drained: bool,
     /// Samples left to play: the span's length at this speed.
     remaining: usize,
     gain: &'static AtomicU32,
+    cached_gain: f32,
+    gain_left: u8,
     boosted: bool,
 }
 
@@ -112,9 +115,12 @@ impl CreatorStream {
             end,
             stretch,
             pending: Vec::new(),
+            scratch: Vec::new(),
             read: 0,
             drained: false,
             gain,
+            cached_gain: 1.0,
+            gain_left: 0,
             boosted: false,
         }
     }
@@ -144,7 +150,7 @@ impl CreatorStream {
                 // WSOLA holds back its last windows; silence flushes them out.
                 match self.stretch.as_mut() {
                     Some(stretch) if self.next < self.end + CHUNK_FRAMES * 4 => {
-                        self.pending = stretch.process(&[0.0; CHUNK_FRAMES * CHANNELS]);
+                        stretch.process_into(&[0.0; CHUNK_FRAMES * CHANNELS], &mut self.pending);
                         self.next += CHUNK_FRAMES;
                         continue;
                     }
@@ -155,20 +161,22 @@ impl CreatorStream {
                 }
             }
             let until = (self.next + CHUNK_FRAMES).min(self.end);
-            let mut chunk = Vec::with_capacity((until - self.next) * CHANNELS);
+            self.scratch.clear();
+            self.scratch.reserve((until - self.next) * CHANNELS);
             with_pcm!(&self.pcm, |stereo| {
                 for frame in self.next..until {
                     let edge = self.edge_gain(frame);
                     for channel in 0..CHANNELS {
-                        chunk.push(stereo[frame * CHANNELS + channel].level() * edge);
+                        self.scratch
+                            .push(stereo[frame * CHANNELS + channel].level() * edge);
                     }
                 }
             });
             self.next = until;
-            self.pending = match self.stretch.as_mut() {
-                Some(stretch) => stretch.process(&chunk),
-                None => chunk,
-            };
+            match self.stretch.as_mut() {
+                Some(stretch) => stretch.process_into(&self.scratch, &mut self.pending),
+                None => std::mem::swap(&mut self.pending, &mut self.scratch),
+            }
         }
     }
 }
@@ -185,7 +193,12 @@ impl Iterator for CreatorStream {
         let sample = *self.pending.get(self.read)?;
         self.read += 1;
         self.remaining -= 1;
-        let sample = sample * f32::from_bits(self.gain.load(Ordering::Relaxed));
+        if self.gain_left == 0 {
+            self.cached_gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
+            self.gain_left = 64;
+        }
+        self.gain_left -= 1;
+        let sample = sample * self.cached_gain;
         Some(if self.boosted { boost(sample) } else { sample })
     }
 }

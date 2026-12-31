@@ -146,6 +146,32 @@ test("Setup screen offers YouTube Music sign-in", async ({ page }) => {
     });
 });
 
+test("a YouTube Music sign-in that never finishes can be cancelled", async ({
+  page,
+}) => {
+  await startWithSnapshot(page, {
+    ...emptyState,
+    profile: { id: "test-user", display_name: "Gio" },
+    native_ready: true,
+    connected_providers: [
+      { id: "spotify", state: "connected" },
+      { id: "youtube_music", state: "connecting" },
+    ],
+  });
+  await page.getByRole("button", { name: "Account menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__ytmTest.commands.find(
+          (entry: any) => entry.command === "disconnect_provider",
+        ),
+      ),
+    )
+    .toMatchObject({ args: { provider: "youtube_music" } });
+});
+
 test("Dual-provider prompt switches default music service and unified search exposes alternate dropdown", async ({
   page,
 }) => {

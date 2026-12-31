@@ -851,13 +851,21 @@ fn download_from(
     Ok(out)
 }
 
+enum VideoPacketFeed {
+    Direct(SymphoniaDecoder),
+    Buffered(mpsc::Receiver<Vec<f32>>),
+}
+
 struct DecodedAudioSource {
-    decoder: SymphoniaDecoder,
+    feed: VideoPacketFeed,
     pending: std::vec::IntoIter<f32>,
     skipped: u64,
     fade_left: u64,
     fade_total: u64,
     level: f32,
+    cached_gain: f32,
+    gain_left: u8,
+    unreported_played: u64,
     played_samples: Arc<AtomicU64>,
     finished: Arc<AtomicBool>,
 }
@@ -878,15 +886,46 @@ impl DecodedAudioSource {
         finished: Arc<AtomicBool>,
     ) -> Result<Self> {
         Ok(Self {
-            decoder: decoder_for(bytes)?,
+            feed: VideoPacketFeed::Direct(decoder_for(bytes)?),
             pending: Vec::new().into_iter(),
             skipped: 0,
             fade_left: 0,
             fade_total: 0,
             level,
+            cached_gain: gain() * level,
+            gain_left: 0,
+            unreported_played: 0,
             played_samples,
             finished,
         })
+    }
+
+    /// Moves Symphonia packet decoding off the CPAL real-time audio callback
+    /// onto a bounded producer thread so audio output never blocks on decoding.
+    fn start_background_decode(&mut self) {
+        let placeholder = VideoPacketFeed::Buffered(mpsc::sync_channel(0).1);
+        let feed = std::mem::replace(&mut self.feed, placeholder);
+        let VideoPacketFeed::Direct(mut decoder) = feed else {
+            self.feed = feed;
+            return;
+        };
+        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(16);
+        let spawned = thread::Builder::new()
+            .name("video-audio-decode".into())
+            .spawn(move || {
+                while let Ok(Some((_, AudioPacket::Samples(samples)))) = decoder.next_packet() {
+                    if samples.is_empty() {
+                        continue;
+                    }
+                    let converted: Vec<f32> = samples.into_iter().map(|s| s as f32).collect();
+                    if tx.send(converted).is_err() {
+                        break;
+                    }
+                }
+            });
+        if spawned.is_ok() {
+            self.feed = VideoPacketFeed::Buffered(rx);
+        }
     }
 
     /// Decodes forward to `ms` without playing it, returning where it landed.
@@ -903,7 +942,10 @@ impl DecodedAudioSource {
                 self.skipped += take;
                 continue;
             }
-            match self.decoder.next_packet() {
+            let VideoPacketFeed::Direct(decoder) = &mut self.feed else {
+                break;
+            };
+            match decoder.next_packet() {
                 Ok(Some((_, AudioPacket::Samples(samples)))) => {
                     if samples.len() as u64 <= rem {
                         self.skipped += samples.len() as u64;
@@ -928,33 +970,73 @@ impl DecodedAudioSource {
     }
 }
 
+impl Drop for DecodedAudioSource {
+    fn drop(&mut self) {
+        if self.unreported_played > 0 {
+            self.played_samples
+                .fetch_add(self.unreported_played, Ordering::Relaxed);
+            self.unreported_played = 0;
+        }
+    }
+}
+
 impl Iterator for DecodedAudioSource {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
         loop {
             if let Some(sample) = self.pending.next() {
-                self.played_samples.fetch_add(1, Ordering::Relaxed);
-                let mut gain = gain() * self.level;
+                self.unreported_played += 1;
+                if self.unreported_played >= 128 {
+                    self.played_samples
+                        .fetch_add(self.unreported_played, Ordering::Relaxed);
+                    self.unreported_played = 0;
+                }
+                if self.gain_left == 0 {
+                    self.cached_gain = gain() * self.level;
+                    self.gain_left = 64;
+                }
+                self.gain_left -= 1;
+                let mut current_gain = self.cached_gain;
                 if self.fade_left > 0 {
-                    gain *= (self.fade_total - self.fade_left) as f32 / self.fade_total as f32;
+                    current_gain *=
+                        (self.fade_total - self.fade_left) as f32 / self.fade_total as f32;
                     self.fade_left -= 1;
                 }
-                return Some(sample * gain);
+                return Some(sample * current_gain);
             }
-            match self.decoder.next_packet() {
-                Ok(Some((_, AudioPacket::Samples(samples)))) => {
-                    if samples.is_empty() {
-                        continue;
+            match &mut self.feed {
+                VideoPacketFeed::Buffered(rx) => match rx.recv() {
+                    Ok(samples) => self.pending = samples.into_iter(),
+                    Err(_) => {
+                        if self.unreported_played > 0 {
+                            self.played_samples
+                                .fetch_add(self.unreported_played, Ordering::Relaxed);
+                            self.unreported_played = 0;
+                        }
+                        self.finished.store(true, Ordering::Release);
+                        return None;
                     }
-                    let converted: Vec<f32> = samples.into_iter().map(|s| s as f32).collect();
-                    self.pending = converted.into_iter();
-                }
-                Ok(Some(_)) => continue,
-                Ok(None) | Err(_) => {
-                    self.finished.store(true, Ordering::Release);
-                    return None;
-                }
+                },
+                VideoPacketFeed::Direct(decoder) => match decoder.next_packet() {
+                    Ok(Some((_, AudioPacket::Samples(samples)))) => {
+                        if samples.is_empty() {
+                            continue;
+                        }
+                        let converted: Vec<f32> = samples.into_iter().map(|s| s as f32).collect();
+                        self.pending = converted.into_iter();
+                    }
+                    Ok(Some(_)) => continue,
+                    Ok(None) | Err(_) => {
+                        if self.unreported_played > 0 {
+                            self.played_samples
+                                .fetch_add(self.unreported_played, Ordering::Relaxed);
+                            self.unreported_played = 0;
+                        }
+                        self.finished.store(true, Ordering::Release);
+                        return None;
+                    }
+                },
             }
         }
     }
@@ -1136,13 +1218,14 @@ fn open_output(
 
 fn start_sink(
     mixer: &rodio::mixer::Mixer,
-    source: DecodedAudioSource,
+    mut source: DecodedAudioSource,
     playing: bool,
     sink: &mut Option<rodio::Sink>,
 ) {
     if let Some(old) = sink.take() {
         old.stop();
     }
+    source.start_background_decode();
     let started = rodio::Sink::connect_new(mixer);
     if !playing {
         started.pause();

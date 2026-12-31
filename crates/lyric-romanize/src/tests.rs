@@ -364,3 +364,52 @@ fn unpointed_hebrew_never_shows_transliteration_symbols() {
     );
     assert_eq!(joined(&["עוד אומרים"], Readers::default()), "Od omrim");
 }
+
+#[test]
+fn syllables_left_unread_among_supplied_readings_are_read() {
+    let line = Line {
+        text: "착각 하지마, 누가 누군지".into(),
+        romanization: "Chakgak ha지ma, 누가 nu군ji".into(),
+        romanization_words: vec![
+            word("Chakgak", 1000.0, 1200.0),
+            word(" ha", 1200.0, 1300.0),
+            word("지", 1300.0, 1400.0),
+            word("ma,", 1400.0, 1500.0),
+            word(" 누가", 1500.0, 1700.0),
+            word(" nu", 1700.0, 1800.0),
+            word("군", 1800.0, 1900.0),
+            word("ji", 1900.0, 2000.0),
+        ],
+        words: vec![
+            word("착각", 1000.0, 1200.0),
+            word(" 하지마,", 1200.0, 1500.0),
+            word(" 누가", 1500.0, 1700.0),
+            word(" 누군지", 1700.0, 2000.0),
+        ],
+    };
+    let out = romanized(line.clone()).unwrap();
+    assert_eq!(out.text, "Chakgak hajima, nuga nugunji");
+    assert_eq!(out.words[2].text, "ji");
+    assert_eq!(out.words[2].start_ms, 1300.0);
+
+    let untimed = Line {
+        romanization_words: Vec::new(),
+        ..line
+    };
+    assert_eq!(
+        romanized(untimed).unwrap().text,
+        "Chakgak hajima, nuga nugunji"
+    );
+
+    let halves = Line {
+        text: "누군지".into(),
+        romanization: "nu 군 ji".into(),
+        words: vec![
+            word("누", 1000.0, 1200.0),
+            word("군", 1200.0, 1400.0),
+            word("지", 1400.0, 1600.0),
+        ],
+        ..Line::default()
+    };
+    assert_eq!(romanized(halves).unwrap().text, "nu gun ji");
+}

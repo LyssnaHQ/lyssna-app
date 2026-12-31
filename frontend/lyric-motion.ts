@@ -74,6 +74,9 @@ export class CountdownSprings {
     );
     return dotsOf(this.springs.frame(flat, time, now, snap));
   }
+  dispose() {
+    this.springs.free();
+  }
 }
 
 // Views ask about a song's lines every frame; the engine parses them once.
@@ -155,7 +158,9 @@ export function naturalSpline(points: readonly (readonly [number, number])[]) {
 }
 
 const curve = (which: number) => (x: number) => engine.motionCurve(which, x);
-const setting = (index: number) => engine.motionSettings()[index];
+let cachedSettings: Float64Array | null = null;
+const readSettings = () => (cachedSettings ??= engine.motionSettings());
+const setting = (index: number) => readSettings()[index];
 
 /** Animation curves over a syllable's progress and the springs that chase
  * them, as the engine holds them. `tuneMotion` changes them. */
@@ -167,7 +172,7 @@ export const MOTION = {
   glow: curve(4),
   /** Frequency in hertz and damping ratio. */
   get springs() {
-    const values = engine.motionSettings();
+    const values = readSettings();
     return {
       scale: [values[6], values[7]] as [number, number],
       lift: [values[8], values[9]] as [number, number],
@@ -212,6 +217,7 @@ export function tuneMotion(settings: AnimatorSettings = {}) {
     tuning.glowDamping,
     tuning.blurStrength,
   );
+  cachedSettings = engine.motionSettings();
 }
 
 export type SungState = "unsung" | "active" | "sung";
@@ -250,7 +256,10 @@ export const letterGoals = (
 
 /** Text-shadow blur, in pixels, for a line `distance` lines from the active
  * one. */
-export const lineBlur = (distance: number) => engine.lineBlur(distance);
+export const lineBlur = (distance: number) => {
+  const settings = readSettings();
+  return Math.min(settings[5], Math.max(0, distance) * settings[4]);
+};
 
 /** Held syllables animate letter by letter. */
 export const isEmphasis = (word: Word, text: string) =>

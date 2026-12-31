@@ -516,6 +516,20 @@ export class Syllable {
         return ret !== 0;
     }
     /**
+     * @returns {number}
+     */
+    valuesLen() {
+        const ret = wasm.syllable_valuesLen(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    valuesPtr() {
+        const ret = wasm.syllable_valuesPtr(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * The values the last step produced, piece by piece, word first.
      * @returns {Float64Array}
      */
@@ -1925,6 +1939,54 @@ export function stepBodies(bodies, dt, field, window_vx, window_vy, exiting) {
         var v4 = getArrayF64FromWasm0(r0, r1).slice();
         wasm.__wbindgen_export4(r0, r1 * 8, 8);
         return v4;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Steps shown and exiting bodies, optional rotation limits, visualiser
+ * collisions, and word-to-word bounces in a single WASM call.
+ * @param {Float64Array} bodies
+ * @param {number} dt
+ * @param {Float64Array} field
+ * @param {number} window_vx
+ * @param {number} window_vy
+ * @param {Float64Array} exiting
+ * @param {number} max_rotation
+ * @param {number} rotation_speed
+ * @param {boolean} bounce_words
+ * @param {Uint8Array} can_collide
+ * @param {Float32Array} heights
+ * @param {Float32Array} rise
+ * @param {number} canvas_width
+ * @param {number} bar_left
+ * @param {number} bar_top
+ * @param {number} bar_right
+ * @param {number} bar_bottom
+ * @returns {Float64Array}
+ */
+export function stepGravityFrame(bodies, dt, field, window_vx, window_vy, exiting, max_rotation, rotation_speed, bounce_words, can_collide, heights, rise, canvas_width, bar_left, bar_top, bar_right, bar_bottom) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(bodies, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(field, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(exiting, wasm.__wbindgen_export);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passArray8ToWasm0(can_collide, wasm.__wbindgen_export);
+        const len3 = WASM_VECTOR_LEN;
+        const ptr4 = passArrayF32ToWasm0(heights, wasm.__wbindgen_export);
+        const len4 = WASM_VECTOR_LEN;
+        const ptr5 = passArrayF32ToWasm0(rise, wasm.__wbindgen_export);
+        const len5 = WASM_VECTOR_LEN;
+        wasm.stepGravityFrame(retptr, ptr0, len0, dt, ptr1, len1, window_vx, window_vy, ptr2, len2, max_rotation, rotation_speed, bounce_words, ptr3, len3, ptr4, len4, ptr5, len5, canvas_width, bar_left, bar_top, bar_right, bar_bottom);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v7 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v7;
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
     }

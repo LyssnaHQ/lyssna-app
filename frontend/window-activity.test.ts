@@ -23,13 +23,13 @@ describe("window activity", () => {
 
   it("stops ambience when minimized and slows it when unfocused", () => {
     expect(ambienceFps({ minimized: true, focused: false })).toBe(0);
-    expect(ambienceFps({ minimized: false, focused: false })).toBe(60);
-    expect(ambienceFps({ minimized: false, focused: true })).toBe(60);
+    expect(ambienceFps({ minimized: false, focused: false })).toBe(15);
+    expect(ambienceFps({ minimized: false, focused: true })).toBe(30);
   });
 
-  it("draws a smaller ambience canvas in the background", () => {
-    expect(ambienceSize({ minimized: false, focused: true })).toBe(768);
-    expect(ambienceSize({ minimized: false, focused: false })).toBe(320);
-    expect(ambienceSize({ minimized: true, focused: false })).toBe(320);
+  it("caps ambience canvas size consistently without focus reallocations", () => {
+    expect(ambienceSize({ minimized: false, focused: true })).toBe(384);
+    expect(ambienceSize({ minimized: false, focused: false })).toBe(384);
+    expect(ambienceSize({ minimized: true, focused: false })).toBe(384);
   });
 });

@@ -315,11 +315,97 @@ pub fn find_tempos(onsets: &[Onset], hint: Option<TapFit>) -> Vec<Candidate> {
         return Vec::new();
     }
 
-    let mut coarse = Vec::new();
+    let coarse_count = if maximum > minimum {
+        ((maximum - minimum) / COARSE_STEP).ceil() as usize
+    } else {
+        0
+    };
+    let mut coarse = Vec::with_capacity(coarse_count + 1);
+    let step_turn = 2.0 * PI * COARSE_STEP / 60_000.0;
+    let min_turn = 2.0 * PI * minimum / 60_000.0;
+    struct Phasor {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+        w: f64,
+    }
+    let mut phasors: Vec<Vec<Phasor>> = windows
+        .iter()
+        .map(|window| {
+            window
+                .hits
+                .iter()
+                .map(|hit| {
+                    let (y, x) = (hit.at * min_turn).sin_cos();
+                    let (dy, dx) = (hit.at * step_turn).sin_cos();
+                    Phasor {
+                        x,
+                        y,
+                        dx,
+                        dy,
+                        w: hit.weight,
+                    }
+                })
+                .collect()
+        })
+        .collect();
     let mut bpm = minimum;
+    let mut step_index = 0usize;
     while bpm < maximum {
-        coarse.push(measure(bpm));
+        let period = 60_000.0 / bpm;
+        let turn = 2.0 * PI / period;
+        let resync = step_index > 0 && step_index.is_multiple_of(64);
+        let (mut real, mut imaginary) = (0.0, 0.0);
+        let (mut power, mut harmonic_power) = (0.0, 0.0);
+        let (mut best_power, mut best_phase) = (0.0, 0.0);
+        for (window, group) in windows.iter().zip(phasors.iter_mut()) {
+            let (mut x_sum, mut y_sum, mut harmonic_x, mut harmonic_y) = (0.0, 0.0, 0.0, 0.0);
+            for (hit, entry) in window.hits.iter().zip(group.iter_mut()) {
+                if resync {
+                    let (y, x) = (hit.at * turn).sin_cos();
+                    entry.x = x;
+                    entry.y = y;
+                }
+                let Phasor { x, y, dx, dy, w } = *entry;
+                x_sum += w * x;
+                y_sum += w * y;
+                harmonic_x += w * (x * x - y * y);
+                harmonic_y += w * (2.0 * x * y);
+                entry.x = x * dx - y * dy;
+                entry.y = y * dx + x * dy;
+            }
+            let window_power = x_sum * x_sum + y_sum * y_sum;
+            if window_power - window.noise > best_power {
+                best_power = window_power - window.noise;
+                best_phase = y_sum.atan2(x_sum);
+            }
+            power += window_power;
+            harmonic_power += harmonic_x * harmonic_x + harmonic_y * harmonic_y;
+            real += x_sum;
+            imaginary += y_sum;
+        }
+        let global = real.hypot(imaginary) / weight;
+        let strength = ((power - noise).max(0.0) / max_power).sqrt();
+        let harmony = ((harmonic_power - noise).max(0.0) / max_power).sqrt();
+        let prior = if hint.is_some() {
+            1.0
+        } else {
+            1.0 / (1.0 + 0.45 * (bpm / 120.0).log2().powi(2))
+        };
+        let phase = if global >= strength * 0.8 {
+            imaginary.atan2(real)
+        } else {
+            best_phase
+        };
+        coarse.push(Fit {
+            bpm,
+            offset_ms: wrap(first.at + phase / turn, period),
+            strength,
+            score: (0.75 * strength + 0.25 * global + 0.35 * harmony) * prior,
+        });
         bpm += COARSE_STEP;
+        step_index += 1;
     }
     coarse.push(measure(maximum));
     let mut peaks: Vec<Fit> = (0..coarse.len())

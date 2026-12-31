@@ -114,12 +114,24 @@ pub fn saved_imports() -> Result<Vec<SavedLyrics>> {
     // Imports from before song details were kept are named only by a hash
     // of the song's URI; match them against songs from cached pages, and
     // keep the details beside the file so the lookup happens once.
-    if saved
-        .iter()
-        .any(|item| item.name.is_empty() || item.image.is_empty())
-    {
+    static TRIED_IMPORTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    let needs_lookup = saved.iter().any(|item| {
+        (item.name.is_empty() || item.image.is_empty())
+            && TRIED_IMPORTS
+                .lock()
+                .is_ok_and(|tried| !tried.contains(&item.key))
+    });
+    if needs_lookup {
         let known = crate::library_cache::known_tracks();
         complete_unknown(&directory, &mut saved, |key| known.get(key).cloned());
+        if let Ok(mut tried) = TRIED_IMPORTS.lock() {
+            for item in &saved {
+                if item.name.is_empty() || item.image.is_empty() {
+                    tried.insert(item.key.clone());
+                }
+            }
+        }
     }
     Ok(saved)
 }

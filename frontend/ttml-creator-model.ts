@@ -1099,16 +1099,17 @@ export function adjacentLine(
   lines: CreatorLine[],
   at: Cursor,
   step: 1 | -1,
-  samePart = false,
 ): Cursor | null {
   for (let line = at.line + step; lines[line]; line += step)
-    if (
-      lines[line].units.length &&
-      (!samePart || lines[line].background === lines[at.line]?.background)
-    )
-      return { line, unit: 0 };
+    if (lines[line].units.length) return { line, unit: 0 };
   return null;
 }
+
+/** Whether a tap leaves a backing vocal for a lead line timed earlier. */
+const reachesTimedLead = (lines: CreatorLine[], at: Cursor, next: Cursor) =>
+  !!lines[at.line].background &&
+  !lines[next.line].background &&
+  !!lineSpan(lines[next.line]);
 
 const setLineTiming = (
   lines: CreatorLine[],
@@ -1138,11 +1139,14 @@ export function markLine(
       cursor: at,
     };
   if (start === undefined || time <= start) return { lines, cursor: at };
-  const next = adjacentLine(lines, at, 1, true);
+  const next = adjacentLine(lines, at, 1);
   const ended = setLineTiming(lines, at.line, { start, end: time });
   return {
     lines:
-      action === "next" && next && !hasWordTiming(lines[next.line])
+      action === "next" &&
+      next &&
+      !hasWordTiming(lines[next.line]) &&
+      !reachesTimedLead(lines, at, next)
         ? setLineTiming(ended, next.line, startedLine(lines[next.line], time))
         : ended,
     cursor: next ?? at,
@@ -1178,11 +1182,9 @@ export function progress(lines: CreatorLine[]) {
   };
 }
 
-/** `samePart` skips from lead line to lead line, or backing to backing. */
 export function nextCursor(
   lines: CreatorLine[],
   at: Cursor,
-  samePart = false,
 ): Cursor | null {
   const unit = lines[at.line]?.units[at.unit];
   const part = at.part ?? 0;
@@ -1190,7 +1192,7 @@ export function nextCursor(
     return { line: at.line, unit: at.unit, part: part + 1 };
   if (at.unit + 1 < (lines[at.line]?.units.length ?? 0))
     return { line: at.line, unit: at.unit + 1 };
-  return adjacentLine(lines, at, 1, samePart);
+  return adjacentLine(lines, at, 1);
 }
 
 export function previousCursor(
@@ -1321,12 +1323,12 @@ export function markEnd(
         ...(part === 0 && unit.start === undefined && { start: time }),
         ...startPiece(unit, part + 1, time),
       }),
-      cursor: nextCursor(lines, at, true) ?? at,
+      cursor: nextCursor(lines, at) ?? at,
     };
   const start = Math.min(unit.start ?? time, time);
   return {
     lines: patch(lines, at, { start, end: time }),
-    cursor: nextCursor(lines, at, true) ?? at,
+    cursor: nextCursor(lines, at) ?? at,
   };
 }
 
@@ -1369,8 +1371,8 @@ export function markNext(
   time: number,
 ): { lines: CreatorLine[]; cursor: Cursor } {
   const ended = markEnd(lines, at, time);
-  const next = nextCursor(lines, at, true);
-  if (!next) return ended;
+  const next = nextCursor(lines, at);
+  if (!next || reachesTimedLead(lines, at, next)) return ended;
   return { lines: markStart(ended.lines, next, time), cursor: next };
 }
 
@@ -3162,7 +3164,11 @@ export interface TtmlParagraph {
   section?: SongSection;
 }
 
+const ttmlParagraphsCache = new WeakMap<CreatorLine[], TtmlParagraph[]>();
+
 export function ttmlParagraphs(lines: CreatorLine[]): TtmlParagraph[] {
+  const cached = ttmlParagraphsCache.get(lines);
+  if (cached) return cached;
   const paragraphs: TtmlParagraph[] = [];
   let section: SongSection | undefined;
   lines.forEach((line, index) => {
@@ -3182,6 +3188,7 @@ export function ttmlParagraphs(lines: CreatorLine[]): TtmlParagraph[] {
     else paragraphs.push({ lead: index, backgrounds: [], section });
     section = undefined;
   });
+  ttmlParagraphsCache.set(lines, paragraphs);
   return paragraphs;
 }
 

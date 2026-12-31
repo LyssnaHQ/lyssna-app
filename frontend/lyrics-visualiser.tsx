@@ -1,9 +1,56 @@
 import { memo, useEffect, useRef, type RefObject } from "react";
 import { rpc } from "./bridge";
 import { frameDue } from "./frame-cap";
+import { SLIDE_END } from "./layout-transition";
 import { shape } from "./level-bars";
 import { VISUALISER_BAR_FILL, type VisualiserFrame } from "./visualiser-frame";
-import { onWindowActivity, windowActivity } from "./window-activity";
+import { onWindowShown, windowShown } from "./volume-duck";
+
+type SpectrumListener = (bytes: number[] | null) => void;
+const spectrumListeners = new Set<SpectrumListener>();
+let spectrumTimer: ReturnType<typeof setTimeout> | undefined;
+let stopSpectrumWatch: (() => void) | undefined;
+
+async function pollSpectrum() {
+  spectrumTimer = undefined;
+  if (!spectrumListeners.size || !windowShown()) return;
+  try {
+    const bytes = await rpc<number[]>("audio_spectrum");
+    const valid = Array.isArray(bytes) ? bytes : null;
+    spectrumListeners.forEach((listener) => listener(valid));
+  } catch {
+    spectrumListeners.forEach((listener) => listener(null));
+  }
+  if (spectrumListeners.size && windowShown()) {
+    spectrumTimer = setTimeout(pollSpectrum, 33);
+  }
+}
+
+function wakeSpectrum() {
+  if (spectrumListeners.size && windowShown() && !spectrumTimer) {
+    spectrumTimer = setTimeout(pollSpectrum, 0);
+  }
+}
+
+export const hasSpectrumListeners = () => spectrumListeners.size > 0;
+
+/** Shared 30 Hz spectrum subscription so visualiser and snowfall share one IPC poll. */
+export function listenToSpectrum(listener: SpectrumListener) {
+  spectrumListeners.add(listener);
+  if (!stopSpectrumWatch) stopSpectrumWatch = onWindowShown(wakeSpectrum);
+  wakeSpectrum();
+  return () => {
+    spectrumListeners.delete(listener);
+    if (!spectrumListeners.size) {
+      if (spectrumTimer) {
+        clearTimeout(spectrumTimer);
+        spectrumTimer = undefined;
+      }
+      stopSpectrumWatch?.();
+      stopSpectrumWatch = undefined;
+    }
+  };
+}
 
 /** Frequency bars behind the lyrics, following what this computer plays and
  * tinted by the cover colour. Spectrum data is only computed while this
@@ -23,72 +70,64 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
   live.current = playing;
   const wakeRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (playing) wakeRef.current?.();
+    wakeRef.current?.();
   }, [playing]);
   useEffect(() => {
-    let targets: number[] = [];
-    let shown: number[] = [];
-    let peaks: number[] = [];
+    let targets = new Float32Array(0);
+    let shown = new Float32Array(0);
+    let peaks = new Float32Array(0);
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopSpectrum: (() => void) | undefined;
     let frame = 0;
     let cssWidth = 0;
     let cssHeight = 0;
-    const hidden = () => document.hidden || windowActivity().minimized;
     const element = canvas.current;
-    const observer = new ResizeObserver(([entry]) => {
-      cssWidth = entry.contentRect.width;
-      cssHeight = entry.contentRect.height;
-    });
-    if (element) {
-      cssWidth = element.clientWidth;
-      cssHeight = element.clientHeight;
-      observer.observe(element);
-    }
-    const poll = async () => {
-      timer = undefined;
-      if (stopped || hidden()) return;
-      if (!live.current) {
-        targets = targets.map(() => 0);
+    const context = element?.getContext("2d") ?? null;
+    const visible = () => windowShown() && cssWidth > 0 && cssHeight > 0;
+
+    const onSpectrum: SpectrumListener = (bytes) => {
+      if (!bytes) {
+        targets.fill(0);
         return;
       }
-      try {
-        const bytes = await rpc<number[]>("audio_spectrum");
-        if (Array.isArray(bytes)) {
-          if (peaks.length !== bytes.length) {
-            peaks = bytes.map(() => 0.6);
-            shown = bytes.map(() => 0);
-          }
-          targets = bytes.map((byte, index) => {
-            const level = live.current ? byte / 255 : 0;
-            // Scaled to each bar's recent peak, as the level bars are, so
-            // loud, compressed songs still show their beats. The curve and
-            // headroom keep a bar at its peak from pinning to the top.
-            peaks[index] = Math.max(level, peaks[index] * 0.997, 0.5);
-            return shape(level / peaks[index], 0.3);
-          });
-        }
-      } catch {
-        // Not running natively; the bars settle.
-        targets = targets.map(() => 0);
+      if (peaks.length !== bytes.length) {
+        peaks = new Float32Array(bytes.length).fill(0.6);
+        shown = new Float32Array(bytes.length);
+        targets = new Float32Array(bytes.length);
       }
-      if (!stopped && !hidden() && live.current) timer = setTimeout(poll, 33);
+      for (let index = 0; index < bytes.length; index++) {
+        const level = live.current ? bytes[index] / 255 : 0;
+        peaks[index] = Math.max(level, peaks[index] * 0.997, 0.5);
+        targets[index] = shape(level / peaks[index], 0.3);
+      }
     };
+
+    const syncSubscription = () => {
+      const want = !stopped && live.current && visible();
+      if (want) {
+        if (!stopSpectrum) stopSpectrum = listenToSpectrum(onSpectrum);
+      } else {
+        stopSpectrum?.();
+        stopSpectrum = undefined;
+        if (!live.current) targets.fill(0);
+      }
+    };
+
     let colour = "";
     let checked = 0;
     let drawnAt = 0;
     let surface: VisualiserFrame | undefined;
     const draw = (time: number) => {
       frame = 0;
-      if (stopped || hidden()) return;
+      if (stopped || !visible()) return;
       if (!frameDue(drawnAt, time)) {
         frame = requestAnimationFrame(draw);
         return;
       }
       const el = canvas.current;
       let active = live.current;
-      if (el && cssWidth > 0 && cssHeight > 0) {
-        const ratio = window.devicePixelRatio || 1;
+      if (el && context && cssWidth > 0 && cssHeight > 0) {
+        const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
         const width = Math.round(cssWidth * ratio);
         const height = Math.round(cssHeight * ratio);
         const resized = el.width !== width || el.height !== height;
@@ -108,15 +147,15 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
           motion.current = surface;
         }
         const seconds =
-          drawnAt && !resized ? Math.max(0.004, (time - drawnAt) / 1000) : 0;
+          drawnAt && !resized
+            ? Math.min(0.1, Math.max(0.004, (time - drawnAt) / 1000))
+            : 1 / 60;
         drawnAt = time;
-        // The cover colour changes with the song, not every frame.
         if (!colour || time - checked > 500) {
           colour = getComputedStyle(el).color;
           checked = time;
         }
-        const context = el.getContext("2d");
-        if (context && shown.length) {
+        if (shown.length) {
           context.clearRect(0, 0, width, height);
           context.fillStyle = colour;
           context.beginPath();
@@ -126,6 +165,8 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
           for (let index = 0; index < shown.length; index++) {
             const target = live.current ? (targets[index] ?? 0) : 0;
             const gap = target - shown[index];
+            // Per frame on purpose: easing by elapsed time dulls the bars on
+            // high refresh rate screens.
             shown[index] += gap * (gap > 0 ? 0.5 : 0.12);
             if (shown[index] > 0.002) active = true;
             else shown[index] = 0;
@@ -155,22 +196,43 @@ export const LyricsVisualiser = memo(function LyricsVisualiser({
       if (active) frame = requestAnimationFrame(draw);
     };
     const wake = () => {
-      if (stopped || hidden()) return;
-      if (live.current && timer === undefined) void poll();
+      syncSubscription();
+      if (stopped || !visible()) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        return;
+      }
       if (!frame) frame = requestAnimationFrame(draw);
     };
+    const onResize = () => {
+      if (!element || element.closest(".workspace[data-sliding]")) return;
+      cssWidth = element.clientWidth;
+      cssHeight = element.clientHeight;
+      wake();
+    };
+    const observer = new ResizeObserver(([entry]) => {
+      if (element?.closest(".workspace[data-sliding]")) return;
+      cssWidth = entry.contentRect.width;
+      cssHeight = entry.contentRect.height;
+      wake();
+    });
+    if (element) {
+      cssWidth = element.clientWidth;
+      cssHeight = element.clientHeight;
+      observer.observe(element);
+    }
+    window.addEventListener(SLIDE_END, onResize);
     wakeRef.current = wake;
-    const offActivity = onWindowActivity(wake);
-    document.addEventListener("visibilitychange", wake);
+    const stopShown = onWindowShown(wake);
     wake();
     return () => {
       stopped = true;
       wakeRef.current = null;
-      offActivity();
-      document.removeEventListener("visibilitychange", wake);
-      observer.disconnect();
-      clearTimeout(timer);
+      stopSpectrum?.();
       cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener(SLIDE_END, onResize);
+      stopShown();
       if (motion && motion.current === surface) motion.current = null;
     };
   }, [motion]);

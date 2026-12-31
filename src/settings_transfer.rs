@@ -278,6 +278,7 @@ impl ImportTransaction {
             });
         }
         // The settings writer runs after the lyric files, inside this transaction.
+        crate::config::flush_saved();
         let settings_path = directory.join("settings.json");
         changes.push(Change {
             previous: read_optional(&settings_path)?,
@@ -335,6 +336,7 @@ impl ImportTransaction {
     }
 
     pub fn rollback(&mut self) -> Result<()> {
+        crate::config::flush_saved();
         let mut failure = None;
         for change in self.changes.iter().rev() {
             let result = match &change.previous {

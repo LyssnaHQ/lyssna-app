@@ -111,15 +111,23 @@
   margin: 0 0 -8px;
 }
 .skeleton-bar {
+  position: relative;
+  overflow: hidden;
   display: block;
   border-radius: 4px;
+  background: light-dark(#0000000d, #ffffff0d);
+}
+.skeleton-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: linear-gradient(
     90deg,
-    light-dark(#0000000d, #ffffff0d) 25%,
-    light-dark(#0000001a, #ffffff1a) 50%,
-    light-dark(#0000000d, #ffffff0d) 75%
+    transparent,
+    light-dark(#00000014, #ffffff14) 50%,
+    transparent
   );
-  background-size: 300% 100%;
+  transform: translateX(-100%);
   animation: home-shimmer 1.4s ease-in-out infinite;
 }
 .skeleton-bar.heading {
@@ -145,14 +153,16 @@
 }
 @keyframes home-shimmer {
   from {
-    background-position: 100% 0;
+    transform: translateX(-100%);
   }
   to {
-    background-position: 0 0;
+    transform: translateX(100%);
   }
 }
 .home-shelf {
   margin: 28px 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
 }
 .home-shelf-heading {
   display: flex;
@@ -209,6 +219,7 @@
 .home-card {
   min-width: 0;
   scroll-snap-align: start;
+  contain: layout style paint;
 }
 .home-card-art {
   position: relative;

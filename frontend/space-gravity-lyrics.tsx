@@ -24,8 +24,6 @@ import { lineDirection, textDirection } from "./text-direction";
 import { LyricCountdown } from "./lyric-countdown";
 import { activeLines } from "./state";
 import {
-  adjustRotations,
-  bounceWordsApart,
   createBody,
   GRAVITY,
   gravityPieces,
@@ -36,7 +34,7 @@ import {
   spawn,
   speedMultiplier,
   staticLayout,
-  step,
+  stepFrame,
   trackWindow,
   visibleWordCount,
   wordWindow,
@@ -46,6 +44,7 @@ import {
   type WindowMotion,
 } from "./space-gravity";
 import { windowPosition } from "./window-activity";
+import { onWindowShown, windowShown } from "./volume-duck";
 import { resolveSongVoices } from "./voice-colors";
 import type { Line, Lyrics } from "./types";
 import {
@@ -56,10 +55,7 @@ import {
 } from "./highlighter";
 import { frameDue } from "./frame-cap";
 import { trackGravityStage } from "./gravity-frame";
-import {
-  collideWithVisualiser,
-  type VisualiserFrame,
-} from "./visualiser-frame";
+import type { VisualiserFrame } from "./visualiser-frame";
 import {
   cubicCommand,
   GravityLinkTrail,
@@ -528,9 +524,9 @@ function paintPass(
     path.setAttribute("d", geometry);
   }
   const size = `${width.toFixed(1)}px`;
+  if (path.style.strokeWidth !== size) path.style.strokeWidth = size;
   const dash = trim > 0 ? `${(1 - trim).toFixed(4)} 2` : "none";
   const offset = trim > 0 ? (-trim).toFixed(4) : "0";
-  if (path.style.strokeWidth !== size) path.style.strokeWidth = size;
   if (link.dash !== dash || link.offset !== offset) {
     path.style.strokeDasharray = link.dash = dash;
     path.style.strokeDashoffset = link.offset = offset;
@@ -605,8 +601,9 @@ function drawLinks(
       const a = pose(link.from.key)!;
       const b = pose(link.to.key)!;
       const midpoint = interpolatePoint(a.entry, a.exit, 0.5);
+      const curveFrac = Math.min(1, reveal / link.wordAt);
       let geometry = `M${coordinates(midpoint)}L${coordinates(a.exit)}`;
-      geometry += trailCurve(link, a, b, Math.min(1, reveal / link.wordAt), dt);
+      geometry += trailCurve(link, a, b, curveFrac, dt);
       if (reveal >= link.wordAt) {
         const throughWord = (reveal - link.wordAt) / (1 - link.wordAt);
         const joinsNext = index + 1 < run.length;
@@ -617,8 +614,6 @@ function drawLinks(
         );
         geometry += `L${coordinates(tip)}`;
       }
-      // The word keeps its own ink over the trail, so a link coming or going
-      // never changes the stroke's shape.
       paintPass(sheet, link, geometry, Math.min(a.band, b.band) * width, trim);
       drawn.set(link.from.key, link);
     }
@@ -638,6 +633,7 @@ const GravityWord = memo(function GravityWord({
   exiting,
   highlighter,
   inkTime,
+  readTime,
   wordRef,
   onSeek,
 }: {
@@ -648,6 +644,7 @@ const GravityWord = memo(function GravityWord({
   /** Song time for the Highlighter's pen: -Infinity before the word,
    *  Infinity after it, so only the sung word changes per frame. */
   inkTime: number;
+  readTime?: () => number;
   wordRef: (element: HTMLElement | null) => void;
   onSeek: (position: number) => void;
 }) {
@@ -665,6 +662,7 @@ const GravityWord = memo(function GravityWord({
         <HighlighterWords
           line={entity.ink}
           time={inkTime}
+          readTime={readTime}
           followingStart={entity.followingStart}
         />
       ) : (
@@ -830,6 +828,7 @@ export function SpaceGravityLyrics({
     reduceMotion,
     waitKey,
     time,
+    readTime,
     linkWidth,
     visualiser,
     maxRotation,
@@ -842,6 +841,7 @@ export function SpaceGravityLyrics({
     reduceMotion,
     waitKey,
     time,
+    readTime,
     linkWidth,
     visualiser,
     maxRotation,
@@ -897,13 +897,45 @@ export function SpaceGravityLyrics({
       renderFrame = 0,
       last = frameWindow.performance.now(),
       fieldAt = 0,
+      fieldDirty = true,
+      slideMeasureUntil = 0,
       field: GravityField | undefined,
       lastCanvas: HTMLCanvasElement | undefined,
       staticKey = "",
       indexed: typeof prepared | undefined,
       byKey = new Map<string, Entity>();
+    const pageEl = element.closest<HTMLElement>(".lyrics-page");
+    const blockerResize = new ResizeObserver(() => {
+      fieldDirty = true;
+    });
+    if (pageEl) {
+      for (const selector of [
+        ".lyrics-title",
+        ".lyrics-artists",
+        ".lyrics-fullscreen-controls",
+        ".lyrics-toolbar",
+        ".lyrics-media",
+        ".gravity-credits",
+        ".lyrics-body",
+      ]) {
+        const node = pageEl.querySelector(selector);
+        if (node) blockerResize.observe(node);
+      }
+    }
+    const pageMutation = pageEl
+      ? new MutationObserver(() => {
+          fieldDirty = true;
+          slideMeasureUntil = frameWindow.performance.now() + 420;
+        })
+      : undefined;
+    pageMutation?.observe(pageEl!, {
+      attributes: true,
+      attributeFilter: ["data-tools", "data-seeking", "data-always-show", "class"],
+    });
     const motion: WindowMotion = { vx: 0, vy: 0 };
     const tick = (now: number) => {
+      frame = 0;
+      if (!windowShown()) return;
       frame = frameWindow.requestAnimationFrame(tick);
       if (!frameDue(last, now)) return;
       renderFrame += 1;
@@ -916,9 +948,12 @@ export function SpaceGravityLyrics({
         view.takeStageResize() ||
         !field ||
         canvas !== lastCanvas ||
-        now - fieldAt > 250
+        fieldDirty ||
+        now - fieldAt > 1000 ||
+        now < slideMeasureUntil
       ) {
         fieldAt = now;
+        fieldDirty = false;
         measured = true;
         lastCanvas = canvas;
         field = measureField(element, canvas);
@@ -956,10 +991,6 @@ export function SpaceGravityLyrics({
           wordResized = true;
         }
       }
-      // Each new word starts near its place in its line, laid out across
-      // the play area and centred in it, then drifts from there.
-      // Beside artwork, words start in the lyrics column. Over a canvas
-      // nothing needs dodging, so they start spread across the stage.
       const spread = !field.cover && !!element.closest(".canvas-lyrics");
       const area = spread ? field.area! : (field.layout ?? field.area!);
       const lines = new Map<string, string[]>();
@@ -968,7 +999,12 @@ export function SpaceGravityLyrics({
         if (!node || !view.size(node)?.width || !bodies.current.has(key))
           continue;
         const line = key === waitKey ? key : String(byKey.get(key)?.line);
-        lines.set(line, [...(lines.get(line) ?? []), key]);
+        let bucket = lines.get(line);
+        if (!bucket) {
+          bucket = [];
+          lines.set(line, bucket);
+        }
+        bucket.push(key);
       }
       const occupied: GravityBody[] = [];
       for (const [key, body] of bodies.current)
@@ -983,9 +1019,6 @@ export function SpaceGravityLyrics({
           !!byKey.get(keys[0])?.opposite,
           spread ? Math.max(...members.map((body) => body.height)) * 1.1 : 0,
         );
-        // Spread lines each start at their own seeded spot across the
-        // stage, so lines don't all pile up from the middle and get pushed
-        // to one side.
         const placeX = spread ? random(hash(`${keys[0]}:x`)) * 2 - 1 : 0,
           placeY = spread ? random(hash(`${keys[0]}:y`)) * 2 - 1 : 0;
         const edges = layout.places.map((place, index) => [
@@ -1044,19 +1077,30 @@ export function SpaceGravityLyrics({
           dt,
         );
         const { maxRotation, rotationSpeed, bounceWords } = live.current;
-        const angles = active.map((body) => body.angle);
-        step(active, dt, field, motion, exiting);
-        if (maxRotation < 180 || rotationSpeed !== 1)
-          adjustRotations(active, angles, maxRotation, rotationSpeed);
-        if (visualiser && field.bars) {
-          for (const body of active) {
-            if (body.entryFrame !== renderFrame)
-              collideWithVisualiser(body, visualiser, field.bars);
+        const hasBars = !!(visualiser && field.bars);
+        let canCollide: Uint8Array | undefined;
+        if (hasBars) {
+          canCollide = new Uint8Array(active.length);
+          for (let i = 0; i < active.length; i++) {
+            canCollide[i] = active[i].entryFrame !== renderFrame ? 1 : 0;
           }
         }
-        if (bounceWords) bounceWordsApart(active, field);
+        stepFrame(active, dt, field, motion, exiting, {
+          maxRotation,
+          rotationSpeed,
+          bounceWords,
+          canCollide,
+          visualiser:
+            hasBars && visualiser
+              ? {
+                  heights: visualiser.heights,
+                  rise: visualiser.rise,
+                  width: visualiser.canvas.width,
+                }
+              : undefined,
+          bars: field.bars,
+        });
       }
-      // Words that left the screen start fresh when they return.
       for (const key of bodies.current.keys())
         if (!elements.current.has(key)) bodies.current.delete(key);
       for (const [key, node] of elements.current) {
@@ -1064,7 +1108,7 @@ export function SpaceGravityLyrics({
         if (!body?.spawned) continue;
         view.move(
           node,
-          `translate3d(${body.x - body.width / 2}px, ${body.y - body.height / 2}px, 0) rotate(${body.angle}deg) scale(${body.scale})`,
+          `translate3d(${(body.x - body.width / 2).toFixed(2)}px, ${(body.y - body.height / 2).toFixed(2)}px, 0) rotate(${body.angle.toFixed(3)}deg) scale(${body.scale.toFixed(4)})`,
         );
       }
       if (links.current)
@@ -1073,14 +1117,13 @@ export function SpaceGravityLyrics({
           byKey,
           bodies.current,
           elements.current,
-          live.current.time,
+          live.current.readTime?.() ?? live.current.time,
           live.current.linkWidth,
           reduceMotion ? undefined : dt,
         );
       for (const [key, node] of elements.current) {
         const body = bodies.current.get(key);
         if (!body?.spawned) continue;
-        // Shown a frame after placing, so it fades in where it spawned.
         if (
           !node.hasAttribute("data-spawned") &&
           (reduceMotion || (body.entryFrame ?? 0) < renderFrame)
@@ -1088,9 +1131,22 @@ export function SpaceGravityLyrics({
           node.setAttribute("data-spawned", "");
       }
     };
-    frame = frameWindow.requestAnimationFrame(tick);
+    const syncVisibility = () => {
+      if (windowShown()) {
+        last = frameWindow.performance.now();
+        if (!frame) frame = frameWindow.requestAnimationFrame(tick);
+      } else {
+        frameWindow.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+    const stopShown = onWindowShown(syncVisibility);
+    syncVisibility();
     return () => {
       frameWindow.cancelAnimationFrame(frame);
+      stopShown();
+      blockerResize.disconnect();
+      pageMutation?.disconnect();
       view.dispose();
       stageView.current = undefined;
     };
@@ -1098,27 +1154,31 @@ export function SpaceGravityLyrics({
 
   // Let the sung syllables stand out against the words' floating motion.
   const animator = useRef<LyricAnimator>(undefined);
-  const tuningKey = JSON.stringify(tuning ?? {});
+  const lineNodes = useRef(new Map<number, HTMLElement>());
+  const tuningKey = useMemo(() => JSON.stringify(tuning ?? {}), [tuning]);
   useLayoutEffect(() => {
     tuneMotion(JSON.parse(tuningKey));
     const instance = new LyricAnimator(
       lyrics,
-      (index) =>
-        stage.current?.querySelector<HTMLElement>(
-          `.gravity-line[data-line="${index}"]`,
-        ) ?? null,
+      (index) => lineNodes.current.get(index) ?? null,
       reduceMotion,
     );
     animator.current = instance;
     return instance.attachClock(stage.current);
   }, [lyrics, reduceMotion, tuningKey]);
+  const follows = playing ? readTime : undefined;
+  useLayoutEffect(() => {
+    animator.current?.follow(follows);
+    return () => animator.current?.follow(undefined);
+  }, [follows, lyrics, reduceMotion, tuningKey]);
   const lastTime = useRef(time);
   useLayoutEffect(() => {
-    // A seek jumps song time; snap instead of springing through it.
-    if (Math.abs(time - lastTime.current) > 1500) animator.current?.reset();
+    const jumped = Math.abs(time - lastTime.current) > 1500;
     lastTime.current = time;
-    animator.current?.update(time);
-  }, [time, lyrics, reduceMotion, tuningKey]);
+    if (jumped) animator.current?.reset();
+    if (!follows || jumped) animator.current?.update(time);
+  }, [time, follows, lyrics, reduceMotion, tuningKey]);
+  const visibleSet = useMemo(() => new Set(visible), [visible]);
 
   return (
     <div
@@ -1145,8 +1205,6 @@ export function SpaceGravityLyrics({
         )}
         {groupByLine(shown).map(([index, entities]) => {
           const line = lyrics.lines[index];
-          // Like the normal view, lines blur by their distance from the line
-          // being sung.
           const distance = Math.abs(entities[0].lead - anchorLine);
           const state =
             time >= line.end_ms
@@ -1155,10 +1213,12 @@ export function SpaceGravityLyrics({
                 ? "active"
                 : "";
           return (
-            // A box-less wrapper so the lyric animator finds this line's
-            // syllables, and the normal lyric styles apply to them.
             <div
               key={index}
+              ref={(node) => {
+                if (node) lineNodes.current.set(index, node);
+                else lineNodes.current.delete(index);
+              }}
               className={`gravity-line lyric-line ${state} ${line.background ? "background-vocal" : ""} ${voices[index]?.lineRgb ? "gravity-voiced" : ""}`}
               dir={lineDirection(line)}
               data-line={index}
@@ -1174,7 +1234,8 @@ export function SpaceGravityLyrics({
               {entities.map((entity) => {
                 const lead = prepared.leads[entity.lead];
                 const role = gravityRole(entity, lead, time, prepared.finalEnd);
-                const exiting = !visible.includes(entity);
+                const exiting = !visibleSet.has(entity);
+                const wordActive = time >= entity.start && time < entity.end;
                 return (
                   <GravityWord
                     key={entity.key}
@@ -1185,10 +1246,13 @@ export function SpaceGravityLyrics({
                     inkTime={
                       time < entity.start
                         ? -Infinity
-                        : time < entity.end
-                          ? time
+                        : wordActive
+                          ? follows
+                            ? entity.start
+                            : time
                           : Infinity
                     }
+                    readTime={wordActive ? follows : undefined}
                     wordRef={refFor(entity.key)}
                     onSeek={seek}
                   />

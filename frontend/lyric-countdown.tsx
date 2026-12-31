@@ -16,13 +16,40 @@ import {
 } from "./lyric-motion";
 import { onWindowActivity, windowActivity } from "./window-activity";
 
+const dotCache = new WeakMap<HTMLElement, [string, string, string, string]>();
+
 function applyDot(element: HTMLElement | null, dot: CountdownDot) {
   if (!element) return;
+  const o = dot.opacity.toFixed(3);
+  const l = dot.lift.toFixed(4);
+  const s = dot.scale.toFixed(4);
+  const g = dot.glow.toFixed(3);
+  const prev = dotCache.get(element);
   const style = element.style;
-  style.setProperty("--dot-opacity", String(dot.opacity));
-  style.setProperty("--dot-lift", String(dot.lift));
-  style.setProperty("--dot-scale", String(dot.scale));
-  style.setProperty("--dot-glow", String(dot.glow));
+  if (!prev) {
+    dotCache.set(element, [o, l, s, g]);
+    style.setProperty("--dot-opacity", o);
+    style.setProperty("--dot-lift", l);
+    style.setProperty("--dot-scale", s);
+    style.setProperty("--dot-glow", g);
+    return;
+  }
+  if (prev[0] !== o) {
+    prev[0] = o;
+    style.setProperty("--dot-opacity", o);
+  }
+  if (prev[1] !== l) {
+    prev[1] = l;
+    style.setProperty("--dot-lift", l);
+  }
+  if (prev[2] !== s) {
+    prev[2] = s;
+    style.setProperty("--dot-scale", s);
+  }
+  if (prev[3] !== g) {
+    prev[3] = g;
+    style.setProperty("--dot-glow", g);
+  }
 }
 
 /** Shared waiting dots for the normal and floating lyrics views. */
@@ -62,19 +89,31 @@ export const LyricCountdown = memo(function LyricCountdown({
   const live = visible && playing && !!readTime && !reduceMotion;
   const at = live ? readTime() : time;
   const shown = visible && countdownVisible(gap, at);
-  // Springs ease each dot toward its target at the display refresh rate.
   const springs = useRef<CountdownSprings>(null);
   springs.current ??= new CountdownSprings();
-  const dots = springs.current.frame(
-    countdownDots(gap, at, reduceMotion),
-    at,
-    performance.now(),
-    reduceMotion,
-  );
+  useEffect(() => {
+    const owned = springs.current;
+    return () => {
+      owned?.dispose();
+      if (springs.current === owned) springs.current = null;
+    };
+  }, []);
+  const lastDots = useRef<CountdownDot[] | null>(null);
+  // Avoid racing the rAF loop's spring clock during live playback re-renders.
+  const dots =
+    live && lastDots.current
+      ? lastDots.current
+      : (lastDots.current = springs.current.frame(
+          countdownDots(gap, at, reduceMotion),
+          at,
+          performance.now(),
+          reduceMotion,
+        ));
   useEffect(() => {
     if (!live) return;
     let frame = 0;
     let last = 0;
+    let lastHidden = "";
     const step = (now: number) => {
       frame = 0;
       if (document.hidden || windowActivity().minimized) return;
@@ -89,13 +128,15 @@ export const LyricCountdown = memo(function LyricCountdown({
             now,
             false,
           );
+          lastDots.current = next;
           for (let i = 0; i < next.length; i++) {
             applyDot(dotRefs.current[i] ?? null, next[i]);
           }
-          rootRef.current?.setAttribute(
-            "aria-hidden",
-            String(!countdownVisible(gap, current)),
-          );
+          const hidden = String(!countdownVisible(gap, current));
+          if (hidden !== lastHidden) {
+            lastHidden = hidden;
+            rootRef.current?.setAttribute("aria-hidden", hidden);
+          }
         }
       }
       frame = window.requestAnimationFrame(step);

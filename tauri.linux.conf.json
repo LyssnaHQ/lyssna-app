@@ -2,6 +2,11 @@
   "bundle": {
     "active": false,
     "targets": ["deb"],
-    "icon": ["assets/lyssna.png"]
+    "icon": ["assets/lyssna.png"],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    }
   }
 }

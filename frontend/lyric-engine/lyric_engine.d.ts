@@ -115,6 +115,8 @@ export class Syllable {
      * Steps the springs to song `time` and reports whether any still move.
      */
     step(time: number, seconds: number, reduce_motion: boolean): boolean;
+    valuesLen(): number;
+    valuesPtr(): number;
     /**
      * The values the last step produced, piece by piece, word first.
      */
@@ -301,6 +303,12 @@ export function staticLayout(bodies: Float64Array, sizes: Uint32Array, field: Fl
  */
 export function stepBodies(bodies: Float64Array, dt: number, field: Float64Array, window_vx: number, window_vy: number, exiting: Float64Array): Float64Array;
 
+/**
+ * Steps shown and exiting bodies, optional rotation limits, visualiser
+ * collisions, and word-to-word bounces in a single WASM call.
+ */
+export function stepGravityFrame(bodies: Float64Array, dt: number, field: Float64Array, window_vx: number, window_vy: number, exiting: Float64Array, max_rotation: number, rotation_speed: number, bounce_words: boolean, can_collide: Uint8Array, heights: Float32Array, rise: Float32Array, canvas_width: number, bar_left: number, bar_top: number, bar_right: number, bar_bottom: number): Float64Array;
+
 export function stepScroll(position: number, velocity: number, target: number, seconds: number): Float64Array;
 
 /**
@@ -462,11 +470,14 @@ export interface InitOutput {
     readonly standalonePreferences: (a: number, b: number, c: number) => void;
     readonly staticLayout: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly stepBodies: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly stepGravityFrame: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number) => void;
     readonly stepScroll: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly sungState: (a: number, b: number, c: number) => number;
     readonly syllable_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
     readonly syllable_step: (a: number, b: number, c: number, d: number) => number;
     readonly syllable_values: (a: number, b: number) => void;
+    readonly syllable_valuesLen: (a: number) => number;
+    readonly syllable_valuesPtr: (a: number) => number;
     readonly trackWindow: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly tuneMotion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly visibleWordCount: (a: number, b: number) => number;

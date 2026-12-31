@@ -56,6 +56,7 @@ import {
   type ReviewDraft,
   type ReviewOpen,
 } from "./review-editor";
+import { hasUnsentCorrections } from "./review-corrections";
 import { formatReviewQuote } from "./review-quotes";
 import {
   NOTE_LIMIT,
@@ -597,8 +598,28 @@ function ReviewDetail({
     readReviewDraftText(replyKey).slice(0, NOTE_LIMIT),
   );
   const currentReply = useRef(reply);
+  const draftTimers = useRef(new Map<string, { timer: number; value: string }>());
+  const scheduleDraftSave = useCallback((key: string, value: string) => {
+    const existing = draftTimers.current.get(key);
+    if (existing) window.clearTimeout(existing.timer);
+    const timer = window.setTimeout(() => {
+      draftTimers.current.delete(key);
+      saveReviewDraftText(key, value);
+    }, 250);
+    draftTimers.current.set(key, { timer, value });
+  }, []);
+  useEffect(() => {
+    const map = draftTimers.current;
+    return () => {
+      for (const [key, entry] of map) {
+        window.clearTimeout(entry.timer);
+        saveReviewDraftText(key, entry.value);
+      }
+      map.clear();
+    };
+  }, []);
   const updateReply = (text: string) => {
-    saveReviewDraftText(replyKey, text);
+    scheduleDraftSave(replyKey, text);
     currentReply.current = text;
     setReply(text);
   };
@@ -611,11 +632,11 @@ function ReviewDetail({
   const updateDecision = useCallback(
     (patch: Partial<ReviewDecisionDraft>) => {
       const next = { ...currentDecision.current, ...patch };
-      saveReviewDraftText(decisionKey, JSON.stringify(next));
+      scheduleDraftSave(decisionKey, JSON.stringify(next));
       currentDecision.current = next;
       setDecisionDraft(next);
     },
-    [decisionKey],
+    [decisionKey, scheduleDraftSave],
   );
   const [quoteTooLong, setQuoteTooLong] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -716,14 +737,17 @@ function ReviewDetail({
       live = false;
     };
   }, [id, provider]);
+  const headRevisionId = submission.head_revision_id;
+  const baseRevisionId = submission.base_revision_id;
+  const submissionKind = submission.kind;
   useEffect(() => {
     let live = true;
-    if (submission.head_revision_id && !instrumental)
-      revisionTtml(submission.head_revision_id).then(
+    if (headRevisionId && !instrumental)
+      revisionTtml(headRevisionId).then(
         (text) => {
           if (!live) return;
           setTtml(text);
-          setTtmlHead(submission.head_revision_id);
+          setTtmlHead(headRevisionId);
         },
         (error) => {
           if (!live) return;
@@ -750,7 +774,7 @@ function ReviewDetail({
     return () => {
       live = false;
     };
-  }, [submission, id, instrumental]);
+  }, [headRevisionId, id, instrumental]);
   useEffect(() => {
     if (!ttml) return;
     let live = true;
@@ -763,29 +787,28 @@ function ReviewDetail({
     };
   }, [ttml, duration]);
   useEffect(() => {
-    if (!ttml || submission.kind !== "edit" || !submission.base_revision_id)
+    if (!ttml || submissionKind !== "edit" || !baseRevisionId)
       return setDiff(null);
+    if (!preview) return;
     let live = true;
     const lines = (lyrics: Lyrics) =>
       lyrics.lines
         .filter((line) => !line.background)
         .map((line) => ({ text: line.text, startMs: line.start_ms }));
-    revisionTtml(submission.base_revision_id)
-      .then((base) =>
-        Promise.all([parse.current(base, 0), parse.current(ttml, 0)]),
-      )
+    revisionTtml(baseRevisionId)
+      .then((base) => parse.current(base, 0))
       .then(
-        ([before, after]) => {
+        (before) => {
           if (!live) return;
-          setDiff(diffLines(lines(before), lines(after)));
-          setKinds(editKinds(before, after));
+          setDiff(diffLines(lines(before), lines(preview)));
+          setKinds(editKinds(before, preview));
         },
         () => live && setDiff(null),
       );
     return () => {
       live = false;
     };
-  }, [ttml, submission]);
+  }, [ttml, preview, submissionKind, baseRevisionId]);
 
   const seek = uri
     ? (positionMs: number) =>
@@ -799,10 +822,28 @@ function ReviewDetail({
         : editing || opening || head !== submission.head_revision_id
           ? "Close this sync in the TTML Creator to restore lines."
           : undefined;
+  const [unsent, setUnsent] = useState(false);
+  useEffect(() => {
+    const check = () =>
+      setUnsent(!editing && !!uri && hasUnsentCorrections(uri, id, head));
+    check();
+    // The editor saves its draft up to 400ms after the last change.
+    const timer = window.setTimeout(check, 600);
+    return () => window.clearTimeout(timer);
+  }, [editing, uri, id, head]);
   const canDecide = (instrumental || !!ttml) && lock.free;
   const decide = async (action: ReviewAction, withEdits = false) => {
     if (busy || submission.status !== "pending" || !canDecide) return;
     if (withEdits && (!editing?.changed || editing.uploadBlock)) return;
+    if (
+      action === "approve" &&
+      !editing &&
+      uri &&
+      hasUnsentCorrections(uri, id, head)
+    ) {
+      setUnsent(true);
+      return;
+    }
     setBusy(true);
     deciding.current = true;
     setDecisionError("");
@@ -1322,18 +1363,26 @@ function ReviewDetail({
               This quote would go over the 2,000-character note limit.
             </p>
           )}
+          {outcome === "approve" && unsent && (
+            <p className="review-empty" role="alert">
+              Your corrections haven't been sent. Open this sync in the editor,
+              then use Fix and approve.
+            </p>
+          )}
           <div className="review-buttons">
             {outcome === "approve" ? (
               <>
                 <button
                   className="review-confirm"
-                  disabled={busy || !canDecide || !!editing?.edited}
+                  disabled={busy || !canDecide || !!editing?.edited || unsent}
                   title={
                     !lock.free
                       ? "Take over the review to decide"
                       : editing?.edited
                         ? "You corrected this in the editor. Use Fix and approve, or reset to the submitted lyrics to approve them as they are"
-                        : undefined
+                        : unsent
+                          ? "Open it in the editor to send or reset your corrections"
+                          : undefined
                   }
                   onClick={() => void decide("approve")}
                 >

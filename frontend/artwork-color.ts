@@ -18,6 +18,15 @@ export function headerColor(pixels: Uint8ClampedArray): Rgb {
 }
 
 const cache = new Map<string, string>();
+const MAX_CACHE = 256;
+
+function rememberColor(url: string, value: string) {
+  if (cache.size >= MAX_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(url, value);
+}
 
 /** Header colour for an artwork URL, or undefined until it is known. */
 export function useArtworkColor(url?: string) {
@@ -40,7 +49,7 @@ export function useArtworkColor(url?: string) {
         context.drawImage(image, 0, 0, 24, 24);
         const rgb = headerColor(context.getImageData(0, 0, 24, 24).data);
         const value = `rgb(${rgb.join(" ")})`;
-        cache.set(url, value);
+        rememberColor(url, value);
         if (live) setColor(value);
       } catch {
         // Artwork without CORS headers cannot be sampled; keep the default.

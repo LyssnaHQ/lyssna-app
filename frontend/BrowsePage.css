@@ -38,6 +38,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  contain: layout style paint;
 }
 .browse-tile > span {
   position: relative;

@@ -10,8 +10,9 @@ import {
   type SettingsRecord,
 } from "./transfer-format";
 
-// The API refuses a whole change over one name it doesn't know, so only
-// settings in its schema may be listed here.
+// Every preference that should follow the person to another device. The API
+// stores any name, so what only suits this device must stay out: audio,
+// folders, sizes, updates, logs and Soloist, which needs a key on each one.
 const SHARED = new Set(
   `theme liquid_glass glass_seek reduce_motion cover_animation canvas_lyrics npv_ambience
   animation_fps_cap_enabled background_fps_cap animation_fps_cap apple_animated_artwork
@@ -39,7 +40,8 @@ const SHARED = new Set(
   library_view songs_view song_sorts crossfade_seconds preferred_provider browse_provider
   settings_remember_place settings_allow_hiding settings_hide_buttons show_connection_status
   hidden_settings ttml_creator ttml_legacy_word_animations ttml_discord_presence ytm_discord_presence
-  ttml_reviewer`.split(/\s+/),
+  ttml_reviewer lyrics_translate lyrics_compact_snap lyrics_escape_to_cinema keep_playing_on_close
+  developer_mode spotify_plus`.split(/\s+/),
 );
 /** Shared names this app stores under others, which the transfer code reads. */
 const FOREIGN = new Set([
@@ -161,6 +163,31 @@ function keepUnknown(
   ];
 }
 
+/** Shared names a device last synced without, from before they were shared. */
+export const namesAddedSince = (names: readonly string[]) =>
+  [...SHARED].filter((name) => !names.includes(name));
+export const sharedNames = () => [...SHARED];
+
+/** What to compare this device with when names became shared after its last
+ *  sync. The cloud's value wins over this device's, and a value nobody
+ *  changed from the default isn't sent. */
+export function withAddedNames(
+  local: SettingsRecord,
+  now: SettingsRecord,
+  added: readonly string[],
+  cloud: { rev: number; settings: SettingsRecord },
+  defaults: SettingsRecord,
+): SettingsRecord {
+  const result = { ...local };
+  for (const name of added) {
+    const from =
+      !cloud.rev || Object.hasOwn(cloud.settings, name) ? now : defaults;
+    if (Object.hasOwn(from, name)) result[name] = from[name];
+    else delete result[name];
+  }
+  return result;
+}
+
 /** Leaves alone what other Lyssna apps keep in the same document. */
 export function preparePatch(
   patch: SettingsRecord,
@@ -178,6 +205,13 @@ export function preparePatch(
   keepUnknown(result, cloud, "lyrics_source_order", sources);
   keepUnknown(result, cloud, "lyrics_sources_disabled", sources);
   keepUnknown(result, cloud, "pinned_lyric_effects", PINS);
+  // This app forgets fields of it that it doesn't know.
+  if (isRecord(result.spotify_plus)) {
+    const plus = result.spotify_plus;
+    for (const key of Object.keys(plus))
+      if (plus[key] === null) delete plus[key];
+    if (!Object.keys(plus).length) delete result.spotify_plus;
+  }
   const creator = result.creator;
   if (isRecord(creator)) {
     if (isRecord(cloud.creator))
@@ -275,7 +309,6 @@ const FIELDS: [path: string, suffix: string, stored: Stored][] = [
     "classic_tabs",
     "predict_after_pause",
     "replay_on_double_click",
-    "suggest_duet",
     "auto_split_new_drafts",
     "auto_detect_bpm",
     "show_fix_ing_splits",
@@ -457,11 +490,15 @@ export function applyPreferences(
     isRecord(next.creator) ? next.creator : {},
   );
   const before = readBack(now);
-  const after = readBack(onlyKnown(next, settings));
+  // The cloud holds other apps' settings, which may share a name with one of
+  // this device's own.
+  const known = Object.fromEntries(
+    Object.entries(next).filter(([key]) => SHARED.has(key)),
+  );
+  const after = readBack(onlyKnown(known, settings));
   const result: SettingsRecord = {};
   for (const [key, value] of Object.entries(after)) {
     if (FOREIGN.has(key) || same(own(before, key), value)) continue;
-    // Settings only other apps have, such as recording.
     if (SHARED.has(key) || Object.hasOwn(settings, key)) result[key] = value;
   }
   if (isRecord(result.lyric_song_offsets)) {

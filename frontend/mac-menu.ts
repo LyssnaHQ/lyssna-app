@@ -30,11 +30,13 @@ export function useMacMenu(
   report.current = onError;
   const [ready, setReady] = useState(false);
   const pending = useRef<Promise<Binding[]> | null>(null);
-  const description = JSON.stringify(
-    groups.map((group) =>
-      group.items.map(({ label, disabled }) => [label, disabled]),
-    ),
-  );
+  const description = IS_MAC
+    ? JSON.stringify(
+        groups.map((group) =>
+          group.items.map(({ label, disabled }) => [label, disabled]),
+        ),
+      )
+    : "";
 
   useEffect(() => {
     if (!IS_MAC) return;

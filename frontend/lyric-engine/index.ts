@@ -1,9 +1,17 @@
-import { initSync } from "./lyric_engine.js";
-import { WASM } from "./wasm";
+import init, { initSync } from "./lyric_engine.js";
+import wasmUrl from "./lyric_engine_bg.wasm?url";
 
-// Inlined and compiled synchronously so lyric code can call it at import time,
-// in the webview and under vitest alike.
-const bytes = Uint8Array.from(atob(WASM), (char) => char.charCodeAt(0));
-initSync({ module: bytes });
+let instance: Awaited<ReturnType<typeof init>>;
+if (import.meta.env?.VITEST) {
+  const { readFileSync } = await import("node:fs");
+  const bytes = readFileSync(
+    new URL("./lyric_engine_bg.wasm", import.meta.url),
+  );
+  instance = initSync({ module: bytes });
+} else {
+  instance = await init({ module_or_path: wasmUrl });
+}
+
+export const wasmMemory = () => instance.memory;
 
 export * from "./lyric_engine.js";

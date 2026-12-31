@@ -60,7 +60,7 @@ describe("TTML upload preparation", () => {
         { ...lines[1], part: "Chorus" },
       ]),
     );
-    const prepared = await sectionsForUpload(lines, track);
+    const prepared = await sectionsForUpload(lines, track, true);
     expect(rpc).toHaveBeenCalledWith("genius_align", {
       track,
       request: { mode: "sections", lines, min_coverage: 0.5 },
@@ -72,16 +72,33 @@ describe("TTML upload preparation", () => {
     expect(ttml).toContain('itunes:songPart="Chorus"');
   });
 
+  it("keeps who sings each section, under the names the song credits", async () => {
+    const lines = timed();
+    const song = { ...track, artists: [{ name: "Kanye West" }] } as Track;
+    const answer = aligned([
+      { ...lines[0], part: "Verse", singer: "kanye west" },
+      { ...lines[1], part: "Chorus", singer: "Kid Cudi" },
+    ]);
+    vi.mocked(rpc).mockResolvedValue(answer);
+    const prepared = await sectionsForUpload(lines, song, true);
+    expect(prepared.map((line) => line.singer)).toEqual(["Kanye West", "Kid Cudi"]);
+    expect(prepared.map((line) => line.opposite)).toEqual(lines.map((line) => line.opposite));
+    expect(prepared.map((line) => line.units)).toEqual(lines.map((line) => line.units));
+    const headings = await sectionsForUpload(lines, song, false);
+    expect(headings.map((line) => line.part)).toEqual(["Verse", "Chorus"]);
+    expect(headings.some((line) => line.singer)).toBe(false);
+  });
+
   it("keeps authored sections and still uploads if Genius is unavailable or mismatched", async () => {
     const lines = timed();
     const withPart = [{ ...lines[0], part: "Intro" }, lines[1]];
-    expect(await sectionsForUpload(withPart, track)).toBe(withPart);
+    expect(await sectionsForUpload(withPart, track, true)).toBe(withPart);
     expect(rpc).not.toHaveBeenCalled();
 
     vi.mocked(rpc).mockRejectedValueOnce(new Error("Genius unavailable"));
-    expect(await sectionsForUpload(lines, track)).toBe(lines);
+    expect(await sectionsForUpload(lines, track, true)).toBe(lines);
     vi.mocked(rpc).mockResolvedValueOnce(aligned(lines, false));
-    expect(await sectionsForUpload(lines, track)).toBe(lines);
+    expect(await sectionsForUpload(lines, track, true)).toBe(lines);
   });
 
   it("blocks known YouTube Music videos and leaves unknown types for backend verification", () => {

@@ -911,11 +911,23 @@ fn supplied_words(line: &Line, text: &str) -> Vec<RomanizedWord> {
 fn romanize_line(line: &Line, readers: Readers) -> Option<RomanizedLine> {
     // Readings timed syllable by syllable keep each syllable's own timing.
     if !line.romanization_words.is_empty() {
+        // Some files leave a few syllables unread among their readings.
+        let pieces: Vec<&str> = line
+            .romanization_words
+            .iter()
+            .map(|piece| piece.text.as_str())
+            .collect();
+        let texts = if pieces.iter().any(|text| text.chars().any(is_foreign)) {
+            romanize_pieces(&pieces, readers)
+        } else {
+            pieces.into_iter().map(str::to_owned).collect()
+        };
         let words: Vec<RomanizedWord> = line
             .romanization_words
             .iter()
-            .map(|piece| RomanizedWord {
-                text: piece.text.clone(),
+            .zip(texts)
+            .map(|(piece, text)| RomanizedWord {
+                text,
                 start_ms: piece.start_ms,
                 end_ms: piece.end_ms,
                 from: line
@@ -934,22 +946,16 @@ fn romanize_line(line: &Line, readers: Readers) -> Option<RomanizedLine> {
     let authored = line.romanization.trim();
     if !authored.is_empty() {
         if let Some(syllables) = per_syllable(line) {
-            let texts: Vec<String> = line
+            let pieces: Vec<&str> = line
                 .words
                 .iter()
                 .zip(&syllables)
-                .map(|(word, syllable)| {
-                    let reading = syllable.trim();
-                    romanize_item(
-                        if reading.is_empty() {
-                            word.text.trim()
-                        } else {
-                            reading
-                        },
-                        readers,
-                    )
+                .map(|(word, syllable)| match syllable.trim() {
+                    "" => word.text.trim(),
+                    reading => reading,
                 })
                 .collect();
+            let texts = romanize_pieces(&pieces, readers);
             let words: Vec<RomanizedWord> = line
                 .words
                 .iter()
@@ -1031,10 +1037,15 @@ pub fn romanize_lines(lines: &[Line], options: Options) -> Vec<Option<RomanizedL
     });
     let scripts = song_scripts(texts.clone());
     // As in the fork, no reader loads when the lyrics bring every reading.
-    let readers = if lines
-        .iter()
-        .all(|line| !line.romanization.trim().is_empty())
-    {
+    let readers = if lines.iter().all(|line| {
+        !line.romanization.trim().is_empty()
+            && !line
+                .romanization_words
+                .iter()
+                .map(|piece| piece.text.as_str())
+                .chain([line.romanization.as_str()])
+                .any(|text| text.chars().any(is_foreign))
+    }) {
         Readers::default()
     } else {
         Readers {

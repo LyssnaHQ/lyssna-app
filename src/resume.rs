@@ -455,15 +455,123 @@ pub fn save(account: &str, playback: &Playback, observed_at: u64, force: bool) -
         queued: saved_context(account).1,
     };
     let path = path(account)?;
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, serde_json::to_vec(&value)?)?;
-    std::fs::rename(temporary, path)?;
     saves.insert(
         account.into(),
         (track.uri.clone(), playback.is_playing, Instant::now()),
     );
+    drop(saves);
+    #[cfg(test)]
+    {
+        write_resume_file(&path, &value)?;
+    }
+    #[cfg(not(test))]
+    {
+        if force {
+            flush();
+            write_resume_file(&path, &value)?;
+        } else {
+            async_resume::schedule(path, value);
+        }
+    }
     Ok(())
+}
+
+fn write_resume_file(path: &std::path::Path, value: &LastPlayed) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, serde_json::to_vec(value)?)?;
+    std::fs::rename(temporary, path)?;
+    Ok(())
+}
+
+#[cfg(not(test))]
+mod async_resume {
+    use super::{LastPlayed, write_resume_file};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::{Condvar, Mutex, OnceLock};
+
+    struct Pending {
+        jobs: HashMap<PathBuf, LastPlayed>,
+        flushing: bool,
+    }
+
+    static WRITER: OnceLock<(Mutex<Pending>, Condvar)> = OnceLock::new();
+
+    fn hub() -> &'static (Mutex<Pending>, Condvar) {
+        WRITER.get_or_init(|| {
+            let pair = (
+                Mutex::new(Pending {
+                    jobs: HashMap::new(),
+                    flushing: false,
+                }),
+                Condvar::new(),
+            );
+            let _ = std::thread::Builder::new()
+                .name("resume-save".into())
+                .spawn(move || {
+                    let (lock, cvar) = hub();
+                    loop {
+                        let batch: Vec<(PathBuf, LastPlayed)> = {
+                            let Ok(mut guard) = lock.lock() else {
+                                return;
+                            };
+                            while guard.jobs.is_empty() {
+                                guard = match cvar.wait(guard) {
+                                    Ok(g) => g,
+                                    Err(_) => return,
+                                };
+                            }
+                            guard.jobs.drain().collect()
+                        };
+                        for (path, value) in batch {
+                            let _ = write_resume_file(&path, &value);
+                        }
+                        if let Ok(mut guard) = lock.lock()
+                            && guard.jobs.is_empty()
+                            && guard.flushing
+                        {
+                            guard.flushing = false;
+                            cvar.notify_all();
+                        }
+                    }
+                });
+            pair
+        })
+    }
+
+    pub(super) fn schedule(path: PathBuf, value: LastPlayed) {
+        let (lock, cvar) = hub();
+        if let Ok(mut guard) = lock.lock() {
+            guard.jobs.insert(path, value);
+            cvar.notify_all();
+        }
+    }
+
+    pub(super) fn flush() {
+        let Some((lock, cvar)) = WRITER.get() else {
+            return;
+        };
+        if let Ok(mut guard) = lock.lock()
+            && !guard.jobs.is_empty()
+        {
+            guard.flushing = true;
+            cvar.notify_all();
+            while guard.flushing || !guard.jobs.is_empty() {
+                guard = match cvar.wait(guard) {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+            }
+        }
+    }
+}
+
+pub fn flush() {
+    #[cfg(not(test))]
+    async_resume::flush();
 }
 #[cfg(test)]
 mod local_tests {

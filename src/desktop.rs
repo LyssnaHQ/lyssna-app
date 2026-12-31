@@ -1003,6 +1003,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
             match event {
                 crate::providers::ytm::YtmBridgeEvent::Ready { signed_in }
                 | crate::providers::ytm::YtmBridgeEvent::AuthChanged { signed_in } => {
+                    // A freshly loaded page starts with its meters off.
+                    YTM_METERS_ON.store(false, Ordering::Release);
                     let restoring = inner.restoring_ytm.swap(false, Ordering::AcqRel);
                     if !signed_in {
                         let was_connected = inner
@@ -1666,15 +1668,23 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     let _ = app.emit("ytm-ad-frame", frame);
                 }
                 crate::providers::ytm::YtmBridgeEvent::AudioMeters { levels, spectrum } => {
-                    let accepts = inner
-                        .coordinator
-                        .lock()
-                        .is_ok_and(|c| c.accepts_event(crate::providers::ProviderId::YouTubeMusic));
-                    if accepts {
-                        crate::audio::set_external_meters(levels, spectrum);
+                    if !crate::audio::meters_wanted() {
+                        if YTM_METERS_ON.swap(false, Ordering::AcqRel) {
+                            let _ = inner
+                                .ytm_bridge
+                                .send_command("setMetersEnabled", vec![json!(false)]);
+                        }
+                    } else {
+                        let accepts = inner.coordinator.lock().is_ok_and(|c| {
+                            c.accepts_event(crate::providers::ProviderId::YouTubeMusic)
+                        });
+                        if accepts {
+                            crate::audio::set_external_meters(levels, spectrum);
+                        }
                     }
                 }
                 crate::providers::ytm::YtmBridgeEvent::Disconnected => {
+                    YTM_METERS_ON.store(false, Ordering::Release);
                     crate::audio::clear_external_meters();
                     inner.ytm_library_generation.fetch_add(1, Ordering::AcqRel);
                     if let Ok(mut ytm) = inner.ytm_playlists.lock() {
@@ -1777,7 +1787,11 @@ fn watch_soloist(inner: Arc<Inner>, app: tauri::AppHandle) {
             {
                 take_over(&inner, &app, &id);
             }
-            thread::sleep(Duration::from_secs(1));
+            if status.is_none() && !inner.soloist_takeover.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_secs(4));
+            } else {
+                thread::sleep(Duration::from_secs(1));
+            }
         }
     });
 }
@@ -2132,7 +2146,8 @@ impl Desktop {
             soloist_link: Mutex::new(None),
             events_in: worker.events_in.clone(),
         });
-        if let Ok(Some(profile)) = crate::native::saved_profile() {
+        let saved_spotify_profile = crate::native::saved_profile().ok().flatten();
+        if let Some(profile) = &saved_spotify_profile {
             crate::soloist::set_account(&profile.id);
         }
         sync_soloist(&inner);
@@ -2156,7 +2171,7 @@ impl Desktop {
                 }
             });
         }
-        let has_saved_spotify = crate::native::saved_profile().ok().flatten().is_some();
+        let has_saved_spotify = saved_spotify_profile.is_some();
         if has_saved_spotify {
             // Reconnecting rather than absent, so the service switch shows
             // from launch instead of appearing seconds later.
@@ -2200,7 +2215,14 @@ impl Desktop {
                 let _ = app.emit("lyssna", value);
             };
             while !pump.stopped.load(Ordering::Relaxed) {
-                let _ = wakes.recv_timeout(Duration::from_millis(50));
+                let has_queued = pump.queued_native.lock().is_ok_and(|q| q.is_some());
+                let wait = if has_queued {
+                    Duration::from_millis(50)
+                } else {
+                    // Not every sender of events wakes this loop.
+                    Duration::from_millis(250)
+                };
+                let _ = wakes.recv_timeout(wait);
                 while let Ok(event) = worker.events.try_recv() {
                     let Ok(mut snapshot) = pump.snapshot.lock() else {
                         return;
@@ -3006,12 +3028,14 @@ impl Desktop {
                                 });
                             }
                         }
-                        Event::SavedMany(items) => emit(json!({
-                            "type": "saved_many",
-                            "items": items.into_iter().collect::<std::collections::HashMap<_, _>>()
-                        })),
+                        Event::SavedMany(items) => {
+                            emit(json!({
+                                "type": "saved_many",
+                                "items": items.into_iter().collect::<std::collections::HashMap<_, _>>()
+                            }));
+                        }
                         Event::Saved { uri, saved } => {
-                            emit(json!({"type":"saved","uri":uri,"saved":saved}))
+                            emit(json!({"type":"saved","uri":uri,"saved":saved}));
                         }
                         Event::Devices(devices) => {
                             emit(json!({"type":"devices","devices":devices}))
@@ -3589,6 +3613,7 @@ impl Desktop {
         if let Ok(snapshot) = self.0.snapshot.lock() {
             let _ = snapshot.settings.save();
         }
+        crate::config::flush_saved();
         if let Ok(snapshot) = self.0.snapshot.lock()
             && let Some(profile) = &snapshot.profile
             && (snapshot.playback.device.name == crate::soloist::DEVICE_NAME
@@ -3602,6 +3627,7 @@ impl Desktop {
         {
             let _ = crate::resume::save(&profile.id, &playback_now(&snapshot), now_ms(), true);
         }
+        crate::resume::flush();
         self.0.stopped.store(true, Ordering::Relaxed);
         self.0.ytm_webview.shutdown();
         if let Ok(cancelled) = self.0.login_cancelled.lock() {
@@ -6661,12 +6687,30 @@ fn ttml_presence(
     crate::ttml_presence::set(presence.filter(|_| enabled));
     Ok(())
 }
+static YTM_METERS_ON: AtomicBool = AtomicBool::new(false);
+
+fn ensure_ytm_meters_on(state: &Desktop) {
+    if state
+        .0
+        .providers
+        .is_connected(crate::providers::ProviderId::YouTubeMusic)
+        && !YTM_METERS_ON.swap(true, Ordering::AcqRel)
+    {
+        let _ = state
+            .0
+            .ytm_bridge
+            .send_command("setMetersEnabled", vec![json!(true)]);
+    }
+}
+
 #[tauri::command]
-fn audio_levels() -> [u8; 3] {
+fn audio_levels(state: State<'_, Desktop>) -> [u8; 3] {
+    ensure_ytm_meters_on(&state);
     crate::audio::levels()
 }
 #[tauri::command]
-fn audio_spectrum() -> Vec<u8> {
+fn audio_spectrum(state: State<'_, Desktop>) -> Vec<u8> {
+    ensure_ytm_meters_on(&state);
     crate::audio::spectrum().to_vec()
 }
 #[tauri::command]
@@ -6858,7 +6902,7 @@ async fn video_meters(
     position_ms: f64,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
-    if !uri.starts_with("spotify:track:") {
+    if !uri.starts_with("spotify:track:") || !crate::audio::meters_wanted() {
         return Ok(());
     }
     let controls = state.0.controls.clone();
@@ -13447,10 +13491,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Installed copies open `lyssna://` links; a debug build from
             // `target` would take them from the installed one.
             #[cfg(windows)]
-            if !cfg!(debug_assertions)
-                && let Err(error) = crate::links::register()
-            {
-                log::warn!("{error:#}");
+            if !cfg!(debug_assertions) {
+                std::thread::spawn(|| {
+                    if let Err(error) = crate::links::register() {
+                        log::warn!("{error:#}");
+                    }
+                });
             }
             #[cfg(target_os = "macos")]
             app.set_menu(tauri::menu::Menu::default(app.handle())?)?;
@@ -13566,8 +13612,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(not(target_os = "macos"))]
             install_tray(app)?;
             // The tray icon shows only while closing keeps music playing.
-            let keep_playing = crate::config::Settings::load()
-                .is_ok_and(|settings| settings.keep_playing_on_close);
+            let keep_playing = app
+                .state::<Desktop>()
+                .0
+                .snapshot
+                .lock()
+                .is_ok_and(|snapshot| snapshot.settings.keep_playing_on_close);
             if let Some(tray) = app.tray_by_id("main") {
                 tray.set_visible(keep_playing)?;
             }

@@ -449,17 +449,14 @@ fn expand(rect: Option<Rect>, amount: f64) -> Option<Rect> {
 /// above the footer. Tight layouts drop the margins before giving up.
 pub fn constrain(body: &mut Body, field: &Field) {
     fit_around_cover(body, field);
-    let hard: Vec<Option<Rect>> = std::iter::once(field.cover)
-        .chain(field.blockers.iter().copied().map(Some))
-        .collect();
-    let padded: Vec<Option<Rect>> = hard
-        .iter()
-        .map(|rect| expand(*rect, OBSTACLE_CLEARANCE))
-        .collect();
     let mut hit = Hit::default();
-    let solve = |body: &mut Body, hit: &mut Hit, rects: &[Option<Rect>], padding: f64| {
+    let solve = |body: &mut Body, hit: &mut Hit, expand_by: f64, padding: f64| {
         let mut changed = clamp_to_area(body, field, hit, padding);
-        for rect in rects {
+        if let Some(cover) = expand(field.cover, expand_by) {
+            changed = push_out(body, Some(&cover), field, &ALL_EXITS, hit, padding) || changed;
+        }
+        for &blocker in &field.blockers {
+            let rect = expand(Some(blocker), expand_by);
             changed = push_out(body, rect.as_ref(), field, &ALL_EXITS, hit, padding) || changed;
         }
         push_out(
@@ -472,16 +469,21 @@ pub fn constrain(body: &mut Body, field: &Field) {
         ) || changed
     };
     for _ in 0..4 {
-        if !solve(body, &mut hit, &padded, EDGE_PADDING) {
+        if !solve(body, &mut hit, OBSTACLE_CLEARANCE, EDGE_PADDING) {
             return;
         }
     }
-    if !hard.iter().any(|rect| intersects(body, rect.as_ref())) {
+    let touches_hard = intersects(body, field.cover.as_ref())
+        || field
+            .blockers
+            .iter()
+            .any(|rect| intersects(body, Some(rect)));
+    if !touches_hard {
         clamp_to_area(body, field, &mut hit, EDGE_PADDING);
         return;
     }
     for _ in 0..4 {
-        if !solve(body, &mut hit, &hard, 0.0) {
+        if !solve(body, &mut hit, 0.0, 0.0) {
             break;
         }
     }

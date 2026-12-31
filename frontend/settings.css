@@ -1525,14 +1525,15 @@
 }
 .nightly-bar.moving > span {
   width: 30%;
+  left: 0;
   animation: nightly-moving 1.4s ease-in-out infinite;
 }
 @keyframes nightly-moving {
   from {
-    left: -30%;
+    transform: translateX(-100%);
   }
   to {
-    left: 100%;
+    transform: translateX(333.33%);
   }
 }
 .nightly-total {

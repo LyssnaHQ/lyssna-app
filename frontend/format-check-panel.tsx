@@ -44,6 +44,7 @@ const CHECK_DELAY_MS = 900;
 
 type Result = {
   key: string;
+  contentKey?: string;
   uri?: string;
   check?: FormatCheck | null;
   error?: string;
@@ -139,13 +140,15 @@ function saveDisputes(uri: string, disputes: Record<string, DisputeEntry>) {
 export function useFormatCheck({
   track,
   ttml,
+  revision,
   active,
   reviewIsrc,
   spotifyUri,
   picksExplicit = true,
 }: {
   track?: Track;
-  ttml: string;
+  ttml: string | (() => string);
+  revision?: number;
   active: boolean;
   reviewIsrc?: string;
   spotifyUri?: string;
@@ -170,20 +173,43 @@ export function useFormatCheck({
     }),
     [version, disputes],
   );
-  const disputed = JSON.stringify(choice.disputes);
+  const disputed = useMemo(
+    () => JSON.stringify(choice.disputes),
+    [choice.disputes],
+  );
   const key =
     active && track
       ? JSON.stringify([
           track.uri,
-          ttml,
+          typeof ttml === "function" ? (revision ?? 0) : ttml,
           version,
           disputed,
           reviewIsrc,
           spotifyUri,
         ])
       : "";
-  const latest = useRef({ key, track, ttml, choice, reviewIsrc, spotifyUri });
-  latest.current = { key, track, ttml, choice, reviewIsrc, spotifyUri };
+  const latest = useRef({
+    key,
+    track,
+    ttml,
+    version,
+    disputed,
+    choice,
+    reviewIsrc,
+    spotifyUri,
+    result,
+  });
+  latest.current = {
+    key,
+    track,
+    ttml,
+    version,
+    disputed,
+    choice,
+    reviewIsrc,
+    spotifyUri,
+    result,
+  };
   // One check uploads at a time: a whole song's TTML each time, so drafts
   // edited meanwhile wait, and only the newest goes up next.
   const flight = useRef({ busy: false, again: false, live: true });
@@ -195,9 +221,27 @@ export function useFormatCheck({
       flight.current.again = true;
       return;
     }
+    const resolvedTtml =
+      typeof sent.ttml === "function" ? sent.ttml() : sent.ttml;
+    const contentKey = JSON.stringify([
+      sent.track?.uri,
+      resolvedTtml,
+      sent.version,
+      sent.disputed,
+      sent.reviewIsrc,
+      sent.spotifyUri,
+    ]);
+    if (sent.result && sent.result.contentKey === contentKey && !now.current) {
+      setResult((prev) =>
+        prev && prev.contentKey === contentKey
+          ? { ...prev, key: sent.key }
+          : prev,
+      );
+      return;
+    }
     flight.current.busy = true;
     rpc<FormatCheck | null>("lyssna_format_check", {
-      ttml: sent.ttml,
+      ttml: resolvedTtml,
       track: sent.track,
       reviewIsrc: sent.reviewIsrc,
       spotifyUri: sent.spotifyUri,
@@ -207,9 +251,13 @@ export function useFormatCheck({
         (check): Result => {
           if (check?.syllable_version)
             void refreshGuide(check.syllable_version);
-          return { key: sent.key, uri: sent.track?.uri, check };
+          return { key: sent.key, contentKey, uri: sent.track?.uri, check };
         },
-        (error): Result => ({ key: sent.key, error: String(error) }),
+        (error): Result => ({
+          key: sent.key,
+          contentKey,
+          error: String(error),
+        }),
       )
       .then((next) => {
         flight.current.busy = false;
@@ -537,27 +585,33 @@ function FormatResults({
   onJump: (issue: FormatIssue) => void;
 }) {
   const [filter, setFilter] = useState<"all" | FormatIssue["severity"]>("all");
-  const counts = { all: check.issues.length, error: 0, warning: 0 };
-  for (const issue of check.issues) counts[issue.severity]++;
-  const visible = check.issues.filter(
-    (issue) => filter === "all" || issue.severity === filter,
-  );
-  const groups = categoriesOf(visible)
-    .map((category) => ({
-      category,
-      issues: visible.filter((issue) => issue.category === category),
-    }))
-    .filter((group) => group.issues.length);
+  const { counts, flagsOf } = useMemo(() => {
+    const counts = { all: check.issues.length, error: 0, warning: 0 };
+    const flagsOf = new Map<string, number>();
+    for (const issue of check.issues) {
+      counts[issue.severity]++;
+      const key = disputeKey(issue);
+      flagsOf.set(key, (flagsOf.get(key) ?? 0) + 1);
+    }
+    return { counts, flagsOf };
+  }, [check]);
+  const groups = useMemo(() => {
+    const visible = check.issues.filter(
+      (issue) => filter === "all" || issue.severity === filter,
+    );
+    return categoriesOf(visible)
+      .map((category) => ({
+        category,
+        issues: visible.filter((issue) => issue.category === category),
+      }))
+      .filter((group) => group.issues.length);
+  }, [check, filter]);
   const version = check.content_version;
   const chosen = state.choice.contentVersion;
-  const flagsOf = new Map<string, number>();
-  for (const issue of check.issues) {
-    const key = disputeKey(issue);
-    flagsOf.set(key, (flagsOf.get(key) ?? 0) + 1);
-  }
-  const orphaned = state.checking
-    ? []
-    : orphanedDisputes(check, state.disputes);
+  const orphaned = useMemo(
+    () => (state.checking ? [] : orphanedDisputes(check, state.disputes)),
+    [state.checking, check, state.disputes],
+  );
   return (
     <>
       <div className="format-version">
