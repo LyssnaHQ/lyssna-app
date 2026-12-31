@@ -255,15 +255,22 @@ function Stop-InstalledLyssna([string]$Directory = $installDirectory) {
 function Install-NodePackages {
     # `npm ci` empties node_modules, so the stamp lasts only until the next one.
     $stamp = Join-Path $repoRoot 'node_modules\.lyssna-install'
-    $inputs = @('package.json', 'package-lock.json') |
-        ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $repoRoot $_)).Hash }
-    $wanted = (@($inputs) + (& node --version)) -join ' '
+    # npm rewrites its own record on every install, so one run by hand, such as
+    # on another branch, is noticed too.
+    $installed = Join-Path $repoRoot 'node_modules\.package-lock.json'
+    $getState = {
+        $files = @('package.json', 'package-lock.json') | ForEach-Object { Join-Path $repoRoot $_ }
+        if (Test-Path -LiteralPath $installed) { $files += $installed }
+        $hashes = $files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }
+        (@($hashes) + (& node --version)) -join ' '
+    }
+    $wanted = & $getState
     if ((Test-Path -LiteralPath $stamp) -and (Get-Content -LiteralPath $stamp -Raw).Trim() -eq $wanted) {
         Write-Host 'Packages are already installed.'
         return
     }
     Invoke-Checked npm ci --no-audit --no-fund
-    Set-Content -LiteralPath $stamp -Value $wanted
+    Set-Content -LiteralPath $stamp -Value (& $getState)
 }
 
 if ($Target -in '-h', '--help', 'help') {
