@@ -144,7 +144,7 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-At the time of writing, 234 Rust tests, 185 frontend unit tests and 183 browser tests pass. The browser tests use a mocked bridge, so they do not prove live Spotify behaviour. Keep `Cargo.lock` when updating dependencies: it pins `vergen` to 9.0.6 because librespot 0.8's build script breaks with vergen 9.1.0.
+At the time of writing, 234 Rust tests, 185 frontend unit tests and 183 browser tests pass. The browser tests use a mocked bridge, so they do not prove live Spotify behaviour. They start their own server on a free port, so several checkouts can run them at once. On Windows they paint with the graphics card; set `CI=1` to paint with the CPU, as CI does. Keep `Cargo.lock` when updating dependencies: it pins `vergen` to 9.0.6 because librespot 0.8's build script breaks with vergen 9.1.0.
 
 <details>
 <summary>Current limits</summary>

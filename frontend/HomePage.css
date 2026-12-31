@@ -161,8 +161,6 @@
 }
 .home-shelf {
   margin: 28px 0;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 260px;
 }
 .home-shelf-heading {
   display: flex;

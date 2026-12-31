@@ -252,6 +252,27 @@ function Stop-InstalledLyssna([string]$Directory = $installDirectory) {
     Start-Sleep -Milliseconds 500
 }
 
+function Install-NodePackages {
+    # `npm ci` empties node_modules, so the stamp lasts only until the next one.
+    $stamp = Join-Path $repoRoot 'node_modules\.lyssna-install'
+    # npm rewrites its own record on every install, so one run by hand, such as
+    # on another branch, is noticed too.
+    $installed = Join-Path $repoRoot 'node_modules\.package-lock.json'
+    $getState = {
+        $files = @('package.json', 'package-lock.json') | ForEach-Object { Join-Path $repoRoot $_ }
+        if (Test-Path -LiteralPath $installed) { $files += $installed }
+        $hashes = $files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }
+        (@($hashes) + (& node --version)) -join ' '
+    }
+    $wanted = & $getState
+    if ((Test-Path -LiteralPath $stamp) -and (Get-Content -LiteralPath $stamp -Raw).Trim() -eq $wanted) {
+        Write-Host 'Packages are already installed.'
+        return
+    }
+    Invoke-Checked npm ci --no-audit --no-fund
+    Set-Content -LiteralPath $stamp -Value (& $getState)
+}
+
 if ($Target -in '-h', '--help', 'help') {
     Get-Help $PSCommandPath -Detailed
     return
@@ -320,15 +341,12 @@ try {
     $sourceCommit = (Invoke-Git rev-parse --verify HEAD | Select-Object -First 1).Trim()
     $shortCommit = $sourceCommit.Substring(0, 7)
     Write-Host "Building $shortCommit with Rust $env:RUSTUP_TOOLCHAIN."
-    Invoke-Checked npm ci --no-audit --no-fund
+    Install-NodePackages
     Invoke-Checked npm run build
     # Keep Stable releases from replacing this build. Nightly checks use its commit.
     $env:LYSSNA_LOCAL_BUILD = '1'
     $previousSourceCommit = $env:LYSSNA_SOURCE_COMMIT
     $env:LYSSNA_SOURCE_COMMIT = $sourceCommit
-    # Releases compile each crate as one unit, which takes several times longer.
-    $previousCodegenUnits = $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS
-    $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
     $builtExe = Join-Path $repoRoot 'target\release\lyssna.exe'
     $targetDirectory = Join-Path $repoRoot 'target'
     try {
@@ -355,7 +373,6 @@ try {
     finally {
         Remove-Item Env:LYSSNA_LOCAL_BUILD -ErrorAction SilentlyContinue
         $env:LYSSNA_SOURCE_COMMIT = $previousSourceCommit
-        $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = $previousCodegenUnits
     }
 
     if (-not (Test-Path -LiteralPath $builtExe)) {
