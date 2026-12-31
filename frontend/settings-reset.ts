@@ -57,7 +57,7 @@ export const CREATOR_PREFERENCES = [
   "offset",
   "classic-tabs",
   "predict-after-pause",
-  "suggest-duet",
+  "suggested-duet",
   "duet-primary-share",
   "auto-split-new-drafts",
   "show-fix-ing-splits",

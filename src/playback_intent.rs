@@ -80,6 +80,12 @@ impl PlaybackIntent {
         self.waiting = Some((wanted, now));
         Some(wanted)
     }
+    pub fn next_deadline(&self) -> Option<Instant> {
+        if let Some((_, sent)) = self.waiting {
+            return Some(sent + Duration::from_secs(1));
+        }
+        self.desired.map(|_| Instant::now())
+    }
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -124,6 +130,9 @@ impl UnavailableWatch {
         self.refused = refused;
         self.pending = None;
         true
+    }
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.pending.map(|since| since + Self::GRACE)
     }
     /// True once, when the current track stayed unplayable for the grace period.
     pub fn due(&mut self, now: Instant) -> bool {

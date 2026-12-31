@@ -1,5 +1,6 @@
 import { clippedTitle } from "./clipped-title";
 import { isThisComputer } from "./local-device";
+import { carryDrag, wheeledLately } from "./pointer-drag";
 import { voicesOf } from "./song-parts";
 import { resolveSongVoices, voiceStyleFor } from "./voice-colors";
 import {
@@ -72,6 +73,7 @@ import {
   PilcrowLeft,
   PilcrowRight,
 } from "lucide-react";
+import { openedLines, sameLines } from "./review-corrections";
 import { reviewEditor, type ReviewOpen } from "./review-editor";
 import { feedbackChanged } from "./submission-feedback";
 import { sectionsForUpload, youtubeMusicUploadBlock } from "./ttml-submission";
@@ -387,12 +389,13 @@ const SPECTROGRAM_KEY = "lyssna.ttml-spectrogram";
 const SCRUB_CLIP_MS = 180;
 const SYNC_ROMAN_KEY = "lyssna.ttml-sync-roman";
 const GLIDE_MS = 550;
-const WINDOW_FROM = 150;
+const WINDOW_FROM = 45;
 const LINE_GUESS_PX = 72;
 const OFFSET_KEY = "lyssna.ttml-offset";
 const CLASSIC_KEY = "lyssna.ttml-classic-tabs";
 const PREDICT_AFTER_PAUSE_KEY = "lyssna.ttml-predict-after-pause";
-const SUGGEST_DUET_KEY = "lyssna.ttml-suggest-duet";
+// Renamed from "suggest-duet" so everyone starts with it off.
+const SUGGEST_DUET_KEY = "lyssna.ttml-suggested-duet";
 const PRIMARY_SHARE_KEY = "lyssna.ttml-duet-primary-share";
 const NO_COLORS: ReturnType<typeof useStoredVoiceColors>["stored"] = new Map();
 const ESTIMATED_NOTE =
@@ -424,23 +427,6 @@ interface HistoryStep {
   timedAt?: Cursor;
   draft?: DraftState;
 }
-
-const serialized = new WeakMap<CreatorLine, string>();
-const serializedLine = (line: CreatorLine) => {
-  let text = serialized.get(line);
-  if (text === undefined) {
-    text = JSON.stringify(line);
-    serialized.set(line, text);
-  }
-  return text;
-};
-const sameLines = (a: CreatorLine[], b: CreatorLine[]) =>
-  a === b ||
-  (a.length === b.length &&
-    a.every(
-      (line, index) =>
-        line === b[index] || serializedLine(line) === serializedLine(b[index]),
-    ));
 
 type LineDrag = {
   kind: "line";
@@ -520,6 +506,13 @@ const isTextInput = (target: unknown): target is HTMLInputElement =>
   target instanceof HTMLInputElement &&
   /^(text|search|number|password|email|url|tel)$/.test(target.type);
 
+const holdsTyping = (row: Element) =>
+  [...row.querySelectorAll("input")].some(
+    (box) =>
+      box === document.activeElement ||
+      (isTextInput(box) && box.value !== box.defaultValue),
+  );
+
 const meta = (track: Track): SongMeta => ({
   name: track.name,
   artists: track.artists.map((artist) => artist.name),
@@ -565,21 +558,23 @@ const EMPTY_COVERED: [number, number][] = [];
 const TimePill = memo(function TimePill({
   ms,
   end,
+  reduceMotion = false,
 }: {
   ms?: number;
   end?: boolean;
+  reduceMotion?: boolean;
 }) {
   const pill = useRef<HTMLSpanElement>(null);
   const shown = useRef(ms);
   useEffect(() => {
     if (shown.current === ms) return;
     shown.current = ms;
-    if (ms === undefined || document.querySelector(".reduce-motion")) return;
+    if (ms === undefined || reduceMotion) return;
     pill.current?.animate([{ background: "#1ed76073", color: "#fff" }, {}], {
       duration: 500,
       easing: "ease-out",
     });
-  }, [ms]);
+  }, [ms, reduceMotion]);
   return (
     <span
       ref={pill}
@@ -590,12 +585,860 @@ const TimePill = memo(function TimePill({
   );
 });
 
+function sameHyphenStructure(a: CreatorLine[], b: CreatorLine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const ua = a[i].units;
+    const ub = b[i].units;
+    if (ua === ub) continue;
+    if (ua.length !== ub.length) return false;
+    for (let j = 0; j < ua.length; j++) {
+      if (ua[j] === ub[j]) continue;
+      if (ua[j].text !== ub[j].text || ua[j].joined !== ub[j].joined)
+        return false;
+    }
+  }
+  return true;
+}
+
+function sameVoiceStructure(a: CreatorLine[], b: CreatorLine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    if (
+      a[i].part !== b[i].part ||
+      a[i].singer !== b[i].singer ||
+      a[i].sungBy !== b[i].sungBy ||
+      a[i].voiceColors !== b[i].voiceColors
+    )
+      return false;
+    const ua = a[i].units;
+    const ub = b[i].units;
+    if (ua === ub) continue;
+    if (ua.length !== ub.length) return false;
+    for (let j = 0; j < ua.length; j++) {
+      if (ua[j] === ub[j]) continue;
+      if (ua[j].sungBy !== ub[j].sungBy) return false;
+    }
+  }
+  return true;
+}
+
+const sameStrings = (a: string[], b: string[]) =>
+  a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
+
+interface CreatorRowActions {
+  linesNow: { current: CreatorLine[] };
+  clickedLine: { current: boolean };
+  pickedFrom: { current: number };
+  holdLine: { current: number | null };
+  isPlaying: boolean;
+  drag: Drag | null;
+  pickProps: (index: number) => {
+    onMouseDown: (event: ReactMouseEvent) => void;
+    onClickCapture: (event: ReactMouseEvent) => void;
+  };
+  dragLines: (event: ReactDragEvent, line: number) => void;
+  dragHeading: (event: ReactDragEvent, line: number) => void;
+  selectSection: (index: number) => void;
+  editSection: (index: number) => void;
+  over: (event: ReactDragEvent, key: string) => void;
+  canJoinSection: (moving: LineDrag, index: number) => boolean;
+  landHeading: (event: ReactDragEvent, from: number, before: number) => void;
+  landLines: (
+    event: ReactDragEvent,
+    moving: LineDrag,
+    before: number,
+    joinSection?: boolean,
+  ) => void;
+  setSectionMenu: (menu: { x: number; y: number; line: number } | null) => void;
+  openLineMenu: (event: ReactMouseEvent, line: number) => void;
+  setCursor: (next: Cursor | ((prev: Cursor) => Cursor)) => void;
+  setPicked: (
+    next:
+      | ReadonlySet<number>
+      | ((prev: ReadonlySet<number>) => ReadonlySet<number>),
+  ) => void;
+  setGroup: (next: Cursor[] | ((prev: Cursor[]) => Cursor[])) => void;
+  setSpaces: (next: Cursor[] | ((prev: Cursor[]) => Cursor[])) => void;
+  land: (event: ReactDragEvent, next: CreatorLine[]) => void;
+  moveDragged: (moving: { at: Cursor; group?: Cursor[] }, to: Cursor) => CreatorLine[];
+  pickSpace: (event: ReactMouseEvent, at: Cursor) => void;
+  pickedWords: () => Cursor[];
+  startDrag: (event: ReactDragEvent, next: Drag) => void;
+  focusInlineWord: (event: ReactFocusEvent<HTMLInputElement>) => void;
+  setInline: (next: (Cursor & { caretAtEnd?: boolean }) | null) => void;
+  commitWord: (at: Cursor, value: string) => void;
+  dragWords: (event: ReactDragEvent, at: Cursor) => void;
+  clickPick: (event: ReactMouseEvent, at: Cursor) => boolean;
+  mergePicked: (event: ReactMouseEvent, at: Cursor) => boolean;
+  openMenu: (event: ReactMouseEvent, at: Cursor) => void;
+  setLines: (
+    next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[]),
+    colors?: ReadonlyMap<string, string>,
+    timedAt?: Cursor,
+  ) => void;
+  seek: (ms: number) => void;
+  flagLine: (index: number, key: "background" | "opposite") => void;
+  addBlankLine: (index: number) => void;
+}
+
+const CreatorLineRow = memo(function CreatorLineRow({
+  line,
+  lineIndex,
+  spanStart,
+  spanEnd,
+  lineVoiceIdx,
+  rowUnitVoices,
+  voiceColour,
+  lineReadings,
+  hasSplitReading,
+  isCurrent,
+  cursorUnit,
+  cursorPart,
+  isPlayingLine,
+  isSingingLine,
+  liveWordUnit,
+  liveWordStart,
+  liveUnitsKey,
+  livePiecesKey,
+  isPicked,
+  hasSpaces,
+  groupKey,
+  spacesKey,
+  inlineUnit,
+  isLineDragging,
+  dragWordUnit,
+  dragHasGroup,
+  dropForLine,
+  showSync,
+  lineSync,
+  writing,
+  syncRoman,
+  wordRoman,
+  reduceMotion,
+  replayOnDoubleClick,
+  windowed,
+  watchLine,
+  focusAdder,
+  adderKeyDown,
+  actionsRef,
+}: {
+  line: CreatorLine;
+  lineIndex: number;
+  spanStart?: number;
+  spanEnd?: number;
+  lineVoiceIdx: number;
+  rowUnitVoices?: number[];
+  voiceColour?: ReturnType<typeof resolveSongVoices>[number];
+  lineReadings?: string[];
+  hasSplitReading: boolean;
+  isCurrent: boolean;
+  cursorUnit: number;
+  cursorPart: number;
+  isPlayingLine: boolean;
+  isSingingLine: boolean;
+  liveWordUnit: number;
+  liveWordStart: number;
+  liveUnitsKey: string;
+  livePiecesKey: string;
+  isPicked: boolean;
+  hasSpaces: boolean;
+  groupKey: string;
+  spacesKey: string;
+  inlineUnit: number;
+  isLineDragging: boolean;
+  dragWordUnit: number;
+  dragHasGroup: boolean;
+  dropForLine: string;
+  showSync: boolean;
+  lineSync: boolean;
+  writing: boolean;
+  syncRoman: boolean;
+  wordRoman: boolean;
+  reduceMotion: boolean;
+  replayOnDoubleClick: boolean;
+  windowed: boolean;
+  watchLine: (element: HTMLElement | null) => void;
+  focusAdder: (line: number) => void;
+  adderKeyDown: (
+    event: ReactKeyboardEvent<HTMLInputElement>,
+    line: number,
+  ) => void;
+  actionsRef: { current: CreatorRowActions };
+}) {
+  const act = () => actionsRef.current;
+  const dropClass = (key: string) =>
+    dropForLine && dropForLine.startsWith(`${key}:`)
+      ? ` drop-${dropForLine.slice(key.length + 1)}`
+      : "";
+  const inGroupUnit = (unitIndex: number) =>
+    groupKey.length > 0 && groupKey.includes(`,${unitIndex},`);
+  const isSpaceUnit = (unitIndex: number) =>
+    spacesKey.length > 0 && spacesKey.includes(`,${unitIndex},`);
+  const voiceStyle = (rgb?: string) =>
+    rgb ? ({ "--voice-rgb": rgb } as CSSProperties) : undefined;
+  const wordRgbFor = (unitIndex: number) => {
+    const { lineRgb, voiceRgbs } = voiceColour ?? {};
+    if (!voiceRgbs) return lineRgb;
+    const own = rowUnitVoices?.[unitIndex] ?? -1;
+    return own === TOGETHER
+      ? voiceRgbs.at(-1)
+      : own >= 0
+        ? voiceRgbs[own]
+        : lineRgb;
+  };
+  const livePieceMap = livePiecesKey
+    ? new Map(
+        livePiecesKey
+          .split(",")
+          .filter(Boolean)
+          .map((pair) => {
+            const [u, p] = pair.split(":");
+            return [Number(u), Number(p)] as const;
+          }),
+      )
+    : null;
+  const adder = (
+    <>
+      <LineAdder
+        line={lineIndex}
+        onFocus={focusAdder}
+        onKeyDown={adderKeyDown}
+      />
+      <button
+        type="button"
+        className="ttml-line-select"
+        aria-label={`Select line ${lineIndex + 1}`}
+        aria-pressed={isPicked}
+        title={`Select line. Shift-click to select a range. ${MODIFIER}-click to add or remove it. Drag to move it.`}
+        draggable
+        onDragStart={(event) => act().dragLines(event, lineIndex)}
+        onClick={() => {
+          const a = act();
+          a.pickedFrom.current = lineIndex;
+          a.setPicked(new Set([lineIndex]));
+          if (!isCurrent) {
+            a.clickedLine.current = true;
+            a.setCursor(
+              clampCursor(a.linesNow.current, { line: lineIndex, unit: 0 }),
+            );
+          }
+        }}
+      />
+    </>
+  );
+  return (
+    <Fragment>
+      {line.part && (
+        <p
+          className={`ttml-part${dropClass(`section:${lineIndex}`)}`}
+          role="button"
+          tabIndex={0}
+          title={`Click to edit. ${MODIFIER}-click to select its lines. Drag to move the heading, or Shift+drag to move the whole section.`}
+          draggable
+          onDragStart={(event) => act().dragHeading(event, lineIndex)}
+          onClick={(event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey)
+              act().selectSection(lineIndex);
+            else act().editSection(lineIndex);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            act().editSection(lineIndex);
+          }}
+          onDragOver={(event) => {
+            const a = act();
+            if (a.drag?.kind === "heading")
+              a.over(event, `section:${lineIndex}:before`);
+            if (a.drag?.kind !== "line") return;
+            const join =
+              a.canJoinSection(a.drag, lineIndex) && !firstHalf(event, true);
+            a.over(event, `section:${lineIndex}:${join ? "after" : "before"}`);
+          }}
+          onDrop={(event) => {
+            const a = act();
+            if (a.drag?.kind === "heading")
+              a.landHeading(event, a.drag.line, lineIndex);
+            if (a.drag?.kind !== "line") return;
+            a.landLines(
+              event,
+              a.drag,
+              lineIndex,
+              a.canJoinSection(a.drag, lineIndex) && !firstHalf(event, true),
+            );
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            act().setSectionMenu({
+              x: event.clientX,
+              y: event.clientY,
+              line: lineIndex,
+            });
+          }}
+        >
+          {line.part}
+          {line.singer && " - "}
+          {line.singer &&
+            (voiceColour?.headingVoices?.length
+              ? voiceColour.headingVoices.map((voice, index) => (
+                  <Fragment key={index}>
+                    {voice.before}
+                    <span className="ttml-voice" style={voiceStyle(voice.rgb)}>
+                      {voice.name}
+                    </span>
+                  </Fragment>
+                ))
+              : line.singer)}
+        </p>
+      )}
+      <div
+        ref={windowed ? watchLine : undefined}
+        data-line={lineIndex}
+        data-line-sync={
+          (showSync && lineSync && !hasWordTiming(line)) || undefined
+        }
+        dir={creatorDirection(line)}
+        onMouseDown={(event) => act().pickProps(lineIndex).onMouseDown(event)}
+        onClickCapture={(event) =>
+          act().pickProps(lineIndex).onClickCapture(event)
+        }
+        onContextMenu={(event) => act().openLineMenu(event, lineIndex)}
+        className={`ttml-card ttml-line${voiceClass(VOICE_CLASS, lineVoiceIdx)}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${isCurrent ? " current" : ""}${line.units.length ? "" : " empty"}${isPlayingLine || isSingingLine ? " playing" : ""}${isPicked ? " picked" : ""}${isLineDragging ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
+        onClick={(event) => {
+          const a = act();
+          const target = event.target as Element;
+          if (!isCurrent && !target.closest("button, input")) {
+            a.clickedLine.current = true;
+            a.setCursor(
+              clampCursor(a.linesNow.current, { line: lineIndex, unit: 0 }),
+            );
+          }
+          if (
+            target.closest(".ttml-card-number") &&
+            !event.shiftKey &&
+            !event.ctrlKey &&
+            !event.metaKey
+          ) {
+            a.pickedFrom.current = lineIndex;
+            a.setPicked(new Set([lineIndex]));
+          }
+        }}
+        onPointerDown={(event) => {
+          event.currentTarget.draggable = !(event.target as Element).closest(
+            "button, input",
+          );
+        }}
+        onDragStart={(event) =>
+          event.target === event.currentTarget &&
+          act().dragLines(event, lineIndex)
+        }
+        onDragOver={(event) => {
+          const a = act();
+          if (a.drag?.kind === "line") {
+            const before = firstHalf(event, true);
+            const aboveHeading =
+              before && line.part && !a.canJoinSection(a.drag, lineIndex);
+            a.over(
+              event,
+              `${aboveHeading ? "section" : "line"}:${lineIndex}:${before ? "before" : "after"}`,
+            );
+          } else if (a.drag?.kind === "heading") {
+            const before = firstHalf(event, true);
+            a.over(
+              event,
+              `${before && line.part ? "section" : "line"}:${lineIndex}:${before ? "before" : "after"}`,
+            );
+          } else if (a.drag?.kind === "word")
+            a.over(event, `line:${lineIndex}:end`);
+        }}
+        onDrop={(event) => {
+          const a = act();
+          if (a.drag?.kind === "line") {
+            const before = firstHalf(event, true);
+            a.landLines(
+              event,
+              a.drag,
+              before ? lineIndex : lineIndex + 1,
+              before && a.canJoinSection(a.drag, lineIndex),
+            );
+          } else if (a.drag?.kind === "heading") {
+            a.landHeading(
+              event,
+              a.drag.line,
+              firstHalf(event, true) ? lineIndex : lineIndex + 1,
+            );
+          } else if (a.drag?.kind === "word")
+            a.land(
+              event,
+              a.moveDragged(a.drag, {
+                line: lineIndex,
+                unit: line.units.length,
+              }),
+            );
+        }}
+      >
+        <span
+          className="ttml-card-number"
+          title={`${isPlayingLine ? "Playback line. " : ""}Drag to move lines. Select a line and press Delete to remove it.`}
+          draggable
+          onDragStart={(event) => act().dragLines(event, lineIndex)}
+        >
+          {isPlayingLine && (
+            <Play size={10} fill="currentColor" aria-label="Playback line" />
+          )}
+          {lineIndex + 1}
+        </span>
+        {writing ? (
+          <div className="ttml-card-body">
+            <div className="ttml-chips">
+              {line.units.map((unit, unitIndex) => {
+                const at = { line: lineIndex, unit: unitIndex };
+                const editing = inlineUnit === unitIndex;
+                const chosen =
+                  (isCurrent && cursorUnit === unitIndex && !hasSpaces) ||
+                  inGroupUnit(unitIndex);
+                const draggingWord =
+                  dragWordUnit === unitIndex ||
+                  (dragHasGroup && inGroupUnit(unitIndex));
+                return (
+                  <Fragment key={unitIndex}>
+                    {unitIndex > 0 && !unit.joined && (
+                      <button
+                        className={`ttml-space${isSpaceUnit(unitIndex) ? " chosen" : ""}${dropClass(`gap:${lineIndex}:${unitIndex}`)}`}
+                        draggable
+                        onClick={(event) => act().pickSpace(event, at)}
+                        onDragStart={(event) => {
+                          const a = act();
+                          const words = a.pickedWords();
+                          if (isSpaceUnit(unitIndex) && words.length)
+                            a.startDrag(event, {
+                              kind: "word",
+                              at: words[0],
+                              ...(words.length > 1 && { group: words }),
+                            });
+                          else a.startDrag(event, { kind: "space", at });
+                        }}
+                        onDragOver={(event) =>
+                          act().drag?.kind === "word" &&
+                          act().over(
+                            event,
+                            `gap:${lineIndex}:${unitIndex}:word`,
+                          )
+                        }
+                        onDrop={(event) => {
+                          const a = act();
+                          if (a.drag?.kind === "word")
+                            a.land(event, a.moveDragged(a.drag, at));
+                        }}
+                      >
+                        Space
+                      </button>
+                    )}
+                    <span
+                      className={
+                        wordRoman ? "ttml-chip-stack" : "ttml-chip-plain"
+                      }
+                    >
+                      {editing ? (
+                        <input
+                          className="ttml-chip-edit"
+                          aria-label={`Edit ${unit.text}`}
+                          autoFocus
+                          defaultValue={unit.text}
+                          spellCheck={false}
+                          onFocus={(event) => act().focusInlineWord(event)}
+                          onBlur={(event) => {
+                            const value = event.currentTarget.value;
+                            act().setInline(null);
+                            if (value !== unit.text) act().commitWord(at, value);
+                          }}
+                          onKeyDown={(event) => {
+                            event.stopPropagation();
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              event.currentTarget.value = unit.text;
+                              event.currentTarget.blur();
+                            } else if (event.key === "Enter") {
+                              event.preventDefault();
+                              event.currentTarget.blur();
+                            }
+                          }}
+                        />
+                      ) : (
+                        <button
+                          className={`ttml-chip${unit.joined ? " joined" : ""}${chosen ? " chosen" : ""}${draggingWord ? " dragging" : ""}${dropClass(`unit:${lineIndex}:${unitIndex}`)}`}
+                          title={
+                            unit.joined
+                              ? "Syllable. Double-click to edit; right-click to make it its own word."
+                              : "Double-click to edit; drag to move"
+                          }
+                          draggable
+                          onDragStart={(event) => act().dragWords(event, at)}
+                          onDragOver={(event) => {
+                            const a = act();
+                            if (a.drag?.kind === "word")
+                              a.over(
+                                event,
+                                `unit:${lineIndex}:${unitIndex}:${firstHalf(event, false) ? "before" : "after"}`,
+                              );
+                            else if (
+                              a.drag?.kind === "space" &&
+                              unit.joined &&
+                              a.drag.at.line === lineIndex
+                            )
+                              a.over(
+                                event,
+                                `unit:${lineIndex}:${unitIndex}:space`,
+                              );
+                          }}
+                          onDrop={(event) => {
+                            const a = act();
+                            if (a.drag?.kind === "word") {
+                              const word = wordBounds(line.units, unitIndex);
+                              a.land(
+                                event,
+                                a.moveDragged(a.drag, {
+                                  line: lineIndex,
+                                  unit: firstHalf(event, false)
+                                    ? word.start
+                                    : word.end,
+                                }),
+                              );
+                            } else if (
+                              a.drag?.kind === "space" &&
+                              unit.joined
+                            )
+                              a.land(
+                                event,
+                                moveSpace(a.linesNow.current, a.drag.at, at),
+                              );
+                          }}
+                          onClick={(event) => {
+                            const a = act();
+                            if (a.clickPick(event, at)) return;
+                            a.setGroup((old) => (old.length ? [] : old));
+                            a.setSpaces((old) => (old.length ? [] : old));
+                            a.setPicked((old) => (old.size ? new Set() : old));
+                            a.setCursor(at);
+                          }}
+                          onDoubleClick={(event) => {
+                            const a = act();
+                            if (a.mergePicked(event, at)) return;
+                            a.setCursor(at);
+                            a.setInline({ ...at, caretAtEnd: true });
+                          }}
+                          onContextMenu={(event) => act().openMenu(event, at)}
+                        >
+                          {unit.text}
+                        </button>
+                      )}
+                      {wordRoman && (
+                        <input
+                          className="ttml-roman"
+                          key={unit.roman ?? ""}
+                          aria-label={`Romanization of ${unit.text}`}
+                          defaultValue={unit.roman ?? ""}
+                          placeholder="–"
+                          spellCheck={false}
+                          onBlur={(event) =>
+                            event.target.value !== (unit.roman ?? "") &&
+                            act().setLines(
+                              setUnitRoman(
+                                act().linesNow.current,
+                                at,
+                                event.target.value,
+                              ),
+                            )
+                          }
+                          onKeyDown={(event) =>
+                            event.key === "Enter" && event.currentTarget.blur()
+                          }
+                        />
+                      )}
+                    </span>
+                  </Fragment>
+                );
+              })}
+              {line.spaceAfter && (
+                <button
+                  className={`ttml-space${isSpaceUnit(line.units.length) ? " chosen" : ""}`}
+                  onClick={(event) =>
+                    act().pickSpace(event, {
+                      line: lineIndex,
+                      unit: line.units.length,
+                    })
+                  }
+                >
+                  Space
+                </button>
+              )}
+              {adder}
+            </div>
+            {(["translation", "romanization"] as const).map((key) => (
+              <label key={key} className="ttml-card-extra">
+                {key === "translation" ? "Translation:" : "Romanization:"}
+                <input
+                  key={line[key] ?? ""}
+                  defaultValue={line[key] ?? ""}
+                  aria-label={`${key === "translation" ? "Translation" : "Romanization"} of line ${lineIndex + 1}`}
+                  placeholder="None"
+                  spellCheck={false}
+                  onBlur={(event) =>
+                    event.target.value.trim() !== (line[key] ?? "") &&
+                    act().setLines(
+                      setLineText(
+                        act().linesNow.current,
+                        lineIndex,
+                        key,
+                        event.target.value.trim(),
+                      ),
+                    )
+                  }
+                  onKeyDown={(event) =>
+                    event.key === "Enter" && event.currentTarget.blur()
+                  }
+                />
+              </label>
+            ))}
+          </div>
+        ) : (
+          <div className="ttml-cells">
+            {line.units.map((unit, unitIndex) => {
+              const at = { line: lineIndex, unit: unitIndex };
+              const selected = isCurrent && cursorUnit === unitIndex;
+              const parts = romanParts(unit);
+              const livePiece = livePieceMap?.get(unitIndex) ?? -1;
+              const pieces = (
+                <span className={`ttml-pieces${syncRoman ? " large" : ""}`}>
+                  {parts.map((part, index) => (
+                    <span
+                      key={index}
+                      className={`ttml-piece${selected && cursorPart === index ? " current" : ""}${livePiece === index ? " live" : ""}`}
+                    >
+                      {part}
+                    </span>
+                  ))}
+                </span>
+              );
+              const live =
+                liveWordUnit === unitIndex ||
+                (liveUnitsKey.includes(`,${unitIndex},`) &&
+                  (liveWordUnit < 0 || (unit.end ?? 0) > liveWordStart));
+              const reading = lineReadings?.[unitIndex];
+              const editsReading = syncRoman && !!(unit.roman || reading);
+              const shownText = editsReading
+                ? unit.roman || reading!
+                : unit.text;
+              if (inlineUnit === unitIndex)
+                return (
+                  <div
+                    key={unitIndex}
+                    className={`ttml-unit selected editing${unit.joined ? " joined" : ""}${timed(unit) ? " timed" : ""}`}
+                  >
+                    <TimePill ms={unit.start} reduceMotion={reduceMotion} />
+                    <span className="ttml-inline-fit">
+                      <span className="ttml-inline-sizer" aria-hidden="true">
+                        {shownText}
+                      </span>
+                      <input
+                        className="ttml-inline-word"
+                        aria-label={
+                          editsReading
+                            ? `Edit the reading of ${unit.text}`
+                            : `Edit ${unit.text}`
+                        }
+                        defaultValue={shownText}
+                        spellCheck={false}
+                        autoFocus
+                        onFocus={(event) => act().focusInlineWord(event)}
+                        onBlur={(event) => {
+                          const raw = event.currentTarget.value;
+                          const value = editsReading ? raw.trim() : raw;
+                          act().setInline(null);
+                          if (value === shownText) return;
+                          if (editsReading)
+                            act().setLines(
+                              setUnitRoman(act().linesNow.current, at, value),
+                            );
+                          else act().commitWord(at, value);
+                        }}
+                        onKeyDown={(event) => {
+                          event.stopPropagation();
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            event.currentTarget.value = shownText;
+                            event.currentTarget.blur();
+                          } else if (event.key === "Enter") {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    </span>
+                    <TimePill ms={unit.end} end reduceMotion={reduceMotion} />
+                  </div>
+                );
+              const rgb = wordRgbFor(unitIndex);
+              const draggingWord =
+                dragWordUnit === unitIndex ||
+                (dragHasGroup && inGroupUnit(unitIndex));
+              return (
+                <button
+                  key={unitIndex}
+                  className={`ttml-unit${unit.joined ? " joined" : ""}${timed(unit) ? " timed" : unit.start !== undefined ? " started" : ""}${selected ? " selected" : ""}${live ? " live" : ""}${inGroupUnit(unitIndex) ? " chosen" : ""}${draggingWord ? " dragging" : ""}${dropClass(`unit:${lineIndex}:${unitIndex}`)}`}
+                  aria-label={unit.text}
+                  title={`Double-click to edit${replayOnDoubleClick ? ", or to replay while playing" : ""}, right-click for word options, ${IS_MAC ? "Cmd+E" : "F2"} to edit, drag to move`}
+                  draggable
+                  onDragStart={(event) => act().dragWords(event, at)}
+                  onDragOver={(event) =>
+                    act().drag?.kind === "word" &&
+                    act().over(
+                      event,
+                      `unit:${lineIndex}:${unitIndex}:${firstHalf(event, false) ? "before" : "after"}`,
+                    )
+                  }
+                  onDrop={(event) => {
+                    const a = act();
+                    if (a.drag?.kind !== "word") return;
+                    a.land(
+                      event,
+                      a.moveDragged(a.drag, {
+                        line: lineIndex,
+                        unit: firstHalf(event, false)
+                          ? unitIndex
+                          : unitIndex + 1,
+                      }),
+                    );
+                  }}
+                  onClick={(event) => {
+                    const a = act();
+                    if (!isCurrent) a.clickedLine.current = true;
+                    if (a.clickPick(event, at)) return;
+                    a.setGroup((old) => (old.length ? [] : old));
+                    a.setSpaces((old) => (old.length ? [] : old));
+                    a.setPicked((old) => (old.size ? new Set() : old));
+                    a.setCursor(at);
+                  }}
+                  onDoubleClick={(event) => {
+                    const a = act();
+                    if (a.mergePicked(event, at)) return;
+                    if (!a.isPlaying || !replayOnDoubleClick) {
+                      a.setCursor(at);
+                      a.setInline({ ...at, caretAtEnd: true });
+                      return;
+                    }
+                    const start =
+                      unit.start ?? (lineSync ? spanStart : undefined);
+                    if (start === undefined) return;
+                    a.holdLine.current = lineIndex;
+                    a.seek(start - 1000);
+                  }}
+                  onContextMenu={(event) => act().openMenu(event, at)}
+                >
+                  <TimePill ms={unit.start} reduceMotion={reduceMotion} />
+                  <span
+                    className={`ttml-word${voiceClass(WORD_VOICE_CLASS, rowUnitVoices?.[unitIndex] ?? -1)}${rgb ? " voiced" : ""}`}
+                    style={voiceStyle(rgb)}
+                    title={syncRoman && reading ? unit.text : undefined}
+                  >
+                    {syncRoman && parts.length > 1
+                      ? pieces
+                      : (syncRoman && reading) || unit.text}
+                  </span>
+                  {!syncRoman &&
+                    (parts.length > 1 ||
+                      hasSplitReading ||
+                      lineReadings?.some(Boolean)) &&
+                    (parts.length > 1 ? (
+                      pieces
+                    ) : reading ? (
+                      <span className="ttml-pieces">
+                        <span className="ttml-piece plain" dir="auto">
+                          {reading}
+                        </span>
+                      </span>
+                    ) : (
+                      <span
+                        className="ttml-pieces"
+                        aria-hidden="true"
+                        style={{ visibility: "hidden" }}
+                      >
+                        <span className="ttml-piece">-</span>
+                      </span>
+                    ))}
+                  <TimePill ms={unit.end} end reduceMotion={reduceMotion} />
+                </button>
+              );
+            })}
+            {adder}
+          </div>
+        )}
+        {!writing && (
+          <div className="ttml-line-side">
+            <TimePill ms={spanStart} reduceMotion={reduceMotion} />
+            <TimePill
+              ms={
+                lineTimingOnly(line) ||
+                line.units.some((unit) => unit.end !== undefined)
+                  ? spanEnd
+                  : undefined
+              }
+              end
+              reduceMotion={reduceMotion}
+            />
+          </div>
+        )}
+        <div className="ttml-line-tools">
+          <button
+            className={line.background ? "active" : ""}
+            aria-pressed={line.background}
+            title="Background vocal"
+            onClick={() => act().flagLine(lineIndex, "background")}
+          >
+            Background
+          </button>
+          <button
+            className={line.opposite ? "active" : ""}
+            aria-pressed={line.opposite}
+            title="Second singer"
+            onClick={() => act().flagLine(lineIndex, "opposite")}
+          >
+            Duet
+          </button>
+          <button
+            title="Delete line"
+            aria-label="Delete line"
+            onClick={() => {
+              const a = act();
+              const next = removeLine(a.linesNow.current, lineIndex);
+              a.setLines(next);
+              a.setCursor((at) => clampCursor(next, at));
+            }}
+          >
+            <Trash2 size={14} />
+          </button>
+          <button
+            title="Add line below"
+            aria-label="Add line below"
+            onClick={() => act().addBlankLine(lineIndex)}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+      </div>
+    </Fragment>
+  );
+});
+
 interface ReviewEdit extends DraftReview {
   /** What the editor makes of the submission untouched. */
   baseline?: string;
 }
-const openedLines = ({ sent, colors }: DraftReview) =>
-  colors ? applyVoicePalette(joinHyphenated(sent), new Map(colors)) : sent;
 // A decided submission is no longer open, so the song's own Check and Submit return.
 reviewEditor.onDecided(forgetReview);
 
@@ -1319,7 +2162,7 @@ export function TtmlCreator({
     setAllowed(start === "always");
   };
   const [suggestDuet, setSuggestDuet] = useState(
-    () => readStorage(SUGGEST_DUET_KEY) !== "0",
+    () => readStorage(SUGGEST_DUET_KEY) === "1",
   );
   const [primaryShare, setPrimaryShare] = useState(() => {
     const share = Number(
@@ -1967,9 +2810,11 @@ export function TtmlCreator({
       timedAt?: Cursor,
     ) => {
       const previous = linesNow.current;
-      let value = tidyHyphens(
-        typeof next === "function" ? next(previous) : next,
-      );
+      const raw = typeof next === "function" ? next(previous) : next;
+      let value =
+        timedAt !== undefined || sameHyphenStructure(previous, raw)
+          ? raw
+          : tidyHyphens(raw);
       // Reattach colours when editing, dragging or Genius replaces a heading.
       if (
         colors ||
@@ -1990,7 +2835,7 @@ export function TtmlCreator({
       history.current.future = [];
       setLinesRaw(value);
     },
-    [setLinesRaw],
+    [setLinesRaw, tidyHyphens],
   );
   const showDraft = useCallback((draft: DraftState) => {
     draftNow.current = draft;
@@ -2388,7 +3233,14 @@ export function TtmlCreator({
   const reviewing = !!reviewEdit && reviewEdit.uri === track?.uri;
   reviewingNow.current = reviewing;
   const askingAutomation = allowed === undefined && !!track && !reviewing;
-  const songVoices = useMemo(() => headingVoices(lines), [lines]);
+  const songVoicesCache = useRef<string[]>([]);
+  const songVoices = useMemo(() => {
+    const next = headingVoices(lines);
+    if (sameStrings(songVoicesCache.current, next))
+      return songVoicesCache.current;
+    songVoicesCache.current = next;
+    return next;
+  }, [lines]);
   useVoiceColorFetch(songVoices);
   const { stored, dismissed: dismissedColors } = useStoredVoiceColors(
     track?.uri,
@@ -2501,8 +3353,8 @@ export function TtmlCreator({
   const spacesRef = useRef(spaces);
   spacesRef.current = spaces;
   useEffect(() => {
-    setGroup([]);
-    setSpaces([]);
+    setGroup((old) => (old.length ? [] : old));
+    setSpaces((old) => (old.length ? [] : old));
   }, [lines]);
   // Picks are single syllables, so one syllable of a word can be picked
   // without the rest.
@@ -2788,7 +3640,10 @@ export function TtmlCreator({
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
   const pickedFrom = useRef(0);
-  useEffect(() => setPicked(new Set()), [lines.length, track]);
+  useEffect(
+    () => setPicked((old) => (old.size ? new Set() : old)),
+    [lines.length, track],
+  );
   useEffect(() => setSectionEdit(null), [track?.uri]);
   const selectSection = (index: number) => {
     const end = sectionEnd(lines, index);
@@ -3081,14 +3936,57 @@ export function TtmlCreator({
   const [drag, setDrag] = useState<Drag | null>(null);
   const [drop, setDrop] = useState("");
   const dragScroll = useRef({ speed: 0, frame: 0 });
+  const mouse = useRef<number | null>(null);
+  const carried = useRef<{ ghost?: HTMLElement; wheeledAt: number } | null>(
+    null,
+  );
+  const stopCarrying = useRef<() => void>(undefined);
   useEffect(() => {
     const scroll = dragScroll.current;
-    return () => cancelAnimationFrame(scroll.frame);
+    return () => {
+      cancelAnimationFrame(scroll.frame);
+      stopCarrying.current?.();
+    };
   }, []);
   const endDrag = () => {
     setDrag(null);
     setDrop("");
     dragScroll.current.speed = 0;
+  };
+  const carry = (event: ReactDragEvent<HTMLDivElement>) => {
+    // Touch and selected text keep the browser's own drag.
+    if (
+      !event.nativeEvent.isTrusted ||
+      mouse.current === null ||
+      !(event.target instanceof HTMLElement) ||
+      !event.target.draggable
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const holding: NonNullable<typeof carried.current> = { wheeledAt: 0 };
+    carried.current = holding;
+    stopCarrying.current = carryDrag(
+      event.currentTarget,
+      event.nativeEvent,
+      mouse.current,
+      {
+        onMove: (x, y) => {
+          if (holding.ghost)
+            holding.ghost.style.transform = `translate(${x + 12}px, ${y + 16}px)`;
+        },
+        onWheel: () => {
+          holding.wheeledAt = Date.now();
+          dragScroll.current.speed = 0;
+        },
+        onEnd: () => {
+          holding.ghost?.remove();
+          carried.current = null;
+          stopCarrying.current = undefined;
+          endDrag();
+        },
+      },
+    );
   };
   const scrollWhileDragging = (event: ReactDragEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -3096,6 +3994,10 @@ export function TtmlCreator({
     const reach = (distance: number) =>
       Math.min(1, 1 - distance / edge) ** 2 * 22;
     const scroll = dragScroll.current;
+    if (carried.current && wheeledLately(carried.current.wheeledAt)) {
+      scroll.speed = 0;
+      return;
+    }
     scroll.speed =
       event.clientY - box.top < edge
         ? -reach(event.clientY - box.top)
@@ -3114,29 +4016,42 @@ export function TtmlCreator({
     };
     scroll.frame = requestAnimationFrame(step);
   };
+  const dragLabel = (next: Drag) => {
+    if (next.kind === "heading") return lines[next.line]?.part ?? "";
+    if (next.kind === "space") return "Space";
+    if (next.kind === "line")
+      return next.selected.size > 1
+        ? `${next.selected.size} lines`
+        : lineWords(lines[next.line]) || `Line ${next.line + 1}`;
+    if (next.group)
+      return [...next.group]
+        .sort((a, b) => a.line - b.line || a.unit - b.unit)
+        .map((at) => lines[at.line]?.units[at.unit]?.text ?? "")
+        .join(" ");
+    // Shows the whole word being moved, not just the block under the pointer.
+    const units = lines[next.at.line]?.units ?? [];
+    const { start, end } = wordBounds(units, next.at.unit);
+    return units
+      .slice(start, end)
+      .map((unit) => unit.text)
+      .join("");
+  };
   const startDrag = (event: ReactDragEvent, next: Drag) => {
     event.stopPropagation();
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", "");
-    if (next.kind === "word") {
-      // Shows every word being moved, not just the block under the pointer.
-      const units = lines[next.at.line]?.units ?? [];
-      const { start, end } = wordBounds(units, next.at.unit);
-      const text = next.group
-        ? [...next.group]
-            .sort((a, b) => a.line - b.line || a.unit - b.unit)
-            .map((at) => lines[at.line]?.units[at.unit]?.text ?? "")
-            .join(" ")
-        : units
-            .slice(start, end)
-            .map((unit) => unit.text)
-            .join("");
+    if (carried.current || next.kind === "word") {
       const ghost = document.createElement("div");
       ghost.className = "ttml-drag-ghost";
-      ghost.textContent = text;
+      ghost.textContent = dragLabel(next);
       document.body.append(ghost);
-      event.dataTransfer.setDragImage(ghost, 12, 16);
-      setTimeout(() => ghost.remove());
+      if (carried.current) {
+        ghost.classList.add("carried");
+        carried.current.ghost = ghost;
+      } else {
+        event.dataTransfer.setDragImage(ghost, 12, 16);
+        setTimeout(() => ghost.remove());
+      }
     }
     setDrag(next);
   };
@@ -3164,6 +4079,7 @@ export function TtmlCreator({
     event.preventDefault();
     event.stopPropagation();
     endDrag();
+    scrolledAt.current = Date.now();
     restructure(next);
   };
   const dragLines = (event: ReactDragEvent, line: number) => {
@@ -3196,9 +4112,12 @@ export function TtmlCreator({
     event.preventDefault();
     event.stopPropagation();
     endDrag();
+    scrolledAt.current = Date.now();
     const result = moveSectionHeading(lines, from, before);
     if (!result) return;
     const moved = (index: number) => result.positions[index] ?? index;
+    // The list stays where the drop was made.
+    if (moved(cursor.line) !== cursor.line) clickedLine.current = true;
     setLines(result.lines);
     setCursor((at) =>
       clampCursor(result.lines, { ...at, line: moved(at.line) }),
@@ -3235,6 +4154,8 @@ export function TtmlCreator({
       ),
     );
     pickedFrom.current = result.order.indexOf(moving.line);
+    if (result.order.indexOf(cursor.line) !== cursor.line)
+      clickedLine.current = true;
     setCursor((at) =>
       clampCursor(result.lines, { ...at, line: result.order.indexOf(at.line) }),
     );
@@ -3256,18 +4177,30 @@ export function TtmlCreator({
   };
   const dropClass = (key: string) =>
     drop.startsWith(`${key}:`) ? ` drop-${drop.slice(key.length + 1)}` : "";
-  // Each singer's colour, as the lyrics view gives it.
-  const {
-    lineVoices,
-    unitVoices,
-    voiceColours,
-    lineSpans,
-    lineHasSplitReading,
-  } = useMemo(() => {
+  // Each singer's colour, as the lyrics view gives it. Structural cache keeps
+  // `voiceColours` and `wordRgb` stable across timing-only taps.
+  const voiceCache = useRef<{
+    lines: CreatorLine[];
+    storedColors: typeof storedColors;
+    dismissedColors: typeof dismissedColors;
+    result: {
+      lineVoices: number[];
+      unitVoices: number[][];
+      voiceColours: ReturnType<typeof resolveSongVoices>;
+    };
+  } | null>(null);
+  const { lineVoices, unitVoices, voiceColours } = useMemo(() => {
+    const prev = voiceCache.current;
+    if (
+      prev &&
+      prev.storedColors === storedColors &&
+      prev.dismissedColors === dismissedColors &&
+      sameVoiceStructure(prev.lines, lines)
+    ) {
+      return prev.result;
+    }
     const lv: number[] = new Array(lines.length);
     const uv: number[][] = new Array(lines.length);
-    const spans: ReturnType<typeof lineSpan>[] = new Array(lines.length);
-    const hasSplit: boolean[] = new Array(lines.length);
     let voices: string[] = [];
     let together: string | undefined;
     const sungFor = (at: number) =>
@@ -3285,11 +4218,8 @@ export function TtmlCreator({
             ? Math.max(0, voices.indexOf(line.sungBy ?? ""))
             : -1;
       lv[index] = voice;
-      spans[index] = lineSpan(line);
-      let splitAny = false;
       const rowVoices: number[] = new Array(line.units.length);
       const words = line.units.map((unit, u) => {
-        if (!splitAny && romanParts(unit).length > 1) splitAny = true;
         const unitV =
           unit.sungBy && unit.sungBy === together
             ? TOGETHER
@@ -3300,7 +4230,6 @@ export function TtmlCreator({
         return { sung_by: sungFor(unitV) };
       });
       uv[index] = rowVoices;
-      hasSplit[index] = splitAny;
       return {
         section: line.part,
         section_singer: line.singer,
@@ -3314,14 +4243,31 @@ export function TtmlCreator({
         words,
       } as Line;
     });
-    return {
+    const result = {
       lineVoices: lv,
       unitVoices: uv,
       voiceColours: resolveSongVoices(resolvedInput),
-      lineSpans: spans,
-      lineHasSplitReading: hasSplit,
     };
-  }, [lines, coloured]);
+    voiceCache.current = { lines, storedColors, dismissedColors, result };
+    return result;
+  }, [lines, coloured, storedColors, dismissedColors]);
+  const { lineSpans, lineHasSplitReading } = useMemo(() => {
+    const spans: ReturnType<typeof lineSpan>[] = new Array(lines.length);
+    const hasSplit: boolean[] = new Array(lines.length);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      spans[i] = lineSpan(line);
+      let splitAny = false;
+      for (let u = 0; u < line.units.length; u++) {
+        if (romanParts(line.units[u]).length > 1) {
+          splitAny = true;
+          break;
+        }
+      }
+      hasSplit[i] = splitAny;
+    }
+    return { lineSpans: spans, lineHasSplitReading: hasSplit };
+  }, [lines]);
   const voiceStyle = (rgb?: string) =>
     rgb ? ({ "--voice-rgb": rgb } as CSSProperties) : undefined;
   const wordRgb = useCallback(
@@ -4165,6 +5111,11 @@ export function TtmlCreator({
     [read],
   );
   const shownPosition = clipping ? clipping.start : position;
+  const playingLive = isPlaying || !!clipping;
+  const pausedPositionRef = useRef(shownPosition);
+  if (!playingLive || clipping) pausedPositionRef.current = shownPosition;
+  const staticPosition = pausedPositionRef.current;
+  const rowActionsRef = useRef<CreatorRowActions>(null!);
   const playUnit = useCallback(
     (at: Cursor) => {
       const unit = lines[at.line]?.units[at.unit];
@@ -4411,7 +5362,15 @@ export function TtmlCreator({
         typedIn.current = event.target;
     };
     const forget = (event: FocusEvent) => {
-      if (typedIn.current === event.target) typedIn.current = undefined;
+      const box = event.target as Element;
+      // Clicking Pause leaves the box before the song stops, and the next
+      // line must not pull the list away in between.
+      if (
+        typedIn.current === box ||
+        box.matches(".ttml-chip-edit, .ttml-inline-word")
+      )
+        scrolledAt.current = Date.now();
+      if (typedIn.current === box) typedIn.current = undefined;
     };
     document.addEventListener("input", remember, true);
     document.addEventListener("focusout", forget, true);
@@ -4628,9 +5587,9 @@ export function TtmlCreator({
           setFocusLine(cursor.line + 1);
         }
       } else if (event.key === "Escape") {
-        setGroup([]);
-        setSpaces([]);
-        setPicked(new Set());
+        setGroup((old) => (old.length ? [] : old));
+        setSpaces((old) => (old.length ? [] : old));
+        setPicked((old) => (old.size ? new Set() : old));
       } else if (event.key === "ArrowLeft" && event.shiftKey)
         seek(read() - 3000);
       else if (event.key === "ArrowRight" && event.shiftKey)
@@ -4834,6 +5793,8 @@ export function TtmlCreator({
           if (!element.classList.contains("ttml-line-slot"))
             heights.current.set(index, entry.boundingClientRect.height);
           if (entry.isIntersecting === seen.has(index)) continue;
+          // Taking the line away would drop what's typed in it.
+          if (!entry.isIntersecting && holdsTyping(element)) continue;
           changed = true;
           if (entry.isIntersecting) seen.add(index);
           else seen.delete(index);
@@ -5114,7 +6075,13 @@ export function TtmlCreator({
     geniusPanelWas.current = false;
     const timer = window.setTimeout(() => {
       const { followLine, isPlaying } = following.current;
-      if (isPlaying && followLine >= 0 && !geniusPanelRef.current)
+      if (
+        isPlaying &&
+        followLine >= 0 &&
+        !geniusPanelRef.current &&
+        !workingRef.current &&
+        !typingInCreator()
+      )
         centre(followLine);
     }, 3000);
     return () => window.clearTimeout(timer);
@@ -5322,12 +6289,16 @@ export function TtmlCreator({
         ),
       });
   }, [reviewEdit, reviewTtml]);
+  const openedReviewLines = useMemo(
+    () => (reviewEdit ? openedLines(reviewEdit) : undefined),
+    [reviewEdit],
+  );
   const reviewEdited = useMemo(
     () =>
       !!reviewEdit &&
-      (!sameLines(lines, openedLines(reviewEdit)) ||
+      (!sameLines(lines, openedReviewLines!) ||
         JSON.stringify(metadata) !== JSON.stringify(reviewEdit.metadata)),
-    [reviewEdit, lines, metadata],
+    [reviewEdit, openedReviewLines, lines, metadata],
   );
   /** The lyrics on screen are now what the submission holds. */
   const keepReview = (id: string, revision?: string) => {
@@ -5354,7 +6325,7 @@ export function TtmlCreator({
       throw new Error("Play the submission's song to save your corrections.");
     if (uploadBlock) throw new Error(uploadBlock);
     const draft = automations.sections
-      ? await sectionsForUpload(lines, track)
+      ? await sectionsForUpload(lines, track, automations.singers)
       : lines;
     const upload = renderReviewTtml(withSuggestions(draft)) ?? reviewTtml;
     const result = await saveReviewTtml(
@@ -5548,13 +6519,21 @@ export function TtmlCreator({
       ? !!localIsrc
       : track.uri.startsWith("spotify:track:") ||
         track.uri.startsWith("ytm:track:"));
-  const draftTtml = useMemo(
+  const draftRevRef = useRef(0);
+  const draftRevision = useMemo(() => {
+    void coloured;
+    void track;
+    void entries;
+    return ++draftRevRef.current;
+  }, [coloured, track, entries]);
+  const getDraftTtml = useCallback(
     () => (track ? toTtml(coloured, meta(track), entries) : ""),
     [coloured, track, entries],
   );
   const formatCheck = useFormatCheck({
     track,
-    ttml: draftTtml,
+    ttml: getDraftTtml,
+    revision: draftRevision,
     active:
       !!track && done > 0 && !reviewingOther && !askingAutomation,
     picksExplicit: automations.explicit,
@@ -5720,7 +6699,7 @@ export function TtmlCreator({
   const prepareUpload = async (track: Track) => {
     const submitted = current.current;
     const draft = automations.sections
-      ? await sectionsForUpload(lines, track)
+      ? await sectionsForUpload(lines, track, automations.singers)
       : lines;
     const upload =
       renderReviewTtml(withSuggestions(draft)) ??
@@ -5741,7 +6720,13 @@ export function TtmlCreator({
         assist: assistReport(
           draft === lines
             ? submitted.assist
-            : withAssist(submitted.assist, ["genius_sections"]),
+            : withAssist(submitted.assist, [
+                "genius_sections",
+                ...(importedFeatures(draft).includes("genius_voices") &&
+                !importedFeatures(lines).includes("genius_voices")
+                  ? ["genius_voices" as const]
+                  : []),
+              ]),
           draft,
           upload,
         ),
@@ -6416,9 +7401,9 @@ export function TtmlCreator({
                 )}
               </button>
               <CreatorTime
-                position={shownPosition}
+                position={staticPosition}
                 read={readShown}
-                playing={isPlaying || !!clipping}
+                playing={playingLive}
               />
               <div
                 hidden={off("syncMode")}
@@ -6767,9 +7752,14 @@ export function TtmlCreator({
                 )
               )
                 return;
-              setGroup([]);
-              setSpaces([]);
+              setGroup((old) => (old.length ? [] : old));
+              setSpaces((old) => (old.length ? [] : old));
             }}
+            onPointerDownCapture={(event) => {
+              mouse.current =
+                event.pointerType === "mouse" ? event.pointerId : null;
+            }}
+            onDragStartCapture={carry}
             onDragEnd={endDrag}
             onDragOverCapture={(event) => drag && scrollWhileDragging(event)}
             // Gaps between cards and rows not drawn yet still take a line.
@@ -6802,722 +7792,176 @@ export function TtmlCreator({
               cancelAnimationFrame(glide.current);
             }}
           >
-            {lines.map((line, lineIndex) => {
-              if (
-                windowed &&
-                !near.has(lineIndex) &&
-                cursor.line !== lineIndex &&
-                focusLine !== lineIndex &&
-                sectionEdit?.line !== lineIndex &&
-                !picked.has(lineIndex) &&
-                !(drag?.kind === "line" && drag.selected.has(lineIndex))
-              )
-                return (
-                  <Fragment key={lineIndex}>
-                    {line.part && (
-                      <p className="ttml-part">
-                        {line.singer
-                          ? `${line.part} - ${line.singer}`
-                          : line.part}
-                      </p>
-                    )}
-                    <div
-                      ref={watchLine}
-                      data-line={lineIndex}
-                      className={`ttml-line-slot${dropClass(`line:${lineIndex}`)}`}
-                      style={{
-                        height: heights.current.get(lineIndex) ?? LINE_GUESS_PX,
-                      }}
-                    />
-                  </Fragment>
+            {(() => {
+              const groupByLine = new Map<number, string>();
+              for (const each of group)
+                groupByLine.set(
+                  each.line,
+                  (groupByLine.get(each.line) ?? ",") + `${each.unit},`,
                 );
-              const adder = (
-                <>
-                  <LineAdder
-                    line={lineIndex}
-                    onFocus={focusAdder}
-                    onKeyDown={adderKeyDown}
-                  />
-                  <button
-                    type="button"
-                    className="ttml-line-select"
-                    aria-label={`Select line ${lineIndex + 1}`}
-                    aria-pressed={picked.has(lineIndex)}
-                    title={`Select line. Shift-click to select a range. ${MODIFIER}-click to add or remove it. Drag to move it.`}
-                    draggable
-                    onDragStart={(event) => dragLines(event, lineIndex)}
-                    onClick={() => {
-                      pickedFrom.current = lineIndex;
-                      setPicked(new Set([lineIndex]));
-                      if (cursor.line !== lineIndex) {
-                        clickedLine.current = true;
-                        setCursor(
-                          clampCursor(lines, { line: lineIndex, unit: 0 }),
-                        );
-                      }
-                    }}
-                  />
-                </>
-              );
-              return (
-                <Fragment key={lineIndex}>
-                  {line.part && (
-                    <p
-                      className={`ttml-part${dropClass(`section:${lineIndex}`)}`}
-                      role="button"
-                      tabIndex={0}
-                      title={`Click to edit. ${MODIFIER}-click to select its lines. Drag to move the heading, or Shift+drag to move the whole section.`}
-                      draggable
-                      onDragStart={(event) => dragHeading(event, lineIndex)}
-                      onClick={(event) => {
-                        if (event.ctrlKey || event.metaKey || event.shiftKey)
-                          selectSection(lineIndex);
-                        else editSection(lineIndex);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Enter" && event.key !== " ") return;
-                        event.preventDefault();
-                        editSection(lineIndex);
-                      }}
-                      onDragOver={(event) => {
-                        if (drag?.kind === "heading")
-                          over(event, `section:${lineIndex}:before`);
-                        if (drag?.kind !== "line") return;
-                        const join =
-                          canJoinSection(drag, lineIndex) &&
-                          !firstHalf(event, true);
-                        over(
-                          event,
-                          `section:${lineIndex}:${join ? "after" : "before"}`,
-                        );
-                      }}
-                      onDrop={(event) => {
-                        if (drag?.kind === "heading")
-                          landHeading(event, drag.line, lineIndex);
-                        if (drag?.kind !== "line") return;
-                        landLines(
-                          event,
-                          drag,
-                          lineIndex,
-                          canJoinSection(drag, lineIndex) &&
-                            !firstHalf(event, true),
-                        );
-                      }}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        setSectionMenu({
-                          x: event.clientX,
-                          y: event.clientY,
-                          line: lineIndex,
-                        });
-                      }}
-                    >
-                      {line.part}
-                      {line.singer && " - "}
-                      {line.singer &&
-                        (voiceColours[lineIndex]?.headingVoices?.length
-                          ? voiceColours[lineIndex].headingVoices.map(
-                              (voice, index) => (
-                                <Fragment key={index}>
-                                  {voice.before}
-                                  <span
-                                    className="ttml-voice"
-                                    style={voiceStyle(voice.rgb)}
-                                  >
-                                    {voice.name}
-                                  </span>
-                                </Fragment>
-                              ),
-                            )
-                          : line.singer)}
-                    </p>
-                  )}
-                  <div
-                    ref={windowed ? watchLine : undefined}
-                    data-line={lineIndex}
-                    data-line-sync={
-                      (showSync && lineSync && !hasWordTiming(line)) ||
-                      undefined
-                    }
-                    dir={creatorDirection(line)}
-                    {...pickProps(lineIndex)}
-                    onContextMenu={(event) => openLineMenu(event, lineIndex)}
-                    className={`ttml-card ttml-line${voiceClass(VOICE_CLASS, lineVoices[lineIndex] ?? -1)}${line.background ? " background" : ""}${line.opposite ? " opposite" : ""}${cursor.line === lineIndex ? " current" : ""}${line.units.length ? "" : " empty"}${playingLine === lineIndex || liveWords.singing.has(lineIndex) ? " playing" : ""}${picked.has(lineIndex) ? " picked" : ""}${drag?.kind === "line" && drag.selected.has(lineIndex) ? " dragging" : ""}${dropClass(`line:${lineIndex}`)}`}
-                    onClick={(event) => {
-                      const target = event.target as Element;
-                      if (
-                        cursor.line !== lineIndex &&
-                        !target.closest("button, input")
-                      ) {
-                        clickedLine.current = true;
-                        setCursor(
-                          clampCursor(lines, { line: lineIndex, unit: 0 }),
-                        );
-                      }
-                      if (
-                        target.closest(".ttml-card-number") &&
-                        !event.shiftKey &&
-                        !event.ctrlKey &&
-                        !event.metaKey
-                      ) {
-                        pickedFrom.current = lineIndex;
-                        setPicked(new Set([lineIndex]));
-                      }
-                    }}
-                    onPointerDown={(event) => {
-                      event.currentTarget.draggable = !(
-                        event.target as Element
-                      ).closest("button, input");
-                    }}
-                    onDragStart={(event) =>
-                      event.target === event.currentTarget &&
-                      dragLines(event, lineIndex)
-                    }
-                    onDragOver={(event) => {
-                      if (drag?.kind === "line") {
-                        const before = firstHalf(event, true);
-                        const aboveHeading =
-                          before &&
-                          line.part &&
-                          !canJoinSection(drag, lineIndex);
-                        over(
-                          event,
-                          `${aboveHeading ? "section" : "line"}:${lineIndex}:${before ? "before" : "after"}`,
-                        );
-                      } else if (drag?.kind === "heading") {
-                        const before = firstHalf(event, true);
-                        over(
-                          event,
-                          `${before && line.part ? "section" : "line"}:${lineIndex}:${before ? "before" : "after"}`,
-                        );
-                      } else if (drag?.kind === "word")
-                        over(event, `line:${lineIndex}:end`);
-                    }}
-                    onDrop={(event) => {
-                      if (drag?.kind === "line") {
-                        const before = firstHalf(event, true);
-                        landLines(
-                          event,
-                          drag,
-                          before ? lineIndex : lineIndex + 1,
-                          before && canJoinSection(drag, lineIndex),
-                        );
-                      } else if (drag?.kind === "heading") {
-                        landHeading(
-                          event,
-                          drag.line,
-                          firstHalf(event, true) ? lineIndex : lineIndex + 1,
-                        );
-                      } else if (drag?.kind === "word")
-                        land(
-                          event,
-                          moveDragged(drag, {
-                            line: lineIndex,
-                            unit: line.units.length,
-                          }),
-                        );
-                    }}
-                  >
-                    <span
-                      className="ttml-card-number"
-                      title={`${playingLine === lineIndex ? "Playback line. " : ""}Drag to move lines. Select a line and press Delete to remove it.`}
-                      draggable
-                      onDragStart={(event) => dragLines(event, lineIndex)}
-                    >
-                      {playingLine === lineIndex && (
-                        <Play
-                          size={10}
-                          fill="currentColor"
-                          aria-label="Playback line"
-                        />
+              const spacesByLine = new Map<number, string>();
+              for (const each of spaces)
+                spacesByLine.set(
+                  each.line,
+                  (spacesByLine.get(each.line) ?? ",") + `${each.unit},`,
+                );
+              const liveByLine = new Map<number, string>();
+              for (const entry of liveWords.live) {
+                const sep = entry.indexOf(":");
+                const l = Number(entry.slice(0, sep));
+                const u = entry.slice(sep + 1);
+                liveByLine.set(l, (liveByLine.get(l) ?? ",") + `${u},`);
+              }
+              let dropLine = -1;
+              if (drop) {
+                const parts = drop.split(":");
+                const parsed = Number(parts[1]);
+                if (Number.isInteger(parsed)) dropLine = parsed;
+              }
+              rowActionsRef.current = {
+                linesNow,
+                clickedLine,
+                pickedFrom,
+                holdLine,
+                isPlaying,
+                drag,
+                pickProps,
+                dragLines,
+                dragHeading,
+                selectSection,
+                editSection,
+                over,
+                canJoinSection,
+                landHeading,
+                landLines,
+                setSectionMenu,
+                openLineMenu,
+                setCursor,
+                setPicked,
+                setGroup,
+                setSpaces,
+                land,
+                moveDragged,
+                pickSpace,
+                pickedWords,
+                startDrag,
+                focusInlineWord,
+                setInline,
+                commitWord,
+                dragWords,
+                clickPick,
+                mergePicked,
+                openMenu,
+                setLines,
+                seek,
+                flagLine,
+                addBlankLine,
+              };
+              return lines.map((line, lineIndex) => {
+                if (
+                  windowed &&
+                  !near.has(lineIndex) &&
+                  cursor.line !== lineIndex &&
+                  focusLine !== lineIndex &&
+                  sectionEdit?.line !== lineIndex &&
+                  !picked.has(lineIndex) &&
+                  !(drag?.kind === "line" && drag.selected.has(lineIndex))
+                )
+                  return (
+                    <Fragment key={lineIndex}>
+                      {line.part && (
+                        <p className="ttml-part">
+                          {line.singer
+                            ? `${line.part} - ${line.singer}`
+                            : line.part}
+                        </p>
                       )}
-                      {lineIndex + 1}
-                    </span>
-                    {writing ? (
-                      <div className="ttml-card-body">
-                        <div className="ttml-chips">
-                          {line.units.map((unit, unitIndex) => {
-                            const at = { line: lineIndex, unit: unitIndex };
-                            const editing =
-                              inline?.line === lineIndex &&
-                              inline.unit === unitIndex;
-                            const chosen =
-                              (cursor.line === lineIndex &&
-                                cursor.unit === unitIndex &&
-                                !spaces.length) ||
-                              inGroup(at);
-                            return (
-                              <Fragment key={unitIndex}>
-                                {unitIndex > 0 && !unit.joined && (
-                                  <button
-                                    className={`ttml-space${isSpace(at) ? " chosen" : ""}${dropClass(`gap:${lineIndex}:${unitIndex}`)}`}
-                                    draggable
-                                    onClick={(event) => pickSpace(event, at)}
-                                    onDragStart={(event) => {
-                                      // A picked space drags the picked words with it.
-                                      const words = pickedWords();
-                                      if (isSpace(at) && words.length)
-                                        startDrag(event, {
-                                          kind: "word",
-                                          at: words[0],
-                                          ...(words.length > 1 && {
-                                            group: words,
-                                          }),
-                                        });
-                                      else
-                                        startDrag(event, { kind: "space", at });
-                                    }}
-                                    onDragOver={(event) =>
-                                      drag?.kind === "word" &&
-                                      over(
-                                        event,
-                                        `gap:${lineIndex}:${unitIndex}:word`,
-                                      )
-                                    }
-                                    onDrop={(event) =>
-                                      drag?.kind === "word" &&
-                                      land(event, moveDragged(drag, at))
-                                    }
-                                  >
-                                    Space
-                                  </button>
-                                )}
-                                <span
-                                  className={
-                                    wordRoman
-                                      ? "ttml-chip-stack"
-                                      : "ttml-chip-plain"
-                                  }
-                                >
-                                  {editing ? (
-                                    <input
-                                      className="ttml-chip-edit"
-                                      aria-label={`Edit ${unit.text}`}
-                                      autoFocus
-                                      defaultValue={unit.text}
-                                      spellCheck={false}
-                                      onFocus={focusInlineWord}
-                                      onBlur={(event) => {
-                                        const value = event.currentTarget.value;
-                                        setInline(null);
-                                        if (value !== unit.text)
-                                          commitWord(at, value);
-                                      }}
-                                      onKeyDown={(event) => {
-                                        event.stopPropagation();
-                                        if (event.key === "Escape") {
-                                          event.preventDefault();
-                                          event.currentTarget.value = unit.text;
-                                          event.currentTarget.blur();
-                                        } else if (event.key === "Enter") {
-                                          event.preventDefault();
-                                          event.currentTarget.blur();
-                                        }
-                                      }}
-                                    />
-                                  ) : (
-                                    <button
-                                      className={`ttml-chip${unit.joined ? " joined" : ""}${chosen ? " chosen" : ""}${drag?.kind === "word" && ((drag.at.line === lineIndex && drag.at.unit === unitIndex) || (drag.group && inGroup(at))) ? " dragging" : ""}${dropClass(`unit:${lineIndex}:${unitIndex}`)}`}
-                                      title={
-                                        unit.joined
-                                          ? "Syllable. Double-click to edit; right-click to make it its own word."
-                                          : "Double-click to edit; drag to move"
-                                      }
-                                      draggable
-                                      onDragStart={(event) =>
-                                        dragWords(event, at)
-                                      }
-                                      onDragOver={(event) => {
-                                        if (drag?.kind === "word")
-                                          over(
-                                            event,
-                                            `unit:${lineIndex}:${unitIndex}:${firstHalf(event, false) ? "before" : "after"}`,
-                                          );
-                                        else if (
-                                          drag?.kind === "space" &&
-                                          unit.joined &&
-                                          drag.at.line === lineIndex
-                                        )
-                                          over(
-                                            event,
-                                            `unit:${lineIndex}:${unitIndex}:space`,
-                                          );
-                                      }}
-                                      onDrop={(event) => {
-                                        if (drag?.kind === "word") {
-                                          const word = wordBounds(
-                                            line.units,
-                                            unitIndex,
-                                          );
-                                          land(
-                                            event,
-                                            moveDragged(drag, {
-                                              line: lineIndex,
-                                              unit: firstHalf(event, false)
-                                                ? word.start
-                                                : word.end,
-                                            }),
-                                          );
-                                        } else if (
-                                          drag?.kind === "space" &&
-                                          unit.joined
-                                        )
-                                          land(
-                                            event,
-                                            moveSpace(lines, drag.at, at),
-                                          );
-                                      }}
-                                      onClick={(event) => {
-                                        if (clickPick(event, at)) return;
-                                        setGroup([]);
-                                        setSpaces([]);
-                                        setPicked(new Set());
-                                        setCursor(at);
-                                      }}
-                                      onDoubleClick={(event) => {
-                                        if (mergePicked(event, at)) return;
-                                        setCursor(at);
-                                        setInline({ ...at, caretAtEnd: true });
-                                      }}
-                                      onContextMenu={(event) =>
-                                        openMenu(event, at)
-                                      }
-                                    >
-                                      {unit.text}
-                                    </button>
-                                  )}
-                                  {wordRoman && (
-                                    <input
-                                      className="ttml-roman"
-                                      key={unit.roman ?? ""}
-                                      aria-label={`Romanization of ${unit.text}`}
-                                      defaultValue={unit.roman ?? ""}
-                                      placeholder="–"
-                                      spellCheck={false}
-                                      onBlur={(event) =>
-                                        event.target.value !==
-                                          (unit.roman ?? "") &&
-                                        setLines(
-                                          setUnitRoman(
-                                            lines,
-                                            at,
-                                            event.target.value,
-                                          ),
-                                        )
-                                      }
-                                      onKeyDown={(event) =>
-                                        event.key === "Enter" &&
-                                        event.currentTarget.blur()
-                                      }
-                                    />
-                                  )}
-                                </span>
-                              </Fragment>
-                            );
-                          })}
-                          {line.spaceAfter && (
-                            <button
-                              className={`ttml-space${isSpace({ line: lineIndex, unit: line.units.length }) ? " chosen" : ""}`}
-                              onClick={(event) =>
-                                pickSpace(event, {
-                                  line: lineIndex,
-                                  unit: line.units.length,
-                                })
-                              }
-                            >
-                              Space
-                            </button>
-                          )}
-                          {adder}
-                        </div>
-                        {(["translation", "romanization"] as const).map(
-                          (key) => (
-                            <label key={key} className="ttml-card-extra">
-                              {key === "translation"
-                                ? "Translation:"
-                                : "Romanization:"}
-                              <input
-                                key={line[key] ?? ""}
-                                defaultValue={line[key] ?? ""}
-                                aria-label={`${key === "translation" ? "Translation" : "Romanization"} of line ${lineIndex + 1}`}
-                                placeholder="None"
-                                spellCheck={false}
-                                onBlur={(event) =>
-                                  event.target.value.trim() !==
-                                    (line[key] ?? "") &&
-                                  setLines(
-                                    setLineText(
-                                      lines,
-                                      lineIndex,
-                                      key,
-                                      event.target.value.trim(),
-                                    ),
-                                  )
-                                }
-                                onKeyDown={(event) =>
-                                  event.key === "Enter" &&
-                                  event.currentTarget.blur()
-                                }
-                              />
-                            </label>
-                          ),
-                        )}
-                      </div>
-                    ) : (
-                      <div className="ttml-cells">
-                        {line.units.map((unit, unitIndex, all) => {
-                          const at = { line: lineIndex, unit: unitIndex };
-                          const selected =
-                            cursor.line === lineIndex &&
-                            cursor.unit === unitIndex;
-                          const parts = romanParts(unit);
-                          const livePiece =
-                            parts.length > 1
-                              ? romanPieces(unit).findIndex(
-                                  (piece) =>
-                                    litPosition >= piece.start &&
-                                    litPosition < piece.end,
-                                )
-                              : -1;
-                          const pieces = (
-                            <span
-                              className={`ttml-pieces${syncRoman ? " large" : ""}`}
-                            >
-                              {parts.map((part, index) => (
-                                <span
-                                  key={index}
-                                  className={`ttml-piece${selected && (cursor.part ?? 0) === index ? " current" : ""}${livePiece === index ? " live" : ""}`}
-                                >
-                                  {part}
-                                </span>
-                              ))}
-                            </span>
-                          );
-                          const live =
-                            (liveWord?.line === lineIndex &&
-                              liveWord.unit === unitIndex) ||
-                            // The lit word's own line keeps its steadied pick,
-                            // plus any other word sung over it.
-                            (liveWords.live.has(`${lineIndex}:${unitIndex}`) &&
-                              (liveWord?.line !== lineIndex ||
-                                (unit.end ?? 0) > liveWord.start));
-                          // In the romanization view the reading is what's
-                          // on screen, so that's what gets edited.
-                          const lineReadings = readings?.[lineIndex];
-                          const reading = lineReadings?.[unitIndex];
-                          const editsReading =
-                            syncRoman && !!(unit.roman || reading);
-                          const shownText = editsReading
-                            ? unit.roman || reading!
-                            : unit.text;
-                          if (
-                            inline?.line === lineIndex &&
-                            inline.unit === unitIndex
-                          )
-                            return (
-                              <div
-                                key={unitIndex}
-                                className={`ttml-unit selected editing${unit.joined ? " joined" : ""}${timed(unit) ? " timed" : ""}`}
-                              >
-                                <TimePill ms={unit.start} />
-                                <span className="ttml-inline-fit">
-                                  <span
-                                    className="ttml-inline-sizer"
-                                    aria-hidden="true"
-                                  >
-                                    {shownText}
-                                  </span>
-                                  <input
-                                    className="ttml-inline-word"
-                                    aria-label={
-                                      editsReading
-                                        ? `Edit the reading of ${unit.text}`
-                                        : `Edit ${unit.text}`
-                                    }
-                                    defaultValue={shownText}
-                                    spellCheck={false}
-                                    autoFocus
-                                    onFocus={focusInlineWord}
-                                    onBlur={(event) => {
-                                      const raw = event.currentTarget.value;
-                                      const value = editsReading
-                                        ? raw.trim()
-                                        : raw;
-                                      setInline(null);
-                                      if (value === shownText) return;
-                                      if (editsReading)
-                                        setLines(
-                                          setUnitRoman(lines, at, value),
-                                        );
-                                      else commitWord(at, value);
-                                    }}
-                                    onKeyDown={(event) => {
-                                      event.stopPropagation();
-                                      if (event.key === "Escape") {
-                                        event.preventDefault();
-                                        event.currentTarget.value = shownText;
-                                        event.currentTarget.blur();
-                                      } else if (event.key === "Enter") {
-                                        event.preventDefault();
-                                        event.currentTarget.blur();
-                                      }
-                                    }}
-                                  />
-                                </span>
-                                <TimePill ms={unit.end} end />
-                              </div>
-                            );
-                          return (
-                            <button
-                              key={unitIndex}
-                              className={`ttml-unit${unit.joined ? " joined" : ""}${timed(unit) ? " timed" : unit.start !== undefined ? " started" : ""}${selected ? " selected" : ""}${live ? " live" : ""}${inGroup(at) ? " chosen" : ""}${drag?.kind === "word" && ((drag.at.line === lineIndex && drag.at.unit === unitIndex) || (drag.group && inGroup(at))) ? " dragging" : ""}${dropClass(`unit:${lineIndex}:${unitIndex}`)}`}
-                              aria-label={unit.text}
-                              title={`Double-click to edit${replayOnDoubleClick ? ", or to replay while playing" : ""}, right-click for word options, ${IS_MAC ? "Cmd+E" : "F2"} to edit, drag to move`}
-                              draggable
-                              onDragStart={(event) => dragWords(event, at)}
-                              onDragOver={(event) =>
-                                drag?.kind === "word" &&
-                                over(
-                                  event,
-                                  `unit:${lineIndex}:${unitIndex}:${firstHalf(event, false) ? "before" : "after"}`,
-                                )
-                              }
-                              onDrop={(event) => {
-                                if (drag?.kind !== "word") return;
-                                land(
-                                  event,
-                                  moveDragged(drag, {
-                                    line: lineIndex,
-                                    unit: firstHalf(event, false)
-                                      ? unitIndex
-                                      : unitIndex + 1,
-                                  }),
-                                );
-                              }}
-                              onClick={(event) => {
-                                if (lineIndex !== cursor.line)
-                                  clickedLine.current = true;
-                                if (clickPick(event, at)) return;
-                                setGroup([]);
-                                setSpaces([]);
-                                setPicked(new Set());
-                                setCursor(at);
-                              }}
-                              onDoubleClick={(event) => {
-                                if (mergePicked(event, at)) return;
-                                if (!isPlaying || !replayOnDoubleClick) {
-                                  setCursor(at);
-                                  setInline({ ...at, caretAtEnd: true });
-                                  return;
-                                }
-                                const start =
-                                  unit.start ??
-                                  (lineSync
-                                    ? lineSpans[lineIndex]?.start
-                                    : undefined);
-                                if (start === undefined) return;
-                                holdLine.current = lineIndex;
-                                seek(start - 1000);
-                              }}
-                              onContextMenu={(event) => openMenu(event, at)}
-                            >
-                              <TimePill ms={unit.start} />
-                              <span
-                                className={`ttml-word${voiceClass(WORD_VOICE_CLASS, unitVoices[lineIndex]?.[unitIndex] ?? -1)}${wordRgb(at) ? " voiced" : ""}`}
-                                style={voiceStyle(wordRgb(at))}
-                                title={
-                                  syncRoman && reading ? unit.text : undefined
-                                }
-                              >
-                                {syncRoman && parts.length > 1
-                                  ? pieces
-                                  : (syncRoman && reading) || unit.text}
-                              </span>
-                              {!syncRoman &&
-                                (parts.length > 1 ||
-                                  lineHasSplitReading[lineIndex] ||
-                                  lineReadings?.some(Boolean)) &&
-                                (parts.length > 1 ? (
-                                  pieces
-                                ) : reading ? (
-                                  <span className="ttml-pieces">
-                                    <span
-                                      className="ttml-piece plain"
-                                      dir="auto"
-                                    >
-                                      {reading}
-                                    </span>
-                                  </span>
-                                ) : (
-                                  <span
-                                    className="ttml-pieces"
-                                    aria-hidden="true"
-                                    style={{ visibility: "hidden" }}
-                                  >
-                                    <span className="ttml-piece">-</span>
-                                  </span>
-                                ))}
-                              <TimePill ms={unit.end} end />
-                            </button>
-                          );
-                        })}
-                        {adder}
-                      </div>
-                    )}
-                    {!writing && (
-                      <div className="ttml-line-side">
-                        <TimePill ms={lineSpans[lineIndex]?.start} />
-                        <TimePill
-                          ms={
-                            lineTimingOnly(line) ||
-                            line.units.some((unit) => unit.end !== undefined)
-                              ? lineSpans[lineIndex]?.end
-                              : undefined
-                          }
-                          end
-                        />
-                      </div>
-                    )}
-                    <div className="ttml-line-tools">
-                      <button
-                        className={line.background ? "active" : ""}
-                        aria-pressed={line.background}
-                        title="Background vocal"
-                        onClick={() => flagLine(lineIndex, "background")}
-                      >
-                        Background
-                      </button>
-                      <button
-                        className={line.opposite ? "active" : ""}
-                        aria-pressed={line.opposite}
-                        title="Second singer"
-                        onClick={() => flagLine(lineIndex, "opposite")}
-                      >
-                        Duet
-                      </button>
-                      <button
-                        title="Delete line"
-                        aria-label="Delete line"
-                        onClick={() => {
-                          const next = removeLine(lines, lineIndex);
-                          setLines(next);
-                          setCursor((at) => clampCursor(next, at));
+                      <div
+                        ref={watchLine}
+                        data-line={lineIndex}
+                        className={`ttml-line-slot${dropLine === lineIndex ? dropClass(`line:${lineIndex}`) : ""}`}
+                        style={{
+                          height:
+                            heights.current.get(lineIndex) ?? LINE_GUESS_PX,
                         }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                      <button
-                        title="Add line below"
-                        aria-label="Add line below"
-                        onClick={() => addBlankLine(lineIndex)}
-                      >
-                        <Plus size={14} />
-                      </button>
-                    </div>
-                  </div>
-                </Fragment>
-              );
-            })}
+                      />
+                    </Fragment>
+                  );
+                const span = lineSpans[lineIndex];
+                let livePiecesKey = "";
+                if (
+                  lineHasSplitReading[lineIndex] &&
+                  span &&
+                  litPosition >= span.start - 500 &&
+                  litPosition <= span.end + 500
+                ) {
+                  for (let u = 0; u < line.units.length; u++) {
+                    const unit = line.units[u];
+                    if (romanParts(unit).length <= 1) continue;
+                    const idx = romanPieces(unit).findIndex(
+                      (piece) =>
+                        litPosition >= piece.start && litPosition < piece.end,
+                    );
+                    if (idx >= 0) livePiecesKey += `${u}:${idx},`;
+                  }
+                }
+                const isCurrent = cursor.line === lineIndex;
+                return (
+                  <CreatorLineRow
+                    key={lineIndex}
+                    line={line}
+                    lineIndex={lineIndex}
+                    spanStart={span?.start}
+                    spanEnd={span?.end}
+                    lineVoiceIdx={lineVoices[lineIndex] ?? -1}
+                    rowUnitVoices={unitVoices[lineIndex]}
+                    voiceColour={voiceColours[lineIndex]}
+                    lineReadings={readings?.[lineIndex]}
+                    hasSplitReading={lineHasSplitReading[lineIndex]}
+                    isCurrent={isCurrent}
+                    cursorUnit={isCurrent ? cursor.unit : -1}
+                    cursorPart={isCurrent ? (cursor.part ?? 0) : -1}
+                    isPlayingLine={playingLine === lineIndex}
+                    isSingingLine={liveWords.singing.has(lineIndex)}
+                    liveWordUnit={
+                      liveWord?.line === lineIndex ? liveWord.unit : -1
+                    }
+                    liveWordStart={
+                      liveWord?.line === lineIndex ? liveWord.start : -1
+                    }
+                    liveUnitsKey={liveByLine.get(lineIndex) ?? ""}
+                    livePiecesKey={livePiecesKey}
+                    isPicked={picked.has(lineIndex)}
+                    hasSpaces={spaces.length > 0}
+                    groupKey={groupByLine.get(lineIndex) ?? ""}
+                    spacesKey={spacesByLine.get(lineIndex) ?? ""}
+                    inlineUnit={inline?.line === lineIndex ? inline.unit : -1}
+                    isLineDragging={
+                      drag?.kind === "line" && drag.selected.has(lineIndex)
+                    }
+                    dragWordUnit={
+                      drag?.kind === "word" && drag.at.line === lineIndex
+                        ? drag.at.unit
+                        : -1
+                    }
+                    dragHasGroup={drag?.kind === "word" && !!drag.group}
+                    dropForLine={dropLine === lineIndex ? drop : ""}
+                    showSync={showSync}
+                    lineSync={lineSync}
+                    writing={writing}
+                    syncRoman={syncRoman}
+                    wordRoman={wordRoman}
+                    reduceMotion={reduceMotion}
+                    replayOnDoubleClick={replayOnDoubleClick}
+                    windowed={windowed}
+                    watchLine={watchLine}
+                    focusAdder={focusAdder}
+                    adderKeyDown={adderKeyDown}
+                    actionsRef={rowActionsRef}
+                  />
+                );
+              });
+            })()}
           </div>
           {issues.length > 0 && (
             <p className="ttml-issues">{issues.join(" ")}</p>
@@ -7536,8 +7980,8 @@ export function TtmlCreator({
               : undefined
           }
           duration={audioDuration}
-          position={shownPosition}
-          playing={isPlaying || !!clipping}
+          position={staticPosition}
+          playing={playingLive}
           lines={lines}
           cursor={cursor}
           picked={picked}
@@ -7856,7 +8300,7 @@ export function TtmlCreator({
           suggestDuet={suggestDuet}
           onSuggestDuet={(on) => {
             setSuggestDuet(on);
-            writeStorage(SUGGEST_DUET_KEY, on ? null : "0");
+            writeStorage(SUGGEST_DUET_KEY, on ? "1" : null);
           }}
           primaryShare={primaryShare}
           onPrimaryShare={(share) => {
@@ -7918,9 +8362,9 @@ export function TtmlCreator({
       {playbar?.wave &&
         createPortal(
           <TtmlWave
-            position={shownPosition}
+            position={staticPosition}
             read={readShown}
-            playing={isPlaying || !!clipping}
+            playing={playingLive}
             duration={audioDuration}
             peaks={peaks && peaks.key === waveformKey ? peaks.values : null}
             spans={barSpans}

@@ -16,6 +16,12 @@ export function setWindowActivity(next: WindowActivity) {
     return;
   current = { minimized: next.minimized, focused: next.focused };
   setWindowUnfocused(!current.focused);
+  if (typeof document !== "undefined") {
+    document.documentElement.toggleAttribute(
+      "data-window-minimized",
+      current.minimized,
+    );
+  }
   listeners.forEach((listener) => listener());
 }
 
@@ -28,15 +34,14 @@ export function onWindowActivity(listener: () => void) {
 
 /** Ambience frame rate, under the frame rate settings. */
 export const ambienceFps = (activity: WindowActivity) =>
-  activity.minimized ? 0 : cappedFps(60);
+  activity.minimized ? 0 : cappedFps(activity.focused ? 30 : 15);
 
 /**
- * Longest side of the ambience canvas, in pixels. The canvas is blurred and
- * stretched to fill, so a smaller one looks the same in the background
- * while using less GPU time and memory.
+ * Longest side of the ambience canvas, in pixels. Kawarp blurs through a
+ * 128x128 chain, so a constant 384px cap looks identical while avoiding
+ * focus/blur FBO reallocations and cutting fragment shading by ~75%.
  */
-export const ambienceSize = (activity: WindowActivity) =>
-  activity.focused && !activity.minimized ? 768 : 320;
+export const ambienceSize = (_activity: WindowActivity) => 384;
 
 /** Latest window position in CSS pixels, as reported by Rust when moved. */
 let position: { x: number; y: number } | undefined;

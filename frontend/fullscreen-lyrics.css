@@ -47,8 +47,6 @@
   :is(.lyrics-fullscreen-controls, .lyrics-toolbar) {
   pointer-events: auto;
 }
-/* Full screen moves the toolbar into the artwork, out of reach of the
-   page's direct-child wake rule, so it shows here with the controls. */
 .immersive
   .lyrics-page:is(
     [data-tools="awake"],
@@ -134,16 +132,6 @@
   opacity: var(--lyrics-controls-opacity);
   transition: opacity 250ms ease;
 }
-.immersive .lyrics-media > .lyrics-toolbar {
-  top: 4cqw;
-  left: 50%;
-  right: auto;
-  translate: -50% 0;
-  justify-content: center;
-  flex-wrap: wrap;
-  width: max-content;
-  max-width: calc(100% - 32px);
-}
 .immersive .lyrics-media .lyrics-fullscreen-controls {
   position: absolute;
   z-index: 3;
@@ -175,6 +163,19 @@
   height: auto;
   margin: 0;
   filter: drop-shadow(0 4px 18px #0000008c);
+}
+/* The heart covers the artwork, so it waits for the pointer to be over it.
+   The volume hangs off the cover's side and does not count. */
+.immersive
+  .lyrics-page
+  .lyrics-media:is(:not(:hover), :has(.lyrics-fullscreen-volume:hover))
+  .lyrics-fullscreen-buttons
+  .lyrics-fullscreen-like:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+.immersive .lyrics-media .lyrics-fullscreen-buttons .lyrics-fullscreen-like {
+  transition: opacity 250ms ease;
 }
 .immersive
   .lyrics-media
@@ -441,6 +442,7 @@
   --lyrics-dock-lift: 136px;
 }
 .immersive .lyrics-page[data-always-show] .lyrics-fullscreen-controls {
+  visibility: visible;
   opacity: 1;
   pointer-events: auto;
 }
@@ -463,6 +465,15 @@
   > :is(.lyrics-fullscreen-buttons, .lyrics-fullscreen-volume) {
   opacity: 1;
   pointer-events: auto;
+}
+/* The times lay out through display: contents, which ignores opacity. */
+.immersive
+  .lyrics-page[data-always-show="controls"]
+  .lyrics-media
+  .lyrics-fullscreen-times
+  time {
+  opacity: var(--lyrics-controls-opacity);
+  transition: opacity 250ms ease;
 }
 /* Full screen volume, as the fork's: a frosted pill beside the cover,
    filled white from the bottom with its speaker inside the end of the fill,

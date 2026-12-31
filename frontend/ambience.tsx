@@ -129,9 +129,19 @@ export const Ambience = memo(function Ambience({
       }
       frame = requestAnimationFrame(tick);
     };
+    const syncMotionVideo = () => {
+      const video = motionVideo.current;
+      if (!video) return;
+      if (allowed() && !following.current) {
+        if (video.paused) void video.play().catch(() => {});
+      } else if (!video.paused) {
+        video.pause();
+      }
+    };
     const restart = () => {
       cancelAnimationFrame(frame);
       if (disposed) return;
+      syncMotionVideo();
       engine.start();
       engine.stop();
       engine.renderFrame();
@@ -175,8 +185,7 @@ export const Ambience = memo(function Ambience({
     });
     observer.observe(canvas);
     document.addEventListener("visibilitychange", restart);
-    // Background windows redraw a smaller canvas at a lower frame rate.
-    const stopActivity = onWindowActivity(resize);
+    const stopActivity = onWindowActivity(restart);
     reduced.addEventListener("change", restart);
     return () => {
       disposed = true;
@@ -217,6 +226,7 @@ export const Ambience = memo(function Ambience({
     // tints Now Playing.
     const panel = surface.current?.parentElement?.parentElement;
     const look = () => {
+      if (document.hidden || windowActivity().minimized) return;
       const video =
         followCanvas === "window"
           ? (document.querySelector<HTMLVideoElement>(
@@ -283,7 +293,6 @@ export const Ambience = memo(function Ambience({
         return false;
       }
       motionVideo.current = video;
-      if (!motion.current.animate) video.pause();
       if (surface.current) surface.current.dataset.source = "motion";
       resume.current?.();
       return true;
@@ -335,11 +344,6 @@ export const Ambience = memo(function Ambience({
     };
   }, [source, generation]);
   useEffect(() => {
-    const video = motionVideo.current;
-    if (video) {
-      if (animate && !reduceMotion) void video.play().catch(() => {});
-      else video.pause();
-    }
     resume.current?.();
   }, [animate, reduceMotion]);
   useEffect(() => {

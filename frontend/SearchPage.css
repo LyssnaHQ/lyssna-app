@@ -53,6 +53,7 @@
   min-height: 74px;
   padding: 7px 12px;
   border-radius: 5px;
+  contain: layout style paint;
 }
 .search-result-row:hover,
 .search-result-row:focus-within {
@@ -311,6 +312,10 @@
 }
 .alternate-picker-trigger:hover {
   background: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.16));
+}
+/* A contained row would clip its open dropdown. */
+:is(.search-result-row, .track-row):has(.alternate-picker-menu) {
+  contain: none;
 }
 .alternate-picker-menu {
   position: absolute;

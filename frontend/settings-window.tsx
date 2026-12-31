@@ -5,6 +5,7 @@ import { PINNABLE_EFFECTS } from "./toolbar-icons";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -233,39 +234,14 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   Reset: RotateCcw,
   "Hidden settings": EyeOff,
 };
-/** About opens from the footer card rather than the tab bar. */
-export type SettingsTab =
-  | (typeof TABS)[number][0]
-  | "About"
-  | "Seasonal effects";
+import {
+  lastSettingsTab,
+  readPlace,
+  writePlace,
+  type SettingsTab,
+} from "./settings-place";
+export { lastSettingsTab, type SettingsTab };
 type Tab = SettingsTab;
-
-/** Settings reopen on the tab and scroll position they were left at. */
-const PLACE_KEY = "lyssna.settings-place";
-function readPlace(): { tab: Tab; scroll: number } {
-  try {
-    const place = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null");
-    if (place?.tab === "Layout") return { tab: "Views", scroll: 0 };
-    if (
-      place &&
-      [...TABS.map(([label]) => label), "About", "Seasonal effects"].includes(
-        place.tab,
-      ) &&
-      Number.isFinite(place.scroll)
-    )
-      return { tab: place.tab, scroll: Math.max(0, place.scroll) };
-  } catch {
-    // Storage may be unavailable; start at the top of General.
-  }
-  return { tab: "General", scroll: 0 };
-}
-function writePlace(tab: Tab, scroll: number) {
-  try {
-    localStorage.setItem(PLACE_KEY, JSON.stringify({ tab, scroll }));
-  } catch {
-    // Remembering the place is a convenience only.
-  }
-}
 /** Right-click menu that clears the New and Updated tags it was opened on. */
 function ReadMenu({
   x,
@@ -326,11 +302,6 @@ function ReadMenu({
     </div>
   );
 }
-/** The tab Settings was last left on, or General when it should not be
- *  remembered. */
-export const lastSettingsTab = (remember = true): Tab =>
-  remember ? readPlace().tab : "General";
-
 const footerLogo = (name: string) =>
   new URL(`./footer-logos/${name}`, import.meta.url).href;
 const GITHUB_REPO = "https://github.com/LyssnaHQ/lyssna-app";
@@ -2133,7 +2104,7 @@ export function SettingsWindow({
               }
               keywords="youtube music ytm google provider account connect"
             >
-              {connected ? (
+              {connected || connecting ? (
                 <button
                   className="pill outline"
                   onClick={() =>
@@ -2142,20 +2113,19 @@ export function SettingsWindow({
                     })
                   }
                 >
-                  <LogOut size={14} />
-                  Disconnect
+                  {connected && <LogOut size={14} />}
+                  {connected ? "Disconnect" : "Cancel"}
                 </button>
               ) : (
                 <button
                   className="pill"
-                  disabled={connecting}
                   onClick={() =>
                     void onCall("connect_provider", {
                       provider: "youtube_music",
                     })
                   }
                 >
-                  {connecting ? "Connecting..." : "Connect YouTube Music"}
+                  Connect YouTube Music
                 </button>
               )}
             </SettingRow>
@@ -3052,7 +3022,7 @@ export function SettingsWindow({
               "lyrics_new_year_countdown",
               seasonal.countdown,
               "New Year countdown",
-              "Count down to local midnight and follow the next cities until every time zone reaches New Year.",
+              "Count down the last 24 hours to local midnight, then follow the next cities until every time zone reaches New Year.",
               "seasonal clock",
             ),
             seasonalFlag(
@@ -3263,13 +3233,21 @@ export function SettingsWindow({
       y: pointer ? event.clientY : bottom,
     });
   };
-  const hiding = {
-    allow: !!settings.settings_allow_hiding,
-    buttons: settings.settings_hide_buttons !== false,
-    hidden,
-    hide: (id: string) =>
-      onSettings({ hidden_settings: [...new Set([...hidden, id])] }),
-  };
+  const hiding = useMemo(
+    () => ({
+      allow: !!settings.settings_allow_hiding,
+      buttons: settings.settings_hide_buttons !== false,
+      hidden,
+      hide: (id: string) =>
+        onSettings({ hidden_settings: [...new Set([...hidden, id])] }),
+    }),
+    [
+      settings.settings_allow_hiding,
+      settings.settings_hide_buttons,
+      hidden,
+      onSettings,
+    ],
+  );
   if (hiding.allow)
     sections.push([
       "Advanced",
@@ -3394,13 +3372,7 @@ export function SettingsWindow({
           unread={unreadTabs}
           onMenu={openReadMenu}
         />
-        <div
-          className="lyrics-settings-scroll"
-          ref={scroll}
-          onScroll={(event) => {
-            if (!searching) writePlace(tab, event.currentTarget.scrollTop);
-          }}
-        >
+        <div className="lyrics-settings-scroll" ref={scroll}>
           <HiddenSettings.Provider value={hiding}>
             <UnreadSettings.Provider value={unread}>
             <SettingsQuery.Provider value={query}>

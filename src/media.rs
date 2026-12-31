@@ -20,7 +20,6 @@ pub struct MediaState {
     pub loaded: bool,
 }
 
-#[cfg(any(target_os = "macos", test))]
 impl MediaState {
     fn same_metadata(&self, other: &Self) -> bool {
         self.loaded == other.loaded
@@ -274,7 +273,8 @@ mod windows_impl {
     static CREATED_MESSAGE: OnceLock<u32> = OnceLock::new();
     thread_local! {
         static TASKBAR: RefCell<Option<Taskbar>> = const { RefCell::new(None) };
-        static CONTROLS: RefCell<Option<MediaControls>> = const { RefCell::new(None) };
+        static CONTROLS: RefCell<Option<(MediaControls, Option<MediaState>)>> =
+            const { RefCell::new(None) };
     }
 
     fn icon(kind: Glyph) -> HICON {
@@ -501,7 +501,7 @@ mod windows_impl {
                     handler(action);
                 });
                 if attached.is_ok() {
-                    CONTROLS.with_borrow_mut(|slot| *slot = Some(controls));
+                    CONTROLS.with_borrow_mut(|slot| *slot = Some((controls, None)));
                 }
             }
             Self
@@ -521,8 +521,8 @@ mod windows_impl {
                         }
                     }
                 });
-                CONTROLS.with_borrow_mut(|controls| {
-                    let Some(controls) = controls else {
+                CONTROLS.with_borrow_mut(|slot| {
+                    let Some((controls, last_state)) = slot else {
                         return;
                     };
                     let progress = Some(MediaPosition(Duration::from_millis(state.position_ms)));
@@ -533,18 +533,24 @@ mod windows_impl {
                     } else {
                         MediaPlayback::Paused { progress }
                     };
-                    let cover = state
-                        .cover
-                        .starts_with("https://")
-                        .then_some(state.cover.as_str());
-                    let _ = controls.set_metadata(MediaMetadata {
-                        title: Some(state.title.as_str()).filter(|title| !title.is_empty()),
-                        artist: Some(state.artists.as_str()).filter(|text| !text.is_empty()),
-                        album: Some(state.album.as_str()).filter(|text| !text.is_empty()),
-                        cover_url: cover,
-                        duration: (state.duration_ms > 0)
-                            .then(|| Duration::from_millis(state.duration_ms)),
-                    });
+                    if last_state
+                        .as_ref()
+                        .is_none_or(|previous| !previous.same_metadata(&state))
+                    {
+                        let cover = state
+                            .cover
+                            .starts_with("https://")
+                            .then_some(state.cover.as_str());
+                        let _ = controls.set_metadata(MediaMetadata {
+                            title: Some(state.title.as_str()).filter(|title| !title.is_empty()),
+                            artist: Some(state.artists.as_str()).filter(|text| !text.is_empty()),
+                            album: Some(state.album.as_str()).filter(|text| !text.is_empty()),
+                            cover_url: cover,
+                            duration: (state.duration_ms > 0)
+                                .then(|| Duration::from_millis(state.duration_ms)),
+                        });
+                    }
+                    *last_state = Some(state);
                     let _ = controls.set_playback(playback);
                 });
             });

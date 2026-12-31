@@ -1,4 +1,3 @@
-import recordings from "./fireworks.ogg?inline";
 import { decodeClip, EFFECT_RATE, effectOutput } from "./effect-output";
 
 // CC0 Freesound recordings, trimmed and mixed to mono in one bundled clip.
@@ -103,7 +102,9 @@ export function fireworkAudio(playerVolume: () => number) {
     rocket(delayMs: number, x: number) {
       if (!level()) return;
       const at = Date.now();
-      decoded ??= decodeClip(recordings);
+      decoded ??= import("./fireworks.ogg?inline").then(({ default: url }) =>
+        decodeClip(url),
+      );
       decoded
         .then((buffer) =>
           render(buffer, Math.max(0, delayMs) / 1000, (x - 0.5) * 1.3),

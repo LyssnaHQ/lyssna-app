@@ -15,16 +15,18 @@ import {
   windowShown,
 } from "./volume-duck";
 import { useCountdownPlacement } from "./countdown-placement";
+import { Cities } from "./new-year-cities";
 import { NewYearFireworks } from "./new-year-fireworks";
 import { NewYearEmbers } from "./new-year-embers";
 import { LyricsSnowfall } from "./lyrics-snowfall";
 import { useNewYear, type SeasonalSettings } from "./new-year";
 import type { Line } from "./types";
-import { worldMidnights } from "./world-midnights";
+import { worldMidnights, type Place } from "./world-midnights";
 
 /** How long the fireworks run: at a full celebration, and for other cities. */
 const finaleMs = 12_000;
 const cityMs = 5000;
+const noPlaces: Place[] = [];
 
 function clockText(seconds: number) {
   return [
@@ -191,7 +193,7 @@ export function SeasonalEffects({
       view.clearTimeout(timer);
       const time = Date.now();
       setNow(time);
-      if (view.document.hidden) return;
+      if (!windowShown()) return;
       let delay = Infinity;
       if (midnight && time < last + finaleMs) {
         if (countdown) delay = (((last - time) % 1000) + 1000) % 1000 || 1000;
@@ -210,10 +212,10 @@ export function SeasonalEffects({
         timer = view.setTimeout(update, Math.min(delay, 60_000));
     }
     update();
-    view.document.addEventListener("visibilitychange", update);
+    const stopShown = onWindowShown(update);
     return () => {
       view.clearTimeout(timer);
-      view.document.removeEventListener("visibilitychange", update);
+      stopShown();
     };
   }, [view, midnight, schedule, last, countdown, everyMidnight]);
 
@@ -301,7 +303,7 @@ export function SeasonalEffects({
     : current
       ? current.time + cityMs
       : 0;
-  const places = (next ?? current)?.places ?? [];
+  const places = (next ?? current)?.places ?? noPlaces;
   const label = local
     ? `New Year ${year}`
     : next
@@ -357,6 +359,15 @@ export function SeasonalEffects({
       )}
       {showClock && !spotlight && (
         <div
+          key="shade"
+          className="new-year-shade"
+          data-motion={!reduceMotion || undefined}
+          data-leaving={exiting || undefined}
+          aria-hidden="true"
+        />
+      )}
+      {showClock && !spotlight && (
+        <div
           key="clock"
           ref={clockRef}
           className="new-year-countdown"
@@ -369,12 +380,7 @@ export function SeasonalEffects({
           <WorldLine schedule={schedule} home={midnight} now={now} />
           {!!places.length && (
             <span className="new-year-next">
-              {places.map(({ name, Flag }) => (
-                <span key={name} className="new-year-place">
-                  {Flag && <Flag aria-hidden="true" />}
-                  <span>{name}</span>
-                </span>
-              ))}
+              <Cities places={places} />
               {local && next && (
                 <time>{clockText(Math.ceil((next.time - now) / 1000))}</time>
               )}

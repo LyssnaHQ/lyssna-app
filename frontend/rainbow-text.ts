@@ -8,18 +8,20 @@ export const rainbowMode = (enabled?: boolean, reduceMotion?: boolean) =>
 
 /** Starts every glyph's gradient at its row's left edge, so the colours run
  *  on from one syllable to the next. */
-function align(row: HTMLElement) {
+function alignMany(rows: Iterable<HTMLElement>) {
   const places: [HTMLElement, number][] = [];
-  for (const layer of row.querySelectorAll<HTMLElement>(LAYERS))
-    for (const piece of layer.querySelectorAll<HTMLElement>(PAINT)) {
-      let left = piece.offsetLeft;
-      let parent = piece.offsetParent as HTMLElement | null;
-      while (parent && parent !== layer) {
-        left += parent.offsetLeft;
-        parent = parent.offsetParent as HTMLElement | null;
+  for (const row of rows) {
+    for (const layer of row.querySelectorAll<HTMLElement>(LAYERS))
+      for (const piece of layer.querySelectorAll<HTMLElement>(PAINT)) {
+        let left = piece.offsetLeft;
+        let parent = piece.offsetParent as HTMLElement | null;
+        while (parent && parent !== layer) {
+          left += parent.offsetLeft;
+          parent = parent.offsetParent as HTMLElement | null;
+        }
+        places.push([piece, left]);
       }
-      places.push([piece, left]);
-    }
+  }
   for (const [piece, left] of places)
     piece.style.setProperty("--rainbow-x", `${-left}px`);
 }
@@ -30,8 +32,11 @@ export function watchRainbowRows(scroll: HTMLElement) {
   if (!view) return;
   const near = new Set<HTMLElement>();
   const resize = new view.ResizeObserver((entries) => {
-    for (const { target } of entries)
-      if (near.has(target as HTMLElement)) align(target as HTMLElement);
+    const batch: HTMLElement[] = [];
+    for (const { target } of entries) {
+      if (near.has(target as HTMLElement)) batch.push(target as HTMLElement);
+    }
+    if (batch.length) alignMany(batch);
   });
   const observer = new view.IntersectionObserver(
     (entries) => {
@@ -53,7 +58,7 @@ export function watchRainbowRows(scroll: HTMLElement) {
     ".lyric-line, .lyric-section, .lyric-wait, .lyric-end-credits",
   ))
     observer.observe(row);
-  const realign = () => near.forEach(align);
+  const realign = () => alignMany(near);
   const fonts = scroll.ownerDocument.fonts;
   fonts?.addEventListener("loadingdone", realign);
   return () => {

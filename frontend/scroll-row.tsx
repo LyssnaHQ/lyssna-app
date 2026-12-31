@@ -22,19 +22,25 @@ export function ScrollRow({
   useEffect(() => {
     const element = row.current;
     if (!element) return;
+    let frame = 0;
     const measure = () => {
+      frame = 0;
       setClipped(
         element.scrollLeft + element.clientWidth + 1 < element.scrollWidth,
       );
       setScrolled(element.scrollLeft > 1);
     };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(schedule);
     observer.observe(element);
-    element.addEventListener("scroll", measure, { passive: true });
+    element.addEventListener("scroll", schedule, { passive: true });
     return () => {
+      cancelAnimationFrame(frame);
       observer.disconnect();
-      element.removeEventListener("scroll", measure);
+      element.removeEventListener("scroll", schedule);
     };
   }, [expanded, count]);
   const step = (direction: 1 | -1) => {

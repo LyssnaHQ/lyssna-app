@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Gauge } from "lucide-react";
 import { frameDue } from "./frame-cap";
 import { formatTime } from "./ttml-creator-model";
-import { windowActivity } from "./window-activity";
+import { onWindowActivity, windowActivity } from "./window-activity";
 
 export interface BarSpan {
   start: number;
@@ -51,15 +51,26 @@ export const TtmlWave = memo(function TtmlWave({
     peaks,
     spans,
     width: 0,
+    height: 0,
   });
-  const [width, setWidth] = useState(0);
-  live.current = { position, read, playing, duration, peaks, spans, width };
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  live.current = {
+    position,
+    read,
+    playing,
+    duration,
+    peaks,
+    spans,
+    width: size.width,
+    height: size.height,
+  };
 
   const draw = useCallback(() => {
     const element = canvas.current;
     const context = element?.getContext("2d");
     const {
       width: viewWidth,
+      height: viewHeight,
       duration: dur,
       peaks: curPeaks,
       spans: curSpans,
@@ -69,7 +80,7 @@ export const TtmlWave = memo(function TtmlWave({
     } = live.current;
     if (!element || !context || !viewWidth) return;
     const scale = devicePixelRatio || 1;
-    const height = element.clientHeight;
+    const height = viewHeight || element.clientHeight;
     if (!height) return;
     const pixelW = Math.round(viewWidth * scale);
     const pixelH = Math.round(height * scale);
@@ -202,7 +213,11 @@ export const TtmlWave = memo(function TtmlWave({
     if (!element) return;
     const observer = new ResizeObserver(([entry]) => {
       rectRef.current = null;
-      setWidth(entry.contentRect.width);
+      const w = entry.contentRect.width;
+      const h = entry.contentRect.height;
+      setSize((prev) =>
+        prev.width === w && prev.height === h ? prev : { width: w, height: h },
+      );
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -210,19 +225,18 @@ export const TtmlWave = memo(function TtmlWave({
 
   useEffect(() => {
     draw();
-  }, [width, peaks, spans, position, duration, playing, draw]);
+  }, [size, peaks, spans, position, duration, playing, draw]);
 
   useEffect(() => {
     if (!playing || !read) return;
     let frame = 0;
     let shown = 0;
     let textAt = 0;
+    const shownNow = () => !document.hidden && !windowActivity().minimized;
     const tick = (time: number) => {
-      if (
-        !document.hidden &&
-        !windowActivity().minimized &&
-        frameDue(shown, time)
-      ) {
+      frame = 0;
+      if (!shownNow()) return;
+      if (frameDue(shown, time)) {
         shown = time;
         const { width: viewWidth, duration: dur, read: curRead } = live.current;
         const livePos = curRead ? curRead() : live.current.position;
@@ -234,8 +248,7 @@ export const TtmlWave = memo(function TtmlWave({
         );
         if (
           playedPx !== lastDrawnPlayedPx.current ||
-          draggingRef.current !== null ||
-          hoverRef.current !== null
+          draggingRef.current !== null
         ) {
           draw();
           textAt = time;
@@ -255,8 +268,24 @@ export const TtmlWave = memo(function TtmlWave({
       }
       frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    const sync = () => {
+      if (!shownNow()) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      } else if (!frame) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    const stopActivity = onWindowActivity(sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      stopActivity();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [playing, read, draw]);
 
   const getRect = () => {

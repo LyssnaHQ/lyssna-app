@@ -916,6 +916,7 @@
   padding: 4px 8px 4px 4px;
   border-radius: 6px;
   transition: background 0.15s;
+  contain: layout style paint;
 }
 .recents-row:hover {
   background: light-dark(#00000012, #ffffff12);

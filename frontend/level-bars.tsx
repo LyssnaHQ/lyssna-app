@@ -1,13 +1,16 @@
 import { useEffect, useRef } from "react";
 import { rpc } from "./bridge";
+import { onWindowShown, windowShown } from "./volume-duck";
 
 type Listener = (levels: number[]) => void;
 
 const listeners = new Set<Listener>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let stopShownWatch: (() => void) | undefined;
 
-// One poll serves every visible set of bars.
 async function poll() {
+  timer = undefined;
+  if (!listeners.size || !windowShown()) return;
   try {
     const bytes = await rpc<number[]>("audio_levels");
     if (Array.isArray(bytes)) {
@@ -17,8 +20,11 @@ async function poll() {
   } catch {
     // Not running natively; the bars keep their last height.
   }
-  if (listeners.size) timer = setTimeout(poll, 33);
-  else timer = undefined;
+  if (listeners.size && windowShown()) timer = setTimeout(poll, 33);
+}
+
+function wakePoll() {
+  if (listeners.size && windowShown() && !timer) timer = setTimeout(poll, 0);
 }
 
 /** Maps a level relative to its recent peak to a bar height. Only a level
@@ -28,11 +34,22 @@ export function shape(ratio: number, floor: number) {
   return stretched ** 1.6 * 0.9;
 }
 
+export const hasLevelListeners = () => listeners.size > 0;
+
 export function listenToLevels(listener: Listener) {
   listeners.add(listener);
-  if (!timer) timer = setTimeout(poll, 0);
+  if (!stopShownWatch) stopShownWatch = onWindowShown(wakePoll);
+  wakePoll();
   return () => {
     listeners.delete(listener);
+    if (!listeners.size) {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      stopShownWatch?.();
+      stopShownWatch = undefined;
+    }
   };
 }
 
@@ -47,41 +64,79 @@ export function LevelBars({
 }) {
   const element = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!live) return;
+    const box = element.current;
+    if (!live || !box) return;
+    const bars = Array.from(box.children) as HTMLElement[];
     const targets = [0, 0, 0];
     const shown = [0, 0, 0];
     const peaks = [0.5, 0.5, 0.5];
-    const stop = listenToLevels((levels) =>
-      levels.forEach((level, index) => {
-        // Loud, compressed songs sit near the top all the time; scale each
-        // bar to its band's recent peak and stretch the upper range so beats
-        // still show.
+    const prevHeights = [-1, -1, -1];
+    let tallest = box.clientHeight || 17;
+    let step = getComputedStyle(box).alignItems === "center" ? 2 : 1;
+    let visible = true;
+    let frame = 0;
+    let stopLevels: (() => void) | undefined;
+
+    const measure = () => {
+      if (box.clientHeight > 0) {
+        tallest = box.clientHeight;
+        step = getComputedStyle(box).alignItems === "center" ? 2 : 1;
+      }
+    };
+    const resize = new ResizeObserver(measure);
+    resize.observe(box);
+
+    const onLevels: Listener = (levels) => {
+      for (let index = 0; index < 3 && index < levels.length; index++) {
+        const level = levels[index];
         peaks[index] = Math.max(level, peaks[index] * 0.995, 0.5);
         targets[index] = shape(level / peaks[index], 0.35);
-      }),
-    );
-    let frame = requestAnimationFrame(function draw() {
-      const box = element.current;
-      if (box) {
-        // Whole-pixel heights; centred bars grow two pixels at a time so
-        // both ends stay on the pixel grid. Scaling or half pixels blur the
-        // bars and make them look like they change width.
-        const tallest = box.clientHeight;
-        const step = getComputedStyle(box).alignItems === "center" ? 2 : 1;
-        Array.from(box.children).forEach((bar, index) => {
-          const gap = targets[index] - shown[index];
-          shown[index] += gap * (gap > 0 ? 0.55 : 0.2);
-          const height =
-            3 + step * Math.round((shown[index] * (tallest - 3)) / step);
-          (bar as HTMLElement).style.height = `${height}px`;
-          bar.setAttribute("data-level", shown[index].toFixed(3));
-        });
+      }
+    };
+
+    const draw = () => {
+      frame = 0;
+      if (!visible || !windowShown()) return;
+      for (let index = 0; index < bars.length; index++) {
+        const gap = targets[index] - shown[index];
+        shown[index] += gap * (gap > 0 ? 0.55 : 0.2);
+        const height =
+          3 + step * Math.round((shown[index] * (tallest - 3)) / step);
+        if (height !== prevHeights[index]) {
+          prevHeights[index] = height;
+          bars[index].style.height = `${height}px`;
+        }
       }
       frame = requestAnimationFrame(draw);
+    };
+
+    const sync = () => {
+      const active = visible && windowShown();
+      if (active) {
+        if (!stopLevels) stopLevels = listenToLevels(onLevels);
+        if (!frame) frame = requestAnimationFrame(draw);
+      } else {
+        stopLevels?.();
+        stopLevels = undefined;
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries.at(-1)?.isIntersecting ?? false;
+      sync();
     });
+    observer.observe(box);
+    const stopShown = onWindowShown(sync);
+    sync();
+
     return () => {
-      stop();
+      stopLevels?.();
       cancelAnimationFrame(frame);
+      observer.disconnect();
+      resize.disconnect();
+      stopShown();
     };
   }, [live]);
   return (

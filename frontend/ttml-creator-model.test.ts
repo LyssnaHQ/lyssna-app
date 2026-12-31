@@ -291,22 +291,50 @@ describe("TTML Creator model", () => {
     expect(ttml.match(/<p /g)).toHaveLength(2);
   });
 
-  it("keeps tapping the lead or the backing vocals, never both", () => {
+  it("goes from a lead line to the backing vocal below it", () => {
     const lines = parseText("one\n(ooh)\ntwo\n(aah)");
     const lead = markNext(lines, { line: 0, unit: 0 }, 500);
-    expect(lead.cursor).toEqual({ line: 2, unit: 0 });
-    expect(lead.lines[2].units[0].start).toBe(500);
-    expect(lead.lines[1].units[0].start).toBeUndefined();
-    const last = { line: 2, unit: 0 };
-    expect(markNext(lead.lines, last, 900).cursor).toEqual(last);
-    expect(markEnd(lines, { line: 1, unit: 0 }, 700).cursor).toEqual({
-      line: 3,
-      unit: 0,
-    });
-    expect(nextCursor(lines, { line: 0, unit: 0 })).toEqual({
-      line: 1,
-      unit: 0,
-    });
+    expect(lead.cursor).toEqual({ line: 1, unit: 0 });
+    expect(lead.lines[1].units[0].start).toBe(500);
+    expect(lead.lines[2].units[0].start).toBeUndefined();
+    const last = { line: 3, unit: 0 };
+    expect(markNext(lines, last, 900).cursor).toEqual(last);
+    const byLine = markLine(lines, { line: 0, unit: 0 }, "start", 500).lines;
+    const next = markLine(byLine, { line: 0, unit: 0 }, "next", 700);
+    expect(next.cursor).toEqual({ line: 1, unit: 0 });
+    expect(next.lines[1].lineTiming?.start).toBe(700);
+  });
+
+  it("ends a lead line onto the backing vocal below it", () => {
+    const lines = parseText("one two\n(ooh)\nthree");
+    const last = { line: 0, unit: 1 };
+    const below = { line: 1, unit: 0 };
+    expect(markEnd(lines, { line: 0, unit: 0 }, 400).cursor).toEqual(last);
+    const ended = markEnd(lines, last, 700);
+    expect(ended.cursor).toEqual(below);
+    expect(ended.lines[1].units[0].start).toBeUndefined();
+    const byLine = markLine(lines, last, "start", 500).lines;
+    expect(markLine(byLine, last, "end", 700).cursor).toEqual(below);
+  });
+
+  it("goes from a backing vocal to the line below it", () => {
+    const lines = parseText("one\n(ooh)\ntwo\nthree\n(aah)\n(hey)");
+    const backing = { line: 1, unit: 0 };
+    const below = { line: 2, unit: 0 };
+    expect(markEnd(lines, backing, 700).cursor).toEqual(below);
+    const fresh = markNext(lines, backing, 700);
+    expect(fresh.cursor).toEqual(below);
+    expect(fresh.lines[2].units[0].start).toBe(700);
+    const timed = markEnd(markStart(lines, below, 900), below, 1200).lines;
+    const kept = markNext(timed, backing, 700);
+    expect(kept.cursor).toEqual(below);
+    expect(kept.lines[1].units[0].end).toBe(700);
+    expect(kept.lines[2]).toEqual(timed[2]);
+    const pair = markNext(lines, { line: 4, unit: 0 }, 1500);
+    expect(pair.cursor).toEqual({ line: 5, unit: 0 });
+    expect(pair.lines[5].units[0].start).toBe(1500);
+    const byLine = markLine(lines, backing, "start", 500).lines;
+    expect(markLine(byLine, backing, "end", 700).cursor).toEqual(below);
   });
 
   it("lands a tap on the earlier line still being timed", () => {

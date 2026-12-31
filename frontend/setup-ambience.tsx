@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { releaseCanvas } from "./release-canvas";
+import { onWindowShown, windowShown } from "./volume-duck";
 
 /* Three slow colour fields drawn on the GPU. Colour is computed in floating
    point and dithered per pixel before output; CSS gradients this faint
@@ -66,15 +67,21 @@ export function SetupAmbience({ still }: { still: boolean }) {
     const time = gl.getUniformLocation(program, "time");
     // Start part-way through so the first frame is not symmetric.
     const start = performance.now() - 40_000;
-    const draw = (now: number) => {
-      const scale = window.devicePixelRatio || 1;
-      const width = Math.round(element.clientWidth * scale),
-        height = Math.round(element.clientHeight * scale);
+    let width = 1;
+    let height = 1;
+    const applySize = () => {
+      const cssW = Math.max(1, element.clientWidth);
+      const cssH = Math.max(1, element.clientHeight);
+      const scale = Math.min(1, 640 / Math.max(cssW, cssH));
+      width = Math.max(1, Math.round(cssW * scale));
+      height = Math.max(1, Math.round(cssH * scale));
       if (element.width !== width || element.height !== height) {
         element.width = width;
         element.height = height;
         gl.viewport(0, 0, width, height);
       }
+    };
+    const draw = (now: number) => {
       gl.uniform2f(size, width, height);
       gl.uniform1f(time, (now - start) / 1000);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -83,21 +90,35 @@ export function SetupAmbience({ still }: { still: boolean }) {
     let frame = 0,
       last = 0;
     const loop = (now: number) => {
+      frame = 0;
+      if (!windowShown()) return;
       frame = requestAnimationFrame(loop);
-      // Thirty frames a second is plenty for drift this slow.
       if (now - last < 33) return;
       last = now;
       draw(now);
     };
-    let resize: ResizeObserver | undefined;
-    if (still) {
-      draw(performance.now());
-      resize = new ResizeObserver(() => draw(performance.now()));
-      resize.observe(element);
-    } else frame = requestAnimationFrame(loop);
+    const resize = new ResizeObserver(() => {
+      applySize();
+      if (still) draw(performance.now());
+    });
+    resize.observe(element);
+    applySize();
+    const sync = () => {
+      if (still) {
+        draw(performance.now());
+      } else if (windowShown()) {
+        if (!frame) frame = requestAnimationFrame(loop);
+      } else {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+    const stopShown = onWindowShown(sync);
+    sync();
     return () => {
       cancelAnimationFrame(frame);
-      resize?.disconnect();
+      resize.disconnect();
+      stopShown();
       delete element.dataset.ready;
       releaseCanvas(element);
     };

@@ -1,4 +1,9 @@
 import { volumeDuck } from "./volume-duck";
+import {
+  clearLivePosition,
+  livePosition,
+  publishLivePosition,
+} from "./live-position";
 import { dismissOnBackdrop } from "./backdrop";
 import { isThisComputer } from "./local-device";
 import { followPlaying, type PlayingRow } from "./playing-row";
@@ -6,6 +11,8 @@ import { IS_MAC, MODIFIER } from "./platform";
 import { useBackgroundBrightness } from "./ambience";
 import { useMacMenu } from "./mac-menu";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -109,7 +116,9 @@ import {
 } from "./toolbar-icons";
 import { HomePage, Shelf } from "./HomePage";
 import { ScrollRow } from "./scroll-row";
-import { WrappedView } from "./WrappedView";
+const WrappedView = lazy(() =>
+  import("./WrappedView").then((m) => ({ default: m.WrappedView })),
+);
 import { WrappedResume } from "./WrappedResume";
 import { loadWrapped } from "./wrapped";
 import { SearchPage } from "./SearchPage";
@@ -131,7 +140,9 @@ import { usePlaylistColumns } from "./playlist-columns";
 import { useStandIns } from "./stand-ins";
 import { menuArrows } from "./menu-keys";
 import { Welcome } from "./welcome";
-import { ShortcutsDialog } from "./shortcuts-dialog";
+const ShortcutsDialog = lazy(() =>
+  import("./shortcuts-dialog").then((m) => ({ default: m.ShortcutsDialog })),
+);
 import {
   browseService as shownService,
   emptyState,
@@ -212,12 +223,16 @@ import {
 } from "./library-order";
 import { useAppFonts } from "./custom-fonts";
 import { UpdatePrompt } from "./update-prompt";
-import { ReviewPanel } from "./review-panel";
+const ReviewPanel = lazy(() =>
+  import("./review-panel").then((m) => ({ default: m.ReviewPanel })),
+);
 import { reviewEditor } from "./review-editor";
 import { youtubeMusicUploadBlock } from "./ttml-submission";
 import { NightlyButton } from "./nightly-button";
 import { ConnectionPill } from "./connection-pill";
-import { NightlyDialog } from "./nightly-dialog";
+const NightlyDialog = lazy(() =>
+  import("./nightly-dialog").then((m) => ({ default: m.NightlyDialog })),
+);
 import { Confetti } from "./confetti";
 import { PulledSyncsNotice } from "./pulled-syncs-notice";
 import { GlassBackdrop } from "./liquid-glass";
@@ -244,16 +259,19 @@ import {
   songAndArtist,
   trackIds,
 } from "./spotify-plus";
-import {
-  lastSettingsTab,
-  SettingsWindow,
-  type SettingsTab,
-} from "./settings-window";
+import { lastSettingsTab, type SettingsTab } from "./settings-place";
+const SettingsWindow = lazy(() =>
+  import("./settings-window").then((m) => ({ default: m.SettingsWindow })),
+);
 import { AppMenu, type AppMenuGroup } from "./app-menu";
-import { AboutDialog } from "./about-dialog";
+const AboutDialog = lazy(() =>
+  import("./about-dialog").then((m) => ({ default: m.AboutDialog })),
+);
 import { presetOf } from "./animator-tuning";
 import { setBackgroundFrameCap, setFrameCap } from "./frame-cap";
-import { AnimatorPanel } from "./animator-settings";
+const AnimatorPanel = lazy(() =>
+  import("./animator-settings").then((m) => ({ default: m.AnimatorPanel })),
+);
 import {
   NextIcon,
   PauseIcon,
@@ -264,10 +282,14 @@ import {
 } from "./player-icons";
 import { GlassRefractionFilter } from "./glass-refraction";
 import { RecentsPage } from "./recents-page";
-import { WhatsNewPanel, type ReleaseMenu } from "./whats-new-panel";
+import type { ReleaseMenu } from "./whats-new-panel";
+const WhatsNewPanel = lazy(() =>
+  import("./whats-new-panel").then((m) => ({ default: m.WhatsNewPanel })),
+);
 import { useUnseenReleases, watchReleases } from "./whats-new-feed";
 import { ReviewQuoteArea } from "./review-quote-menu";
 import { startNotifications, useNotifications } from "./lyssna-notifications";
+import type { SongQueue } from "./discography-queue";
 import { DiscographyPage } from "./discography-page";
 import { AlternatePicker } from "./alternate-picker";
 import {
@@ -297,12 +319,17 @@ const holdingKey = (tracks: Track[]) =>
     .map((track) => track.uri)
     .filter((uri) => uri.startsWith("spotify:track:"))
     .join();
-import { LoadTtml, type LoadMode, type SavedLyrics } from "./load-ttml";
+import type { LoadMode, SavedLyrics } from "./load-ttml";
+const LoadTtml = lazy(() =>
+  import("./load-ttml").then((m) => ({ default: m.LoadTtml })),
+);
 
 // Lyssna roles whose uploads skip review; only these get "Submit to Lyssna" in Load TTML.
 const PUBLISHING_ROLES = ["uploader", "reviewer", "moderator", "admin"];
 import type { BulkLyric } from "./bulk-ttml";
-import { TtmlCreator } from "./ttml-creator";
+const TtmlCreator = lazy(() =>
+  import("./ttml-creator").then((m) => ({ default: m.TtmlCreator })),
+);
 import { dismissDraft, draftPreview, onDraftDismissed } from "./ttml-working";
 import {
   clearTemporaryLoad,
@@ -408,6 +435,8 @@ function routeToContextUri(route: string): string {
   }
   return `spotify:${route}`;
 }
+
+const EMPTY_FACTS: AppState["facts"] = {};
 
 function splitRoute(route: string): [string, string] {
   const idx = route.indexOf(":");
@@ -667,17 +696,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       setSidebar(true);
     }
   };
-  // Panel widths while dragging; once let go they are saved in settings,
-  // so they survive restarts and rebuilds. Library null keeps the default
-  // responsive width.
-  const [rightDrag, setRightDrag] = useState<number | null>(null);
-  const [leftDrag, setLeftDrag] = useState<number | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const savedRight = state.settings.now_playing_width;
   const savedLeft = state.settings.library_width;
-  const rightWidth =
-    rightDrag ?? (savedRight ? Math.max(300, Math.min(520, savedRight)) : 360);
-  const leftWidth =
-    leftDrag ?? (savedLeft ? Math.max(250, Math.min(480, savedLeft)) : null);
+  const rightWidth = savedRight ? Math.max(300, Math.min(520, savedRight)) : 360;
+  const leftWidth = savedLeft ? Math.max(250, Math.min(480, savedLeft)) : null;
   const [target, setTarget] = useState("native");
   const [deviceMenu, setDeviceMenu] = useState(false);
   /** A move to another device that Spotify has yet to confirm. */
@@ -1390,6 +1413,30 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           void preloadImage(imageOf(event.info.images));
           void preloadImage(event.info.overview?.header_image);
         }
+        if (event.type === "native_position") {
+          const cur = rawStateRef.current;
+          if (
+            event.playing === undefined &&
+            !event.seeked &&
+            !cur.pending &&
+            cur.playback.is_playing &&
+            event.uri === cur.playback.item?.uri
+          ) {
+            publishLivePosition({
+              uri: event.uri,
+              position_ms: event.position_ms,
+              observed_at:
+                typeof event.observed_at === "number" &&
+                Number.isFinite(event.observed_at)
+                  ? event.observed_at
+                  : Date.now(),
+            });
+            return;
+          }
+          clearLivePosition();
+        } else if (event.type === "playback") {
+          clearLivePosition();
+        }
         dispatch(event);
       };
       try {
@@ -1808,8 +1855,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     if (state.profile && state.native_ready && metadataKeys.length)
       void rpc("prefetch_metadata", { keys: metadataKeys }).catch(() => {});
   }, [state.profile?.id, state.native_ready, metadataSignature]);
+  const playRequests = useRef(0);
   const play = useCallback(
     (request: PlayerRequest) => {
+      if (!["volume", "shuffle", "repeat"].includes(request.command))
+        playRequests.current++;
       if (creatorTransport.current?.handle(request)) return;
       if (controlSongVideo(request)) return;
       if (request.command === "volume") volumeDuck.noticed();
@@ -1862,6 +1912,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       });
     },
     [target, updateSettings],
+  );
+  /** Plays a song whose list is still loading, unless something else is
+   *  asked for first. */
+  const playQueued = useCallback(
+    async (track: Track, loading: Promise<SongQueue | undefined>) => {
+      if (!playable(track)) return;
+      const request = ++playRequests.current;
+      dispatch({ type: "play_requested", track });
+      const queue = await loading;
+      if (playRequests.current !== request) return;
+      if (queue) play({ command: "play_uris", ...queue, track });
+      else dispatch({ type: "play_failed" });
+    },
+    [play],
   );
   const playRef = useRef(play);
   playRef.current = play;
@@ -2369,9 +2433,18 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         Math.max(75, (state.settings.ui_zoom_percent ?? DEFAULT_ZOOM) + step),
       ),
     });
-  const songPosition = () =>
-    (state.playback.progress_ms ?? 0) +
-    (state.playback.is_playing ? Date.now() - state.observed_at : 0);
+  const songPosition = () => {
+    const live = livePosition();
+    const useLive =
+      !!live &&
+      live.uri === state.playback.item?.uri &&
+      live.observed_at > state.observed_at;
+    const progress = useLive
+      ? live.position_ms
+      : (state.playback.progress_ms ?? 0);
+    const observed = useLive ? live.observed_at : state.observed_at;
+    return progress + (state.playback.is_playing ? Date.now() - observed : 0);
+  };
   const volume = state.playback.device.volume_percent ?? 100;
   const signedIn = !!state.profile;
   const menuGroups: AppMenuGroup[] = [
@@ -2925,16 +2998,21 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     (state.tracks.length > 0 && !state.more ? state.tracks.length : undefined);
   const exactList =
     listDuration?.key === state.route ? listDuration : undefined;
-  // Without the exact figure, a fully loaded list can still be summed.
-  const timed = state.tracks.filter((track) => track.duration_ms > 0);
-  const playlistDuration =
-    exactList && exactList.ms > 0
-      ? exactList.ms
-      : listTotal &&
-          timed.length >= listTotal &&
-          (playlistInfo || state.route === "liked" || localRoute)
-        ? timed.reduce((sum, track) => sum + track.duration_ms, 0)
-        : undefined;
+  const playlistDuration = useMemo(() => {
+    if (exactList && exactList.ms > 0) return exactList.ms;
+    if (!listTotal || !(playlistInfo || state.route === "liked" || localRoute))
+      return undefined;
+    let count = 0;
+    let sum = 0;
+    for (let i = 0; i < state.tracks.length; i++) {
+      const ms = state.tracks[i].duration_ms;
+      if (ms > 0) {
+        count++;
+        sum += ms;
+      }
+    }
+    return count >= listTotal ? sum : undefined;
+  }, [exactList, listTotal, playlistInfo, state.route, localRoute, state.tracks]);
   const heroSongCount = entity?.album?.total_tracks ?? listTotal;
   const heroDuration = entity?.album_details?.complete_duration
     ? entity.album_details.duration_ms
@@ -3115,12 +3193,18 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   const offline = state.native_status.startsWith("Offline");
   const notDownloaded = (track: Track) =>
     offline && !track.is_local && !downloads.songs.has(track.uri);
+  const needsTrackFacts =
+    !!songAge ||
+    songSort === "popular" ||
+    songSort === "newest" ||
+    songSort === "oldest";
+  const activeFacts = needsTrackFacts ? state.facts : EMPTY_FACTS;
   const pageTracks = useMemo(
     () =>
       entity?.artist
         ? (entity.overview?.popular.map((item) => item.track) ?? [])
         : collection
-          ? collectionTracks(state.tracks, state.facts, {
+          ? collectionTracks(state.tracks, activeFacts, {
               query: songQuery,
               genre: "",
               age: songAge,
@@ -3133,7 +3217,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       entity,
       collection,
       state.tracks,
-      state.facts,
+      activeFacts,
       songQuery,
       songAge,
       songLength,
@@ -3442,43 +3526,56 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       ),
     );
   }, [playingContext, updateSettings]);
-  const recency: Recency = { ...savedCollection?.recency };
-  for (const [context, at] of Object.entries(accountOrder(state).played ?? {}))
-    recency[context] = Math.max(recency[context] ?? 0, at);
-  if (state.playback.context)
-    recency[state.playback.context] = Math.max(
-      recency[state.playback.context] ?? 0,
-      playingSince,
-    );
-  const collectionRows: (
-    { kind: "album"; item: Album } | { kind: "artist"; item: Artist }
-  )[] = [
-    ...(libraryFilter !== "artists" && showingCollection
-      ? (savedCollection?.albums ?? [])
-          .filter((album) => inBrowse(album.id, album.uri))
-          .filter((album) =>
-            `${album.name} ${(album.artists ?? []).map((artist) => artist.name).join(" ")}`
-              .toLowerCase()
-              .includes(libraryQuery.toLowerCase()),
-          )
-          .filter(
-            (album) =>
-              libraryFilter !== "downloaded" ||
-              inDownloads(downloads.status, `spotify:album:${album.id}`),
-          )
-          .map((item) => ({ kind: "album" as const, item }))
-      : []),
-    ...(libraryFilter !== "albums" &&
-    libraryFilter !== "downloaded" &&
-    showingCollection
-      ? (savedCollection?.artists ?? [])
-          .filter((artist) => inBrowse(artist.id, artist.uri))
-          .filter((artist) =>
-            artist.name.toLowerCase().includes(libraryQuery.toLowerCase()),
-          )
-          .map((item) => ({ kind: "artist" as const, item }))
-      : []),
-  ];
+  const accountPlayed = accountOrder(state).played;
+  const recency: Recency = useMemo(() => {
+    const map: Recency = { ...savedCollection?.recency };
+    for (const [context, at] of Object.entries(accountPlayed ?? {}))
+      map[context] = Math.max(map[context] ?? 0, at);
+    if (state.playback.context)
+      map[state.playback.context] = Math.max(
+        map[state.playback.context] ?? 0,
+        playingSince,
+      );
+    return map;
+  }, [savedCollection?.recency, accountPlayed, state.playback.context, playingSince]);
+  const collectionRows = useMemo<
+    ({ kind: "album"; item: Album } | { kind: "artist"; item: Artist })[]
+  >(() => {
+    const queryLower = libraryQuery.toLowerCase();
+    return [
+      ...(libraryFilter !== "artists" && showingCollection
+        ? (savedCollection?.albums ?? [])
+            .filter((album) => inBrowse(album.id, album.uri))
+            .filter((album) =>
+              `${album.name} ${(album.artists ?? []).map((artist) => artist.name).join(" ")}`
+                .toLowerCase()
+                .includes(queryLower),
+            )
+            .filter(
+              (album) =>
+                libraryFilter !== "downloaded" ||
+                inDownloads(downloads.status, `spotify:album:${album.id}`),
+            )
+            .map((item) => ({ kind: "album" as const, item }))
+        : []),
+      ...(libraryFilter !== "albums" &&
+      libraryFilter !== "downloaded" &&
+      showingCollection
+        ? (savedCollection?.artists ?? [])
+            .filter((artist) => inBrowse(artist.id, artist.uri))
+            .filter((artist) => artist.name.toLowerCase().includes(queryLower))
+            .map((item) => ({ kind: "artist" as const, item }))
+        : []),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    libraryFilter,
+    showingCollection,
+    savedCollection,
+    libraryQuery,
+    downloads.status,
+    browseService,
+  ]);
   // Show the artist's sticky bar once the header has scrolled under it.
   useEffect(() => {
     setHeroGone(false);
@@ -3965,22 +4062,29 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         )}
     </div>
   );
-  // Searching or filtering lists matching playlists flat, without folders.
-  const libraryEntries: LibraryEntry[] =
-    libraryQuery || (libraryFilter !== "" && libraryFilter !== "playlists")
-      ? visibleLibrary.map((playlist) => ({ kind: "playlist", playlist }))
-      : libraryTree(
-          librarySort === "custom"
-            ? customOrder(
-                visibleLibrary,
-                state.playlists,
-                accountOrder(state).pinned,
-              )
-            : visibleLibrary,
-          state.playlists,
-          accountOrder(state).pinned,
-          state.library_folders,
-        );
+  const pinnedIds = accountOrder(state).pinned;
+  const libraryEntries: LibraryEntry[] = useMemo(
+    () =>
+      libraryQuery || (libraryFilter !== "" && libraryFilter !== "playlists")
+        ? visibleLibrary.map((playlist) => ({ kind: "playlist", playlist }))
+        : libraryTree(
+            librarySort === "custom"
+              ? customOrder(visibleLibrary, state.playlists, pinnedIds)
+              : visibleLibrary,
+            state.playlists,
+            pinnedIds,
+            state.library_folders,
+          ),
+    [
+      libraryQuery,
+      libraryFilter,
+      visibleLibrary,
+      librarySort,
+      state.playlists,
+      pinnedIds,
+      state.library_folders,
+    ],
+  );
   type FolderEntry = Extract<LibraryEntry, { kind: "folder" }>;
   let openFolder: FolderEntry | undefined;
   if (!libraryQuery && (libraryFilter === "" || libraryFilter === "playlists"))
@@ -4029,9 +4133,6 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       </button>
     );
   };
-  // Playlists, folders, albums and artists in one list, ordered like
-  // Spotify's Recents with pinned playlists on top.
-  const pinnedIds = accountOrder(state).pinned;
   type LibraryRow =
     | { entry: LibraryEntry; row?: undefined; local?: undefined }
     | {
@@ -4045,51 +4146,66 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     libraryFilter !== "downloaded" &&
     showingPlaylists &&
     "local files".includes(libraryQuery.trim().toLowerCase());
-  const entryFacts = (entry: LibraryEntry): LibraryFacts =>
-    entry.kind === "playlist"
-      ? {
-          recent: entryRecency(entry, recency),
-          added: entryAdded(entry),
-          name: entry.playlist.name,
-          creator: entry.playlist.owner.display_name ?? entry.playlist.owner.id,
-        }
-      : {
-          recent: entryRecency(entry, recency),
-          added: entryAdded(entry),
-          name: entry.folder.name,
-          creator: "",
-        };
-  const libraryRows = sortLibrary<LibraryRow>(
+  const entryFacts = useCallback(
+    (entry: LibraryEntry): LibraryFacts =>
+      entry.kind === "playlist"
+        ? {
+            recent: entryRecency(entry, recency),
+            added: entryAdded(entry),
+            name: entry.playlist.name,
+            creator: entry.playlist.owner.display_name ?? entry.playlist.owner.id,
+          }
+        : {
+            recent: entryRecency(entry, recency),
+            added: entryAdded(entry),
+            name: entry.folder.name,
+            creator: "",
+          },
+    [recency],
+  );
+  const libraryRows = useMemo(
+    () =>
+      sortLibrary<LibraryRow>(
+        [
+          ...libraryEntries.map((entry) => ({ entry })),
+          ...(showingLocal ? [{ local: true as const }] : []),
+          ...collectionRows.map((row) => ({ row })),
+        ],
+        librarySort,
+        (item) => {
+          if (item.local) {
+            const time = recency[LOCAL_FILES] ?? 0;
+            return { recent: time, added: time, name: "Local Files", creator: "" };
+          }
+          if (item.entry) return entryFacts(item.entry);
+          const { kind, item: saved } = item.row;
+          const time = recency[saved.uri ?? ""] ?? 0;
+          return {
+            recent: time,
+            added: time,
+            name: saved.name,
+            creator:
+              kind === "album"
+                ? ((saved as Album).artists ?? [])
+                    .map((artist) => artist.name)
+                    .join(", ")
+                : saved.name,
+          };
+        },
+        ({ entry, local }) =>
+          local
+            ? pinnedIds.includes(LOCAL_FILES)
+            : entry?.kind === "playlist" && pinnedIds.includes(entry.playlist.id),
+      ),
     [
-      ...libraryEntries.map((entry) => ({ entry })),
-      ...(showingLocal ? [{ local: true as const }] : []),
-      ...collectionRows.map((row) => ({ row })),
+      libraryEntries,
+      showingLocal,
+      collectionRows,
+      librarySort,
+      recency,
+      entryFacts,
+      pinnedIds,
     ],
-    librarySort,
-    (item) => {
-      if (item.local) {
-        const time = recency[LOCAL_FILES] ?? 0;
-        return { recent: time, added: time, name: "Local Files", creator: "" };
-      }
-      if (item.entry) return entryFacts(item.entry);
-      const { kind, item: saved } = item.row;
-      const time = recency[saved.uri ?? ""] ?? 0;
-      return {
-        recent: time,
-        added: time,
-        name: saved.name,
-        creator:
-          kind === "album"
-            ? ((saved as Album).artists ?? [])
-                .map((artist) => artist.name)
-                .join(", ")
-            : saved.name,
-      };
-    },
-    ({ entry, local }) =>
-      local
-        ? pinnedIds.includes(LOCAL_FILES)
-        : entry?.kind === "playlist" && pinnedIds.includes(entry.playlist.id),
   );
   const localFilesRow = (
     <div className="library-row library-local" key="local-files">
@@ -4210,19 +4326,16 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       width = Math.round(
         Math.max(300, Math.min(520, window.innerWidth - event.clientX - 8)),
       );
-      setRightDrag(width);
+      workspaceRef.current?.style.setProperty("--right-width", `${width}px`);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       if (width !== null) updateSettings({ now_playing_width: width });
-      setRightDrag(null);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  // Like Spotify: drag the library's edge to resize it; drag far enough
-  // left to collapse it to covers, and back out to expand it again.
   const resizeLeft = (event: React.PointerEvent) => {
     event.currentTarget.setPointerCapture(event.pointerId);
     const left =
@@ -4235,18 +4348,21 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         updateSettings({ compact_library: compact });
       if (!compact) {
         kept = Math.round(Math.max(250, Math.min(480, width)));
-        setLeftDrag(kept);
+        workspaceRef.current?.style.setProperty("--left-width", `${kept}px`);
       }
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       if (kept !== null) updateSettings({ library_width: kept });
-      setLeftDrag(null);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
+  const libraryIds = useMemo(
+    () => new Set(state.playlists.map((item) => item.id)),
+    [state.playlists],
+  );
   const showTrackList =
     state.route !== "home" && (!entity?.artist || displayTracks.length > 0);
   const listedTracks =
@@ -4442,14 +4558,15 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       }}
     >
       {state.settings.liquid_glass && <GlassRefractionFilter />}
-      {state.settings.liquid_glass && (
-        <GlassBackdrop
-          track={state.playback.item}
-          playing={state.playback.is_playing}
-          reduceMotion={state.settings.reduce_motion}
-          animatedCovers={state.settings.animated_covers !== false}
-        />
-      )}
+      {state.settings.liquid_glass &&
+        !(immersive && center === "lyrics" && state.playback.item) && (
+          <GlassBackdrop
+            track={state.playback.item}
+            playing={state.playback.is_playing}
+            reduceMotion={state.settings.reduce_motion}
+            animatedCovers={state.settings.animated_covers !== false}
+          />
+        )}
       <header
         className={`topbar ${sessionScreen(state) === "client" ? "" : "signed-out"}`}
         // Empty top-bar space moves the window, but only once the pointer
@@ -4903,6 +5020,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         )}
       </header>
       <div
+        ref={workspaceRef}
         className="workspace"
         style={
           {
@@ -5136,7 +5254,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             <WrappedResume account={state.profile?.id} onResume={openWrapped} />
           )}
           {center === "wrapped" && state.profile ? (
-            <WrappedView
+            <Suspense fallback={null}>
+              <WrappedView
               account={state.profile.id}
               playingUri={state.playback.item?.uri}
               playing={state.playback.is_playing}
@@ -5155,7 +5274,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               }
               canvasUrl={state.canvas_url}
               playlists={wrappedPlaylists}
-              libraryIds={new Set(state.playlists.map((item) => item.id))}
+              libraryIds={libraryIds}
               lyrics={
                 sidebar ? undefined : (
                   <TimedLyricsPreview state={state} onPlayer={play} />
@@ -5201,8 +5320,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               }}
               onClose={() => setCenter("browse")}
             />
+            </Suspense>
           ) : center === "ttml" ? (
-            <TtmlCreator
+            <Suspense fallback={null}>
+              <TtmlCreator
               state={state}
               onPlayer={play}
               onToggle={toggle}
@@ -5277,6 +5398,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 )
               }
             />
+            </Suspense>
           ) : center === "lyrics" ? (
             <ReviewQuoteArea
               uri={state.playback.item?.uri}
@@ -5497,9 +5619,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 }
                 ready={anyProviderReady}
                 onOpenAlbum={openAlbum}
-                onPlay={(context, uri) =>
-                  play({ command: "play_home", context, uri })
-                }
+                onPlay={(context) => play({ command: "play_home", context })}
+                onPlaySong={playQueued}
               />
             </div>
           ) : state.route === "browse" || state.route.startsWith("browse:") ? (
@@ -6866,7 +6987,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             <div className="panel-resizer" onPointerDown={resizeRight} />
             {reviewing ? (
               <aside className="now-playing review-sidebar">
-                <ReviewPanel
+                <Suspense fallback={null}>
+                  <ReviewPanel
                   key={String(canReview(lyssnaMember.current))}
                   reviewer={canReview(lyssnaMember.current)}
                   waiting={reviewWaiting}
@@ -6901,10 +7023,12 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   notify={notify}
                   onClose={() => toggleSide("review")}
                 />
+                </Suspense>
               </aside>
             ) : panel === "whats-new" ? (
               <aside className="now-playing review-sidebar">
-                <WhatsNewPanel
+                <Suspense fallback={null}>
+                  <WhatsNewPanel
                   account={state.profile?.id}
                   ready={state.native_ready}
                   saved={state.saved}
@@ -6917,6 +7041,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                   onMenu={openTrackOrAlbumMenu}
                   onClose={() => toggleSide("whats-new")}
                 />
+                </Suspense>
               </aside>
             ) : panel === "queue" ? (
               <QueuePanel
@@ -7949,6 +8074,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           </form>
         </div>
       )}
+      <Suspense fallback={null}>
       {shortcutsOpen && (
         <ShortcutsDialog
           shortcuts={shortcuts}
@@ -8114,6 +8240,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           }
         />
       )}
+      </Suspense>
       {editDialog && (
         <div
           className="modal-backdrop"
@@ -8445,14 +8572,16 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       {sessionScreen(state) === "client" && <PulledSyncsNotice />}
       <Welcome screen={sessionScreen(state)} />
       {firstBuildOpen && installingNightly && (
-        <NightlyDialog
-          report={state.nightly ?? null}
-          starting={false}
-          onStart={() => void call("nightly_build")}
-          onCancelBuild={() => void call("nightly_cancel")}
-          onHide={() => setFirstBuildOpen(false)}
-          onLog={() => void call("nightly_log")}
-        />
+        <Suspense fallback={null}>
+          <NightlyDialog
+            report={state.nightly ?? null}
+            starting={false}
+            onStart={() => void call("nightly_build")}
+            onCancelBuild={() => void call("nightly_cancel")}
+            onHide={() => setFirstBuildOpen(false)}
+            onLog={() => void call("nightly_log")}
+          />
+        </Suspense>
       )}
       {state.toast && (
         <div

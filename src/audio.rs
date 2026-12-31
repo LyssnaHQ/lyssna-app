@@ -663,7 +663,7 @@ pub fn spectrum() -> [u8; SPECTRUM_BARS] {
         .unwrap_or([0; SPECTRUM_BARS])
 }
 
-fn spectrum_wanted() -> bool {
+pub(crate) fn spectrum_wanted() -> bool {
     let asked = SPECTRUM_ASKED.load(Ordering::Relaxed);
     asked != 0 && (SPECTRUM_EPOCH.elapsed().as_millis() as u64 + 1).saturating_sub(asked) < 1_000
 }
@@ -766,9 +766,13 @@ pub fn levels() -> [u8; 3] {
     [low, mid, high]
 }
 
-fn levels_wanted() -> bool {
+pub(crate) fn levels_wanted() -> bool {
     let asked = LEVELS_ASKED.load(Ordering::Relaxed);
     asked != 0 && (SPECTRUM_EPOCH.elapsed().as_millis() as u64 + 1).saturating_sub(asked) < 1_000
+}
+
+pub(crate) fn meters_wanted() -> bool {
+    levels_wanted() || spectrum_wanted()
 }
 
 /// Feeds externally analysed audio meters (for example, from the YouTube Music

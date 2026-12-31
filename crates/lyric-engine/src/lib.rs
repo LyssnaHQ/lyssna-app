@@ -315,6 +315,7 @@ pub struct Syllable {
     letter_count: usize,
     calm: f64,
     simple: bool,
+    primed: bool,
     word: SyllableSprings,
     letters: Vec<SyllableSprings>,
     values: Vec<f64>,
@@ -359,6 +360,7 @@ impl Syllable {
                 },
                 calm,
                 simple,
+                primed: false,
                 word,
                 letters: (0..letters)
                     .map(|_| {
@@ -372,8 +374,9 @@ impl Syllable {
 
     /// Steps the springs to song `time` and reports whether any still move.
     pub fn step(&mut self, time: f64, seconds: f64, reduce_motion: bool) -> bool {
-        self.values.fill(f64::NAN);
         if self.simple {
+            self.values.fill(f64::NAN);
+            self.primed = true;
             self.step_simple(time, seconds, reduce_motion)
         } else {
             with_motion(|motion| {
@@ -385,6 +388,16 @@ impl Syllable {
     /// The values the last step produced, piece by piece, word first.
     pub fn values(&self) -> Vec<f64> {
         self.values.clone()
+    }
+
+    #[wasm_bindgen(js_name = valuesPtr)]
+    pub fn values_ptr(&self) -> *const f64 {
+        self.values.as_ptr()
+    }
+
+    #[wasm_bindgen(js_name = valuesLen)]
+    pub fn values_len(&self) -> usize {
+        self.values.len()
     }
 
     fn set(&mut self, piece: usize, slot: usize, value: f64) {
@@ -448,6 +461,16 @@ impl Syllable {
         seconds: f64,
         reduce_motion: bool,
     ) -> bool {
+        if self.primed
+            && !reduce_motion
+            && ahead <= self.start
+            && self.word.asleep()
+            && self.letters.iter().all(|letter| letter.asleep())
+        {
+            return false;
+        }
+        self.values.fill(f64::NAN);
+        self.primed = true;
         let goal = motion.word_goal(self.start, self.end, ahead);
         let word_glow = self.letters.is_empty().then_some((2.0, 35.0));
         // A sung word bouncing past rest keeps moving after its line ends.
@@ -475,40 +498,45 @@ impl Syllable {
 /// A song's lines, parsed once and kept in the engine for the view's
 /// per-frame questions.
 #[wasm_bindgen]
-pub struct LyricLines(Vec<motion::Line>);
+pub struct LyricLines {
+    lines: Vec<motion::Line>,
+    gaps: Vec<motion::VocalGap>,
+}
 
 #[wasm_bindgen]
 impl LyricLines {
     /// Lines as `start, end, opposite, background, word count, word ends…`.
     #[wasm_bindgen(constructor)]
     pub fn new(flat: &[f64]) -> Self {
-        Self(motion::lines_from_flat(flat))
+        let lines = motion::lines_from_flat(flat);
+        let gaps = motion::vocal_gaps(&lines);
+        Self { lines, gaps }
     }
 
     #[wasm_bindgen(js_name = vocalEnd)]
     pub fn vocal_end(&self, index: usize) -> f64 {
-        self.0.get(index).map_or(0.0, motion::Line::vocal_end)
+        self.lines.get(index).map_or(0.0, motion::Line::vocal_end)
     }
 
     /// Gaps as `start, end, after, opposite` fours.
     #[wasm_bindgen(js_name = vocalGaps)]
     pub fn vocal_gaps(&self) -> Vec<f64> {
-        motion::vocal_gaps(&self.0)
-            .iter()
-            .flat_map(gap_values)
-            .collect()
+        self.gaps.iter().flat_map(gap_values).collect()
     }
 
     #[wasm_bindgen(js_name = vocalGap)]
     pub fn vocal_gap(&self, time: f64) -> Vec<f64> {
-        motion::vocal_gap(&self.0, time)
-            .map(|gap| gap_values(&gap).to_vec())
+        let pos = self.gaps.partition_point(|gap| gap.end <= time);
+        self.gaps
+            .get(pos)
+            .filter(|gap| time >= gap.start && time < gap.end)
+            .map(|gap| gap_values(gap).to_vec())
             .unwrap_or_default()
     }
 
     #[wasm_bindgen(js_name = activeLines)]
     pub fn active_lines(&self, time: f64) -> Vec<u32> {
-        view::active_lines(&self.0, time)
+        view::active_lines(&self.lines, time)
             .into_iter()
             .map(|index| index as u32)
             .collect()
@@ -517,7 +545,7 @@ impl LyricLines {
     /// `cued` is the line clicked while paused, or -1.
     #[wasm_bindgen(js_name = primaryLine)]
     pub fn primary_line(&self, time: f64, cued: i32) -> u32 {
-        view::primary_line(&self.0, time, usize::try_from(cued).ok()) as u32
+        view::primary_line(&self.lines, time, usize::try_from(cued).ok()) as u32
     }
 
     #[wasm_bindgen(js_name = highlighterTime)]
@@ -528,19 +556,19 @@ impl LyricLines {
         playing: bool,
         time: f64,
     ) -> f64 {
-        self.0.get(index).map_or(0.0, |line| {
+        self.lines.get(index).map_or(0.0, |line| {
             view::highlighter_time(highlighter, playing, time, line)
         })
     }
 
     #[wasm_bindgen(js_name = allSung)]
     pub fn all_sung(&self, time: f64) -> bool {
-        view::all_sung(&self.0, time)
+        view::all_sung(&self.lines, time)
     }
 
     #[wasm_bindgen(js_name = endsOnRight)]
     pub fn ends_on_right(&self, mirrored: bool) -> bool {
-        view::ends_on_right(&self.0, mirrored)
+        view::ends_on_right(&self.lines, mirrored)
     }
 }
 
@@ -840,6 +868,91 @@ pub fn track_window(motion: &[f64], x: f64, y: f64, dt: f64) -> Vec<f64> {
     gravity::track_window(&mut window, Some((x, y)), dt);
     let (x, y) = window.position.unwrap_or((f64::NAN, f64::NAN));
     vec![x, y, window.vx, window.vy]
+}
+
+/// Steps shown and exiting bodies, optional rotation limits, visualiser
+/// collisions, and word-to-word bounces in a single WASM call.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = stepGravityFrame)]
+pub fn step_gravity_frame(
+    bodies: &[f64],
+    dt: f64,
+    field: &[f64],
+    window_vx: f64,
+    window_vy: f64,
+    exiting: &[f64],
+    max_rotation: f64,
+    rotation_speed: f64,
+    bounce_words: bool,
+    can_collide: &[u8],
+    heights: &[f32],
+    rise: &[f32],
+    canvas_width: f64,
+    bar_left: f64,
+    bar_top: f64,
+    bar_right: f64,
+    bar_bottom: f64,
+) -> Vec<f64> {
+    let mut shown = bodies_from(bodies);
+    let mut fading = bodies_from(exiting);
+    let parsed_field = field_from(field);
+    let adjust_rot = max_rotation < 180.0 || rotation_speed != 1.0;
+    let before_angles: Vec<f64> = if adjust_rot {
+        shown.iter().map(|body| body.angle).collect()
+    } else {
+        Vec::new()
+    };
+    gravity::step(
+        &mut shown,
+        dt,
+        &parsed_field,
+        (window_vx, window_vy),
+        &mut fading,
+    );
+    if adjust_rot {
+        for (body, before) in shown.iter_mut().zip(before_angles) {
+            gravity::adjust_rotation(body, before, max_rotation, rotation_speed);
+        }
+    }
+    if !heights.is_empty() && bar_right > bar_left && bar_bottom > bar_top {
+        let bars = gravity::Rect {
+            left: bar_left,
+            top: bar_top,
+            right: bar_right,
+            bottom: bar_bottom,
+        };
+        for (index, body) in shown.iter_mut().enumerate() {
+            if can_collide.get(index).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            if let Some([y, vx, vy, spin]) = gravity::collide_with_visualiser(
+                body.x,
+                body.y,
+                body.vx,
+                body.vy,
+                body.width,
+                body.height,
+                body.scale,
+                body.angle,
+                body.spin,
+                heights,
+                rise,
+                canvas_width,
+                bars,
+            ) {
+                body.y = y;
+                body.vx = vx;
+                body.vy = vy;
+                body.spin = spin;
+            }
+        }
+    }
+    if bounce_words {
+        gravity::bounce_words_apart(&mut shown, &parsed_field);
+    }
+    let mut values = body_values(&shown);
+    values.extend(body_values(&fading));
+    values
 }
 
 /// Steps shown bodies and fading ones together; returns both, shown first.

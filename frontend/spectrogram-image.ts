@@ -38,8 +38,17 @@ export async function spectrogramImage({
   if (!context) throw new Error("the image couldn't be created");
   const tile = context.createImageData(columns, IMAGE_ROWS);
   const pixels = new Uint32Array(tile.data.buffer);
+  const CONCURRENCY = 4;
+  const inflight = new Map<number, Promise<Float32Array>>();
+  const queue = (index: number) => {
+    if (index < tiles && !inflight.has(index))
+      inflight.set(index, load(index, columns, IMAGE_ROWS));
+  };
+  for (let i = 0; i < Math.min(CONCURRENCY, tiles); i++) queue(i);
   for (let index = 0; index < tiles; index++) {
-    const levels = await load(index, columns, IMAGE_ROWS);
+    queue(index + CONCURRENCY);
+    const levels = await inflight.get(index)!;
+    inflight.delete(index);
     if (levels.length !== pixels.length)
       throw new Error("part of the song is missing");
     fillSpectrogramPixels(levels, pixels, palette, gain, volumeScale);

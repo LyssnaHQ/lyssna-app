@@ -369,35 +369,143 @@ impl OutputChoice {
 
 #[cfg(windows)]
 fn default_output_id() -> Option<String> {
+    use std::sync::{Mutex, OnceLock};
     use windows::Win32::{
         Foundation::RPC_E_CHANGED_MODE,
-        Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender},
+        Media::Audio::{
+            ERole, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
+            MMDeviceEnumerator, eConsole, eRender,
+        },
         System::Com::{
             CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
             CoUninitialize,
         },
     };
-    struct Apartment(bool);
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            if self.0 {
-                unsafe { CoUninitialize() };
-            }
+    use windows::core::{PCWSTR, implement};
+
+    fn read_endpoint_on_enumerator(devices: &IMMDeviceEnumerator) -> Option<String> {
+        unsafe {
+            let device = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let id = device.GetId().ok()?;
+            let value = id.to_string().ok();
+            CoTaskMemFree(Some(id.0.cast()));
+            value
         }
     }
-    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    if initialized != RPC_E_CHANGED_MODE {
-        initialized.ok().ok()?;
-    }
-    let _apartment = Apartment(initialized.is_ok());
-    unsafe {
+
+    fn read_endpoint_direct() -> Option<String> {
+        struct Apartment(bool);
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { CoUninitialize() };
+                }
+            }
+        }
+        let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if initialized != RPC_E_CHANGED_MODE {
+            initialized.ok().ok()?;
+        }
+        let _apartment = Apartment(initialized.is_ok());
         let devices: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-        let device = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-        let id = device.GetId().ok()?;
-        let value = id.to_string().ok();
-        CoTaskMemFree(Some(id.0.cast()));
-        value
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()? };
+        read_endpoint_on_enumerator(&devices)
+    }
+
+    #[implement(IMMNotificationClient)]
+    struct DefaultEndpointWatcher(std::sync::Arc<Mutex<Option<String>>>);
+
+    impl IMMNotificationClient_Impl for DefaultEndpointWatcher_Impl {
+        fn OnDeviceStateChanged(
+            &self,
+            _pwstrdeviceid: &PCWSTR,
+            _dwnewstate: windows::Win32::Media::Audio::DEVICE_STATE,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn OnDeviceAdded(&self, _pwstrdeviceid: &PCWSTR) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn OnDeviceRemoved(&self, _pwstrdeviceid: &PCWSTR) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn OnDefaultDeviceChanged(
+            &self,
+            flow: windows::Win32::Media::Audio::EDataFlow,
+            role: ERole,
+            pwstrdefaultdeviceid: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            if flow == eRender && role == eConsole {
+                let next = if pwstrdefaultdeviceid.is_null() {
+                    None
+                } else {
+                    unsafe { pwstrdefaultdeviceid.to_string().ok() }
+                };
+                if let Ok(mut slot) = self.0.lock() {
+                    *slot = next;
+                }
+            }
+            Ok(())
+        }
+        fn OnPropertyValueChanged(
+            &self,
+            _pwstrdeviceid: &PCWSTR,
+            _key: &windows::Win32::Foundation::PROPERTYKEY,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct WatcherState {
+        current: std::sync::Arc<Mutex<Option<String>>>,
+        active: bool,
+    }
+
+    static WATCHER: OnceLock<WatcherState> = OnceLock::new();
+    let state = WATCHER.get_or_init(|| {
+        let initial = read_endpoint_direct();
+        let current = std::sync::Arc::new(Mutex::new(initial));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = current.clone();
+        let spawned = std::thread::Builder::new()
+            .name("default-audio-watch".into())
+            .spawn(move || {
+                let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
+                    let _ = tx.send(false);
+                    return;
+                }
+                let Ok(devices) = (unsafe {
+                    CoCreateInstance::<_, IMMDeviceEnumerator>(
+                        &MMDeviceEnumerator,
+                        None,
+                        CLSCTX_ALL,
+                    )
+                }) else {
+                    let _ = tx.send(false);
+                    return;
+                };
+                if let Ok(mut slot) = shared.lock() {
+                    *slot = read_endpoint_on_enumerator(&devices);
+                }
+                let client: IMMNotificationClient = DefaultEndpointWatcher(shared).into();
+                if unsafe { devices.RegisterEndpointNotificationCallback(&client) }.is_err() {
+                    let _ = tx.send(false);
+                    return;
+                }
+                let _ = tx.send(true);
+                // Keep the MTA COM registration alive for the lifetime of the process.
+                loop {
+                    std::thread::park();
+                }
+            });
+        let active = spawned.is_ok() && rx.recv().unwrap_or(false);
+        WatcherState { current, active }
+    });
+    if state.active {
+        state.current.lock().ok().and_then(|slot| slot.clone())
+    } else {
+        read_endpoint_direct()
     }
 }
 

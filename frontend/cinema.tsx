@@ -1,11 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import "./styles.css";
 import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Settings as SettingsIcon, X } from "lucide-react";
 import { rpc } from "./bridge";
 import { LyricsPage } from "./components";
-import { SettingsWindow, lastSettingsTab } from "./settings-window";
+import { lastSettingsTab } from "./settings-place";
+const SettingsWindow = lazy(() =>
+  import("./settings-window").then((m) => ({ default: m.SettingsWindow })),
+);
 import { useAppFonts } from "./custom-fonts";
 import { GlassRefractionFilter } from "./glass-refraction";
 import { IS_MAC } from "./platform";
@@ -214,27 +225,29 @@ export function CinemaLyrics() {
         </main>
       </div>
       {state.profile && settingsTab && (
-        <SettingsWindow
-          state={state}
-          initialTab={settingsTab}
-          onSettings={updateSettings}
-          onLoadTtml={() => {
-            setSettingsTab(undefined);
-            askMain({ kind: "import" });
-          }}
-          onDatabase={() => {
-            setSettingsTab(undefined);
-            askMain({ kind: "database" });
-          }}
-          onOpen={(url) => void call("open_link", { url })}
-          onClose={() => setSettingsTab(undefined)}
-          onCall={call}
-          onNotice={notify}
-          onManageAnimator={() => {
-            setSettingsTab(undefined);
-            askMain({ kind: "animator" });
-          }}
-        />
+        <Suspense fallback={null}>
+          <SettingsWindow
+            state={state}
+            initialTab={settingsTab}
+            onSettings={updateSettings}
+            onLoadTtml={() => {
+              setSettingsTab(undefined);
+              askMain({ kind: "import" });
+            }}
+            onDatabase={() => {
+              setSettingsTab(undefined);
+              askMain({ kind: "database" });
+            }}
+            onOpen={(url) => void call("open_link", { url })}
+            onClose={() => setSettingsTab(undefined)}
+            onCall={call}
+            onNotice={notify}
+            onManageAnimator={() => {
+              setSettingsTab(undefined);
+              askMain({ kind: "animator" });
+            }}
+          />
+        </Suspense>
       )}
       {pinnedEffects.menu}
       {sourcePicker.menu}

@@ -266,8 +266,8 @@
   z-index: -1;
   border-radius: inherit;
   background: light-dark(#00000014, #ffffff14);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: saturate(175%);
+  backdrop-filter: saturate(175%);
   box-shadow: 0 1px 0 #ffffff1f inset;
   pointer-events: none;
 }
@@ -278,8 +278,8 @@
    not the solid grey of the plain theme. */
 .liquid-glass .home-button {
   background: light-dark(#00000014, #ffffff14);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: saturate(175%);
+  backdrop-filter: saturate(175%);
   box-shadow: 0 1px 0 #ffffff1f inset;
 }
 .liquid-glass .home-button:hover {
@@ -287,8 +287,8 @@
 }
 .liquid-glass :is(.connection-pill, .connection-copy) {
   background: light-dark(#00000014, #ffffff14);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: saturate(175%);
+  backdrop-filter: saturate(175%);
   box-shadow: 0 1px 0 #ffffff1f inset;
 }
 .liquid-glass :is(.connection-pill:hover, .connection-pill.open, .connection-copy:hover) {
@@ -300,8 +300,8 @@
 .liquid-glass .avatar {
   border-color: light-dark(#00000014, #ffffff14);
   background-clip: padding-box;
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: saturate(175%);
+  backdrop-filter: saturate(175%);
   box-shadow: 0 1px 0 #ffffff1f inset;
 }
 .liquid-glass .playlist-flyout-search {
@@ -624,8 +624,8 @@
 .liquid-glass .service-switch {
   --service-switch-bg: transparent;
   background: light-dark(#00000014, #ffffff14);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: saturate(175%);
+  backdrop-filter: saturate(175%);
   box-shadow: 0 1px 0 #ffffff1f inset;
 }
 .liquid-glass .service-switch-thumb {

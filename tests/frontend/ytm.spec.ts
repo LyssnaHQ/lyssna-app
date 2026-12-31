@@ -110,6 +110,12 @@ async function startWithSnapshot(page: Page, snapshot: Snapshot) {
             );
             return;
           }
+          // The app reloads its page at startup, which clears the page's info.
+          const info = initialSnapshot.browse_info;
+          if (command === "browse" && info && args.key === info.key)
+            setTimeout(() =>
+              emit({ type: "browse_info", generation: args.generation, info }),
+            );
         },
       };
     },
@@ -144,6 +150,32 @@ test("Setup screen offers YouTube Music sign-in", async ({ page }) => {
       command: "connect_provider",
       args: { provider: "youtube_music" },
     });
+});
+
+test("a YouTube Music sign-in that never finishes can be cancelled", async ({
+  page,
+}) => {
+  await startWithSnapshot(page, {
+    ...emptyState,
+    profile: { id: "test-user", display_name: "Gio" },
+    native_ready: true,
+    connected_providers: [
+      { id: "spotify", state: "connected" },
+      { id: "youtube_music", state: "connecting" },
+    ],
+  });
+  await page.getByRole("button", { name: "Account menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__ytmTest.commands.find(
+          (entry: any) => entry.command === "disconnect_provider",
+        ),
+      ),
+    )
+    .toMatchObject({ args: { provider: "youtube_music" } });
 });
 
 test("Dual-provider prompt switches default music service and unified search exposes alternate dropdown", async ({
@@ -532,12 +564,15 @@ test("a YouTube Music song is disliked, which takes back its like", async ({
 }) => {
   await playOnYouTubeMusicOnly(page);
   const uri = ytmAlternate.uri;
+  const bar = page.locator(".player-song");
+  await expect(
+    bar.getByRole("button", { name: "Like", exact: true }),
+  ).toBeVisible();
   await page.evaluate(
     (uri) =>
       (window as any).__ytmTest.emit({ type: "saved", uri, saved: true }),
     uri,
   );
-  const bar = page.locator(".player-song");
   await expect(bar.locator(".is-saved")).toHaveCount(1);
   await expect(
     bar.getByRole("button", { name: "Remove like", exact: true }),

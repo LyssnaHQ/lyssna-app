@@ -1,6 +1,6 @@
 [package]
 name = "lyssna"
-version = "0.11.0"
+version = "0.12.1"
 edition = "2024"
 rust-version = "1.98"
 description = "Native Rust Spotify client with synchronized lyrics and playlist tools"
@@ -137,6 +137,7 @@ librespot-playback = { path = "vendor/librespot-playback" }
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 incremental = false
 strip = true
 
@@ -146,7 +147,8 @@ strip = true
 inherits = "release"
 lto = true
 codegen-units = 1
-opt-level = "s"
+opt-level = "z"
+panic = "abort"
 
 # The spectrogram runs per tile while scrolling, so it is built for speed.
 [profile.wasm.package.creator-web]

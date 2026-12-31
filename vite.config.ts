@@ -53,6 +53,12 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            // Chunks of their own would load in an order that breaks the
+            // cascade frontend/all-styles.ts sets.
+            {
+              name: "app-styles",
+              test: /[\\/]frontend[\\/](?!site-sheet)[^\\/]+\.css$/,
+            },
             {
               name: "react",
               test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,

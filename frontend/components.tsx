@@ -6,8 +6,10 @@ import { contextName } from "./playing-context";
 import { fillFromKnown, knownTracks } from "./queue-fill";
 import { IS_MAC } from "./platform";
 import {
+  lazy,
   memo,
   Fragment,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -23,16 +25,27 @@ import { artworkFor, isLocalCover } from "./artwork";
 import { useCanvasSource } from "./canvas-source";
 import { LyricsCanvas } from "./canvas-lyrics";
 import { YouTubeVideo, youtubeEmbedId } from "./youtube-embed";
-import { SpaceGravityLyrics } from "./space-gravity-lyrics";
+const SpaceGravityLyrics = lazy(() =>
+  import("./space-gravity-lyrics").then((m) => ({
+    default: m.SpaceGravityLyrics,
+  })),
+);
 import { displayLyrics, syllableMode } from "./word-sync";
-import { resolveSongVoices, type HeadingVoice } from "./voice-colors";
+import {
+  resolveSongVoices,
+  wordVoiceRgb,
+  type HeadingVoice,
+} from "./voice-colors";
 import { romanizeFor, useRomanization } from "./romanization";
 import { useTimingAnalysis } from "./song-analysis";
 import { UnisonCredit } from "./unison-profile";
+import { drawPinnedHeadings } from "./pinned-sections";
 import { rainbowMode, watchRainbowRows } from "./rainbow-text";
 import { translationMode, useTranslations } from "./translations";
 import { filterWords } from "./word-filter";
 import { frameDue } from "./frame-cap";
+import { SLIDE_END } from "./layout-transition";
+import { livePosition, onLivePosition } from "./live-position";
 import { onWindowActivity, windowActivity } from "./window-activity";
 import { useArtworkColor } from "./artwork-color";
 import { OverlayScrollbar } from "./overlay-scrollbar-view";
@@ -147,6 +160,27 @@ export const titleSize = (title: string) =>
 export const coverFade = (settings: Settings) =>
   settings.cover_animation !== false && !settings.reduce_motion;
 
+const coverCallbacks = new WeakMap<Element, (width: number) => void>();
+let sharedCoverObserver: ResizeObserver | undefined;
+function observeCoverResize(
+  element: Element,
+  callback: (width: number) => void,
+) {
+  if (!sharedCoverObserver) {
+    sharedCoverObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        coverCallbacks.get(entry.target)?.(entry.contentRect.width);
+      }
+    });
+  }
+  coverCallbacks.set(element, callback);
+  sharedCoverObserver.observe(element);
+  return () => {
+    coverCallbacks.delete(element);
+    sharedCoverObserver?.unobserve(element);
+  };
+}
+
 export const Cover = memo(function Cover({
   images,
   className = "",
@@ -192,10 +226,8 @@ export const Cover = memo(function Cover({
       setSourceSoon(element, url);
     }
     if (!parent) return;
-    // A cover laid out small (a compact view) and then enlarged needs a
-    // bigger size; it never steps down.
-    const observer = new ResizeObserver(([entry]) => {
-      const pixels = Math.ceil(entry.contentRect.width * devicePixelRatio);
+    return observeCoverResize(parent, (boxWidth) => {
+      const pixels = Math.ceil(boxWidth * devicePixelRatio);
       if (pixels <= widest) return;
       widest = pixels;
       const bigger = artworkFor(images, pixels);
@@ -203,8 +235,6 @@ export const Cover = memo(function Cover({
       attempted.current.add(bigger);
       setSourceSoon(element, bigger);
     });
-    observer.observe(parent);
-    return () => observer.disconnect();
   }, [sources]);
   const inner = src ? (
     <>
@@ -269,8 +299,11 @@ export const Cover = memo(function Cover({
 });
 import { Ambience } from "./ambience";
 import { LyricsVisualiser } from "./lyrics-visualiser";
-import { SeasonalEffects } from "./seasonal-effects";
+const SeasonalEffects = lazy(() =>
+  import("./seasonal-effects").then((m) => ({ default: m.SeasonalEffects })),
+);
 import { seasonalSettings, useWinter } from "./new-year";
+import { onWindowShown, windowShown } from "./volume-duck";
 import type { VisualiserFrame } from "./visualiser-frame";
 export { Ambience };
 
@@ -287,7 +320,7 @@ export function MotionVideo({ url }: { url: string }) {
     element.src = url;
     let visible = false;
     const update = () => {
-      if (visible && !document.hidden) void element.play().catch(() => {});
+      if (visible && windowShown()) void element.play().catch(() => {});
       else element.pause();
     };
     const observer = new IntersectionObserver((entries) => {
@@ -295,10 +328,10 @@ export function MotionVideo({ url }: { url: string }) {
       update();
     });
     observer.observe(element);
-    document.addEventListener("visibilitychange", update);
+    const stopShown = onWindowShown(update);
     return () => {
       observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
+      stopShown();
       element.pause();
       element.removeAttribute("src");
       element.load();
@@ -335,28 +368,110 @@ export const Marquee = memo(function Marquee({
     content = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(0);
   useLayoutEffect(() => {
-    const update = () =>
+    const update = () => {
+      const el = box.current;
+      if (!el || el.closest(".workspace[data-sliding]")) return;
       setOverflow(
-        Math.max(
-          0,
-          (content.current?.scrollWidth ?? 0) - (box.current?.clientWidth ?? 0),
-        ),
+        Math.max(0, (content.current?.scrollWidth ?? 0) - el.clientWidth),
       );
+    };
     update();
     const observer = new ResizeObserver(update);
     if (box.current) observer.observe(box.current);
     if (content.current) observer.observe(content.current);
-    return () => observer.disconnect();
+    window.addEventListener(SLIDE_END, update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener(SLIDE_END, update);
+    };
   }, [text]);
+  const scrolling = overflow > 2 && !reduceMotion;
+  const durationSec = Math.max(20, (overflow * 2) / 14 + 10);
+  useEffect(() => {
+    const el = box.current;
+    if (!scrolling || !el) return;
+    let visible = true;
+    let paused = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ms = durationSec * 1000;
+    const phases: [number, "" | "both" | "left"][] = [
+      [0, ""],
+      [0.12 * ms, "both"],
+      [0.45 * ms, "left"],
+      [0.58 * ms, "both"],
+      [0.97 * ms, ""],
+    ];
+    let cycleStart = performance.now();
+    let elapsedAtPause = 0;
+    const applyEdge = (edge: "" | "both" | "left") => {
+      if (edge) el.dataset.marqueeEdge = edge;
+      else delete el.dataset.marqueeEdge;
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      if (paused || !visible || !windowShown()) return;
+      const elapsed = (performance.now() - cycleStart) % ms;
+      let currentEdge: "" | "both" | "left" = "";
+      let nextDelay = ms - elapsed;
+      for (let i = 0; i < phases.length; i++) {
+        if (elapsed >= phases[i][0]) currentEdge = phases[i][1];
+        else {
+          nextDelay = phases[i][0] - elapsed;
+          break;
+        }
+      }
+      applyEdge(currentEdge);
+      timer = setTimeout(schedule, Math.max(16, nextDelay));
+    };
+    const syncPause = () => {
+      const nextPaused =
+        !visible ||
+        !windowShown() ||
+        el.matches(":hover") ||
+        el.matches(":focus-within");
+      el.toggleAttribute("data-marquee-paused", !visible);
+      if (nextPaused === paused) return;
+      if (nextPaused) {
+        elapsedAtPause = (performance.now() - cycleStart) % ms;
+        clearTimeout(timer);
+      } else {
+        cycleStart = performance.now() - elapsedAtPause;
+      }
+      paused = nextPaused;
+      if (!paused) schedule();
+    };
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries.at(-1)?.isIntersecting ?? false;
+      syncPause();
+    });
+    observer.observe(el);
+    const stopShown = onWindowShown(syncPause);
+    el.addEventListener("pointerenter", syncPause);
+    el.addEventListener("pointerleave", syncPause);
+    el.addEventListener("focusin", syncPause);
+    el.addEventListener("focusout", syncPause);
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      stopShown();
+      el.removeEventListener("pointerenter", syncPause);
+      el.removeEventListener("pointerleave", syncPause);
+      el.removeEventListener("focusin", syncPause);
+      el.removeEventListener("focusout", syncPause);
+      delete el.dataset.marqueeEdge;
+      el.removeAttribute("data-marquee-paused");
+    };
+  }, [scrolling, durationSec, text]);
   return (
     <div
-      className={`marquee ${overflow > 2 && !reduceMotion ? "scrolling" : ""} ${className}`}
+      className={`marquee ${scrolling ? "scrolling" : ""} ${className}`}
       ref={box}
       title={overflow > 2 ? text : undefined}
       style={
         {
           "--travel": `${overflow}px`,
-          "--duration": `${Math.max(20, (overflow * 2) / 14 + 10)}s`,
+          "--duration": `${durationSec}s`,
         } as CSSProperties
       }
     >
@@ -619,16 +734,53 @@ export function usePlaybackClock(
     (state.local_device_name
       ? isThisComputer(state, state.playback.device)
       : true) || state.playback.device.id === "ytm";
+  const rate = native ? (state.playback_rate ?? 1) : 1;
   const now = performance.now();
+  const live = livePosition();
+  const useLive =
+    !!live &&
+    live.uri === state.playback.item?.uri &&
+    live.observed_at > state.observed_at;
+  const observedPlayback = useLive
+    ? { ...state.playback, progress_ms: live.position_ms }
+    : state.playback;
+  const observedAt = useLive ? live.observed_at : state.observed_at;
   clock.observe(
-    state.playback,
-    state.observed_at,
+    observedPlayback,
+    observedAt,
     state.clock_revision,
     now,
     Date.now(),
     native,
-    native ? (state.playback_rate ?? 1) : 1,
+    rate,
   );
+  const clockInputs = useRef({
+    playback: state.playback,
+    revision: state.clock_revision,
+    native,
+    rate,
+  });
+  clockInputs.current = {
+    playback: state.playback,
+    revision: state.clock_revision,
+    native,
+    rate,
+  };
+  useEffect(() => {
+    return onLivePosition((pos) => {
+      const inputs = clockInputs.current;
+      if (pos.uri !== inputs.playback.item?.uri) return;
+      clock.observe(
+        { ...inputs.playback, progress_ms: pos.position_ms },
+        pos.observed_at,
+        inputs.revision,
+        performance.now(),
+        Date.now(),
+        inputs.native,
+        inputs.rate,
+      );
+    });
+  }, [clock]);
   useEffect(() => {
     setTime(performance.now());
     if (!state.playback.is_playing) return;
@@ -704,15 +856,25 @@ export function lyricMoments(
   const early = settings.lyrics_early_scroll
     ? (settings.lyrics_early_scroll_ms ?? 200)
     : 0;
+  const gravity = !!settings.space_gravity;
   const marks = new Set<number>();
   for (const line of lyrics.lines) {
     for (const at of [line.start_ms, line.end_ms, vocalEnd(line)]) {
       marks.add(at);
       if (early) marks.add(at - early);
+      if (gravity) marks.add(at - 180);
     }
-    for (const word of line.words) {
-      marks.add(word.start_ms);
-      marks.add(word.end_ms);
+    if (gravity) {
+      for (const word of line.words) {
+        marks.add(word.start_ms);
+        marks.add(word.end_ms);
+      }
+      if (line.reading) {
+        for (const word of line.reading.words) marks.add(word.start_ms);
+      }
+      if (line.translatedLine) {
+        for (const word of line.translatedLine.words) marks.add(word.start_ms);
+      }
     }
   }
   for (const item of vocalGaps(lyrics.lines)) {
@@ -731,7 +893,7 @@ export function lyricMoments(
       if (sorted[middle] <= time) low = middle + 1;
       else high = middle;
     }
-    return `${low}:${Math.floor(time / LYRIC_RENDER_MS)}`;
+    return `${low}:${Math.floor(time / 1000)}`;
   };
 }
 
@@ -788,6 +950,7 @@ export function LyricsDisplay({
   writers = [],
   upNext,
   songStartMs = 0,
+  pinSections = false,
 }: {
   lyrics: Lyrics;
   positionMs: number;
@@ -803,6 +966,8 @@ export function LyricsDisplay({
   writers?: string[];
   /** Sits beside the credits at the end of the lyrics. */
   upNext?: ReactNode;
+  /** Keeps the current section's heading at the top as it scrolls off. */
+  pinSections?: boolean;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
@@ -928,10 +1093,12 @@ export function LyricsDisplay({
   // notes it only when none is known, and a spot the scroll still sits on
   // is kept, or growth read before it is corrected would be taken as rest.
   const noteHeldRest = (container: HTMLElement, settled: boolean) => {
+    if (!holdEnd.current && !container.hasAttribute("data-hold-end")) {
+      heldEnd.current = null;
+      return;
+    }
     const above = container.querySelector(":scope > .lyric-end-credits")
       ?.previousElementSibling as HTMLElement | null | undefined;
-    // Re-checked as the scroll moves: pinned credits left behind by a
-    // scroll back up were drawn over the lines below them.
     if (above) {
       const rest = heldEnd.current;
       const anchored = !!rest && Math.abs(container.scrollTop - rest.top) < 2;
@@ -995,21 +1162,16 @@ export function LyricsDisplay({
       list.unshift({ start: introFrom, end: first.start_ms, after: -1 });
     return new Map(list.map((item) => [item.after, item]));
   }, [lyrics, introFrom]);
-  const found =
-    lyrics.synced && selected === undefined
-      ? vocalGap(lyrics.lines, followPosition)
-      : undefined;
+  const found = useMemo(() => {
+    if (!lyrics.synced || selected !== undefined) return undefined;
+    for (const item of gaps.values()) {
+      if (followPosition >= item.start && followPosition < item.end) return item;
+    }
+    return undefined;
+  }, [gaps, lyrics.synced, selected, followPosition]);
   const intro = gaps.get(-1);
-  const gap =
-    found?.after === -1 ||
-    (!found &&
-      intro &&
-      lyrics.synced &&
-      selected === undefined &&
-      followPosition >= intro.start &&
-      followPosition < intro.end)
-      ? intro
-      : found;
+  const gap = found?.after === -1 ? intro : found;
+  const follows = lyrics.synced && playing && !cueLine ? readTime : undefined;
   const waitingDots = (item: VocalGap) => {
     const visible = gap?.start === item.start;
     return (
@@ -1017,9 +1179,11 @@ export function LyricsDisplay({
         key={item.start}
         ref={visible ? waiting : undefined}
         gap={item}
-        // Song time only matters near the pause; held still elsewhere, a
-        // countdown far off does not render again every frame.
-        time={engine.countdownTime(item.start, item.end, positionMs)}
+        time={
+          visible && follows
+            ? item.start
+            : engine.countdownTime(item.start, item.end, positionMs)
+        }
         readTime={visible ? readTime : undefined}
         playing={playing}
         reduceMotion={settings.reduce_motion}
@@ -1054,8 +1218,14 @@ export function LyricsDisplay({
   const positionJumped = engine.positionJumped(lastPosition.current, lyricTime);
   if (positionJumped) jumped.current = true;
   lastPosition.current = lyricTime;
-  // New springs pick up the animator preset's curves and tuning.
-  const tuning = JSON.stringify(settings.lyrics_animator ?? {});
+  const tuning = useMemo(
+    () => JSON.stringify(settings.lyrics_animator ?? {}),
+    [settings.lyrics_animator],
+  );
+  const hasDuet = useMemo(
+    () => lyrics.lines.some((line) => line.opposite),
+    [lyrics],
+  );
   const appleStyle =
     presetOf(settings.lyrics_animator) === "AppleStyle" &&
     lyrics.synced &&
@@ -1083,9 +1253,9 @@ export function LyricsDisplay({
   useLayoutEffect(() => {
     if (!lyrics.synced) return;
     if (positionJumped || cueLine) animator.current?.reset();
-    animator.current?.update(lyricTime);
-  }, [lyricTime, cueLine, lyrics, settings.reduce_motion]);
-  const follows = lyrics.synced && playing && !cueLine ? readTime : undefined;
+    if (!follows || positionJumped || cueLine)
+      animator.current?.update(lyricTime);
+  }, [lyricTime, follows, positionJumped, cueLine, lyrics, settings.reduce_motion]);
   useLayoutEffect(() => {
     animator.current?.follow(follows);
     return () => animator.current?.follow(undefined);
@@ -1163,6 +1333,7 @@ export function LyricsDisplay({
       scroller.position = container.scrollTop;
     const tick = (time: number) => {
       frame = 0;
+      if (!windowShown()) return;
       if (!frameDue(last, time)) {
         frame = requestAnimationFrame(tick);
         return;
@@ -1176,6 +1347,8 @@ export function LyricsDisplay({
         noteHeldRest(container, true);
       }
     };
+    let fitted = container.clientWidth,
+      aimed = NaN;
     const retarget = () => {
       const stacked = container
         .closest(".lyrics-page")
@@ -1194,10 +1367,10 @@ export function LyricsDisplay({
         settings.lyrics_minimal && !compact && container.closest(".immersive")
           ? 0.4
           : 0.28;
-      container.style.setProperty(
-        "--lead-top",
-        `${engine.leadTop(card, compact, !!stacked, container.clientHeight, opening, focus, lines.current[0]?.offsetHeight ?? 0)}px`,
-      );
+      const leadTopPx = `${engine.leadTop(card, compact, !!stacked, container.clientHeight, opening, focus, lines.current[0]?.offsetHeight ?? 0)}px`;
+      if (container.style.getPropertyValue("--lead-top") !== leadTopPx) {
+        container.style.setProperty("--lead-top", leadTopPx);
+      }
       scroller.target = engine.scrollTarget(
         line.offsetTop,
         line.offsetHeight,
@@ -1304,6 +1477,10 @@ export function LyricsDisplay({
                 onPixelGrid(scroller.target - container.scrollTop),
         ),
       );
+      const rewrapped = container.clientWidth !== fitted;
+      const shift = scroller.target - aimed;
+      fitted = container.clientWidth;
+      aimed = scroller.target;
       if (!following) {
         scroller.velocity = 0;
         restScroll(container);
@@ -1312,8 +1489,17 @@ export function LyricsDisplay({
         );
         return;
       }
+      // Opening a side panel rewraps the lyrics. The current line stays where
+      // it is on screen, and a scroll already under way carries on from there.
+      if (rewrapped && frame) {
+        scroller.position += shift;
+        scroller.shiftGlide(shift);
+        presentScroll(container, scroller.position);
+        return;
+      }
       if (
         reworded ||
+        rewrapped ||
         !placed.current ||
         (compact && settings.lyrics_compact_snap && jumped.current) ||
         performance.now() - placedAt.current < 400
@@ -1404,6 +1590,7 @@ export function LyricsDisplay({
   }, [positionMs, following]);
   useEffect(() => {
     if (following || !lyrics.synced) return;
+    if (performance.now() - browsedAt.current < 750) return;
     const container = scroll.current,
       line = lines.current[primary];
     if (!container || !line) return;
@@ -1430,25 +1617,48 @@ export function LyricsDisplay({
     () => (singerColours ? resolveSongVoices(lyrics.lines) : undefined),
     [lyrics, singerColours],
   );
-  // Like Lyssna Lyrics: a singer's tint holds while the line is sung, then
-  // fades linearly on song time, so pausing mid-fade freezes it.
   const voiceFades = !!songVoices && lyrics.synced && !settings.reduce_motion;
   const voiceFadeClock = playing && !cueLine ? readTime : undefined;
+  const voicedLines = useMemo(() => {
+    if (!songVoices) return [];
+    const list: { index: number; end: number }[] = [];
+    for (let index = 0; index < lyrics.lines.length; index++) {
+      if (songVoices[index]?.lineRgb) {
+        list.push({ index, end: song.vocalEnd(index) });
+      }
+    }
+    return list;
+  }, [lyrics, songVoices, song]);
   useLayoutEffect(() => {
-    if (!voiceFades) return;
+    if (!voiceFades || !voicedLines.length) return;
     const painted = new Set<HTMLElement>();
+    const mains = new Map<number, HTMLElement>();
     let frame = 0;
-    const paint = () => {
+    let last = 0;
+    const paint = (now = performance.now()) => {
+      frame = 0;
+      if (!windowShown()) return;
+      if (voiceFadeClock && !frameDue(last, now)) {
+        frame = requestAnimationFrame(paint);
+        return;
+      }
+      last = now;
       const time = voiceFadeClock?.() ?? lyricTime;
       let pending = false;
       const seen = new Set<HTMLElement>();
-      lyrics.lines.forEach((_, index) => {
-        if (!songVoices?.[index]?.lineRgb) return;
-        const since = time - song.vocalEnd(index);
-        if (since < 0 || since >= VOICE_FADE_MS) return;
-        const main =
-          lines.current[index]?.querySelector<HTMLElement>(".lyric-main");
-        if (!main) return;
+      for (let i = 0; i < voicedLines.length; i++) {
+        const { index, end } = voicedLines[i];
+        const since = time - end;
+        if (since < 0 || since >= VOICE_FADE_MS) continue;
+        let main = mains.get(index);
+        if (!main || !main.isConnected) {
+          const found = lines.current[index]?.querySelector<HTMLElement>(
+            ".lyric-main",
+          );
+          if (!found) continue;
+          mains.set(index, found);
+          main = found;
+        }
         pending = true;
         seen.add(main);
         painted.add(main);
@@ -1456,20 +1666,25 @@ export function LyricsDisplay({
           "--voice-presence",
           (1 - since / VOICE_FADE_MS).toFixed(4),
         );
-      });
+      }
       for (const main of painted) {
         if (seen.has(main)) continue;
         main.style.removeProperty("--voice-presence");
         painted.delete(main);
       }
-      frame = pending && voiceFadeClock ? requestAnimationFrame(paint) : 0;
+      if (pending && voiceFadeClock) frame = requestAnimationFrame(paint);
     };
+    const wake = () => {
+      if (windowShown() && !frame) paint();
+    };
+    const stopShown = onWindowShown(wake);
     paint();
     return () => {
+      stopShown();
       cancelAnimationFrame(frame);
       for (const main of painted) main.style.removeProperty("--voice-presence");
     };
-  }, [voiceFades, voiceFadeClock, lyricTime, lyrics, songVoices]);
+  }, [voiceFades, voiceFadeClock, lyricTime, voicedLines]);
   const scrollingWriters = useRef<HTMLDivElement>(null);
   const writersScroll = footerMode === "no_writers" && writerNames.length > 0;
   useLayoutEffect(() => {
@@ -1504,10 +1719,56 @@ export function LyricsDisplay({
   ]);
   const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
+  const pinnedLayer = useRef<HTMLDivElement>(null);
+  const sungSection = useRef(-1);
+  // The dots before a new section already count as part of it.
+  const reached =
+    gap && lyrics.lines[gap.after + 1]?.section
+      ? Math.max(primary, gap.after + 1)
+      : primary;
+  // A section lasts until its own vocals end, even as the next one starts.
+  const unfinished = cueLine
+    ? -1
+    : lyrics.lines.findIndex(
+        (line, index) =>
+          index < reached &&
+          line.start_ms <= lyricTime &&
+          lyricTime < song.vocalEnd(index),
+      );
+  const sungLine = unfinished < 0 ? reached : unfinished;
+  sungSection.current = lyrics.synced
+    ? lyrics.lines.slice(0, sungLine + 1).filter((line) => line.section).length -
+      1
+    : -1;
+  const drawPinned = useCallback(() => {
+    if (scroll.current && pinnedLayer.current)
+      drawPinnedHeadings(
+        scroll.current,
+        pinnedLayer.current,
+        sungSection.current,
+      );
+  }, []);
+  const pinned = pinSections && showSections;
+  // After every render: new words, pauses and settings all move the rows.
+  useLayoutEffect(drawPinned);
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    if (!pinned || !container) return;
+    const observer = new ResizeObserver(drawPinned);
+    observer.observe(container);
+    for (const copy of pinnedLayer.current?.children ?? [])
+      observer.observe(copy);
+    return () => {
+      observer.disconnect();
+      container.style.removeProperty("--section-room");
+      for (const row of container.querySelectorAll("[data-pinned]"))
+        row.removeAttribute("data-pinned");
+    };
+  }, [pinned, lyrics, drawPinned]);
   if (lyrics.instrumental) return null;
   return (
     <div
-      className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${flipDuet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${lyrics.lines.some((line) => line.opposite) ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(flipDuet || !!settings.lyrics_right_align) ? "credits-right" : ""}`}
+      className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${flipDuet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${hasDuet ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(flipDuet || !!settings.lyrics_right_align) ? "credits-right" : ""}`}
       data-following={following}
       data-rainbow-lyrics={rainbowMode(rainbow, settings.reduce_motion)}
       data-apple-style={appleStyle || undefined}
@@ -1541,6 +1802,7 @@ export function LyricsDisplay({
             node.scrollTop + node.clientHeight >= node.scrollHeight - 24,
           );
           noteHeldRest(node, false);
+          drawPinned();
           if (!following)
             setReturnDirection(
               node.scrollTop > scroller.target ? "up" : "down",
@@ -1609,12 +1871,16 @@ export function LyricsDisplay({
                 // even after the next line takes over, so the pen finishes
                 // at the singing's pace; then it keeps all its ink. Lines
                 // not being sung hold still, so they skip rendering.
-                time={song.highlighterTime(
-                  index,
-                  highlighter,
-                  playing,
-                  lyricTime,
-                )}
+                time={
+                  playing && follows && highlighter
+                    ? line.start_ms
+                    : song.highlighterTime(
+                        index,
+                        highlighter,
+                        playing,
+                        lyricTime,
+                      )
+                }
                 readTime={highlighter ? follows : undefined}
                 translation={translationMode(settings) === "inline"}
               />
@@ -1640,6 +1906,25 @@ export function LyricsDisplay({
           <div ref={endSpace} className="lyric-end-space" aria-hidden="true" />
         )}
       </div>
+      {pinned && (
+        <div
+          ref={pinnedLayer}
+          className="lyric-pinned-sections"
+          aria-hidden="true"
+        >
+          {lyrics.lines.map(
+            (line, index) =>
+              line.section && (
+                <SectionHeading
+                  key={`${line.start_ms}-${index}`}
+                  line={line}
+                  blur={0}
+                  voices={songVoices?.[index]?.headingVoices}
+                />
+              ),
+          )}
+        </div>
+      )}
       {!compact && (
         <OverlayScrollbar
           scroll={scroll}
@@ -2075,12 +2360,18 @@ const LyricRow = memo(function LyricRow({
   readTime?: () => number;
   translation?: boolean;
 }) {
+  const sharedLine =
+    !!voiceRgb &&
+    !highlighter &&
+    line.words.some(
+      (word) => (wordVoiceRgb(word, voiceRgbs) ?? voiceRgb) !== voiceRgb,
+    );
   return (
     <button
       ref={action.ref}
       data-line-start={line.start_ms}
       data-line-end={line.end_ms}
-      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${voiceRgb && voiceTail ? "voice-tail" : ""} ${past ? "past" : ""}`}
+      className={`lyric-line ${playing ? "active" : ""} ${line.background ? "background-vocal" : ""} ${line.opposite ? "opposite" : ""} ${line.sung_by ? `sung-${line.sung_by}` : ""} ${voiceRgb ? "has-voice" : ""} ${sharedLine ? "shared-line" : ""} ${voiceRgb && voiceTail ? "voice-tail" : ""} ${past ? "past" : ""}`}
       style={
         {
           "--blur": `${blur}px`,
@@ -2545,7 +2836,14 @@ function creditsInView(container: HTMLElement, above: HTMLElement) {
 const subpixelHolds = new WeakMap<HTMLElement, Animation>();
 // Firefox does not fold an enclosing iframe's CSS zoom into devicePixelRatio,
 // while WebRender still snaps the scrolled layer to screen pixels.
+let cachedZoomScale: number | null = null;
+if (typeof window !== "undefined") {
+  window.addEventListener("resize", () => {
+    cachedZoomScale = null;
+  });
+}
 function zoomedScrollScale() {
+  if (cachedZoomScale !== null) return cachedZoomScale;
   const dpr = window.devicePixelRatio || 1;
   try {
     const frame = window.frameElement;
@@ -2557,10 +2855,10 @@ function zoomedScrollScale() {
         Math.abs(zoom - 1) > 0.001 &&
         Math.abs(dpr - parentDpr) < 0.01
       )
-        return dpr * zoom;
+        return (cachedZoomScale = dpr * zoom);
     }
   } catch {}
-  return 0;
+  return (cachedZoomScale = 0);
 }
 const scrollScale = () => zoomedScrollScale() || window.devicePixelRatio || 1;
 const devicePixel = () => 1 / scrollScale();
@@ -2830,13 +3128,8 @@ function SongLyricsPage({
   const offset = lyricOffset(state.settings, state.playback.item?.uri);
   const durationMs = state.playback.item?.duration_ms ?? 0;
   const seekStepMs = Math.min(250, Math.max(50, durationMs / 1500));
-  // Space Gravity moves with song time on every frame; plain lyrics render
-  // as lines and words change and their animator moves words in between.
   const moments = useMemo(
-    () =>
-      state.settings.space_gravity
-        ? undefined
-        : lyricMoments(state.lyrics, state.settings),
+    () => lyricMoments(state.lyrics, state.settings),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       state.lyrics,
@@ -3248,8 +3541,7 @@ function SongLyricsPage({
       onKeyDownCapture={wakeTools}
       onMouseLeave={sleepTools}
     >
-      {(!immersive || canvas || narrow || state.settings.lyrics_hide_artwork) &&
-        children}
+      {children}
       {(background === "animated" || background === "static") && (
         <Ambience
           track={track}
@@ -3282,17 +3574,19 @@ function SongLyricsPage({
       )}
       {track &&
         (seasonal.snowfall || seasonal.countdown || seasonal.fireworks) && (
-          <SeasonalEffects
-            snowfall={winter}
-            settings={seasonal}
-            trackKey={track.uri}
-            playing={state.playback.is_playing}
-            lines={state.lyrics?.lines}
-            read={readTime}
-            playerVolume={readPlayerVolume}
-            onVolume={(volume) => onPlayer({ command: "volume", volume })}
-            elsewhere={playingElsewhere(state)}
-          />
+          <Suspense fallback={null}>
+            <SeasonalEffects
+              snowfall={winter}
+              settings={seasonal}
+              trackKey={track.uri}
+              playing={state.playback.is_playing}
+              lines={state.lyrics?.lines}
+              read={readTime}
+              playerVolume={readPlayerVolume}
+              onVolume={(volume) => onPlayer({ command: "volume", volume })}
+              elsewhere={playingElsewhere(state)}
+            />
+          </Suspense>
         )}
       {state.settings.lyrics_visualiser && (
         <LyricsVisualiser
@@ -3333,10 +3627,6 @@ function SongLyricsPage({
                   motion={motion}
                   onClick={() => onAlbum(track.album)}
                 />
-                {immersive &&
-                  !narrow &&
-                  !state.settings.lyrics_hide_artwork &&
-                  children}
                 {!narrow &&
                   !state.settings.lyrics_hide_artwork &&
                   fullscreenControls}
@@ -3397,7 +3687,8 @@ function SongLyricsPage({
           </div>
           <div className="lyrics-body">
             {lyrics && gravity ? (
-              <SpaceGravityLyrics
+              <Suspense fallback={null}>
+                <SpaceGravityLyrics
                 lyrics={lyrics}
                 time={current}
                 readTime={wait ? undefined : readTime}
@@ -3446,6 +3737,7 @@ function SongLyricsPage({
                   </>
                 }
               />
+              </Suspense>
             ) : lyrics ? (
               <LyricsDisplay
                 lyrics={lyrics}
@@ -3459,6 +3751,7 @@ function SongLyricsPage({
                   state.playback.item?.uri,
                 )}
                 upNext={upNextCard}
+                pinSections
                 onSeek={(ms) =>
                   onPlayer({
                     command: "seek",
@@ -3820,7 +4113,7 @@ function CanvasArtwork({
     if (!element || !src) return;
     let visible = true;
     const update = () => {
-      if (playing && visible && !document.hidden && !reduceMotion)
+      if (playing && visible && windowShown() && !reduceMotion)
         void element.play().catch(() => {});
       else element.pause();
     };
@@ -3831,11 +4124,11 @@ function CanvasArtwork({
       update();
     });
     observer.observe(element);
-    document.addEventListener("visibilitychange", update);
+    const stopShown = onWindowShown(update);
     update();
     return () => {
       observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
+      stopShown();
       element.pause();
     };
   }, [src, playing, reduceMotion]);
@@ -4464,7 +4757,7 @@ export function QueuePanel({
       () => wake((count) => count + 1),
       1600,
     );
-  });
+  }, [early, track?.uri, raw, state.details.queued, held]);
   useEffect(() => () => clearTimeout(holdTimer.current), []);
   // Rows are keyed by song and repeat count, so the next song keeps its key
   // when it becomes Now playing and can slide up into that slot.

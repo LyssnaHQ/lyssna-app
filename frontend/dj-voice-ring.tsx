@@ -1,54 +1,67 @@
 import { useEffect, useRef } from "react";
+import { frameDue } from "./frame-cap";
 import { listenToLevels } from "./level-bars";
+import { onWindowShown, windowShown } from "./volume-duck";
 
 const POINTS = 120;
 const RADIUS = 26;
 const CENTRE = { x: 50, y: 50 };
-// Spotify's DJ only moves the ring's upper right, at about 1:30 on a clock
-// face (SVG angles run clockwise from 3 o'clock).
 const FOCUS = -Math.PI / 4;
-// Frames each blue copy trails the green ring by, nearest first.
-const ECHO_LAGS = [5, 10];
+const ECHO_LAG_MS = [83, 167];
+const MAX_HISTORY_MS = 220;
 
-/** How much of the voice reaches each part of the ring: all of it at the
- *  upper right, fading to none by the left and bottom. */
-function reach(angle: number) {
+const ANGLES = new Float32Array(POINTS + 1);
+const COS = new Float32Array(POINTS + 1);
+const SIN = new Float32Array(POINTS + 1);
+const REACH = new Float32Array(POINTS + 1);
+for (let index = 0; index <= POINTS; index++) {
+  const angle = (index / POINTS) * Math.PI * 2;
+  ANGLES[index] = angle;
+  COS[index] = Math.cos(angle);
+  SIN[index] = Math.sin(angle);
   const facing = Math.cos(angle - FOCUS);
-  return facing > 0 ? facing ** 2.5 : 0;
+  REACH[index] = facing > 0 ? facing ** 2.5 : 0;
 }
 
-function outline(radius: (angle: number) => number) {
+function buildPath(radii: Float32Array) {
   let path = "";
   for (let index = 0; index <= POINTS; index++) {
-    const angle = (index / POINTS) * Math.PI * 2;
-    const r = radius(angle);
-    const x = CENTRE.x + r * Math.cos(angle);
-    const y = CENTRE.y + r * Math.sin(angle);
+    const r = radii[index];
+    const x = CENTRE.x + r * COS[index];
+    const y = CENTRE.y + r * SIN[index];
     path += `${index ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`;
   }
   return `${path}Z`;
 }
 
-/** The ring's radius at each angle for a voice level and moment: the upper
- *  right swells into a soft corner with a pinch that drifts along it. */
-function shape(level: number, time: number, spread = 0) {
+function fillRadii(
+  out: Float32Array,
+  level: number,
+  time: number,
+  spread: number,
+  floor?: Float32Array,
+) {
   const pinchAt = FOCUS - 0.3 + Math.sin(time * 0.9) * 0.2;
   const swell = 0.2 + Math.sin(time * 1.7) * 0.04;
-  return (angle: number) => {
-    const fromPinch = Math.atan2(
-      Math.sin(angle - pinchAt),
-      Math.cos(angle - pinchAt),
-    );
-    const pinch = Math.exp(-((fromPinch / 0.28) ** 2));
-    return (
-      RADIUS *
-      (1 +
-        level * reach(angle) * (swell + spread - pinch * (swell * 0.7 + 0.04)))
-    );
-  };
+  const pinchStrength = swell * 0.7 + 0.04;
+  for (let index = 0; index <= POINTS; index++) {
+    const reach = REACH[index];
+    let r = RADIUS;
+    if (reach > 0 && level > 0) {
+      let diff = ANGLES[index] - pinchAt;
+      if (diff > Math.PI) diff -= Math.PI * 2;
+      else if (diff < -Math.PI) diff += Math.PI * 2;
+      const pinch = Math.exp(-((diff / 0.28) ** 2));
+      r = RADIUS * (1 + level * reach * (swell + spread - pinch * pinchStrength));
+    }
+    out[index] = floor ? Math.max(r, floor[index]) : r;
+  }
 }
 
-const ROUND = outline(() => RADIUS);
+const ROUND = (() => {
+  const flat = new Float32Array(POINTS + 1).fill(RADIUS);
+  return buildPath(flat);
+})();
 
 /** The DJ ring: a still green circle whose upper right bends with the DJ's
  *  voice, two blue copies trailing behind the bend. */
@@ -61,45 +74,100 @@ export function DJVoiceRing({ live }: { live: boolean }) {
     if (!live) return;
     let target = 0;
     let peak = 0.4;
-    const stop = listenToLevels(([low, mid, high]) => {
-      const voice = low * 0.25 + mid * 0.55 + high * 0.2;
-      // Voices vary in loudness; follow this one's recent peak.
-      peak = Math.max(voice, peak * 0.996, 0.4);
-      target = Math.min(1, Math.max(0, (voice / peak - 0.3) / 0.7));
-    });
     let level = 0;
     let time = 0;
     let last = performance.now();
-    const history: { level: number; time: number }[] = [];
-    let frame = requestAnimationFrame(function draw(now) {
-      const step = Math.min(0.05, (now - last) / 1000);
+    let drawnAt = 0;
+    let wasSilent = true;
+    const history: { at: number; level: number; time: number }[] = [];
+    const currentRadii = new Float32Array(POINTS + 1);
+    const echoRadii = new Float32Array(POINTS + 1);
+    let stopLevels: (() => void) | undefined;
+    let frame = 0;
+
+    const sampleAt = (at: number) => {
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].at <= at) return history[i];
+      }
+      return history[0] ?? { at, level, time };
+    };
+
+    const draw = (now: number) => {
+      frame = 0;
+      if (!windowShown()) return;
+      if (!frameDue(drawnAt, now)) {
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+      const step = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
-      level += (target - level) * (target > level ? 0.35 : 0.1);
+      drawnAt = now;
+      const alpha =
+        target > level ? 1 - 0.65 ** (step * 60) : 1 - 0.9 ** (step * 60);
+      level += (target - level) * alpha;
+      if (level < 0.0005 && target < 0.0005) level = 0;
       time += step * (0.8 + level * 1.6);
-      history.unshift({ level, time });
-      history.length = Math.min(history.length, ECHO_LAGS.at(-1)! + 1);
-      const current = shape(level, time);
-      ring.current?.setAttribute("d", outline(current));
-      // A copy never dips inside the green ring, or it would show through
-      // the ring's hole while the voice rises.
-      ECHO_LAGS.forEach((lag, index) => {
-        const past = history[Math.min(lag, history.length - 1)];
-        const then = shape(past.level, past.time, 0.1 * (index + 1));
-        echoes.current[index]?.setAttribute(
-          "d",
-          outline((angle) => Math.max(then(angle), current(angle))),
+      history.push({ at: now, level, time });
+      while (history.length > 2 && now - history[1].at > MAX_HISTORY_MS) {
+        history.shift();
+      }
+      const maxLevel = history.reduce((m, h) => Math.max(m, h.level), level);
+      if (maxLevel < 0.001) {
+        if (!wasSilent) {
+          wasSilent = true;
+          ring.current?.setAttribute("d", ROUND);
+          for (const echo of echoes.current) echo?.setAttribute("d", ROUND);
+        }
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+      wasSilent = false;
+      fillRadii(currentRadii, level, time, 0);
+      ring.current?.setAttribute("d", buildPath(currentRadii));
+      ECHO_LAG_MS.forEach((lagMs, index) => {
+        const past = sampleAt(now - lagMs);
+        fillRadii(
+          echoRadii,
+          past.level,
+          past.time,
+          0.1 * (index + 1),
+          currentRadii,
         );
+        echoes.current[index]?.setAttribute("d", buildPath(echoRadii));
       });
       frame = requestAnimationFrame(draw);
-    });
+    };
+
+    const sync = () => {
+      if (windowShown()) {
+        if (!stopLevels) {
+          stopLevels = listenToLevels(([low, mid, high]) => {
+            const voice = low * 0.25 + mid * 0.55 + high * 0.2;
+            peak = Math.max(voice, peak * 0.996, 0.4);
+            target = Math.min(1, Math.max(0, (voice / peak - 0.3) / 0.7));
+          });
+        }
+        last = performance.now();
+        if (!frame) frame = requestAnimationFrame(draw);
+      } else {
+        stopLevels?.();
+        stopLevels = undefined;
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+
+    const stopShown = onWindowShown(sync);
+    sync();
     return () => {
-      stop();
+      stopLevels?.();
       cancelAnimationFrame(frame);
+      stopShown();
     };
   }, [live]);
   return (
     <svg className="dj-voice-ring" viewBox="10 10 80 80" aria-hidden="true">
-      {ECHO_LAGS.map((lag, index) => (
+      {ECHO_LAG_MS.map((lag, index) => (
         <path
           key={lag}
           ref={(path) => {
