@@ -51,6 +51,7 @@ pub(crate) fn text(value: &Value) -> String {
 pub(crate) fn images(data: &Value) -> Vec<Artwork> {
     let paths = [
         "/coverArt/sources",
+        "/albumOfTrack/coverArt/sources",
         "/images/items/0/sources",
         "/visuals/avatarImage/sources",
         "/visualIdentityTrait/squareCoverImage/image/data/sources",
@@ -216,6 +217,21 @@ mod tests {
             page.sections[0].items[0].images[0].url,
             "https://i.scdn.co/image/cover"
         );
+    }
+    #[test]
+    fn a_new_music_video_shows_its_picture() {
+        let value = json!({"content": {"data": {
+            "__typename": "Track",
+            "uri": "spotify:track:0123456789abcdefghijkl",
+            "name": "Jiufen: Lanterns in the Mist",
+            "artists": {"items": [{"profile": {"name": "Camellia"}}]},
+            "albumOfTrack": {"coverArt": {"sources": [
+                {"url": "https://i.scdn.co/image/video", "width": 1280, "height": 720}
+            ]}}
+        }}});
+        let mut items = Vec::new();
+        cards(&value, 0, &mut items);
+        assert_eq!(items[0].images[0].url, "https://i.scdn.co/image/video");
     }
     #[test]
     fn parses_account_mix_and_recent_entity_without_unrelated_media() {
