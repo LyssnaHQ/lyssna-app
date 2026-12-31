@@ -137,7 +137,6 @@ librespot-playback = { path = "vendor/librespot-playback" }
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
 incremental = false
 strip = true
 
