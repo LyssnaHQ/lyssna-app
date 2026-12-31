@@ -11,7 +11,7 @@ type Item = ReturnType<typeof song>;
 const idOf = (item: Item) => item.playlistPanelVideoRenderer.videoId;
 
 /** Runs the script over a page with YouTube Music's store and queue. */
-function page(ids: string[], videoDetails?: object) {
+function page(ids: string[], videoDetails?: object, microformat?: object, fetch?: unknown) {
   const posts: any[] = [];
   const listeners: (() => void)[] = [];
   const requests: any[] = [];
@@ -53,7 +53,7 @@ function page(ids: string[], videoDetails?: object) {
   };
   const player = {
     playerApi: {
-      getPlayerResponse: () => (videoDetails ? { videoDetails } : null),
+      getPlayerResponse: () => (videoDetails ? { videoDetails, microformat } : null),
       addEventListener: (name: string, listener: (event: unknown) => void) =>
         playerEvents.set(name, listener),
     },
@@ -99,6 +99,8 @@ function page(ids: string[], videoDetails?: object) {
     setTimeout,
     clearTimeout,
     console,
+    fetch,
+    structuredClone,
   });
   vi.advanceTimersByTime(300);
   return {
@@ -106,6 +108,11 @@ function page(ids: string[], videoDetails?: object) {
     update,
     playerEvent: (name: string, event: unknown) => playerEvents.get(name)?.(event),
     requests,
+    rpc: async (method: string, params: object) => {
+      window.__LYSSNA_YTM_RECEIVE__({ type: "rpcRequest", id: "1", method, params });
+      await vi.advanceTimersByTimeAsync(1);
+      return posts.filter((post) => post.type === "rpcResponse").at(-1);
+    },
     send: async (command: string, ...args: unknown[]) => {
       window.__LYSSNA_YTM_RECEIVE__({ type: "command", command, args });
       await vi.advanceTimersByTimeAsync(1);
@@ -264,5 +271,48 @@ describe("YouTube Music's artists", () => {
     const { details } = ytm.posts.filter((post) => post.type === "videoDetails").at(-1);
     expect(details.author).toBe("Shakira");
     expect(details.artists.map((one: any) => one.name)).toEqual(["Shakira", "Disney"]);
+  });
+});
+
+describe("a YouTube Music song's release date", () => {
+  const microformat = {
+    microformatDataRenderer: {
+      description: "Shakira & Disney",
+      publishDate: "2018-10-26T01:56:12-07:00",
+    },
+  };
+  const details = (type: string) => ({
+    videoId: "a",
+    title: "Try Everything",
+    author: "Shakira",
+    musicVideoType: `MUSIC_VIDEO_TYPE_${type}`,
+  });
+  const reported = async (type: string) => {
+    vi.useFakeTimers();
+    const ytm = page(["a"], details(type), microformat);
+    await vi.advanceTimersByTimeAsync(2000);
+    return ytm.posts.filter((post) => post.type === "videoDetails").at(-1).details.releaseDate;
+  };
+
+  it("isn't taken from the day YouTube published the song", async () => {
+    expect(await reported("ATV")).toBeNull();
+    expect(await reported("OMV")).toBe("2018-10-26");
+  });
+
+  it("comes from YouTube's own description", async () => {
+    vi.useFakeTimers();
+    const description =
+      "Provided to YouTube by Universal Music Group\n\nReleased on: 2016-02-12\n\nProducer: StarGate";
+    const fetch = vi.fn(async (_url: string, _init: any) => ({
+      ok: true,
+      json: async () => ({ videoDetails: { shortDescription: description } }),
+    }));
+    const ytm = page(["a"], details("ATV"), microformat, fetch);
+    await vi.advanceTimersByTimeAsync(2000);
+    const { data } = await ytm.rpc("getTrackMeta", { videoId: "a" });
+    expect(data.description).toBe(description);
+    const [, request] = fetch.mock.calls[0];
+    expect(request.credentials).toBe("omit");
+    expect(JSON.parse(request.body).context.client).toMatchObject({ clientName: "WEB", hl: "en" });
   });
 });

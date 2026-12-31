@@ -1206,7 +1206,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     {
                         continue;
                     }
-                    let track = crate::providers::ytm::innertube::video_details_to_track(&details);
+                    let mut track =
+                        crate::providers::ytm::innertube::video_details_to_track(&details);
                     let mut recent_record: Option<(Track, Option<String>)> = None;
                     if let Ok(mut snapshot) = inner.snapshot.lock() {
                         let changed = snapshot
@@ -1214,6 +1215,14 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             .item
                             .as_ref()
                             .is_none_or(|prev| prev.uri != track.uri);
+                        // The date is looked up once a song starts, and later reports
+                        // of the same song still lack it.
+                        if !changed
+                            && track.album.release_date.is_empty()
+                            && let Some(prev) = snapshot.playback.item.as_ref()
+                        {
+                            track.album.release_date = prev.album.release_date.clone();
+                        }
                         snapshot.playback.item = Some(track.clone());
                         snapshot.playback.device = Device {
                             id: Some("ytm".into()),

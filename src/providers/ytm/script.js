@@ -720,6 +720,7 @@
         client: {
           clientName: params.clientOverride.clientName,
           clientVersion: params.clientOverride.clientVersion || "7.12.5",
+          ...(params.clientOverride.hl ? { hl: params.clientOverride.hl } : {}),
         },
       };
     } else if (!body.context && baseContext) {
@@ -1312,12 +1313,25 @@
           }
           const vd = resp?.videoDetails || {};
           const mf = resp?.microformat?.microformatDataRenderer || {};
+          let description = String(mf.description || vd.shortDescription || "");
+          // YouTube Music describes a song by its artists alone. YouTube's own
+          // page has the label, credits and release date.
+          if (vd.musicVideoType === "MUSIC_VIDEO_TYPE_ATV" && !/^Released on:/im.test(description)) {
+            try {
+              const web = await callInnerTube({
+                endpoint: "/youtubei/v1/player",
+                body: { videoId: requestedVideoId },
+                clientOverride: { clientName: "WEB", clientVersion: "2.20250401.01.00", hl: "en" },
+              });
+              description = String(web?.videoDetails?.shortDescription || description);
+            } catch (_err) {}
+          }
           data = {
             videoId: requestedVideoId,
             title: String(vd.title || ""),
             author: String(vd.author || ""),
             channelId: vd.channelId ? String(vd.channelId) : null,
-            description: String(mf.description || vd.shortDescription || ""),
+            description,
             publishDate: mf.publishDate ? String(mf.publishDate) : null,
           };
           break;
@@ -1582,9 +1596,12 @@
         );
         const releasedMatch = desc.match(/^Released on:\s*(\d{4}(?:-\d{2}-\d{2})?)/im);
         const pubDate = String(response.microformat?.microformatDataRenderer?.publishDate || "").slice(0, 10);
+        // A song's publish date is when YouTube got it, not its release. Without
+        // the release date here, the host asks getTrackMeta for it.
+        const isSong = vd.musicVideoType === "MUSIC_VIDEO_TYPE_ATV";
         const releaseDate =
           (releasedMatch && releasedMatch[1]) ||
-          (/^\d{4}/.test(pubDate) ? pubDate : null);
+          (!isSong && /^\d{4}/.test(pubDate) ? pubDate : null);
         postToHost({
           type: "videoDetails",
           details: {
