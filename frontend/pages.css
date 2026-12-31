@@ -344,16 +344,24 @@
   height: 40px;
   border-radius: 4px;
 }
+/* Metropolis draws capitals above the middle of their line. */
+.track-cell > div:last-child {
+  padding-top: 2px;
+}
+/* Fixed line heights: a fallback font (Japanese, Korean, Arabic) would
+   otherwise stretch its line and move the text. */
 .track-name {
   font-size: 16px;
+  line-height: 20px;
   color: light-dark(#000, #fff);
 }
 .track-row.playing .track-name {
   color: var(--spotify-green);
 }
 .track-artists {
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 14px;
+  line-height: 20px;
   color: var(--text-subdued);
 }
 .track-row:is(:hover, .selected) .track-artists,

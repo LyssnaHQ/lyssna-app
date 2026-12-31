@@ -7391,6 +7391,59 @@ test("stacked lyrics centre the active line in the lyric view", async ({
   await expect.poll(offset, { timeout: 5_000 }).toBeLessThan(4);
 });
 
+test("song and artist text keeps its place beside the cover in every script", async ({
+  page,
+}) => {
+  await startClient(page);
+  const measure = (selector: string, title: string, artist: string) =>
+    page.evaluate(
+      ({ selector, title, artist }) => {
+        const root = document.querySelector(selector)!;
+        const cover = root.querySelector(".cover")!.getBoundingClientRect();
+        const line = (link: Element, text: string) => {
+          link.textContent = "";
+          const marker = document.createElement("span");
+          marker.style.cssText =
+            "display:inline-block;width:0;height:0;vertical-align:baseline";
+          link.append(marker, text);
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = getComputedStyle(link).font;
+          return {
+            marker,
+            cap: context.measureText("H").actualBoundingBoxAscent,
+          };
+        };
+        const top = line(root.querySelector(".track-name, .song-title")!, title);
+        const bottom = line(root.querySelector(".artist-link")!, artist);
+        const first = top.marker.getBoundingClientRect().top;
+        const second = bottom.marker.getBoundingClientRect().top;
+        return {
+          gap: second - first,
+          offset:
+            (first - top.cap + second) / 2 - (cover.top + cover.bottom) / 2,
+        };
+      },
+      { selector, title, artist },
+    );
+  for (const selector of [".track-row", ".player-song"]) {
+    const latin = await measure(selector, "BRIGHTEST HEART", "Machico");
+    expect.soft(Math.abs(latin.offset), selector).toBeLessThanOrEqual(0.5);
+    for (const [title, artist] of [
+      ["うまぴょい伝説", "オグリキャップ (CV. 高柳知葉)"],
+      ["BRIGHTEST HEART", "オグリキャップ (CV. 高柳知葉)"],
+      ["∞", "Machico"],
+      ["봄날", "방탄소년단"],
+      ["أغنية", "فيروز"],
+    ]) {
+      const other = await measure(selector, title, artist);
+      expect.soft(other.gap, `${selector} ${title}`).toBeCloseTo(latin.gap, 1);
+      expect
+        .soft(other.offset, `${selector} ${title}`)
+        .toBeCloseTo(latin.offset, 1);
+    }
+  }
+});
+
 test("explicit badges centre on the capitals beside them", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page);
