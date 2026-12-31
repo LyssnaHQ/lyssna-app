@@ -7,6 +7,8 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "target/frontend.tsbuildinfo",
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "types": ["vite/client", "node"]

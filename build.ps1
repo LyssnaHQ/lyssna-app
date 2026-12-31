@@ -252,6 +252,20 @@ function Stop-InstalledLyssna([string]$Directory = $installDirectory) {
     Start-Sleep -Milliseconds 500
 }
 
+function Install-NodePackages {
+    # `npm ci` empties node_modules, so the stamp lasts only until the next one.
+    $stamp = Join-Path $repoRoot 'node_modules\.lyssna-install'
+    $inputs = @('package.json', 'package-lock.json') |
+        ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $repoRoot $_)).Hash }
+    $wanted = (@($inputs) + (& node --version)) -join ' '
+    if ((Test-Path -LiteralPath $stamp) -and (Get-Content -LiteralPath $stamp -Raw).Trim() -eq $wanted) {
+        Write-Host 'Packages are already installed.'
+        return
+    }
+    Invoke-Checked npm ci --no-audit --no-fund
+    Set-Content -LiteralPath $stamp -Value $wanted
+}
+
 if ($Target -in '-h', '--help', 'help') {
     Get-Help $PSCommandPath -Detailed
     return
@@ -320,7 +334,7 @@ try {
     $sourceCommit = (Invoke-Git rev-parse --verify HEAD | Select-Object -First 1).Trim()
     $shortCommit = $sourceCommit.Substring(0, 7)
     Write-Host "Building $shortCommit with Rust $env:RUSTUP_TOOLCHAIN."
-    Invoke-Checked npm ci --no-audit --no-fund
+    Install-NodePackages
     Invoke-Checked npm run build
     # Keep Stable releases from replacing this build. Nightly checks use its commit.
     $env:LYSSNA_LOCAL_BUILD = '1'
