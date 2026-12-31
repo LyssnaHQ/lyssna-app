@@ -1091,6 +1091,11 @@ async function clickLyricsTool(page: Page, tool: string | Locator) {
   }).toPass();
   await button.click();
 }
+/** Leaves animated covers loading. The app drops one whose address fails, and
+ *  Apple answers these made-up ones with an error. */
+async function holdMotionCovers(page: Page) {
+  await page.route("https://mvod.itunes.apple.com/**", () => {});
+}
 /** Opens the Lyssna settings window, unless it is open, on a tab. */
 async function openSettings(page: Page, tab = "General") {
   const dialog = page.getByRole("dialog", { name: "Lyssna settings" });
@@ -7620,6 +7625,7 @@ test("ambience warps the animated cover while it plays", async ({ page }) => {
 test("animated covers play over the artwork by default and turn off", async ({
   page,
 }) => {
+  await holdMotionCovers(page);
   await page.addInitScript(() => {
     (window as any).__presetAnswers = {
       motion_cover: {
@@ -7776,6 +7782,7 @@ test("an instrumental song without a Canvas plays its animated cover centred on 
 test("an animated cover asked for while Spotify connects arrives on retry", async ({
   page,
 }) => {
+  await holdMotionCovers(page);
   await page.addInitScript(() => {
     let asked = 0;
     (window as any).__presetAnswers = {
