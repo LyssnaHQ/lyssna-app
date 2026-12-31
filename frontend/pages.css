@@ -953,11 +953,15 @@
 .recents-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
+  padding-top: 2px;
+}
+.recents-tracks .recents-copy {
+  padding-top: 3px;
 }
 .recents-copy strong,
 .recents-copy > .text-link {
+  line-height: 20px;
   font-size: 16px;
   font-weight: 500;
   color: light-dark(#000, #fff);
@@ -968,6 +972,7 @@
 }
 .recents-copy small {
   font-size: 14px;
+  line-height: 20px;
   color: var(--text-subdued);
   overflow: hidden;
   text-overflow: ellipsis;

@@ -110,6 +110,10 @@
 }
 .search-result-copy {
   min-width: 0;
+  padding-top: 2px;
+}
+.search-top-result .search-result-copy {
+  padding-top: 0;
 }
 .search-result-title {
   display: block;
@@ -123,6 +127,7 @@
   color: light-dark(#000, #fff);
   background: transparent;
   font-size: 14px;
+  line-height: 18px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -136,15 +141,16 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  margin-top: 4px;
   color: light-dark(#585858, #a7a7a7);
   font-size: 12px;
+  line-height: 18px;
 }
 .search-result-subtitle .artist-link {
   font-size: inherit;
 }
 .search-top-result .search-result-title {
   font-size: 22px;
+  line-height: 28px;
   font-weight: 700;
 }
 .search-result-kind {

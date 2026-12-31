@@ -7444,6 +7444,68 @@ test("song and artist text keeps its place beside the cover in every script", as
   }
 });
 
+test("two-line lists keep their text in place in every script", async ({
+  page,
+}) => {
+  await startClient(page);
+  const results = await page.evaluate(() => {
+    const cover = '<div class="cover" data-art></div>';
+    const lists: Record<string, string> = {
+      suggestions: `<div class="recent-searches search-suggestions"><div class="recent-search"><button>${cover}<span><strong data-top></strong><small data-bottom></small></span></button></div></div>`,
+      "recent searches": `<div class="recent-searches"><div class="recent-search"><button>${cover}<span><strong data-top></strong><small data-bottom></small></span></button></div></div>`,
+      library: `<div class="library-row"><button class="library-item">${cover}<div><strong data-top></strong><small data-bottom></small></div></button></div>`,
+      recents: `<div class="recents-main"><div class="cover recents-art" data-art></div><span class="recents-copy"><strong data-top></strong><small data-bottom></small></span></div>`,
+      "recents songs": `<ol class="recents-tracks"><li>${cover}<span class="recents-copy"><button class="text-link" data-top></button><small data-bottom></small></span></li></ol>`,
+      "search results": `<div class="search-result-row"><button class="search-result-art" data-art></button><div class="search-result-copy"><button class="search-result-title" data-top></button><div class="search-result-subtitle"><button class="text-link artist-link" data-bottom></button></div></div></div>`,
+      "top result": `<div class="search-result-row search-top-result"><button class="search-result-art" data-art></button><div class="search-result-copy"><button class="search-result-title" data-top></button><div class="search-result-subtitle"><button class="text-link artist-link" data-bottom></button></div></div></div>`,
+    };
+    const names = [
+      ["BRIGHTEST HEART", "Machico"],
+      ["BRIGHTEST HEART", "オグリキャップ (CV. 高柳知葉)"],
+      ["うまぴょい伝説", "オグリキャップ (CV. 高柳知葉)"],
+      ["봄날", "방탄소년단"],
+      ["أغنية", "فيروز"],
+    ];
+    const context = document.createElement("canvas").getContext("2d")!;
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:0 auto auto 0;width:600px";
+    document.querySelector(".application")!.append(host);
+    const write = (element: Element, text: string) => {
+      const marker = document.createElement("span");
+      marker.style.cssText =
+        "display:inline-block;width:0;height:0;vertical-align:baseline";
+      element.replaceChildren(marker, text);
+      context.font = getComputedStyle(element).font;
+      return {
+        marker,
+        cap: context.measureText("H").actualBoundingBoxAscent,
+      };
+    };
+    return Object.entries(lists).map(([list, html]) => {
+      host.innerHTML = html;
+      return {
+        list,
+        rows: names.map(([title, artist]) => {
+          const top = write(host.querySelector("[data-top]")!, title);
+          const bottom = write(host.querySelector("[data-bottom]")!, artist);
+          const art = host.querySelector("[data-art]")!.getBoundingClientRect();
+          const first = top.marker.getBoundingClientRect().top;
+          const second = bottom.marker.getBoundingClientRect().top;
+          return {
+            gap: second - first,
+            offset: (first - top.cap + second) / 2 - (art.top + art.bottom) / 2,
+          };
+        }),
+      };
+    });
+  });
+  for (const { list, rows } of results)
+    for (const row of rows) {
+      expect.soft(row.gap, list).toBeCloseTo(rows[0].gap, 1);
+      expect.soft(Math.abs(row.offset), list).toBeLessThanOrEqual(0.5);
+    }
+});
+
 test("explicit badges centre on the capitals beside them", async ({ page }) => {
   await startClient(page);
   await playLyricTrack(page);

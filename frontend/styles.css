@@ -741,11 +741,13 @@ small {
 .recent-search span {
   display: flex;
   flex-direction: column;
-  gap: 3px;
   min-width: 0;
 }
+/* Fixed line heights here and in the other lists: a fallback font would
+   otherwise stretch its line and move the text. */
 .recent-search strong,
 .recent-search small {
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -785,11 +787,15 @@ small {
   gap: 16px;
   padding: 8px 12px;
 }
+/* Metropolis draws capitals above the middle of their line. */
+.recent-search .cover + span {
+  padding-top: 3px;
+}
+.search-suggestions .recent-search .cover + span {
+  padding-top: 2px;
+}
 .search-suggestions .recent-search:has(.search-suggestion-icon) > button {
   padding-block: 4px;
-}
-.search-suggestions .recent-search span {
-  gap: 4px;
 }
 .recent-search:has(.search-suggestion-play) {
   position: relative;
@@ -936,6 +942,7 @@ small {
   background: light-dark(#0000000d, #ffffff0d);
 }
 .search-suggestions .recent-search > button > strong {
+  padding-top: 3px;
   font-size: 15px;
   font-weight: 600;
   overflow: hidden;
@@ -1149,6 +1156,7 @@ small {
 .library-item > div:last-child {
   min-width: 0;
   flex: 1;
+  padding-top: 2px;
 }
 .library-item strong {
   display: block;
@@ -1163,7 +1171,7 @@ small {
   display: block;
   color: var(--muted);
   font-size: 14px;
-  margin-top: 3px;
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1546,6 +1554,7 @@ small {
 }
 .artist-pick strong {
   font-size: 17px;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1555,6 +1564,7 @@ small {
 }
 .artist-pick small {
   font-size: 16px;
+  line-height: 1.25;
   color: var(--muted);
 }
 .artist-pick-comment {
