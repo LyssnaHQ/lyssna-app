@@ -102,6 +102,18 @@ it("saves only the settings the cloud changed", () => {
   });
 });
 
+it("takes and sends the YouTube Music video and podcast choices", () => {
+  const now = localPreferences(settings);
+  const chosen = {
+    ytm_music_videos: false,
+    ytm_video_button: false,
+    ytm_podcasts: true,
+  };
+  expect(applyPreferences(settings, { ...now, ...chosen })).toEqual(chosen);
+  const sent = changes(now, localPreferences({ ...settings, ...chosen }));
+  expect(preparePatch(sent, now, now)).toEqual(chosen);
+});
+
 it("never takes or sends what belongs to one device", () => {
   const device = {
     audio_quality: "high",
