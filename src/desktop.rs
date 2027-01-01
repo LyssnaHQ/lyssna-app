@@ -129,6 +129,7 @@ struct Inner {
     generation: Mutex<u64>,
     last_native: Mutex<Option<Instant>>,
     pending_track: Mutex<Option<(String, Instant)>>,
+    chosen_modes: Mutex<ChosenModes>,
     /// The Jam this computer sends its playback commands to, when the Jam
     /// asks for them.
     jam_commands: Mutex<Option<String>>,
@@ -2130,6 +2131,7 @@ impl Desktop {
             generation: Mutex::new(0),
             last_native: Mutex::new(None),
             pending_track: Mutex::new(None),
+            chosen_modes: Mutex::default(),
             jam_commands: Mutex::new(None),
             start_timing: Mutex::new(None),
             queued_native: Mutex::new(None),
@@ -2817,6 +2819,11 @@ impl Desktop {
                                 if snapshot.playback.context.is_some() {
                                     playback.context = snapshot.playback.context.clone();
                                 }
+                            }
+                            if playback.device.name != native::device_name()
+                                && let Ok(mut chosen) = pump.chosen_modes.lock()
+                            {
+                                chosen.hold(&mut playback);
                             }
                             snapshot.playback = *playback;
                             snapshot.observed_at = observed_at;
@@ -5369,6 +5376,13 @@ fn player(
         if let PlayerAction::Volume(volume) = action {
             crate::video_audio::set_volume(volume);
         }
+        // Skipping can itself change repeat, so reports count again.
+        if !matches!(
+            action,
+            PlayerAction::Volume(_) | PlayerAction::Shuffle(_) | PlayerAction::Repeat(_)
+        ) {
+            *lock(&state.0.chosen_modes)? = ChosenModes::default();
+        }
         if state
             .0
             .live_video_id
@@ -6051,6 +6065,7 @@ fn player(
                     }),
                 );
             }
+            show_modes(&app, &state.0, &mut snapshot, &action)?;
             if matches!(action, PlayerAction::Enqueue(_)) {
                 let _ = app.emit(
                     "lyssna",
@@ -6410,10 +6425,66 @@ fn player(
                 }),
             );
         }
+        show_modes(&app, &state.0, &mut snapshot, &action)?;
         state.0.commands.send(Command::Player { action, device })?;
         Ok(())
     };
     result().map_err(error)
+}
+/// Shuffle and repeat just picked here for another player, kept over its
+/// reports from before it took the change.
+#[derive(Default)]
+struct ChosenModes {
+    shuffle: Option<(bool, Instant)>,
+    repeat: Option<(String, Instant)>,
+}
+
+impl ChosenModes {
+    const HOLD: Duration = Duration::from_secs(3);
+
+    fn choose(&mut self, action: &PlayerAction) -> bool {
+        match action {
+            PlayerAction::Shuffle(enabled) => self.shuffle = Some((*enabled, Instant::now())),
+            PlayerAction::Repeat(mode) => self.repeat = Some((mode.clone(), Instant::now())),
+            _ => return false,
+        }
+        true
+    }
+
+    fn hold(&mut self, playback: &mut crate::model::Playback) {
+        self.shuffle.take_if(|(_, at)| at.elapsed() >= Self::HOLD);
+        self.repeat.take_if(|(_, at)| at.elapsed() >= Self::HOLD);
+        if let Some((shuffle, _)) = &self.shuffle {
+            playback.shuffle_state = *shuffle;
+        }
+        if let Some((repeat, _)) = &self.repeat {
+            playback.repeat_state.clone_from(repeat);
+        }
+    }
+}
+
+/// Shows a shuffle or repeat press at once. Soloist reports neither until
+/// its song, position or play state next changes.
+fn show_modes(
+    app: &tauri::AppHandle,
+    inner: &Inner,
+    snapshot: &mut Snapshot,
+    action: &PlayerAction,
+) -> Result<()> {
+    let mut chosen = lock(&inner.chosen_modes)?;
+    if chosen.choose(action) {
+        chosen.hold(&mut snapshot.playback);
+        let _ = app.emit(
+            "lyssna",
+            json!({
+                "type": "playback",
+                "playback": snapshot.playback,
+                "observed_at": snapshot.observed_at,
+                "changed": false,
+            }),
+        );
+    }
+    Ok(())
 }
 /// Sends a playback command to the Jam. Refused, or with the Jam gone, it
 /// plays on this computer instead.
@@ -14413,6 +14484,23 @@ mod tests {
             playback_at(&playback, 1_000, 31_000).progress_ms,
             Some(40_000)
         );
+    }
+    #[test]
+    fn a_picked_repeat_outlasts_reports_from_before_it() {
+        let mut chosen = ChosenModes::default();
+        assert!(!chosen.choose(&PlayerAction::Pause));
+        assert!(chosen.choose(&PlayerAction::Repeat("track".into())));
+        let mut report = crate::model::Playback::default();
+        chosen.hold(&mut report);
+        assert_eq!(report.repeat_state, "track");
+        assert!(!report.shuffle_state);
+
+        chosen.repeat = Instant::now()
+            .checked_sub(ChosenModes::HOLD)
+            .map(|at| ("track".into(), at));
+        let mut later = crate::model::Playback::default();
+        chosen.hold(&mut later);
+        assert_eq!(later.repeat_state, "off");
     }
     #[test]
     fn soloist_leaves_dj_controls_with_lyssnas_player() {
