@@ -340,6 +340,28 @@ type Amount = {
   [K in keyof Settings]-?: Settings[K] extends number | undefined ? K : never;
 }[keyof Settings];
 
+function EventClock({ offset }: { offset?: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span>
+      {new Date(now + (offset ?? 0) * 60_000).toLocaleString(undefined, {
+        timeZone: offset === undefined ? undefined : "UTC",
+      })}
+    </span>
+  );
+}
+
+const eventOffsets = Array.from({ length: 105 }, (_, index) => {
+  const minutes = index * 15 - 720;
+  const hours = String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0");
+  const remainder = String(Math.abs(minutes) % 60).padStart(2, "0");
+  return { minutes, label: `UTC${minutes < 0 ? "-" : "+"}${hours}:${remainder}` };
+});
+
 /** Holds the lyrics page's Canvas on one frame until reset. */
 function CanvasFrameRow({ on }: { on: boolean }) {
   const { video, held } = useCanvasFrame();
@@ -699,7 +721,7 @@ export function SettingsWindow({
   };
   const admin = lyssna?.role === "admin";
   const seasonal = seasonalSettings(settings);
-  const { midnight: newYear, preview: newYearPreview } = useNewYear();
+  const { midnight: newYear, preview: newYearPreview } = useNewYear(true, seasonal.offset);
   const SeasonalIcon = newYear ? Firework : Snowflake;
   const canBurst = seasonal.fireworks && !seasonal.reduceMotion;
   const canCelebrate = seasonal.countdown || canBurst;
@@ -1195,6 +1217,12 @@ export function SettingsWindow({
       "Rainbow lyrics",
       "Rainbow colours drift across lyrics, song details and credits. They hold still under Reduce motion.",
       "rainbow colors colour gradient text effect",
+    ),
+    flag(
+      "lyrics_text_blur",
+      "Lyric text blur",
+      "Blur lyrics away from the current line, including in Space Gravity.",
+      "sharp text focus",
     ),
     flag(
       "lyrics_simple",
@@ -2815,7 +2843,7 @@ export function SettingsWindow({
     [
       "Effects",
       "Lyric modes",
-      rowsFor("lyrics_simple", "lyrics_minimal", "lyrics_keep_overlaps"),
+      rowsFor("lyrics_text_blur", "lyrics_simple", "lyrics_minimal", "lyrics_keep_overlaps"),
       true,
     ],
     [
@@ -2845,6 +2873,34 @@ export function SettingsWindow({
       "Effects",
       "Music effects",
       rowsFor("lyrics_visualiser", "lyrics_visualiser_opacity"),
+    ],
+    [
+      "Seasonal effects",
+      "Event time zone",
+      [
+        <SettingRow
+          key="seasonal_offset_minutes"
+          label="Event time zone"
+          stacked
+          help="Choose a fixed UTC offset for seasonal effects on this device. Fixed offsets do not adjust for daylight saving."
+          keywords="local clock countdown new year time zone"
+        >
+          <select
+            className="settings-select"
+            aria-label="Event time zone"
+            value={seasonal.offset ?? ""}
+            onChange={(event) => onSettings({
+              seasonal_offset_minutes: event.target.value === "" ? null : Number(event.target.value),
+            })}
+          >
+            <option value="">Device time</option>
+            {eventOffsets.map(({ minutes, label }) => (
+              <option key={minutes} value={minutes}>{label}</option>
+            ))}
+          </select>
+          <EventClock offset={seasonal.offset} />
+        </SettingRow>,
+      ],
     ],
     [
       "Seasonal effects",

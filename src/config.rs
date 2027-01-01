@@ -324,6 +324,8 @@ pub struct Settings {
     /// Credits sit on the side of the song's last lead line.
     pub lyrics_credits_follow: bool,
     pub lyrics_simple: bool,
+    pub lyrics_text_blur: bool,
+    pub seasonal_offset_minutes: Option<i16>,
     /// In full screen, sung lines fade away and the rest dim, as in Spicy
     /// Lyrics' Minimal Lyrics Mode.
     pub lyrics_minimal: bool,
@@ -574,6 +576,8 @@ impl Default for Settings {
             lyrics_wide_duet: true,
             lyrics_credits_follow: false,
             lyrics_simple: false,
+            lyrics_text_blur: true,
+            seasonal_offset_minutes: None,
             lyrics_minimal: false,
             lyrics_visualiser: false,
             lyrics_visualiser_opacity: 40,
@@ -762,6 +766,7 @@ impl Settings {
         self.lyrics_snow_wind = self.lyrics_snow_wind.clamp(-100, 100);
         self.lyrics_new_year_firework_volume = self.lyrics_new_year_firework_volume.min(100);
         self.lyrics_background_blur = self.lyrics_background_blur.min(48);
+        self.seasonal_offset_minutes = self.seasonal_offset_minutes.filter(|minutes| (-720..=840).contains(minutes));
         self.lyrics_background_brightness = self.lyrics_background_brightness.min(150);
         if !matches!(self.ttml_reviewer.as_str(), "off" | "temporary" | "always") {
             self.ttml_reviewer = "off".into();

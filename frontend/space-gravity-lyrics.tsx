@@ -706,6 +706,7 @@ export function SpaceGravityLyrics({
   rotationSpeed = 1,
   bounceWords = false,
   currentLineOnly = false,
+  textBlur = true,
   linkWidth = 1,
   visualiser,
 }: {
@@ -721,6 +722,7 @@ export function SpaceGravityLyrics({
   rotationSpeed?: number;
   bounceWords?: boolean;
   currentLineOnly?: boolean;
+  textBlur?: boolean;
   /** The Highlighter's ink colour: each word gets its pen instead of the
    *  usual sweep. */
   highlighter?: string;
@@ -1224,7 +1226,7 @@ export function SpaceGravityLyrics({
               data-line={index}
               style={
                 {
-                  "--blur": `${reduceMotion || currentLineOnly ? 0 : lineBlur(distance)}px`,
+                  "--blur": `${!textBlur || reduceMotion || currentLineOnly ? 0 : lineBlur(distance)}px`,
                   ...(voices[index]?.lineRgb && {
                     "--gravity-voice-rgb": voices[index].lineRgb,
                   }),

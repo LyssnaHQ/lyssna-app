@@ -37,7 +37,9 @@ export function animatedLetters(
     letters[letters.length - 1] += text.slice(text.trimEnd().length);
     return letters;
   }
-  return !joinsLetters(text) && isEmphasis(word, text) ? Array.from(text) : [];
+  return !joinsLetters(text) && isEmphasis(word, text)
+    ? Array.from(graphemes.segment(text), ({ segment }) => segment)
+    : [];
 }
 
 /** Letters past which one timed piece, such as a whole phrase, may wrap. */

@@ -4058,16 +4058,10 @@ small {
   margin: 0;
   visibility: hidden;
   transition: none;
+  filter: none;
 }
 .lyric-pinned-sections > .lyric-section[data-shown] {
   visibility: visible;
-}
-.lyric-pinned-sections > .lyric-section[data-ended] {
-  opacity: 0 !important;
-  visibility: hidden;
-  transition:
-    opacity 0.3s ease,
-    visibility 0s linear 0.3s;
 }
 .lyric-section-dot {
   margin-inline: 0.45em;
@@ -4264,12 +4258,9 @@ small {
   ) {
   transform-origin: right 75%;
 }
-/* Lines still springing after they end keep their layers too: dropped
-   mid-spring, the text is redrawn and its words jump. The animator keeps
-   them a few lines longer, as dropping them at rest still shifts the text
-   by a fraction of a pixel. */
-.lyric-line:is(.active, [data-settling]) .lyric-syllable,
-.lyric-line:is(.active, [data-settling]) .lyric-letter {
+/* Release layers on leaving the active line, before the glow finishes. */
+.lyric-line:is(.active, [data-settling]):not(.past) .lyric-syllable,
+.lyric-line:is(.active, [data-settling]):not(.past) .lyric-letter {
   will-change: transform;
 }
 /* A background line turns active only as it starts, unlike lead lines, and
@@ -9962,6 +9953,9 @@ button.contributor-avatar {
 }
 .lyrics-display.simple-lyrics .lyric-line.past {
   opacity: 0.35;
+}
+.lyrics-display.simple-lyrics:not(.static-lyrics, .reduce-motion) .lyric-line.past .lyric-syllable {
+  translate: 0 -0.033em;
 }
 .lyrics-display.simple-lyrics .lyric-line.active {
   opacity: 1;

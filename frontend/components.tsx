@@ -1189,6 +1189,17 @@ export function LyricsDisplay({
     );
   };
   const song = linesOf(lyrics.lines);
+  useLayoutEffect(() => {
+    const fonts = scroll.current?.ownerDocument.fonts;
+    if (!fonts) return;
+    for (const line of lyrics.lines) {
+      const sample = /\p{Script=Hangul}/u.exec(line.text)?.[0];
+      if (sample) {
+        void fonts.load('700 1em "Lyssna Hangul"', sample).catch(() => {});
+        break;
+      }
+    }
+  }, [lyrics]);
   const active = Array.from(song.activeLines(scrollTime));
   const primary = song.primaryLine(followTime, selected ?? -1);
   const followedLines = holdScroll
@@ -1551,6 +1562,7 @@ export function LyricsDisplay({
     }
     const observer = new ResizeObserver(retarget);
     observer.observe(container);
+    container.ownerDocument.fonts?.addEventListener("loadingdone", retarget);
     observer.observe(line);
     if (lead && lead !== line) observer.observe(lead);
     container
@@ -1563,6 +1575,7 @@ export function LyricsDisplay({
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      container.ownerDocument.fonts?.removeEventListener("loadingdone", retarget);
     };
   }, [
     primary,
@@ -1717,24 +1730,25 @@ export function LyricsDisplay({
   const flipDuet = !!settings.lyrics_flip_duet !== rightToLeft;
   const pinnedLayer = useRef<HTMLDivElement>(null);
   const sungSection = useRef(-1);
-  // The dots before a new section already count as part of it.
-  const reached =
-    gap && lyrics.lines[gap.after + 1]?.section
-      ? Math.max(primary, gap.after + 1)
-      : primary;
-  // A section lasts until its own vocals end, even as the next one starts.
-  const unfinished = cueLine
-    ? -1
-    : lyrics.lines.findIndex(
-        (line, index) =>
-          index < reached &&
-          line.start_ms <= lyricTime &&
-          lyricTime < song.vocalEnd(index),
-      );
-  const sungLine = unfinished < 0 ? reached : unfinished;
+  // Include rests inside a section, but never pin a heading in a gap
+  // between sections. Earlier overlapping vocals keep their heading.
+  const sections = useMemo(() => {
+    const spans: { start: number; end: number }[] = [];
+    lyrics.lines.forEach((line, index) => {
+      const end = song.vocalEnd(index);
+      if (line.section) spans.push({ start: line.start_ms, end });
+      else {
+        const span = spans.at(-1);
+        if (span) {
+          span.start = Math.min(span.start, line.start_ms);
+          span.end = Math.max(span.end, end);
+        }
+      }
+    });
+    return spans;
+  }, [lyrics, song]);
   sungSection.current = lyrics.synced
-    ? lyrics.lines.slice(0, sungLine + 1).filter((line) => line.section).length -
-      1
+    ? sections.findIndex(({ start, end }) => start <= lyricTime && lyricTime < end)
     : -1;
   const drawPinned = useCallback(() => {
     if (scroll.current && pinnedLayer.current)
@@ -1838,7 +1852,7 @@ export function LyricsDisplay({
           const past = !playing && scrollTime >= song.vocalEnd(index);
           const distance = Math.abs(index - primary);
           const blur =
-            !lyrics.synced || playing
+            !lyrics.synced || playing || settings.lyrics_text_blur === false
               ? 0
               : lineBlur(distance) * (compact ? 0.625 : 1);
           return (
@@ -2552,6 +2566,7 @@ function LyricsCard({
     seasonal.snowAll,
     state.playback.item?.uri,
     state.lyrics?.winter,
+    seasonal.offset,
   );
   const [saved, setSaved] = useState(savedCardView);
   // While the TTML Creator is open the card folds without forgetting the
@@ -3157,6 +3172,7 @@ function SongLyricsPage({
     seasonal.snowAll,
     track?.uri,
     state.lyrics?.winter,
+    seasonal.offset,
   );
   const playerVolume = useRef(1);
   playerVolume.current =
@@ -3698,6 +3714,7 @@ function SongLyricsPage({
                 }
                 bounceWords={state.settings.gravity_bounce}
                 currentLineOnly={state.settings.gravity_current_line}
+                textBlur={state.settings.lyrics_text_blur}
                 visualiser={visualiserFrame}
                 tuning={state.settings.lyrics_animator}
                 highlighter={

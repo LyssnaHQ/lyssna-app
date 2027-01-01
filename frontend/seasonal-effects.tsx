@@ -183,7 +183,7 @@ export function SeasonalEffects({
     reduceMotion,
   } = settings;
   const view = window;
-  const { midnight, year, utc } = useNewYear(countdown || fireworks);
+  const { midnight, year, utc } = useNewYear(countdown || fireworks, settings.offset);
   const schedule = useMemo(() => worldMidnights(year, utc), [year, utc]);
   const last = schedule.at(-1)?.time ?? 0;
   const [now, setNow] = useState(Date.now);

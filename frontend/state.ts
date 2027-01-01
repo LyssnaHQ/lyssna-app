@@ -213,6 +213,7 @@ export const emptyState: AppState = {
     lyrics_wide_duet: true,
     lyrics_credits_follow: false,
     lyrics_simple: false,
+    lyrics_text_blur: true,
     lyrics_minimal: false,
     lyrics_visualiser: false,
     lyrics_visualiser_opacity: 40,

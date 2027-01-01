@@ -55,8 +55,8 @@ function show(target: Piece, values: Float64Array, at: number) {
   if (!Number.isNaN(fill)) {
     write(target, "--gradient-ratio", `${fill / 100}`);
   }
-  if (!Number.isNaN(scale)) write(target, "scale", scale.toFixed(4));
-  if (!Number.isNaN(lift)) write(target, "translate", `0 ${lift.toFixed(4)}em`);
+  if (!Number.isNaN(scale)) write(target, "scale", scale === 1 ? "none" : scale.toFixed(4));
+  if (!Number.isNaN(lift)) write(target, "translate", lift === 0 ? "none" : `0 ${lift.toFixed(4)}em`);
   if (!Number.isNaN(radius)) {
     if (opacity >= 0.05) target.glowed = true;
     // Skip invisible 0% drop-shadow GPU blur passes on unsung syllables;

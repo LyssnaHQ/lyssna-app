@@ -246,6 +246,8 @@ export interface Settings {
   lyrics_wide_duet?: boolean;
   lyrics_credits_follow?: boolean;
   lyrics_simple?: boolean;
+  lyrics_text_blur?: boolean;
+  seasonal_offset_minutes?: number | null;
   lyrics_minimal?: boolean;
   lyrics_visualiser?: boolean;
   lyrics_snowfall?: boolean;

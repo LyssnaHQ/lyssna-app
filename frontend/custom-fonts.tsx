@@ -1,3 +1,4 @@
+import "./lyric-cjk.css";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { PinButton } from "./quick-effects";
 import { RotateCcw } from "lucide-react";
@@ -102,7 +103,7 @@ export async function loadSelectedFonts(families: (string | undefined)[]) {
 const APP_FALLBACK =
   'Metropolis, "Lyssna Vazirmatn", "Segoe UI Variable Text", "Segoe UI", Arial, sans-serif';
 const LYRIC_FALLBACK =
-  '"Inter Variable", "Lyssna Vazirmatn", "Segoe UI", sans-serif';
+  '"Lyssna Hangul", "Inter Variable", "Lyssna Vazirmatn", "Segoe UI", "Lyssna CJK", "Lyssna Han", sans-serif';
 export function fontFamily(family?: string, fallback = APP_FALLBACK) {
   if (!family?.trim() || family.length > 100 || /[\x00-\x1f\x7f]/.test(family))
     return undefined;

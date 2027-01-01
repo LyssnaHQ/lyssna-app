@@ -295,6 +295,7 @@ function PopoutLyrics({
   const { time: current, readTime } = useLyricClock(state, lyrics);
   return (
     <LyricsDisplay
+      pinSections
       lyrics={lyrics}
       writers={state.playback.item?.songwriters}
       positionMs={current}

@@ -10,6 +10,7 @@
 //! reduced motion.
 
 use std::f64::consts::PI;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const EDGE_PADDING: f64 = 18.0;
 pub const OBSTACLE_CLEARANCE: f64 = 12.0;
@@ -966,7 +967,7 @@ pub fn gravity_pieces(group: &[WordInput]) -> Vec<Piece> {
             let held = crate::motion::is_emphasis(word.start, word.end, shown, word.estimated);
             let weights: Vec<f64> = parts
                 .iter()
-                .map(|part| part.encode_utf16().count().max(1) as f64)
+                .map(|part| part.graphemes(true).count().max(1) as f64)
                 .collect();
             let total: f64 = weights.iter().sum();
             let mut used = 0.0;
