@@ -9,6 +9,8 @@ import {
   RotateCw,
 } from "lucide-react";
 import { refreshGuide } from "./syllable-guide";
+import { useActingAs } from "./acting-as";
+import { CapitalizationException } from "./capitalization-exception";
 import { rpc } from "./bridge";
 import {
   setArtistSpelling,
@@ -421,6 +423,7 @@ export interface FormatStyleControl {
   /** The Spotify album, for a moderator's album-wide capitalisation. */
   album?: { id: string; name: string; artist?: string };
   moderator: boolean;
+  admin?: boolean;
   notify: (message: string, error?: boolean) => void;
 }
 
@@ -585,6 +588,7 @@ function FormatResults({
   onJump: (issue: FormatIssue) => void;
 }) {
   const [filter, setFilter] = useState<"all" | FormatIssue["severity"]>("all");
+  const acting = useActingAs();
   const { counts, flagsOf } = useMemo(() => {
     const counts = { all: check.issues.length, error: 0, warning: 0 };
     const flagsOf = new Map<string, number>();
@@ -775,6 +779,8 @@ function FormatResults({
               key={issue.id}
               check={check}
               issue={issue}
+              onException={styles.admin && !acting && !state.checking && check.capitalisation?.style === "normal"
+                ? state.retry : undefined}
               note={disputeNote(state.disputes[disputeKey(issue)])}
               sharedWith={
                 issue.word?.trim() ? (flagsOf.get(disputeKey(issue)) ?? 1) : 1
@@ -941,6 +947,7 @@ function AlbumStyleRow({
 const shown = (text: string) => (text.trim() ? text : text.replace(/ /g, "␣"));
 
 function FormatIssueRow({
+  onException,
   check,
   issue,
   note,
@@ -956,6 +963,7 @@ function FormatIssueRow({
   note?: string;
   /** Flags of this word in the song that one dispute covers. */
   sharedWith: number;
+  onException?: () => void;
   fixable: boolean;
   row: number | null;
   onFix: (replacement: string) => void;
@@ -1039,6 +1047,7 @@ function FormatIssueRow({
             </button>
           )}
         </div>
+        {onException && <CapitalizationException issue={issue} line={line?.text} onSaved={onException} />}
         {issue.disputable &&
           issue.severity === "error" &&
           (disputed ? (

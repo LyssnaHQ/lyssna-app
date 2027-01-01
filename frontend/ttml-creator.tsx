@@ -1552,6 +1552,7 @@ export function TtmlCreator({
   onClose,
   reviewer = false,
   moderator = false,
+  admin = false,
   publishes = false,
   signedOut = false,
   marksInstrumental = false,
@@ -1578,6 +1579,7 @@ export function TtmlCreator({
   reviewer?: boolean;
   /** It may also set artists' capitalisation for the formatting check. */
   moderator?: boolean;
+  admin?: boolean;
   /** Its uploads go live without a reviewer. */
   publishes?: boolean;
   /** Not signed in to Lyssna, which Genius needs. */
@@ -7160,6 +7162,7 @@ export function TtmlCreator({
                       : undefined,
                   album: spotifyAlbum(track),
                   moderator,
+                  admin,
                   notify,
                 }}
                 lineOf={(issue) =>

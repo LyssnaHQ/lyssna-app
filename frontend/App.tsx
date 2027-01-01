@@ -5303,6 +5303,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               onClose={() => setCenter("lyrics")}
               reviewer={reviewer}
               moderator={MODERATOR_ROLES.includes(lyssnaRole ?? "")}
+              admin={lyssnaRole === "admin"}
               publishes={PUBLISHING_ROLES.includes(lyssnaRole ?? "")}
               signedOut={lyssnaRole === null}
               marksInstrumental={marksInstrumental}

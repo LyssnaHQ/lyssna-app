@@ -1595,6 +1595,8 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
             .map(|(_, value)| value.as_str())
     };
     let allowed = match (method, parts.as_slice()) {
+        (ReviewMethod::Get, ["v1", "format-check", "rules"]) => plain,
+        (ReviewMethod::Patch, ["v1", "admin", "format-check", "rules", "line_capital"]) => plain,
         (ReviewMethod::Get, ["v1", "queue"]) => {
             query.iter().all(|(key, value)| match key.as_str() {
                 "lane" => REVIEW_LANES.contains(&value.as_str()),
@@ -1724,6 +1726,12 @@ pub fn review(
     let notifications = method == ReviewMethod::Get && url.path() == "/v1/me/notifications";
     let body = body.unwrap_or_else(|| serde_json::json!({}));
     let mut body = body;
+    if url.path() == "/v1/admin/format-check/rules/line_capital" {
+        ensure!(act_as().is_none(), "Stop acting as another user before changing formatting");
+        let exceptions = body["params"]["exceptions"].as_array().context("Missing exceptions")?;
+        ensure!(!exceptions.is_empty() && exceptions.iter().all(|item| item.is_string()), "Invalid exceptions");
+        body = serde_json::json!({ "params": { "exceptions": exceptions } });
+    }
     if body["assist"].is_object() {
         body["assist"]["tool"] = assist_tool();
     }
