@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { syllableFixture } from "../tests/frontend/syllable-fixture";
+import { installGuide } from "./syllable-guide";
 import {
   convertToWordSync,
   displayLyrics,
@@ -324,6 +326,7 @@ describe("Apple Music merged words", () => {
 });
 
 describe("playback syllable splits", () => {
+  installGuide(syllableFixture);
   const timed = (source: string) => ({
     ...lyrics({
       ...line("beautiful", 0, 900),

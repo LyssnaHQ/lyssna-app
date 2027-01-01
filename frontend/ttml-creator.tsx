@@ -4733,11 +4733,11 @@ export function TtmlCreator({
         ? splitMatching(
             lines,
             unit.text,
-            (match) =>
+            (match, units, index) =>
               cutAt(
                 match.text,
                 choice.automatic
-                  ? fitSplitToTiming(match.text, choice.automatic, match)
+                  ? fitSplitToTiming(match.text, unitSuggestions(units, index), match)
                   : match.text === unit.text
                     ? choice.offsets
                     : choice.offsets.filter(

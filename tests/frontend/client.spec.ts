@@ -1,3 +1,4 @@
+import { syllableFixture } from "./syllable-fixture";
 import {
   test as base,
   expect,
@@ -23970,7 +23971,7 @@ test("TTML Creator times words on the playing song, slows it and saves TTML", as
     .click({ button: "right" });
   await page
     .getByRole("menu", { name: "Word actions" })
-    .getByRole("menuitem", { name: "Join to the word before" })
+    .getByRole("menuitem", { name: "Join words & keep splits" })
     .click();
   await card.getByRole("button", { name: "lyric", exact: true }).click();
   await page.keyboard.press("F2");
@@ -28512,7 +28513,7 @@ test("TTML Creator replaces one word or every identical word", async ({
   await expect(replaceAll).toBeChecked();
 });
 
-test("TTML Creator split dialog forgets a remembered split", async ({
+test("TTML Creator split dialog ignores stored splits without deleting them", async ({
   page,
 }) => {
   await page.addInitScript(() =>
@@ -28542,16 +28543,13 @@ test("TTML Creator split dialog forgets a remembered split", async ({
   const dialog = page.getByRole("dialog", { name: "Split word" });
   const pressed = (letter: number) =>
     dialog.getByRole("button", { name: `Split before letter ${letter}` });
-  await expect(pressed(2)).toHaveAttribute("aria-pressed", "true");
-  await dialog.getByRole("button", { name: "Forget split" }).click();
   await expect(
     dialog.getByRole("button", { name: "Forget split" }),
   ).toHaveCount(0);
   await expect(pressed(2)).toHaveAttribute("aria-pressed", "false");
-  await expect(pressed(3)).toHaveAttribute("aria-pressed", "true");
   expect(
     await page.evaluate(() => localStorage.getItem("lyssna.ttml-splits")),
-  ).toBe('{"line":[2]}');
+  ).toBe('{"lyric":[1],"line":[2]}');
 });
 
 test("TTML Creator draws the spectrogram once a dropped connection is back", async ({
@@ -28738,7 +28736,7 @@ test("TTML Creator lets moderators edit the shared syllable dictionary", async (
   await expect(page.getByRole("dialog", { name: "Split word" })).toBeVisible();
 });
 
-test("TTML Creator auto-splits a new draft and forgets all splits", async ({
+test("TTML Creator keeps unknown words whole and old data intact", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -28762,7 +28760,7 @@ test("TTML Creator auto-splits a new draft and forgets all splits", async ({
   const card = creator.locator(".ttml-card").first();
   await expect(
     card.getByRole("button", { name: "yric", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(creator.getByRole("button", { name: "Fix splits" })).toHaveCount(
     0,
   );
@@ -28772,14 +28770,12 @@ test("TTML Creator auto-splits a new draft and forgets all splits", async ({
   await expect(
     help.getByRole("switch", { name: "Auto-split new drafts" }),
   ).toBeChecked();
-  await help.getByRole("button", { name: "Forget all splits" }).click();
-  await help.getByRole("button", { name: "Confirm" }).click();
   await expect(
     help.getByRole("button", { name: "Forget all splits" }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   expect(
     await page.evaluate(() => localStorage.getItem("lyssna.ttml-splits")),
-  ).toBeNull();
+  ).toBe('{"lyric":[1]}');
   await help.getByRole("switch", { name: "Fix splits" }).check();
   expect(
     await page.evaluate(() =>
@@ -28864,6 +28860,10 @@ test("TTML Creator drops a line dragged into the gap between lines", async ({
 test("TTML Creator word menu splits words and moves them to new lines", async ({
   page,
 }) => {
+  await page.addInitScript((fixture) => {
+    const data = { ...fixture, dictionary: { lyric: 2, number: 3 } };
+    localStorage.setItem("lyssna.syllables.en", JSON.stringify({ etag: "fixture", data }));
+  }, syllableFixture);
   await startClient(page);
   await playLyricTrack(page, false);
   await openSettings(page, "Tools");
@@ -28911,7 +28911,7 @@ test("TTML Creator word menu splits words and moves them to new lines", async ({
   ).toHaveText("I am just a ly ric line number 2".split(" "));
   expect(
     await page.evaluate(() => localStorage.getItem("lyssna.ttml-splits")),
-  ).toBe('{"lyric":[2]}');
+  ).toBeNull();
 
   await card.getByRole("button", { name: "line", exact: true }).click({
     button: "right",
@@ -28936,7 +28936,7 @@ test("TTML Creator word menu splits words and moves them to new lines", async ({
   const moved = creator.locator(".ttml-card").nth(1);
   for (const [name, item] of [
     ["ber", "Space before this syllable"],
-    ["num", "Join to the word before"],
+    ["num", "Join words & keep splits"],
   ]) {
     await moved
       .getByRole("button", { name, exact: true })
@@ -29276,7 +29276,7 @@ test("TTML Creator menus join picked words, take arrow keys and remove sections"
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(menu.getByRole("menuitem").last()).toBeFocused();
-  await menu.getByRole("menuitem", { name: "Remove spaces" }).click();
+  await menu.getByRole("menuitem", { name: "Join words & keep splits" }).click();
   await expect(word("a")).toHaveClass(/joined/);
 
   // Seeking on the timeline lets go of the picked words.
@@ -33761,7 +33761,7 @@ test("TTML Creator spectrogram picks, merges and opens options for words", async
   await words.nth(1).click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Word actions" });
   await expect(
-    menu.getByRole("menuitem", { name: "Remove spaces" }),
+    menu.getByRole("menuitem", { name: "Join words & keep splits" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);

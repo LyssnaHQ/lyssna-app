@@ -1798,16 +1798,16 @@ export function splitUnit(
 export function splitMatching(
   lines: CreatorLine[],
   text: string,
-  cut: (unit: CreatorUnit) => string[],
+  cut: (unit: CreatorUnit, units: CreatorUnit[], index: number) => string[],
   ignoreCase: boolean,
 ): CreatorLine[] {
   const same = (other: string) =>
     ignoreCase ? other.toLowerCase() === text.toLowerCase() : other === text;
   return lines.map((line) => ({
     ...line,
-    units: line.units.flatMap((unit) => {
+    units: line.units.flatMap((unit, index) => {
       if (!same(unit.text)) return [unit];
-      const parts = cut(unit).filter(Boolean);
+      const parts = cut(unit, line.units, index).filter(Boolean);
       return parts.length > 1 ? divided(unit, parts) : [unit];
     }),
   }));
