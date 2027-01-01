@@ -10662,47 +10662,20 @@ button.contributor-avatar {
 }
 
 .lyric-split-dialog {
-  width: min(420px, 90vw);
-  max-height: 85vh;
   margin: auto;
-  padding: 22px;
-  background: #232323;
-  color: #fff;
-  border: 1px solid #ffffff24;
-  border-radius: 16px;
-  box-shadow: 0 12px 48px #0007;
-  font: 500 14px/1.45 system-ui, sans-serif;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.lyric-split-dialog::backdrop { background: #0006; }
-.lyric-split-dialog strong { font-size: 18px; }
-.lyric-split-dialog p { color: #ccc; margin: 8px 0; }
-.lyric-split-dialog [role="alert"] { color: #ffadad; }
-.lyric-split-dialog footer, .lyric-split-dialog .lyric-cuts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 16px;
-  justify-content: flex-end;
-}
-.lyric-split-dialog .lyric-cuts { justify-content: flex-start; margin-bottom: 16px; }
-.lyric-split-dialog button, .lyric-split-dialog .lyric-cuts span {
-  background: #ffffff14;
-  color: inherit;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
-  padding: 9px 12px;
-  font: inherit;
-  cursor: pointer;
+  background: transparent;
+  overflow: visible;
+  max-width: none;
+  max-height: none;
+  --muted: #b3b3b3;
 }
-.lyric-split-dialog .lyric-cuts :is(button, span) {
-  border-left: 3px solid transparent;
-  font-size: 19px;
-  padding: 5px 8px;
+.lyric-split-dialog::backdrop { background: var(--lyssna-popup-scrim, #0009); }
+.lyric-split-dialog > .ttml-creator {
+  height: auto;
+  padding: 0;
+  color: #f3f3f3;
+  font-size: 14px;
 }
-.lyric-split-dialog .lyric-cuts span { cursor: default; }
-.lyric-split-dialog .lyric-cuts button[aria-pressed="true"] { border-color: #5ff798; background: #24653e; }
-.lyric-split-dialog button:hover { background: #ffffff30; }
-.lyric-split-dialog button:disabled { opacity: .55; cursor: default; }
-.lyric-split-dialog footer button + button { background: #fff; color: #161616; }
+.lyric-split-dialog * { box-sizing: border-box; }
