@@ -3,6 +3,7 @@
 // waveform, spectrogram, clips and tempo come from the desktop's own Rust,
 // built to WebAssembly (crates/creator-web).
 import { GENIUS_SIGN_IN } from "../genius";
+import { geniusTitle, otherVersion } from "../genius-title";
 import { emptyState } from "../state";
 import type { Playback, Profile, Snapshot, Track } from "../types";
 import { engine } from "./engine";
@@ -581,7 +582,8 @@ async function submit(
 function songQuery(asked?: Track) {
   const song = asked ?? track;
   if (!song?.name) throw new Error("Genius needs the song's title");
-  return { title: song.name, artist: song.artists[0]?.name ?? "" };
+  const title = geniusTitle(song.name, song.artists.map(artist => artist.name));
+  return { title, artist: song.artists[0]?.name ?? "" };
 }
 
 type LinkedPage = { id: number } | { url: string };
@@ -589,10 +591,33 @@ const recordingOf = (song?: Track) =>
   matched && matched.uri === (song ?? track)?.uri
     ? matched.isrcs[0]
     : undefined;
-function lookupQuery(asked?: Track, link?: LinkedPage): Record<string, string> {
-  if (link) return "url" in link ? { url: link.url } : { id: String(link.id) };
+async function lookupGenius(route: "lyrics" | "translation", asked?: Track, link?: LinkedPage) {
+  const search = (params: Record<string, string>) =>
+    genius(`/v1/genius/${route}?${new URLSearchParams(params)}`);
+  if (link) return search("url" in link ? { url: link.url } : { id: String(link.id) });
+  const query = songQuery(asked);
   const isrc = recordingOf(asked);
-  return { ...songQuery(asked), ...(isrc && { isrc }) };
+  const stored = async () => {
+    if (!isrc) return;
+    const result = await lyssna(`/v1/genius/matches/${encodeURIComponent(isrc)}`);
+    if (result?.failed && result.failed !== 404) throw new Error(GENIUS_NOT_FOUND);
+    if (result?.match?.genius_id === null) throw new Error("This song is marked as having no Genius page.");
+    return result?.match;
+  };
+  let useIsrc = !!isrc;
+  if (isrc && (route === "translation" || query.title !== (asked ?? track)?.name)) {
+    const page = await stored();
+    useIsrc = page?.source !== "search" || !otherVersion(query.title, page);
+  }
+  const answer = await search(useIsrc && isrc ? { ...query, isrc } : query);
+  if (!otherVersion(query.title, answer?.song)) return answer;
+  if (useIsrc) {
+    const page = await stored();
+    if (page && page.source !== "search") return answer;
+    const retry = await search(query);
+    if (!otherVersion(query.title, retry?.song)) return retry;
+  }
+  throw new Error(GENIUS_NOT_FOUND);
 }
 
 async function account() {
@@ -938,9 +963,7 @@ async function invoke(command: string, args: any = {}) {
       // Genius's translation goes through Lyssna, so only when signed in.
       const song = args.track ?? track;
       const found = song?.name
-        ? await lyssna(
-            `/v1/genius/translation?${new URLSearchParams(lookupQuery(song, args.link))}`,
-          ).catch(() => null)
+        ? await lookupGenius("translation", song, args.link).catch(() => null)
         : null;
       const known =
         typeof found?.original === "string" &&
@@ -1019,9 +1042,7 @@ async function invoke(command: string, args: any = {}) {
       return answer;
     }
     case "genius_lyrics":
-      return genius(
-        `/v1/genius/lyrics?${new URLSearchParams(lookupQuery(args.track, args.link))}`,
-      );
+      return lookupGenius("lyrics", args.track, args.link);
     case "genius_match": {
       const isrc = recordingOf(args.track) ?? null;
       const found = isrc && (await lyssna(`/v1/genius/matches/${isrc}`));
@@ -1048,9 +1069,7 @@ async function invoke(command: string, args: any = {}) {
     case "genius_align": {
       const request = { ...(args.request ?? {}) };
       if ("genius_text" in request) return genius("/v1/genius/align", request);
-      const found = await genius(
-        `/v1/genius/lyrics?${new URLSearchParams(lookupQuery(args.track, args.link))}`,
-      );
+      const found = await lookupGenius("lyrics", args.track, args.link);
       const answer = await genius("/v1/genius/align", {
         ...request,
         genius_text: found.text,

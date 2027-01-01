@@ -55,6 +55,65 @@ fn soundtrack_credit(title: &str) -> Option<usize> {
     })
 }
 
+/// Drop only credits backed by the catalog. Keep subtitles and mix names.
+fn search_title(title: &str, artists: &[String]) -> String {
+    let known = |name: &str| artists.iter().any(|artist| artist.to_lowercase() == name);
+    let mut result = String::new();
+    let mut start = 0;
+    for (at, open) in title.char_indices() {
+        if at < start || !matches!(open, '(' | '[') {
+            continue;
+        }
+        let rest = &title[at + 1..];
+        let Some(end) = rest.find([')', ']']) else { continue };
+        let credit = rest[..end].trim().to_lowercase();
+        let Some((kind, names)) = credit.split_once(char::is_whitespace) else { continue };
+        if !matches!(kind, "with" | "feat" | "feat." | "ft" | "ft." | "featuring") {
+            continue;
+        }
+        let names = names.trim();
+        let list = names.replace(" and ", ",");
+        let mut guests = list.split([',', '&']).map(str::trim).filter(|s| !s.is_empty()).peekable();
+        if known(names) || (guests.peek().is_some() && guests.all(known)) {
+            result.push_str(title[start..at].trim_end());
+            start = at + end + 2;
+        }
+    }
+    result.push_str(&title[start..]);
+    let trimmed = result.trim();
+    if trimmed.is_empty() {
+        title.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn other_version(title: &str, page: &Value) -> bool {
+    let words = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let wanted = words(title);
+    if wanted.is_empty() {
+        return false;
+    }
+    let found = page["title"].as_str().unwrap_or_default();
+    let result = words(found);
+    let suffix = page["url"].as_str()
+        .and_then(|url| url.trim_end_matches('/').strip_suffix("-lyrics"))
+        .and_then(|slug| slug.rsplit('-').next())
+        .map(str::to_lowercase);
+    result.iter().chain(suffix.iter()).any(|word| {
+        matches!(word.as_str(), "mix" | "mixed" | "remix" | "mashup" | "medley")
+            && !wanted.contains(word)
+    }) || (!title.contains('/')
+        && found.contains('/')
+        && result != wanted
+        && found.split('/').any(|part| words(part) == wanted))
+}
+
 /// The titles and artists to ask Genius for, likeliest first: every credited
 /// artist, those named in a soundtrack credit last. Lyssna retries a long
 /// title's start itself.
@@ -78,13 +137,14 @@ fn queries(track: &Track) -> Result<Vec<(String, String)>> {
     let cut = soundtrack_credit(&track.name).unwrap_or(track.name.len());
     let credit = track.name[cut..].to_lowercase();
     artists.sort_by_key(|name| !name.is_empty() && credit.contains(&name.to_lowercase()));
-    let title = track.name[..cut].trim();
+    let title = search_title(track.name[..cut].trim(), &artists);
+    let fallback = title != track.name;
     let mut tries: Vec<(String, String)> = artists
         .iter()
-        .take(MOST_TRIES - usize::from(cut < track.name.len()))
-        .map(|artist| (title.to_owned(), artist.clone()))
+        .take(MOST_TRIES - usize::from(fallback))
+        .map(|artist| (title.clone(), artist.clone()))
         .collect();
-    if cut < track.name.len() {
+    if fallback {
         tries.push((track.name.clone(), artists[0].clone()));
     }
     Ok(tries)
@@ -100,28 +160,58 @@ fn find(client: &Client, track: &Track, link: Option<&Link>, route: GeniusRoute)
         };
         return genius_lookup(client, route, &[query]);
     }
-    let isrc = track.isrc.as_deref().and_then(crate::local_isrc::normalize);
+    let mut isrc = track.isrc.as_deref().and_then(crate::local_isrc::normalize);
     let began = Instant::now();
+    let mut attempts = std::collections::VecDeque::from(queries(track)?);
+    let wanted = attempts[0].0.clone();
+    let stored = |code: &str| -> Result<Option<Value>> {
+        let page = genius_match(client, code)?;
+        if page.as_ref().is_some_and(|p| p["genius_id"].is_null()) {
+            bail!("This song is marked as having no Genius page");
+        }
+        Ok(page)
+    };
+    if let Some(code) = &isrc
+        && (wanted != track.name || !matches!(route, GeniusRoute::Lyrics))
+        && let Some(page) = stored(code)?
+        && page["source"] == "search" && other_version(&wanted, &page)
+    {
+        isrc = None;
+    }
     let mut checked = false;
-    for (title, artist) in queries(track)? {
-        let mut query = vec![("title", title), ("artist", artist)];
-        query.extend(isrc.clone().map(|isrc| ("isrc", isrc)));
-        match genius_lookup(client, route, &query) {
-            Err(error) if error.is::<GeniusNotFound>() => {}
-            answer => return answer,
-        }
-        // "Nothing found" and "marked as having no page" answer alike.
-        if let Some(isrc) = &isrc
-            && !std::mem::replace(&mut checked, true)
-            && let Some(stored) = genius_match(client, isrc)?
-        {
-            if stored["genius_id"].is_null() {
-                bail!("This song is marked as having no Genius page");
-            }
-            break;
-        }
+    for _ in 0..MOST_TRIES {
+        let Some((title, artist)) = attempts.pop_front() else { break };
         if began.elapsed() > LOOKUP_TIME {
             break;
+        }
+        let mut query = vec![("title", title.clone()), ("artist", artist.clone())];
+        query.extend(isrc.clone().map(|isrc| ("isrc", isrc)));
+        match genius_lookup(client, route, &query) {
+            Ok(answer) if !matches!(route, GeniusRoute::Romanized)
+                && other_version(&wanted, &answer["song"]) => {
+                if let Some(code) = &isrc {
+                    if stored(code)?.is_some_and(|p| p["source"] != "search") {
+                        return Ok(answer);
+                    }
+                    // Retry without a stale automatic mapping. Never overwrite it.
+                    isrc = None;
+                    attempts.push_front((title, artist));
+                }
+            }
+            Err(error) if error.is::<GeniusNotFound>() => {
+                // "Nothing found" and "marked as having no page" answer alike.
+                if let Some(code) = &isrc
+                    && !std::mem::replace(&mut checked, true)
+                    && let Some(page) = stored(code)?
+                {
+                    if page["source"] != "search" || !other_version(&wanted, &page) {
+                        break;
+                    }
+                    isrc = None;
+                    attempts.push_front((title, artist));
+                }
+            }
+            answer => return answer,
         }
     }
     Err(GeniusNotFound.into())

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "./bridge";
+import { geniusTitle, otherVersion } from "./genius-title";
 import {
   forgetLocalLink,
   geniusPageUrl,
@@ -34,8 +35,10 @@ const SOURCES = {
   user: "Chosen by a member",
   reviewer: "Chosen by a reviewer",
 };
-const describe = (page: StoredPage) =>
-  `${SOURCES[page.source]}: ${
+const skipped = (title: string, page?: StoredPage | null) =>
+  page?.source === "search" && otherVersion(title, page);
+const describe = (title: string, page: StoredPage) =>
+  `${skipped(title, page) ? "Skipped automatic match" : SOURCES[page.source]}: ${
     page.genius_id === null
       ? "no Genius page"
       : [page.artist, page.title].filter(Boolean).join(" - ")
@@ -44,10 +47,11 @@ const describe = (page: StoredPage) =>
 /** Opens the song's page, or a Genius search when none is known. */
 export async function openGenius(track: Track) {
   const found = await lookup(track).catch(() => null);
+  const title = geniusTitle(track.name, track.artists.map(artist => artist.name));
   const page = found?.page;
   if (page && page.genius_id === null)
     throw new Error("This song is marked as having no Genius page.");
-  const link: GeniusLink | undefined = page
+  const link: GeniusLink | undefined = skipped(title, page) ? undefined : page
     ? page.url
       ? { url: page.url }
       : { id: page.genius_id! }
@@ -56,7 +60,7 @@ export async function openGenius(track: Track) {
     url: link
       ? geniusPageUrl(link)
       : `https://genius.com/search?q=${encodeURIComponent(
-          `${track.name} ${track.artists[0]?.name ?? ""}`.trim(),
+          `${title} ${track.artists[0]?.name ?? ""}`.trim(),
         )}`,
   });
 }
@@ -104,6 +108,8 @@ export function GeniusLinkForm({
   }, [track.uri]);
 
   const isrc = match?.isrc;
+  const title = geniusTitle(track.name, track.artists.map(artist => artist.name));
+  const description = match?.page ? describe(title, match.page) : "";
   const locked =
     !!match &&
     (match.acting || (match.page?.source === "reviewer" && !reviewer));
@@ -166,9 +172,9 @@ export function GeniusLinkForm({
         {!match
           ? "Looking up the link…"
           : locked
-            ? `${match.page ? `${describe(match.page)}. ` : ""}${match.acting ? "Stop acting as another account to change it." : "Only reviewers can change it."}`
+            ? `${description ? `${description}. ` : ""}${match.acting ? "Stop acting as another account to change it." : "Only reviewers can change it."}`
             : isrc
-              ? `${match.page ? describe(match.page) : "No link yet"}. Changes apply to everyone.`
+              ? `${description || "No link yet"}. Changes apply to everyone.`
               : "This song has no ISRC, so the link stays on this device."}
       </small>
       {match && !locked && (

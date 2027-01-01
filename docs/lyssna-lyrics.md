@@ -4,6 +4,7 @@ This branch covers shared behavior from [plugin v1.9.2 through e4f50c8a](https:/
 
 ## Changes to review
 
+- Creator searches Genius without redundant artist credits. Desktop and web imports skip conflicting automatic remix and medley matches while preserving manual links and reviewer decisions.
 - Creator keeps intentional lowercase openings and joins adjacent selected words without losing syllable timing.
 - Only exact dictionary entries supply automatic splits. The API dictionary can load from cache. Manual splitting remains available. Old personal splits stay in storage and are excluded from sync.
 - Admins can confirm a case-sensitive prefix exception for all songs. Disputing one issue stays separate. The API replaces the exception list, so simultaneous edits from different clients can conflict.
