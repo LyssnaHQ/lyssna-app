@@ -1,3 +1,6 @@
+import { LyricSplitDialog, splitTarget, type SplitTarget } from "./lyric-split-dialog";
+import { actingAs } from "./acting-as";
+import { Scissors } from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
@@ -24,7 +27,7 @@ import type { Line, Lyrics } from "./types";
 
 type Target = { x: number; y: number; line: ReviewQuote; word?: ReviewQuote };
 
-const WORD = ".lyric-main .lyric-word-group";
+const WORD = ".lyric-main :is(.lyric-word-group, .review-plain-word, .highlighter-word)";
 
 function lineWords(
   line: Line,
@@ -111,11 +114,15 @@ export function ReviewQuoteArea({
   uri,
   lyrics,
   onNotice,
+  interactive,
+  moderator,
   children,
 }: {
   uri?: string;
   lyrics?: Lyrics | null;
   onNotice: (message: string, error?: boolean) => void;
+  interactive?: boolean;
+  moderator?: boolean;
   children: ReactNode;
 }) {
   const context = useSyncExternalStore(
@@ -124,7 +131,14 @@ export function ReviewQuoteArea({
   );
   const [target, setTarget] = useState<Target>();
   const menu = useRef<HTMLDivElement>(null);
-  const active = !!context && !!uri && context.uri === uri && !!lyrics;
+  const reviewing = !!context && !!uri && context.uri === uri && !!lyrics;
+  const active = (reviewing || interactive) && !!lyrics;
+  const [editing, setEditing] = useState<SplitTarget>();
+  const split = interactive && splitTarget(target?.word?.text, moderator && !actingAs());
+  useLayoutEffect(() => {
+    setTarget(undefined);
+    setEditing(undefined);
+  }, [uri, interactive, moderator, reviewing]);
   useLayoutEffect(() => {
     const element = menu.current;
     if (!element || !target) return;
@@ -147,7 +161,7 @@ export function ReviewQuoteArea({
     <div
       style={{ display: "contents" }}
       onContextMenu={(event) => {
-        if (!active) return;
+        if (!active || !lyrics) return;
         const next = quoteTarget(event, lyrics);
         if (!next) return;
         event.preventDefault();
@@ -178,6 +192,7 @@ export function ReviewQuoteArea({
                 setTarget(undefined);
               }}
             >
+              {reviewing && <>
               <button role="menuitem" onClick={() => choose(target.line)}>
                 <TextQuote size={17} />
                 Comment on line…
@@ -190,6 +205,7 @@ export function ReviewQuoteArea({
                 <MessageSquareQuote size={17} />
                 Comment on word…
               </button>
+              </>}
               <button role="menuitem" onClick={() => copy(target.line, "Line")}>
                 <ClipboardCopy size={17} />
                 Copy line
@@ -202,10 +218,19 @@ export function ReviewQuoteArea({
                 <Copy size={17} />
                 Copy word
               </button>
+              {split && <button role="menuitem" onClick={() => {
+                setTarget(undefined);
+                setEditing(split);
+              }}>
+                <Scissors size={17} />
+                {split.canEdit ? "Edit dictionary split..." : "Suggest a split..."}
+              </button>}
             </div>
           </>,
           document.querySelector(".application") ?? document.body,
         )}
+      {interactive && editing && <LyricSplitDialog target={editing}
+        copy={text => navigator.clipboard.writeText(text)} close={() => setEditing(undefined)} />}
     </div>
   );
 }

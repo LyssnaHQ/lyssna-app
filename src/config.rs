@@ -375,6 +375,7 @@ pub struct Settings {
     pub lyrics_early_scroll: bool,
     /// While browsing lyrics, a button returns to the current line.
     pub lyrics_follow_button: bool,
+    pub lyrics_interactive_menu: bool,
     /// Lyrics follow the song on a spring; off uses plain smooth scrolling.
     pub lyrics_smooth_scroll: bool,
     /// After a seek, the Now Playing card jumps to the line; off glides there.
@@ -606,6 +607,7 @@ impl Default for Settings {
             lyrics_cache_action: "song".into(),
             lyrics_early_scroll: true,
             lyrics_follow_button: true,
+            lyrics_interactive_menu: false,
             lyrics_smooth_scroll: true,
             lyrics_compact_snap: false,
             lyrics_early_scroll_ms: 200,

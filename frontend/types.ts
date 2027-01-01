@@ -281,6 +281,7 @@ export interface Settings {
   lyrics_cache_action?: "song" | "reload" | "all";
   lyrics_early_scroll?: boolean;
   lyrics_follow_button?: boolean;
+  lyrics_interactive_menu?: boolean;
   lyrics_smooth_scroll?: boolean;
   /** After a seek, the Now Playing card jumps to the line; off glides. */
   lyrics_compact_snap?: boolean;

@@ -3905,6 +3905,14 @@ small {
   margin-inline: calc(-1 * var(--lyric-bleed));
   padding-inline: calc(var(--lyric-size) * 0.35 + var(--lyric-bleed));
 }
+.lyrics-page.no-artwork:not(.narrow) .lyric-scroll {
+  --lyric-bleed: clamp(48px, 8cqw, 116px);
+}
+.lyric-plain .review-plain-word[data-keep] {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .lyric-scroll::-webkit-scrollbar {
   display: none;
 }
@@ -4559,11 +4567,7 @@ small {
   height: 52px;
   border: 1px solid light-dark(#00000045, #ffffff45);
   border-radius: 16px;
-  background: color-mix(
-    in srgb,
-    var(--lyrics-cover-color, light-dark(#acacac, #535353)) 48%,
-    light-dark(#eaeaea66, #15151566)
-  );
+  background: light-dark(#e5e5e5, #353535);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
   box-shadow:
@@ -4576,11 +4580,14 @@ small {
     transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .follow-lyrics:hover {
-  background: color-mix(
-    in srgb,
-    var(--lyrics-cover-color, light-dark(#acacac, #535353)) 60%,
-    light-dark(#00000016, #ffffff16)
-  );
+  background: light-dark(#d5d5d5, #474747);
+}
+/* Let the actual backdrop tint glass, including custom backgrounds. */
+.follow-lyrics.glass-follow {
+  background: light-dark(#ffffff52, #11111159);
+}
+.follow-lyrics.glass-follow:hover {
+  background: light-dark(#ffffff70, #11111180);
 }
 .follow-lyrics:active {
   transform: scale(0.94);
@@ -10653,3 +10660,49 @@ button.contributor-avatar {
 :root[data-window-minimized] [data-rainbow-lyrics="animated"] :is(.gravity-stage, .gravity-translation, .lyrics-title, .lyrics-artists) {
   animation-play-state: paused !important;
 }
+
+.lyric-split-dialog {
+  width: min(420px, 90vw);
+  max-height: 85vh;
+  margin: auto;
+  padding: 22px;
+  background: #232323;
+  color: #fff;
+  border: 1px solid #ffffff24;
+  border-radius: 16px;
+  box-shadow: 0 12px 48px #0007;
+  font: 500 14px/1.45 system-ui, sans-serif;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.lyric-split-dialog::backdrop { background: #0006; }
+.lyric-split-dialog strong { font-size: 18px; }
+.lyric-split-dialog p { color: #ccc; margin: 8px 0; }
+.lyric-split-dialog [role="alert"] { color: #ffadad; }
+.lyric-split-dialog footer, .lyric-split-dialog .lyric-cuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+.lyric-split-dialog .lyric-cuts { justify-content: flex-start; margin-bottom: 16px; }
+.lyric-split-dialog button, .lyric-split-dialog .lyric-cuts span {
+  background: #ffffff14;
+  color: inherit;
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.lyric-split-dialog .lyric-cuts :is(button, span) {
+  border-left: 3px solid transparent;
+  font-size: 19px;
+  padding: 5px 8px;
+}
+.lyric-split-dialog .lyric-cuts span { cursor: default; }
+.lyric-split-dialog .lyric-cuts button[aria-pressed="true"] { border-color: #5ff798; background: #24653e; }
+.lyric-split-dialog button:hover { background: #ffffff30; }
+.lyric-split-dialog button:disabled { opacity: .55; cursor: default; }
+.lyric-split-dialog footer button + button { background: #fff; color: #161616; }

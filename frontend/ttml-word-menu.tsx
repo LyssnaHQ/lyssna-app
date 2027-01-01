@@ -1,3 +1,4 @@
+import { saveSplit } from "./shared-dictionary";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dismissOnBackdrop } from "./backdrop";
 import {
@@ -550,17 +551,7 @@ function SharedSplit({
     setSaving(true);
     setError("");
     try {
-      await rpc("lyssna_review", {
-        method: "put",
-        path: `/v1/admin/syllables/words/${word}`,
-        body: { parts, note: note.trim() || undefined },
-      });
-      // Use the acknowledged edit while the next guide version propagates.
-      const lengths = parts.slice(0, -1).map((part) => part.length);
-      syllableGuide().dictionary.set(
-        word,
-        lengths.length > 1 ? lengths : (lengths[0] ?? 0),
-      );
+      await saveSplit(word, parts, note);
       setSaved(true);
       onSaved();
     } catch (reason) {
@@ -580,8 +571,7 @@ function SharedSplit({
       <h3>Shared syllable dictionary</h3>
       <p className="ttml-dialog-note">
         <Info size={16} />
-        Changes apply to everyone using Lyssna. This does not edit your draft or
-        personal splits.
+        Changes apply to everyone using Lyssna. Your draft stays unchanged.
       </p>
       <SplitPoints
         word={word}

@@ -1,3 +1,4 @@
+import { repeatingRun, useShortEndings } from "./lyric-wrapping";
 import { listen } from "@tauri-apps/api/event";
 import { useLyricGuides } from "./lyric-guides";
 import { useLyricSizeStyle } from "./lyric-size";
@@ -968,6 +969,7 @@ export function LyricsDisplay({
   pinSections?: boolean;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
+  useShortEndings(scroll, lyrics, settings, !compact);
   const [following, setFollowing] = useState(true);
   const [atEnd, setAtEnd] = useState(false);
   const [returnDirection, setReturnDirection] = useState<"up" | "down">("down");
@@ -1963,7 +1965,7 @@ export function LyricsDisplay({
         settings.lyrics_follow_button !== false && (
           <button
             type="button"
-            className="follow-lyrics"
+            className={settings.liquid_glass ? "follow-lyrics glass-follow" : "follow-lyrics"}
             title="Return to current lyric"
             aria-label="Return to current lyric"
             onMouseDown={(event) => event.preventDefault()}
@@ -2457,16 +2459,16 @@ const LyricWords = memo(function LyricWords({
 }) {
   const groups = useMemo(() => wordGroups(line.words), [line]);
   if (!line.words.length)
-    return <span className="lyric-plain">{line.text}</span>;
+    return <span className="lyric-plain">{line.text.split(/(\s+)/u).map((part, index) =>
+      part.trim() ? <span className="review-plain-word" data-keep={/[-‐]/u.test(part) && !repeatingRun([{ text: part }]) || undefined} key={index}>{part}</span> : part)}</span>;
   return (
     <>
       {groups.flatMap((group, index) => {
-        // A long hyphenated run like "no-oh-oh-oh" wraps at its hyphens
-        // instead of moving to a line of its own.
+        const repeat = repeatingRun(group);
         const runs: (typeof group)[] = [[]];
         group.forEach((word, part) => {
           runs.at(-1)!.push(word);
-          if (part < group.length - 1 && /[-‐]$/u.test(word.text))
+          if (repeat && part < group.length - 1 && /[-‐]$/u.test(word.text))
             runs.push([]);
         });
         let offset = 0;

@@ -5364,6 +5364,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             </Suspense>
           ) : center === "lyrics" ? (
             <ReviewQuoteArea
+              interactive={state.settings.lyrics_interactive_menu}
+              moderator={MODERATOR_ROLES.includes(lyssnaRole ?? "")}
               uri={state.playback.item?.uri}
               lyrics={draftLyrics ?? state.lyrics}
               onNotice={notify}
