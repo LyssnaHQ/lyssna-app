@@ -15,12 +15,6 @@ This branch covers shared behavior from [plugin v1.9.2 through e4f50c8a](https:/
 
 The desktop app already has compact lyric seeking preferences, separate Space Gravity fade timers, a 24-hour countdown, city time zones, Shift for free spectrogram dragging and timing shortcuts during Genius review. Auto translate is outside the cloud preference list.
 
-## Audio recovery follow-up
-
-- The plugin now retries a short recording gap with a wider contiguous survey after its ordinary retries fail. It can replace an unverified start or end of a saved section when the other side matches, and requires independent takes to agree before replacing existing audio.
-- Desktop already has a manual whole-song fallback: **Sync** records the song again from the start and checks timing with short playback probes. It restores the snapshot when a pass is cancelled or stops with an error.
-- Automatic wider gap recovery is not ported. The desktop recording is an in-memory Soloist output with stretch placement and soft edges, not the plugin's IndexedDB gap-repair pipeline. Replacing only part of the native recording, or automatically re-recording a missing section twice and comparing the takes, still needs a native design. No desktop code was changed for this follow-up.
-
 ## Scope
 
 Spotify host controls, DJ playback metadata, sidebar transitions, Canvas preloading, Spotify audio capture retries, plugin delivery and performance-only changes stay outside this backfill. Desktop uses its own playback and window integration. Desktop builds and runtime checks are pending maintainer review.
