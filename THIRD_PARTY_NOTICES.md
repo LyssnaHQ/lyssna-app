@@ -266,6 +266,10 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
+## Noto Sans CJK
+
+The lyric font fallbacks include Hangul, kana and Han subsets of [Noto Sans CJK](https://github.com/notofonts/noto-cjk) from Lyssna Lyrics. They are distributed under the SIL Open Font License 1.1. The full copyright and license accompany the app in `NotoSansCJK-OFL.txt`.
+
 ## Vazirmatn
 
 Arabic and Persian text uses [Vazirmatn Non-Latin v33.003](https://github.com/rastikerdar/vazirmatn/tree/v33.003/misc/Non-Latin), bundled as `frontend/vazirmatn-nl.woff2`. Its license follows.
