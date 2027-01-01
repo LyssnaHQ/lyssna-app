@@ -4546,17 +4546,22 @@ export function TtmlCreator({
     const firstChosen = Math.min(
       ...group.filter((each) => each.line === at.line).map((each) => each.unit),
     );
-    // Spaces between chosen words that sit next to each other.
-    const gaps = chosen
-      ? group.filter(
-          (each) =>
-            lines[each.line]?.units[each.unit]?.joined === false &&
-            group.some(
-              (other) =>
-                other.line === each.line && other.unit === each.unit - 1,
-            ),
-        )
-      : [];
+    // Include the whole word even when only one of its syllables is selected.
+    const selected = new Set<string>();
+    const gaps = [];
+    if (chosen) {
+      for (const each of group) {
+        const units = lines[each.line]?.units;
+        if (!units?.[each.unit]) continue;
+        const { start, end } = wordBounds(units, each.unit);
+        for (let i = start; i < end; i++) selected.add(`${each.line}:${i}`);
+      }
+      for (const key of selected) {
+        const [line, unit] = key.split(":").map(Number);
+        if (!lines[line].units[unit].joined && selected.has(`${line}:${unit - 1}`))
+          gaps.push({ line, unit });
+      }
+    }
     return [
       ...commentActions(at.line, at.unit),
       [
@@ -4598,18 +4603,18 @@ export function TtmlCreator({
         ...(gaps.length
           ? [
               {
-                label: "Remove spaces",
+                label: "Join words & keep splits",
                 icon: Link2,
                 run: () => setLines(removeSpaces(lines, gaps)),
               },
             ]
           : []),
-        ...(at.unit > 0
+        ...(at.unit > 0 && !gaps.length
           ? [
               {
                 label: unit.joined
                   ? "Space before this syllable"
-                  : "Join to the word before",
+                  : "Join words & keep splits",
                 icon: unit.joined ? Space : Link2,
                 run: () => setLines(toggleJoin(lines, at)),
               },

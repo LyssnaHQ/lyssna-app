@@ -29,6 +29,7 @@ export interface CreatorUnit {
   joined: boolean;
   /** A typed space wins over joining after a word that ends in a hyphen. */
   explicitSpace?: boolean;
+  explicitLowercase?: boolean;
   /** The reading, split with "|" into the pieces it's sung in: 命 as "i|no|chi". */
   roman?: string;
   /** The reading came from Auto romanize, so running it again may replace it. */
@@ -358,7 +359,7 @@ export const linesToApi = (lines: CreatorLine[]) =>
     renamed(
       {
         ...line,
-        units: line.units.map((unit) => renamed(unit, UNIT_NAMES)),
+        units: line.units.map(({ explicitLowercase: _, ...unit }) => renamed(unit, UNIT_NAMES)),
       },
       LINE_NAMES,
     ),
@@ -625,6 +626,7 @@ function editedLine(before: CreatorLine, line: CreatorLine): CreatorLine {
       .slice(now.length - tail)
       .map((unit, index) => kept(old[old.length - tail + index], unit)),
   ];
+  keepEditedOpening(old, units);
   const { romanization, ...rest } = withoutSection(before);
   const reworded = spelling(old) !== spelling(units);
   return {
@@ -1532,7 +1534,7 @@ export function editUnit(
       (!following.explicitSpace && runsOn(parts.at(-1)?.text ?? "")));
   const trailingSpace = spaceAfter && !following && !line.spaceAfter;
   if (sameText && !separateNext && !trailingSpace) return lines;
-  const letters = (word: string) => word.replace(/\p{P}/gu, "");
+  const letters = (word: string) => word.replace(/\p{P}/gu, "").toLowerCase();
   const punctuationOnly =
     parts.length === 1 && letters(parts[0].text) === letters(unit.text);
   const replaced = sameText
@@ -1554,6 +1556,7 @@ export function editUnit(
   const units = [...line.units.slice(0, at.unit), ...replaced, ...after];
   if (units[0]?.joined) units[0] = { ...units[0], joined: false };
   if (at.unit === 0 && !replaced.length) keepCapital(line.units, units);
+  else keepEditedOpening(line.units, units);
   return units.length
     ? lines.map((each, index) =>
         index === at.line
@@ -1759,6 +1762,7 @@ function divided(
       text,
       joined: index ? joined : unit.joined,
       ...(!index && unit.explicitSpace && { explicitSpace: true }),
+      ...(!index && unit.explicitLowercase && { explicitLowercase: true }),
       ...(unit.sungBy && { sungBy: unit.sungBy }),
     };
     if (start !== undefined && end !== undefined) {
@@ -2139,6 +2143,7 @@ function mergeUnits(first: CreatorUnit, second: CreatorUnit): CreatorUnit {
     text: first.text + (second.joined ? "" : " ") + second.text,
     joined: first.joined,
     ...(first.explicitSpace && { explicitSpace: true }),
+    ...(first.explicitLowercase && { explicitLowercase: true }),
     ...(roman && { roman }),
     ...(romanStarts.some((start) => start !== null) && { romanStarts }),
     ...(roman && first.romanAuto && second.romanAuto && { romanAuto: true }),
@@ -2554,7 +2559,20 @@ export function adjustSplit(
 const capitalised = (unit?: CreatorUnit) =>
   !!unit && /^\P{L}*\p{Lu}/u.test(unit.text);
 
+function keepEditedOpening(before: CreatorUnit[], units: CreatorUnit[]) {
+  const at = units.findIndex((unit) => /\p{L}/u.test(unit.text));
+  const unit = units[at];
+  if (!unit || before[at] === unit) return;
+  if (/^\P{L}*\p{Ll}/u.test(unit.text)) {
+    if (capitalised(before.find((old) => /\p{L}/u.test(old.text))))
+      units[at] = { ...unit, explicitLowercase: true };
+  } else if (unit.explicitLowercase) {
+    units[at] = { ...unit, explicitLowercase: undefined };
+  }
+}
+
 function cased(unit: CreatorUnit, upper: boolean): CreatorUnit {
+  if (upper && unit.explicitLowercase) return unit;
   // "I" and acronyms keep their capitals in the middle of a line.
   if (
     !upper &&

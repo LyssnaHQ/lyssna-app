@@ -659,6 +659,13 @@ export function autoFix(
     if (
       !edited ||
       edited === next ||
+      (wanted === autoFixable && edited.some((line, index) => {
+        const before = next[index];
+        if (line === before || !before) return false;
+        const at = before.units.findIndex((unit) => /\p{L}/u.test(unit.text));
+        return before.units[at]?.explicitLowercase &&
+          /^\P{L}*\p{Lu}/u.test(line.units[at]?.text ?? "");
+      })) ||
       needsWholeLine(check, issue, next, edited)
     )
       continue;
