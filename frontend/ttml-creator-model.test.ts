@@ -1471,14 +1471,9 @@ describe("TTML Creator word menu", () => {
     expect(mergeNext(words, { line: 0, unit: 0 })).toBe(words);
   });
 
-  it("splits every whole word and leaves split words alone", () => {
+  it("leaves unknown words and their manual splits alone", () => {
     const lines = parseText("hello ba|by go\nwonder");
-    const learned = { hello: [2], wonder: [2] };
-    expect(toText(splitAllWords(lines, learned))).toBe(
-      "he|llo ba|by go\nwo|nder",
-    );
-    const whole = parseText("go to");
-    expect(splitAllWords(whole, learned)).toBe(whole);
+    expect(splitAllWords(lines)).toBe(lines);
   });
 
   it("moves words to a new line and duplicates lines", () => {
@@ -1529,15 +1524,9 @@ describe("TTML Creator word menu", () => {
     expect(toText(duplicateLine(parseText("a\nb"), 0))).toBe("a\na\nb");
   });
 
-  it("splits typed repeated sounds into joined syllables", () => {
+  it("keeps typed repetitions intact", () => {
     const [line] = parseText("Ooh-ooh-ooh yeah");
-    expect(line.units.map((unit) => [unit.text, unit.joined])).toEqual([
-      ["Ooh-", false],
-      ["ooh-", true],
-      ["ooh", true],
-      ["yeah", false],
-    ]);
-    expect(toText([line])).toBe("Ooh-|ooh-|ooh yeah");
+    expect(toText([line])).toBe("Ooh-ooh-ooh yeah");
   });
 
   it("drops a word between syllables as a syllable of that word", () => {
@@ -1736,7 +1725,7 @@ describe("words the source timed together", () => {
   ];
 
   it("separates them before splitting syllables", () => {
-    const [line] = splitAllWords(timed("so good", 800, { sungBy: "Ann" }), {});
+    const [line] = splitAllWords(timed("so good", 800, { sungBy: "Ann" }));
     expect(line.units).toEqual([
       { text: "so", joined: false, start: 0, end: 400, sungBy: "Ann" },
       { text: "good", joined: false, start: 400, end: 800, sungBy: "Ann" },
@@ -1749,7 +1738,7 @@ describe("words the source timed together", () => {
       timed("so -", 800),
       timed("so good", 1),
     ])
-      expect(splitAllWords(lines, {})).toBe(lines);
+      expect(splitAllWords(lines)).toBe(lines);
   });
 });
 
@@ -2774,13 +2763,13 @@ describe("group 3 creator fixes", () => {
     expect(next[0].units[1].joined).toBe(false);
   });
 
-  it("splits inside the beats a word already has", () => {
+  it("keeps existing beats when the dictionary is unavailable", () => {
     const timed = row([
       unit("ev", 0, 500),
       unit("erybody", 500, 2500, { joined: true }),
     ]);
-    const [line] = splitAllWords([timed], {});
-    expect(line.units.length).toBeGreaterThan(2);
+    const [line] = splitAllWords([timed]);
+    expect(line).toBe(timed);
     expect(line.units.map((each) => each.text).join("")).toBe("everybody");
     expect(line.units[1].start).toBe(500);
     expect(line.units.at(-1)!.end).toBe(2500);

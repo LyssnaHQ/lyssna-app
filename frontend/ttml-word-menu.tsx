@@ -10,18 +10,17 @@ import {
 import { rpc } from "./bridge";
 import { syllableGuide } from "./syllable-guide";
 import {
-  type LearnedSplits,
   cutAt,
-  learnedKey,
+  dictionaryKey,
   sharedWord,
   fitSplitToTiming,
-  learnFrom,
+  dictionaryCuts,
   suggestSplit,
 } from "./ttml-syllables";
 import {
   type CreatorUnit,
   type GeniusChanges,
-  romajiSyllables,
+  unitSuggestions,
   splitDetails,
 } from "./ttml-creator-model";
 
@@ -292,7 +291,6 @@ export interface SplitChoice {
   automatic?: number[];
   applyAll: boolean;
   ignoreCase: boolean;
-  learned?: { key: string; offsets: number[] };
 }
 
 export interface ReplaceChoice {
@@ -650,39 +648,32 @@ export function SplitDialog({
   adjust = false,
   units,
   index,
-  learned,
   moderator = false,
   onConfirm,
   onClose,
-  onForget,
 }: {
   /** Moves the cuts of the whole, already split word. */
   adjust?: boolean;
   units: CreatorUnit[];
   index: number;
-  learned: LearnedSplits;
   /** Moderators can edit the shared syllable dictionary from here. */
   moderator?: boolean;
   onConfirm: (choice: SplitChoice) => void;
   onClose: () => void;
-  /** Drops the remembered split for this word. */
-  onForget?: (key: string) => void;
 }) {
   const details = splitDetails(units, index);
   const { start, end } = details;
   const whole = details.word.text;
   const unit = adjust ? details.word : units[index];
   const word = unit.text;
-  const sharedKey = sharedWord(learnedKey(whole));
+  const sharedKey = sharedWord(dictionaryKey(whole));
   const canShare =
     moderator &&
     sharedKey.length <= 40 &&
     /^[a-z]+(?:'[a-z]+)*$/.test(sharedKey);
   const [shared, setShared] = useState<number[]>();
-  const [remembered, setRemembered] = useState(
-    () => !!onForget && learnedKey(word) in learned,
-  );
-  const [full, setFull] = useState(() => suggestSplit(word, learned));
+  const currentCuts = () => adjust ? suggestSplit(whole) : unitSuggestions(units, index);
+  const [full, setFull] = useState(currentCuts);
   const suggestion = fitSplitToTiming(word, full, unit);
   const [offsets, setOffsets] = useState<Set<number>>(
     () => new Set(adjust ? details.cuts : suggestion),
@@ -690,7 +681,6 @@ export function SplitDialog({
   const [options, setOptions] = useState(() =>
     loadChoices(SPLIT_KEY, {
       applyAll: false,
-      remember: true,
       ignoreCase: true,
     }),
   );
@@ -711,9 +701,6 @@ export function SplitDialog({
       automatic: suggested ? full : undefined,
       applyAll: !adjust && options.applyAll,
       ignoreCase: options.ignoreCase,
-      learned: options.remember
-        ? learnFrom(word, suggested ? full : list)
-        : undefined,
     });
   };
   useEffect(() => {
@@ -743,8 +730,7 @@ export function SplitDialog({
             initial={shared}
             onBack={() => setShared(undefined)}
             onSaved={() => {
-              if (adjust || end - start !== 1 || remembered) return;
-              const next = suggestSplit(word, {});
+              const next = currentCuts();
               setFull(next);
               setOffsets(new Set(fitSplitToTiming(word, next, unit)));
             }}
@@ -779,37 +765,18 @@ export function SplitDialog({
                             .map(
                               (part) => (at += Array.from(part.text).length),
                             );
-                    setShared(learnFrom(whole, cuts).offsets);
+                    setShared(dictionaryCuts(whole, cuts).offsets);
                   }}
                 >
                   <BookOpen size={15} /> Shared dictionary
                 </button>
               )}
-              <button
-                disabled={!suggestion.length || suggested}
-                onClick={() => setOffsets(new Set(suggestion))}
-                title={
-                  suggestion.length
-                    ? "Fill in the suggested syllable splits"
-                    : full.length
-                      ? "Too fast for an automatic split"
-                      : "No syllable split found for this word"
-                }
-              >
-                Syllable split
-              </button>
-              {remembered && (
+              {suggestion.length > 0 && (
                 <button
-                  title="Stop suggesting the split you saved for this word"
-                  onClick={() => {
-                    onForget?.(learnedKey(word));
-                    setRemembered(false);
-                    const fresh = suggestSplit(word, {});
-                    setFull(fresh);
-                    setOffsets(new Set(fitSplitToTiming(word, fresh, unit)));
-                  }}
+                  disabled={suggested}
+                  onClick={() => setOffsets(new Set(suggestion))}
                 >
-                  Forget split
+                  Syllable split
                 </button>
               )}
             </div>
@@ -827,16 +794,6 @@ export function SplitDialog({
                   : "Apply this split to all identical words"}
               </label>
             )}
-            <label className="ttml-check">
-              <input
-                type="checkbox"
-                checked={options.remember}
-                onChange={(event) => update({ remember: event.target.checked })}
-              />
-              {suggested && suggestion.length < full.length
-                ? "Remember the full split for slower words"
-                : "Remember this split"}
-            </label>
             {!adjust && (
               <label className={`ttml-check${options.applyAll ? "" : " off"}`}>
                 <input
@@ -893,7 +850,7 @@ export function ReadingSplitDialog({
     }
     return given;
   });
-  const suggestion = romajiSyllables(chars.join(""));
+  const suggestion = suggestSplit(chars.join(""));
   const toggle = (at: number) =>
     setOffsets((current) => {
       const next = new Set(current);
@@ -946,13 +903,14 @@ export function ReadingSplitDialog({
           ))}
         </div>
         <div className="ttml-dialog-row end">
-          <button
-            disabled={!suggestion.length}
-            onClick={() => setOffsets(new Set(suggestion))}
-            title="Split where each syllable starts"
-          >
-            Syllable split
-          </button>
+          {suggestion.length > 0 && (
+            <button
+              onClick={() => setOffsets(new Set(suggestion))}
+              title="Split where each syllable starts"
+            >
+              Syllable split
+            </button>
+          )}
           <button
             disabled={!offsets.size}
             onClick={() => setOffsets(new Set())}

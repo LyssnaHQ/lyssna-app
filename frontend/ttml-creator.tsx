@@ -215,6 +215,7 @@ import {
   toggleJoin,
   toggleLine,
   wordBounds,
+  unitSuggestions,
   moveSpace,
   setLineFlag,
   shiftLines,
@@ -331,12 +332,8 @@ import {
 } from "./submit-check";
 import { wordTimed } from "./sync-diff";
 import {
-  type LearnedSplits,
   cutAt,
   fitSplitToTiming,
-  suggestSplit,
-  readLearnedSplits,
-  SPLITS_KEY,
 } from "./ttml-syllables";
 import {
   type MenuAction,
@@ -3581,7 +3578,6 @@ export function TtmlCreator({
     setCursor((cursor) => clampCursor(next, cursor));
   };
 
-  const [learned, setLearned] = useState<LearnedSplits>(readLearnedSplits);
   const [autoSplit, setAutoSplit] = useState(
     () => readStorage(AUTO_SPLIT_KEY) !== "0",
   );
@@ -3589,7 +3585,7 @@ export function TtmlCreator({
     () => readStorage(FIX_SPLITS_KEY) === "1",
   );
   const splitDraft = (draft: CreatorLine[]) =>
-    autoSplit ? splitAllWords(draft, learned) : draft;
+    autoSplit ? splitAllWords(draft) : draft;
   prepareDraft.current = (draft) => (automate ? splitDraft(draft) : draft);
   const [menu, setMenu] = useState<{
     x: number;
@@ -4539,7 +4535,7 @@ export function TtmlCreator({
     const line = lines[at.line];
     const unit = line?.units[at.unit];
     if (!line || !unit) return [];
-    const suggestion = suggestSplit(unit.text, learned, unit);
+    const suggestion = fitSplitToTiming(unit.text, unitSuggestions(line.units, at.unit), unit);
     const chosen =
       group.length > 1 &&
       group.some((each) => each.line === at.line && each.unit === at.unit);
@@ -4586,15 +4582,14 @@ export function TtmlCreator({
               ? setSplittingReading(at)
               : setSplitting(at),
         },
-        {
+        ...(suggestion.length ? [{
           label: "Auto-segment word",
           icon: Wand2,
-          disabled: !suggestion.length,
           run: () => {
             restructure(splitUnit(lines, at, cutAt(unit.text, suggestion)));
             record(["auto_split"]);
           },
-        },
+        }] : []),
         {
           label: "Replace word…",
           icon: Replace,
@@ -4724,11 +4719,6 @@ export function TtmlCreator({
     const unit = lines[at.line]?.units[at.unit];
     setSplitting(null);
     if (!unit) return;
-    if (choice.learned) {
-      const next = { ...learned, [choice.learned.key]: choice.learned.offsets };
-      setLearned(next);
-      writeStorage(SPLITS_KEY, JSON.stringify(next));
-    }
     if (choice.automatic) record(["auto_split"]);
     if (at.adjust) {
       const first = wordBounds(lines[at.line].units, at.unit).start;
@@ -4800,14 +4790,13 @@ export function TtmlCreator({
       `Moved ${next.length - lines.length} bracketed ${next.length - lines.length === 1 ? "part" : "parts"} to background lines.`,
     );
   };
-  // Splits made before the first download rest on speech rules alone.
   const unsure = () =>
     syllableGuide().version
       ? ""
       : " Lyssna's syllable dictionary hasn't loaded yet, so check them.";
   const splitAll = () => {
     void refreshGuide();
-    const next = splitAllWords(lines, learned);
+    const next = splitAllWords(lines);
     if (next === lines) {
       notify("No words to split into syllables.");
       return;
@@ -4823,7 +4812,7 @@ export function TtmlCreator({
   };
   const fixDraftSplits = () => {
     void refreshGuide();
-    const fixed = fixSplits(lines, learned);
+    const fixed = fixSplits(lines);
     if (!fixed.count) {
       notify("No splits to fix.");
       return;
@@ -4839,7 +4828,7 @@ export function TtmlCreator({
       hidden={off("split")}
       onClick={splitAll}
       disabled={!lines.length}
-      title="Split every word into syllables using its timing. Words already partly split keep their beats; very fast words and splits you saved stay as they are."
+      title="Split words using the Lyssna dictionary. Partly split words keep their beats."
     >
       <Wand2 size={15} />
       Split all syllables
@@ -4848,7 +4837,7 @@ export function TtmlCreator({
       <button
         onClick={fixDraftSplits}
         disabled={!lines.length}
-        title="Correct existing syllable splits using your saved splits and the dictionary."
+        title="Correct existing syllable splits using the Lyssna dictionary."
       >
         <Scissors size={15} />
         Fix splits
@@ -8128,15 +8117,9 @@ export function TtmlCreator({
           adjust={splitting.adjust}
           units={lines[splitting.line].units}
           index={splitting.unit}
-          learned={learned}
           moderator={moderator}
           onClose={() => setSplitting(null)}
           onConfirm={(choice) => confirmSplit(splitting, choice)}
-          onForget={(key) => {
-            const { [key]: _forgotten, ...next } = learned;
-            setLearned(next);
-            writeStorage(SPLITS_KEY, JSON.stringify(next));
-          }}
         />
       )}
       {review && (
@@ -8322,12 +8305,6 @@ export function TtmlCreator({
           onAutoSplit={(on) => {
             setAutoSplit(on);
             writeStorage(AUTO_SPLIT_KEY, on ? null : "0");
-          }}
-          learnedCount={Object.keys(learned).length}
-          onForgetSplits={() => {
-            setLearned({});
-            writeStorage(SPLITS_KEY, null);
-            notify("Forgot all remembered splits.");
           }}
           showFixSplits={showFixSplits}
           onShowFixSplits={(on) => {

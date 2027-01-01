@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   cutAt,
   fitSplitToTiming,
-  learnFrom,
-  repeatedPieces,
   suggestSplit,
   symbolPieces,
 } from "./ttml-syllables";
@@ -32,50 +30,21 @@ const data = {
 };
 installGuide(data);
 
-const split = (word: string, learned = {}) =>
-  cutAt(word, suggestSplit(word, learned));
+const split = (word: string) => cutAt(word, suggestSplit(word));
 
 describe("TTML syllable splitting", () => {
-  it("splits hyphenated words at their hyphens", () => {
-    expect(split("Ooh-ooh-ooh,")).toEqual(["Ooh-", "ooh-", "ooh,"]);
-    expect(split("twenty-one")).toEqual(["twen", "ty-", "one"]);
-  });
-
-  it("splits only repeated sounds by themselves", () => {
-    expect(repeatedPieces("Ooh-ooh-ooh-ooh-ooh-ooh")).toEqual([
-      "Ooh-",
-      "ooh-",
-      "ooh-",
-      "ooh-",
-      "ooh-",
-      "ooh",
-    ]);
-    expect(repeatedPieces("(na-na-na!")).toEqual(["(na-", "na-", "na!"]);
-    expect(repeatedPieces("twenty-one")).toEqual(["twenty-one"]);
-    expect(repeatedPieces("ooh")).toEqual(["ooh"]);
-  });
-
-  it("splits English words by dictionary or speech rules", () => {
+  it("keeps unknown words whole unless the dictionary supplies cuts", () => {
+    for (const word of ["Ooh-ooh-ooh,", "twenty-one", "B.I.G.", "MP3", "hamburger"])
+      expect(split(word)).toEqual([word]);
+    expect(split("TV")).toEqual(["T", "V"]);
     expect(split("everybody")).toEqual(["eve", "ry", "bo", "dy"]);
     expect(split("Whatever")).toEqual(["What", "e", "ver"]);
     expect(split("here")).toEqual(["here"]);
-    expect(split("hamburger").length).toBeGreaterThan(1);
-    expect(split("hamburger").join("")).toBe("hamburger");
   });
 
   it("keeps one-sound interjections whole", () => {
     for (const word of ["Woah", "Whoah,", "woaah", "brr", "Hmm", "skrrt"])
       expect(split(word)).toEqual([word]);
-  });
-
-  it("splits initials and numbered abbreviations per letter", () => {
-    expect(split("B.I.G.")).toEqual(["B.", "I.", "G."]);
-    expect(split("MP3")).toEqual(["M", "P", "3"]);
-    expect(split("TV")).toEqual(["T", "V"]);
-  });
-
-  it("splits a sound repeated after its first syllable", () => {
-    expect(repeatedPieces("Woah-oh-oh")).toEqual(["Woah-", "oh-", "oh"]);
   });
 
   it("keeps punctuation on the edges and leaves non-words alone", () => {
@@ -84,21 +53,15 @@ describe("TTML syllable splitting", () => {
     expect(split("...")).toEqual(["..."]);
   });
 
-  it("prefers a remembered split, matched without case or punctuation", () => {
-    const rule = learnFrom("Ham|burger".replace("|", ""), [3, 6]);
-    expect(rule).toEqual({ key: "hamburger", offsets: [3, 6] });
-    const learned = { [rule.key]: rule.offsets };
-    expect(split('"HAMBURGER!"', learned)).toEqual(['"HAM', "BUR", 'GER!"']);
-  });
-
   it("suggests fewer pieces when a word is too quick for each syllable", () => {
-    const learned = { hamburger: [3, 6] };
+    installGuide({ ...data, dictionary: { hamburger: [3, 3] } });
     const at = (end: number) =>
-      cutAt("hamburger", suggestSplit("hamburger", learned, { start: 0, end }));
+      cutAt("hamburger", suggestSplit("hamburger", { start: 0, end }));
     expect(at(400)).toEqual(["ham", "bur", "ger"]);
     expect(at(300)).toEqual(["ham", "burger"]);
     expect(at(200)).toEqual(["hamburger"]);
-    expect(suggestSplit("hamburger", learned)).toEqual([3, 6]);
+    expect(suggestSplit("hamburger")).toEqual([3, 6]);
+    installGuide(data);
     expect(
       fitSplitToTiming("twen-ty-one", [5, 8], { start: 0, end: 250 }),
     ).toEqual([5]);
@@ -121,10 +84,9 @@ describe("symbol splitting", () => {
   });
 });
 
-it("updates splits from compatible guides without replacing personal choices", () => {
+it("updates splits from compatible guides", () => {
   installGuide({ ...data, dictionary: { whatever: 2 } });
   expect(split("Whatever")).toEqual(["Wh", "atever"]);
-  expect(split("Whatever", { whatever: [3] })).toEqual(["Wha", "tever"]);
   expect(() => installGuide({ ...data, format: 2 })).toThrow();
   expect(() => installGuide({ ...data, count: 1e6 })).toThrow();
   expect(() => installGuide({ ...data, dictionary: { hey: 3 } })).toThrow();

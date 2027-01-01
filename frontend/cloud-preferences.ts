@@ -269,41 +269,6 @@ const buttons: Stored = {
       : undefined,
 };
 
-const MOST_SPLITS = 5000;
-const splitFits = (word: string, cuts: unknown) =>
-  [...word].length <= 100 &&
-  Array.isArray(cuts) &&
-  cuts.length <= 50 &&
-  cuts.every((at) => Number.isInteger(at) && at >= 1 && at <= 200);
-const splits: Stored = {
-  read: (raw) => {
-    const all = JSON.parse(raw) as unknown;
-    if (!isRecord(all)) return undefined;
-    return Object.fromEntries(
-      Object.entries(all)
-        .filter(([word, cuts]) => splitFits(word, cuts))
-        .slice(0, MOST_SPLITS),
-    );
-  },
-  write: (value, raw) => {
-    let local: SettingsRecord = {};
-    try {
-      const all = JSON.parse(raw ?? "{}") as unknown;
-      if (isRecord(all)) local = all;
-    } catch {
-      // Damaged splits are replaced.
-    }
-    const shared = splits.read(JSON.stringify(local)) as SettingsRecord;
-    const kept = Object.entries(local).filter(
-      ([word]) => !Object.hasOwn(shared, word),
-    );
-    return JSON.stringify({
-      ...Object.fromEntries(kept),
-      ...(isRecord(value) ? value : {}),
-    });
-  },
-};
-
 const FIELDS: [path: string, suffix: string, stored: Stored][] = [
   ...[
     "classic_tabs",
@@ -334,7 +299,6 @@ const FIELDS: [path: string, suffix: string, stored: Stored][] = [
   ["hidden_shortcuts", "unpinned-buttons", buttons],
   ["split_options", "split-options", json],
   ["replace_options", "replace-options", json],
-  ["learned_splits", "splits", splits],
   ["spectrogram.open", "spectrogram", flag],
   ["spectrogram.follow", "spectrum-follow", json],
   ["spectrogram.centered", "spectrum-center", json],

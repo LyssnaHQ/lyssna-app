@@ -305,8 +305,6 @@ export function CreatorSettingsDialog({
   onPrimaryShare,
   autoSplit,
   onAutoSplit,
-  learnedCount,
-  onForgetSplits,
   showFixSplits,
   onShowFixSplits,
   unpinned,
@@ -336,8 +334,6 @@ export function CreatorSettingsDialog({
   onPrimaryShare: (share: number) => void;
   autoSplit: boolean;
   onAutoSplit: (on: boolean) => void;
-  learnedCount: number;
-  onForgetSplits: () => void;
   showFixSplits: boolean;
   onShowFixSplits: (on: boolean) => void;
   unpinned: ReadonlySet<CreatorButton>;
@@ -351,7 +347,6 @@ export function CreatorSettingsDialog({
   const [tab, setTab] = useState<Tab>("Settings");
   const [query, setQuery] = useState("");
   const [listening, setListening] = useState<KeyAction | null>(null);
-  const [confirmForget, setConfirmForget] = useState(false);
   const searching = !!query.trim();
   useEffect(() => {
     if (!listening) return;
@@ -498,47 +493,6 @@ export function CreatorSettingsDialog({
             onChange={onReplayOnDoubleClick}
           />
         </SettingRow>,
-        <SettingRow
-          key="forget-splits"
-          label="Remembered splits"
-          keywords="forget all splits clear reset saved syllables dictionary"
-          help={
-            confirmForget
-              ? `Forget saved splits for all ${learnedCount} words on this device? This can't be undone. Existing drafts stay as they are.`
-              : `${learnedCount} saved ${learnedCount === 1 ? "word" : "words"} on this device. Forgetting them brings back the default suggestions.`
-          }
-        >
-          {confirmForget ? (
-            <>
-              <button
-                type="button"
-                className="pill outline"
-                onClick={() => setConfirmForget(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="pill outline"
-                onClick={() => {
-                  setConfirmForget(false);
-                  onForgetSplits();
-                }}
-              >
-                Confirm
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="pill outline"
-              disabled={!learnedCount}
-              onClick={() => setConfirmForget(true)}
-            >
-              Forget all splits
-            </button>
-          )}
-        </SettingRow>,
       ],
     ],
     [
@@ -637,7 +591,7 @@ export function CreatorSettingsDialog({
           key="fix-splits"
           label="Fix splits"
           help={
-            'Show the button that corrects existing syllable splits using your saved splits and the dictionary. For unknown words ending in "ing", it can move the last split up to 50 ms earlier.'
+            "Show the button that corrects existing syllable splits using the Lyssna dictionary."
           }
         >
           <Toggle

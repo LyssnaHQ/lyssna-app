@@ -5,11 +5,8 @@ import type { SongAnalysis } from "./song-analysis";
 import { syllableGuide } from "./syllable-guide";
 import {
   correctedSplit,
-  correctIng,
   cutAt,
   fitSplitToTiming,
-  learnedKey,
-  readLearnedSplits,
   recutSplit,
   refineBeats,
   suggestSplit,
@@ -77,7 +74,6 @@ export const syllableMode = (
 
 // Reuse suggestions across repeated choruses, but fit each occurrence to its own timing.
 function splitPlaybackWords(lyrics: Lyrics): Lyrics {
-  const learned = readLearnedSplits();
   const cache = new Map<string, number[]>();
   function divide(word: Word, parts: string[]): Word[] {
     if (parts.length === 1 && parts[0] === word.text.trim()) return [word];
@@ -116,13 +112,13 @@ function splitPlaybackWords(lyrics: Lyrics): Lyrics {
     if (!/[a-z]/i.test(text)) return group;
     let cuts = cache.get(text);
     if (!cuts) {
-      cuts = suggestSplit(text, learned);
+      cuts = suggestSplit(text);
       cache.set(text, cuts);
     }
     if (group.length > 1) {
       const current = group.map((part) => part.text.trim());
       if (current.some((part) => !part)) return group;
-      const corrected = correctedSplit(current, learned);
+      const corrected = correctedSplit(current);
       if (corrected?.length === 1) return [{ ...word, text: raw, end_ms: end }];
       const beats = refineBeats(
         current,
@@ -133,43 +129,12 @@ function splitPlaybackWords(lyrics: Lyrics): Lyrics {
         return beats.some((parts) => parts.length > 1)
           ? group.flatMap((part, i) => divide(part, beats[i]))
           : group;
-      // New cuts go inside each beat, unless the listener saved this word.
-      if (!Array.isArray(learned[learnedKey(text)])) {
-        const refined = group.flatMap((part) => split([part]));
-        if (refined.length > group.length) return refined;
-      }
       // Apple can place a consonant on the wrong beat. Move the text only,
       // retaining real timestamps even when the beats have unequal lengths.
       if (!/^[\p{P}\p{S}]*[a-z]+(?:['’][a-z]+)*[\p{P}\p{S}]*$/iu.test(text))
         return group;
       const replace = (part: Word, value: string) =>
         part.text.replace(/\S+/u, () => value);
-      if (!corrected) {
-        const before = group.at(-2)!;
-        const last = group.at(-1)!;
-        const fix = correctIng(
-          {
-            text: before.text.trim(),
-            start: before.start_ms,
-            end: before.end_ms,
-          },
-          { text: last.text.trim(), start: last.start_ms },
-        );
-        if (fix)
-          return [
-            ...group.slice(0, -2),
-            {
-              ...before,
-              text: replace(before, fix.stem),
-              end_ms: before.end_ms - fix.shift,
-            },
-            {
-              ...last,
-              text: replace(last, fix.consonant + last.text.trim()),
-              start_ms: last.start_ms - fix.shift,
-            },
-          ];
-      }
       const parts = corrected ?? recutSplit(current, cuts);
       if (parts === current || parts.length !== group.length) return group;
       return group.map((part, i) => ({

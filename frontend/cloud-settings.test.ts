@@ -232,7 +232,7 @@ it("carries the Lyrics Creator's preferences both ways", () => {
     "lyssna.ttml-beat-divide": "3",
     // The damaged key map was never read, so it isn't touched.
     "lyssna.ttml-keys": "damaged",
-    "lyssna.ttml-splits": '{"odd":[0],"lyric":[3]}',
+    "lyssna.ttml-splits": '{"baby":[2],"odd":[0]}',
     "lyssna.ttml-spectrum-zoom": "50",
     "lyssna.ttml-spectrum-follow": "false",
   });

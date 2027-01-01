@@ -1,14 +1,10 @@
 import type { Line, Lyrics, Word } from "./types";
 import {
   correctedSplit,
-  correctIng,
   cutAt,
-  learnedKey,
   refineBeats,
-  repeatedPieces,
   suggestSplit,
   symbolPieces,
-  type LearnedSplits,
 } from "./ttml-syllables";
 import {
   artistNames,
@@ -452,7 +448,7 @@ function textUnits(body: string, whole = false): CreatorUnit[] {
     const written = word.split("|").filter(Boolean);
     const pieces = whole
       ? written
-      : written.flatMap(symbolPieces).flatMap(repeatedPieces);
+      : written.flatMap(symbolPieces);
     pieces.forEach((text, index) =>
       units.push({
         text,
@@ -1818,12 +1814,11 @@ export function splitMatching(
 }
 
 /** Words the source timed as one, each with an even share of the time. */
-function separateWords(unit: CreatorUnit, learned: LearnedSplits) {
+function separateWords(unit: CreatorUnit) {
   const words = unit.text.trim().split(/\s+/u);
   if (
     words.length < 2 ||
     unit.roman ||
-    Array.isArray(learned[learnedKey(unit.text)]) ||
     words.some((word) => !/[\p{L}\p{N}]/u.test(word)) ||
     (unit.start !== undefined &&
       unit.end !== undefined &&
@@ -1838,16 +1833,14 @@ function separateWords(unit: CreatorUnit, learned: LearnedSplits) {
 
 /**
  * Splits every word into syllables. A word already partly split keeps its
- * beats and only gains cuts inside them; one with a remembered split or a
- * reading stays as it is. Returns `lines` itself when nothing changed.
+ * beats and only gains cuts inside them. Keep existing readings.
  */
 export function splitAllWords(
   lines: CreatorLine[],
-  learned: LearnedSplits,
 ): CreatorLine[] {
   let changed = false;
   const next = lines.map((line) => {
-    const separate = line.units.flatMap((unit) => separateWords(unit, learned));
+    const separate = line.units.flatMap(separateWords);
     let lineChanged = separate.length !== line.units.length;
     const units: CreatorUnit[] = [];
     for (let first = 0, end; first < separate.length; first = end) {
@@ -1855,7 +1848,6 @@ export function splitAllWords(
       const word = separate.slice(first, end);
       const text = word.map((unit) => unit.text).join("");
       const partial = word.length > 1;
-      const saved = partial && Array.isArray(learned[learnedKey(text)]);
       const beats =
         partial &&
         word.every(
@@ -1863,18 +1855,16 @@ export function splitAllWords(
         )
           ? refineBeats(
               word.map((unit) => unit.text),
-              suggestSplit(text, learned),
+              suggestSplit(text),
               word,
             )
           : undefined;
       word.forEach((unit, index) => {
         const parts =
           beats?.[index] ??
-          (partial && (unit.roman || saved)
+          (partial || unit.roman
             ? [unit.text]
-            : cutAt(unit.text, suggestSplit(unit.text, learned, unit)).filter(
-                Boolean,
-              ));
+            : cutAt(unit.text, suggestSplit(unit.text, unit)).filter(Boolean));
         if (parts.length > 1) units.push(...divided(unit, parts));
         else if (parts.length && parts[0] !== unit.text)
           units.push({ ...unit, text: parts[0] });
@@ -1892,12 +1882,8 @@ export function splitAllWords(
   return changed ? next : lines;
 }
 
-/**
- * Corrects a draft's existing splits from saved splits and the syllable
- * dictionary, rejoining single sounds; unknown "-ing" words move their last
- * split before the consonant. Whole words stay as they are.
- */
-export function fixSplits(lines: CreatorLine[], learned: LearnedSplits) {
+/** Only correct existing splits for words in the shared dictionary. */
+export function fixSplits(lines: CreatorLine[]) {
   let count = 0;
   const next = lines.map((line) => {
     let units: CreatorUnit[] | undefined;
@@ -1915,7 +1901,6 @@ export function fixSplits(lines: CreatorLine[], learned: LearnedSplits) {
         continue;
       const parts = correctedSplit(
         word.map((unit) => unit.text),
-        learned,
       );
       if (parts?.length === 1) {
         // Don't erase pauses or partial timing work.
@@ -1947,25 +1932,6 @@ export function fixSplits(lines: CreatorLine[], learned: LearnedSplits) {
         if (parts.some((text, i) => text !== word[i].text)) count++;
         continue;
       }
-
-      const index = end - 1;
-      const suffix = line.units[index];
-      const previous = line.units[index - 1];
-      const fix = correctIng(previous, suffix);
-      if (!fix) continue;
-      const { stem, consonant, shift } = fix;
-      units ??= [...line.units];
-      units[index - 1] = {
-        ...previous,
-        text: stem,
-        end: previous.end === undefined ? undefined : previous.end - shift,
-      };
-      units[index] = {
-        ...suffix,
-        text: consonant + suffix.text,
-        start: suffix.start === undefined ? undefined : suffix.start - shift,
-      };
-      count++;
     }
     return units ? { ...line, units } : line;
   });
@@ -2471,6 +2437,18 @@ export function moveSectionHeading(
       if (voice) next = ensureSectionVoice(next, row, voice).lines;
   });
   return { lines: next, positions };
+}
+
+// A syllable may be a dictionary word itself. Only use its parent word's cuts.
+export function unitSuggestions(units: CreatorUnit[], index: number) {
+  const { start, word } = splitDetails(units, index);
+  const offset = units.slice(start, index).reduce(
+    (length, unit) => length + Array.from(unit.text).length, 0,
+  );
+  const length = Array.from(units[index].text).length;
+  return suggestSplit(word.text)
+    .map((cut) => cut - offset)
+    .filter((cut) => cut > 0 && cut < length);
 }
 
 export function wordBounds(units: CreatorUnit[], index: number) {
