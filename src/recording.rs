@@ -35,6 +35,7 @@ pub(crate) struct Recording {
     generation: AtomicU64,
     shift_ms: AtomicI64,
     shown_shift_ms: AtomicI64,
+    intro_ms: AtomicU64,
 }
 
 impl Recording {
@@ -48,6 +49,7 @@ impl Recording {
             generation: AtomicU64::new(0),
             shift_ms: AtomicI64::new(0),
             shown_shift_ms: AtomicI64::new(0),
+            intro_ms: AtomicU64::new(0),
         }
     }
 
@@ -162,6 +164,15 @@ impl Recording {
                 })
                 .sum()
         })
+    }
+
+    /// Where the song's sound starts, when it opens in silence.
+    pub(crate) fn intro_ms(&self) -> Option<f64> {
+        Some(f64::from_bits(self.intro_ms.load(Ordering::Acquire))).filter(|intro| *intro > 0.0)
+    }
+
+    pub(crate) fn set_intro_ms(&self, intro: f64) {
+        self.intro_ms.store(intro.to_bits(), Ordering::Release);
     }
 
     pub(crate) fn duration_ms(&self) -> f64 {

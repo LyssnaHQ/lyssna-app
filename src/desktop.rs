@@ -7176,7 +7176,26 @@ async fn creator_record_soloist(
             let audio_id = files.next_id.fetch_add(1, Ordering::Relaxed);
             lock(&files.samples)?
                 .insert(audio_id, crate::waveform::Pcm::Recorded(recording.clone()));
-            crate::soloist_capture::record(Some(recording));
+            let inner = inner.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(session) = inner.controls.session()
+                    && let Ok(Ok(analysis)) = tokio::time::timeout(
+                        Duration::from_secs(3),
+                        crate::song_analysis::load(&session, &uri),
+                    )
+                    .await
+                    && let Some(intro) = analysis.silent_intro_ms()
+                {
+                    recording.set_intro_ms(intro);
+                }
+                // The creator may have let go of it meanwhile.
+                let Ok(samples) = lock(&inner.creator_files.samples) else {
+                    return;
+                };
+                if samples.contains_key(&audio_id) {
+                    crate::soloist_capture::record(Some(recording));
+                }
+            });
             Ok(CreatorFile {
                 audio_id,
                 duration_ms,

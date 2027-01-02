@@ -44,6 +44,20 @@ pub struct Analysis {
     pub segments: Vec<Segment>,
 }
 
+// The quietest level the analysis reports.
+const SILENT_DB: f64 = -60.0;
+
+impl Analysis {
+    /// Where a song that opens in silence first makes a sound.
+    pub fn silent_intro_ms(&self) -> Option<f64> {
+        let first = self
+            .segments
+            .iter()
+            .position(|segment| segment.loudness_max > SILENT_DB)?;
+        (first > 0).then(|| self.segments[first].start * 1000.0)
+    }
+}
+
 const KEPT: usize = 3;
 type Kept = Vec<(String, Arc<Analysis>)>;
 static RECENT: LazyLock<Mutex<Kept>> = LazyLock::new(Default::default);
@@ -84,6 +98,26 @@ pub async fn load(session: &Session, uri: &str) -> Result<Arc<Analysis>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_intro_ends_at_the_first_segment_with_sound() {
+        let segment = |start, loudness_max| Segment {
+            start,
+            loudness_max,
+            ..Default::default()
+        };
+        let silent = Analysis {
+            segments: vec![segment(0.0, -60.0), segment(1.874, -8.0)],
+            ..Default::default()
+        };
+        assert_eq!(silent.silent_intro_ms(), Some(1874.0));
+        let sounding = Analysis {
+            segments: vec![segment(0.0, -16.8), segment(0.464, -18.4)],
+            ..Default::default()
+        };
+        assert_eq!(sounding.silent_intro_ms(), None);
+        assert_eq!(Analysis::default().silent_intro_ms(), None);
+    }
 
     #[test]
     #[ignore = "Uses saved native sign-in to read one song's analysis; never writes"]

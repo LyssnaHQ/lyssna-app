@@ -29,6 +29,13 @@ const SILENT_RUN_FRAMES: usize = SAMPLE_RATE as usize / 200;
 const GAP_MS: f64 = 20.0;
 const ONSET_WAIT_MS: f64 = 2000.0;
 const STALE_MS: f64 = 300.0;
+// The level Spotify's song analysis counts as sound. Silent intros often
+// carry fainter noise, which says nothing about where the song is.
+const AUDIBLE: f32 = 1e-3;
+const INAUDIBLE_RUN_FRAMES: usize = SAMPLE_RATE as usize / 50;
+// Soloist's reports run up to a second late at a song change, so the end of
+// an intro can be heard this much sooner than they say.
+const INTRO_EARLY_MS: f64 = 1000.0;
 const CORRECTION_MS: f64 = 1000.0;
 const SUSPECT_MS: f64 = 400.0;
 // Playback fades in and out over about this long at a pause, seek or resume.
@@ -290,6 +297,10 @@ struct Placer {
     last_end: Option<f64>,
     // Captured frames before this are the stretch's fade-in.
     soft_until: i64,
+    inaudible_run: usize,
+    // Placed by the end of the song's silent intro, which also shows how
+    // far Soloist's reports are off.
+    by_intro: bool,
 }
 
 /// A seek or resume waiting for its first sound, which plays the reported
@@ -298,6 +309,8 @@ struct Onset {
     position_ms: f64,
     asked_at: f64,
     found_at: Option<f64>,
+    /// Where the sound starts, for a play from inside a silent intro.
+    intro_ms: Option<f64>,
 }
 
 /// Where sound starts in a packet, and whether it follows real silence.
@@ -327,11 +340,13 @@ impl Placer {
             self.origin = None;
             self.onset = None;
             self.suspect = None;
+            self.by_intro = false;
         }
         let frames = (packet.stereo.len() / 2) as i64;
         let gap = self.last_end.is_some_and(|end| packet.at > end + GAP_MS);
         self.last_end = Some(packet.at + ms_of(frames));
         let scan = self.scan(&packet.stereo, gap || discontinuity);
+        let audible = self.audible(&packet.stereo, volume_gain(report.as_ref()));
         if discontinuity {
             self.cut(recording, packet.at);
         }
@@ -383,7 +398,28 @@ impl Placer {
             self.captured += frames;
             return;
         }
-        if let Some(onset) = &mut self.onset {
+        if let Some(onset) = &self.onset
+            && let Some(intro) = onset.intro_ms
+        {
+            let due = onset.asked_at + intro - onset.position_ms;
+            let (from, position) = (onset.position_ms, intro);
+            if packet.at > due + ONSET_WAIT_MS {
+                self.onset = None;
+            } else {
+                let Some(at) = audible.filter(|_| packet.at >= due - INTRO_EARLY_MS) else {
+                    self.captured += frames;
+                    return;
+                };
+                self.onset = None;
+                let silence = frame_at(position) - frame_at(from);
+                recording.fill(frame_at(from) as i64, &vec![0.0; silence * 2]);
+                self.start_at(&mut packet, at, position);
+                if intro - from >= SOFT_MS {
+                    self.soft_until = self.captured;
+                }
+                self.by_intro = true;
+            }
+        } else if let Some(onset) = &mut self.onset {
             match onset.found_at {
                 None if packet.at > onset.asked_at + ONSET_WAIT_MS => self.onset = None,
                 None => match (scan.fresh, scan.sound) {
@@ -454,6 +490,9 @@ impl Placer {
                 position_ms: report.position_ms,
                 asked_at: report.measured_at,
                 found_at: None,
+                intro_ms: recording
+                    .intro_ms()
+                    .filter(|intro| *intro > report.position_ms),
             });
     }
 
@@ -491,6 +530,22 @@ impl Placer {
         scan
     }
 
+    /// Where audible sound starts after a stretch without any.
+    fn audible(&mut self, stereo: &[f32], gain: f32) -> Option<usize> {
+        let mut found = None;
+        for (index, [left, right]) in stereo.as_chunks::<2>().0.iter().enumerate() {
+            if (left * gain).abs() <= AUDIBLE && (right * gain).abs() <= AUDIBLE {
+                self.inaudible_run += 1;
+                continue;
+            }
+            if self.inaudible_run >= INAUDIBLE_RUN_FRAMES && found.is_none() {
+                found = Some(index);
+            }
+            self.inaudible_run = 0;
+        }
+        found
+    }
+
     /// Lets audio pass unplaced while Sync records the song itself.
     fn idle(&mut self, frames: i64) {
         self.captured += frames;
@@ -501,6 +556,7 @@ impl Placer {
         self.last = None;
         self.onset = None;
         self.suspect = None;
+        self.by_intro = false;
     }
 
     /// Settles where this stretch sits in the song: by its sound where it
@@ -547,9 +603,9 @@ impl Placer {
 
     fn settle(&mut self, recording: &Recording, origin: i64, aligned: bool, dropped: bool) {
         self.origin = Some(origin);
-        self.aligned = aligned;
+        self.aligned = aligned || (self.by_intro && !dropped);
         self.dropped = dropped;
-        if !aligned {
+        if !self.aligned {
             recording.set_shift_ms(0);
         }
     }
@@ -582,6 +638,7 @@ impl Placer {
         self.offsets.clear();
         self.estimate = None;
         self.origin = None;
+        self.by_intro = false;
     }
 
     fn finish(&mut self, recording: &Recording) {
@@ -998,7 +1055,8 @@ fn pass(
     wait(SETTLE_MS)?;
     arm(end_ms + 1000.0);
     send(PlayerAction::Play(None));
-    if !heard_within(START_MS)? {
+    let intro_ms = recording.intro_ms().unwrap_or_default();
+    if !heard_within(START_MS + intro_ms as u64)? {
         return Err("Spotify Soloist didn't start playing.".into());
     }
     let began = Instant::now();
@@ -1051,10 +1109,12 @@ fn pass(
     }
     let mut song = tape.stereo;
     song.truncate(cut * 2);
-    // Placed by its first sound for now; the checks correct for any silence
-    // the song opens with.
+    // Placed by its first audible sound for now; the checks settle it.
+    let lead = recording
+        .intro_ms()
+        .map_or(0, |intro| intro_lead(&song, intro));
     recording.reset();
-    recording.write(0, &song);
+    recording.write(lead, &song);
     let points = probe_points(&song);
     let mut found = Vec::new();
     for (index, &point) in points.iter().enumerate() {
@@ -1071,6 +1131,17 @@ fn pass(
         recording.write(-shift, &song);
     }
     Ok(shift.is_some())
+}
+
+/// How far into the song `song` starts, going by where its silent intro ends.
+fn intro_lead(song: &[f32], intro_ms: f64) -> i64 {
+    let first = song
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|[left, right]| left.abs() > AUDIBLE || right.abs() > AUDIBLE)
+        .unwrap_or_default();
+    (frame_at(intro_ms) as i64 - first as i64).max(0)
 }
 
 /// Plays a moment from a paused `point` and finds where its first sound
@@ -1472,6 +1543,83 @@ mod tests {
             let at = frame_at(ms);
             assert_eq!(samples[at * 2], varied(at as i64), "{ms} ms");
         }
+    }
+
+    /// Plays a song from its start: faint noise from 400 ms, music from
+    /// 1,880 ms, all `late` ms after Soloist's report of it.
+    fn played_with_silent_intro(recording: &Recording, late: f64) {
+        let mut placer = Placer::default();
+        placer.packet(
+            recording,
+            Some(report(0.0, 0.0, false)),
+            packet(0.0, 0.0),
+            false,
+        );
+        let started = report(0.0, 1000.0, true);
+        for step in 1..800 {
+            let at = f64::from(step) * 10.0;
+            let first = ((at - 1000.0 - late) * 44.1).round() as i64;
+            let stereo = (first..first + 441)
+                .flat_map(|frame| {
+                    let sample = match frame as f64 / 44.1 {
+                        ms if ms < 400.0 => 0.0,
+                        ms if ms < 1880.0 => 1e-5,
+                        _ => varied(frame),
+                    };
+                    [sample; 2]
+                })
+                .collect();
+            let report = if at < 1000.0 {
+                report(0.0, 0.0, false)
+            } else {
+                started.clone()
+            };
+            placer.packet(
+                recording,
+                Some(report),
+                Packet {
+                    at,
+                    stereo,
+                    gain: 1.0,
+                    frame: 0,
+                },
+                false,
+            );
+        }
+        placer.finish(recording);
+    }
+
+    #[test]
+    fn a_song_opening_in_silence_lands_on_its_own_timing() {
+        for late in [-400.0, 0.0, 250.0] {
+            let recording = Recording::new("spotify:track:x".into(), 10_000.0);
+            recording.set_intro_ms(1880.0);
+            played_with_silent_intro(&recording, late);
+            let samples = recording.samples();
+            for ms in [2100.0, 3000.0, 5000.0] {
+                let frame = frame_at(ms) as i64;
+                let off = (-44..=44).find(|off| {
+                    (0..441).all(|step| {
+                        samples[(frame + step + off) as usize * 2] == varied(frame + step)
+                    })
+                });
+                assert!(
+                    off.is_some(),
+                    "{ms} ms is over 1 ms off when the audio is {late} ms late"
+                );
+            }
+            drop(samples);
+            assert_eq!(recording.covered_ranges()[0].start, 0);
+            assert!((recording.shift_ms() + late as i64).abs() <= 2);
+        }
+    }
+
+    #[test]
+    fn a_synced_song_opening_in_silence_is_placed_by_its_intro() {
+        let mut song = vec![1e-5; frame_at(1480.0) * 2];
+        song.extend(stereo(0..44_100));
+        let lead = intro_lead(&song, 1880.0);
+        assert!((ms_of(lead) - 400.0).abs() < 1.0);
     }
 
     #[test]
