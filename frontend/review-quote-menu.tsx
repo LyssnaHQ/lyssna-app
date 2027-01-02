@@ -230,7 +230,7 @@ export function ReviewQuoteArea({
           document.querySelector(".application") ?? document.body,
         )}
       {interactive && editing && <LyricSplitDialog target={editing}
-        copy={text => navigator.clipboard.writeText(text)} close={() => setEditing(undefined)} />}
+        songId={lyrics?.song_id} close={() => setEditing(undefined)} />}
     </div>
   );
 }

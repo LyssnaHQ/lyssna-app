@@ -1683,6 +1683,7 @@ fn review_request(method: ReviewMethod, path: &str) -> Result<Url> {
         (ReviewMethod::Delete, ["v1", "admin", "format-check", "album-styles", id]) => {
             plain && is_id(id)
         }
+        (ReviewMethod::Post, ["v1", "syllables", "en", "suggestions"]) => plain,
         (ReviewMethod::Put, ["v1", "admin", "syllables", "words", word]) => {
             // Lowercase letters, with single straight apostrophes between them.
             plain
@@ -1746,6 +1747,29 @@ pub fn review(
         })
     };
     let mut answer = send(&body)?;
+    // Suggestions are member requests. Preserve the API's explanation
+    // instead of translating errors into reviewer permission messages.
+    if url.path() == "/v1/syllables/en/suggestions" {
+        let rejected = match answer {
+            Ok(response) if matches!(response.status(), StatusCode::OK | StatusCode::CREATED) => {
+                return Ok(serde_json::Value::Null);
+            }
+            Ok(response) => rejection(response),
+            Err(rejected) => rejected,
+        };
+        let message = rejected.message.as_deref().unwrap_or_default();
+        if rejected.status == StatusCode::UNAUTHORIZED {
+            let prompt = "Sign in to Lyssna in Settings to suggest a split.";
+            if message.is_empty() {
+                bail!("{prompt}");
+            }
+            bail!("{message} {prompt}");
+        }
+        if !message.is_empty() {
+            bail!("{message}");
+        }
+        return Err(rejected.into_error());
+    }
     if answer
         .as_ref()
         .is_err_and(|rejected| drops_assist(rejected, &mut body))

@@ -4,6 +4,7 @@ This branch covers shared behavior from [plugin v1.9.2 through e4f50c8a](https:/
 
 ## Changes to review
 
+- **Suggest a split...** sends the selected parts and optional Lyssna song ID for moderation. The local dictionary changes only when an approved update arrives.
 - Creator searches Genius without redundant artist credits. Desktop and web imports skip conflicting automatic remix and medley matches while preserving manual links and reviewer decisions.
 - Creator keeps intentional lowercase openings and joins adjacent selected words without losing syllable timing.
 - Only exact dictionary entries supply automatic splits. The API dictionary can load from cache. Manual splitting remains available. Old personal splits stay in storage and are excluded from sync.

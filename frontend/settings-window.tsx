@@ -1181,8 +1181,8 @@ export function SettingsWindow({
     flag(
       "lyrics_interactive_menu",
       "Interactive menu in lyrics",
-      "Right-click lyrics to copy a line or word and work with syllable splits.",
-      "context menu copy word line dictionary split",
+      "Right-click lyrics to copy a line or word, or suggest a syllable split to Lyssna.",
+      "context menu copy word line dictionary split suggest",
     ),
     flag(
       "lyrics_follow_button",
