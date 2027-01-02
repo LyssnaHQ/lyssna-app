@@ -2526,6 +2526,11 @@ impl Desktop {
                                 Event::Switching { restoring } => Some(restoring),
                                 _ => None,
                             };
+                            // With no Spotify account to sign back in, YouTube
+                            // Music must stop waiting for one before it unlocks.
+                            if switching.is_none() {
+                                pump.restoring_spotify.store(false, Ordering::Release);
+                            }
                             pump.dj_requests.cancel_all();
                             pump.dj_voice.cancel_all();
                             if let Ok(mut queued) = pump.queued_native.lock() {
@@ -3991,8 +3996,7 @@ async fn disconnect_provider(
                 state.0.commands.send(Command::Logout)?;
             }
             crate::providers::ProviderId::YouTubeMusic => {
-                state.0.ytm_webview.shutdown();
-                let _ = crate::providers::ytm::webview::clear_ytm_data_dir();
+                state.0.ytm_webview.forget_session();
                 let ps = state
                     .0
                     .providers
@@ -4231,8 +4235,7 @@ async fn sign_out(
     if let Ok(cancelled) = state.0.login_cancelled.lock() {
         cancelled.store(true, Ordering::Relaxed);
     }
-    state.0.ytm_webview.shutdown();
-    let _ = crate::providers::ytm::webview::clear_ytm_data_dir();
+    state.0.ytm_webview.forget_session();
     if let Ok(mut ytm) = state.0.ytm_playlists.lock() {
         ytm.clear();
     }
@@ -6740,6 +6743,11 @@ fn ttml_presence(
 static YTM_METERS_ON: AtomicBool = AtomicBool::new(false);
 
 fn ensure_ytm_meters_on(state: &Desktop) {
+    // The meters route the player's sound through Web Audio, and the
+    // AppImage's WebKitGTK then outputs silence.
+    if cfg!(target_os = "linux") {
+        return;
+    }
     if state
         .0
         .providers

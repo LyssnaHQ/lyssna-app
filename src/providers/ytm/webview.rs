@@ -7,6 +7,8 @@
 //! - Uses a dedicated persistent WebView2 `data_directory` (`<data_dir>/ytm-webview/`) on Windows
 //!   so Google cookies persist cleanly and YTM browser flags never collide with the main window's
 //!   `CoreWebView2Environment`.
+//! - On Linux the same directory gives the window its own WebKitGTK profile, which Tauri would
+//!   otherwise share with the main window. The hooks are in `webkitgtk.rs`.
 //! - Disables Chromium's `MediaSessionService` & `HardwareMediaKeyHandling` so WebView2 never
 //!   hijacks OS SMTC / media keys owned by `src/media.rs`.
 
@@ -30,7 +32,7 @@ use crate::providers::ytm::{
 
 pub const YTM_WINDOW_LABEL: &str = "ytm-engine";
 
-const YTM_SCRIPT: &str = include_str!("script.js");
+pub(super) const YTM_SCRIPT: &str = include_str!("script.js");
 
 /// Chromium flags for the hidden YouTube Music WebView2 instance:
 /// - Allow programmatic autoplay after user action in Lyssna's UI.
@@ -39,7 +41,7 @@ const YTM_SCRIPT: &str = include_str!("script.js");
 #[cfg(windows)]
 const YTM_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling,MediaSessionService,WebRtcHideLocalIpsWithMdns --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
-/// Dedicated WebView2 data directory for YouTube Music cookies and cache.
+/// Dedicated WebView2 / WebKitGTK data directory for YouTube Music cookies and cache.
 pub fn ytm_data_dir() -> Result<PathBuf> {
     let dir = crate::config::data_dir()?.join("ytm-webview");
     std::fs::create_dir_all(&dir)?;
@@ -77,8 +79,8 @@ pub fn wait_for_profile(timeout: std::time::Duration) {
     }
 }
 
-/// Removes persisted YouTube Music WebView cookies/profile data (used on disconnect).
-pub fn clear_ytm_data_dir() -> Result<()> {
+/// Removes persisted YouTube Music WebView cookies/profile data.
+fn clear_ytm_data_dir() -> Result<()> {
     let dir = crate::config::data_dir()?.join("ytm-webview");
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
@@ -106,6 +108,10 @@ pub struct YtmWebView {
     app: AppHandle,
     bridge: YtmBridge,
     login_visible: Arc<Mutex<bool>>,
+    /// Whether WebKit has opened the profile: its files must then stay, since
+    /// it keeps using them until the app exits.
+    #[cfg(target_os = "linux")]
+    profile_opened: std::sync::atomic::AtomicBool,
 }
 
 impl YtmWebView {
@@ -114,6 +120,8 @@ impl YtmWebView {
             app,
             bridge,
             login_visible: Arc::new(Mutex::new(false)),
+            #[cfg(target_os = "linux")]
+            profile_opened: Default::default(),
         }
     }
 
@@ -180,12 +188,17 @@ impl YtmWebView {
             .additional_browser_args(YTM_BROWSER_ARGS);
         #[cfg(target_os = "macos")]
         let builder = builder.user_agent(&crate::desktop::safari_user_agent());
+        #[cfg(target_os = "linux")]
+        let builder = builder.data_directory(ytm_data_dir()?);
 
         #[cfg(windows)]
         std::thread::spawn(crate::chrome_release::current);
         let window = builder
             .build()
             .context("Failed to create YouTube Music WebView window")?;
+        #[cfg(target_os = "linux")]
+        self.profile_opened
+            .store(true, std::sync::atomic::Ordering::Release);
 
         if let Ok(mut visible) = self.login_visible.lock() {
             *visible = show_for_login;
@@ -289,6 +302,34 @@ impl YtmWebView {
         self.bridge.detach();
         if let Some(window) = self.app.get_webview_window(YTM_WINDOW_LABEL) {
             let _ = window.destroy();
+        }
+    }
+
+    /// Signs the YouTube Music window out of Google and tears it down. Must
+    /// not be called on the main thread.
+    pub fn forget_session(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            use crate::providers::ytm::webkitgtk;
+            if let Some(window) = self.app.get_webview_window(YTM_WINDOW_LABEL) {
+                if let Err(error) = webkitgtk::clear_profile(&window) {
+                    log::warn!("YouTube Music sign-out incomplete: {error:#}");
+                }
+            } else if !self
+                .profile_opened
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                let _ = clear_ytm_data_dir();
+            }
+            if let Some(main) = self.app.get_webview_window("main") {
+                webkitgtk::forget_google_cookies(&main);
+            }
+            self.shutdown();
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.shutdown();
+            let _ = clear_ytm_data_dir();
         }
     }
 
@@ -518,10 +559,8 @@ fn attach_platform_hooks(window: &WebviewWindow, bridge: YtmBridge, target_url: 
     let _ = window.navigate(target_url);
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-fn attach_platform_hooks(window: &WebviewWindow, _bridge: YtmBridge, target_url: Url) {
-    let _ = window.navigate(target_url);
-}
+#[cfg(target_os = "linux")]
+use crate::providers::ytm::webkitgtk::attach as attach_platform_hooks;
 
 /// Lower WebView2's memory target while hidden without calling `SetIsVisible(false)`,
 /// which suspends Chromium's media pipeline and prevents YouTube Music from starting playback.

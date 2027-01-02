@@ -2,7 +2,8 @@
 //!
 //! Referenced behaviorally from `ytmdesktop` (`YTMViewManager`, `PlayerStateStore`,
 //! `remote.ts`), implemented natively for Tauri 2 over WebView host messaging
-//! (`window.chrome.webview.postMessage` on Windows, `WKScriptMessageHandler` on macOS).
+//! (`window.chrome.webview.postMessage` on Windows, `WKScriptMessageHandler` on macOS,
+//! a WebKitGTK script message handler on Linux).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +13,7 @@ pub const YTM_HOME_URL: &str = "https://music.youtube.com/";
 pub const YTM_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
 
 /// Supported Google ccTLD suffixes for `accounts.*` and `myaccount.*` sign-in flows.
-const GOOGLE_DOMAINS: &[&str] = &[
+pub(super) const GOOGLE_DOMAINS: &[&str] = &[
     ".google.com",
     ".google.ad",
     ".google.ae",

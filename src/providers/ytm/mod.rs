@@ -5,6 +5,8 @@ pub mod innertube;
 pub mod protocol;
 #[cfg(all(feature = "desktop", debug_assertions))]
 pub mod spike;
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+mod webkitgtk;
 #[cfg(feature = "desktop")]
 pub mod webview;
 

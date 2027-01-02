@@ -94,6 +94,10 @@ webrtc-vad = "0.4"
 whisper-rs = "0.16"
 souvlaki = { version = "0.8", default-features = false }
 
+# The hidden YouTube Music window's bridge and sign-out. Same version as wry's.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "2.0.2", features = ["v2_16"] }
+
 # Taskbar thumbnail buttons and WebView2 integration.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"

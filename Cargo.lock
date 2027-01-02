@@ -4433,6 +4433,7 @@ dependencies = [
  "url",
  "wasapi",
  "webbrowser",
+ "webkit2gtk",
  "webrtc-vad",
  "webview2-com",
  "whisper-rs",
