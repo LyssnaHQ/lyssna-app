@@ -2526,6 +2526,11 @@ impl Desktop {
                                 Event::Switching { restoring } => Some(restoring),
                                 _ => None,
                             };
+                            // With no Spotify account to sign back in, YouTube
+                            // Music must stop waiting for one before it unlocks.
+                            if switching.is_none() {
+                                pump.restoring_spotify.store(false, Ordering::Release);
+                            }
                             pump.dj_requests.cancel_all();
                             pump.dj_voice.cancel_all();
                             if let Ok(mut queued) = pump.queued_native.lock() {
