@@ -239,8 +239,7 @@ fn set_soloist(inner: &Inner, wanted: bool) {
             let events = inner.events_in.clone();
             let controls = inner.controls.clone();
             let mut known: Option<crate::model::Track> = None;
-            let mut last_playing: Option<crate::soloist_link::State> = None;
-            let mut hold: Option<(String, i64)> = None;
+            let mut handover = crate::soloist_link::Handover::default();
             *link = Some(crate::soloist_link::Link::start(
                 data,
                 move |mut state| {
@@ -257,32 +256,12 @@ fn set_soloist(inner: &Inner, wanted: bool) {
                             }
                         }
                     }
-                    // After a song ends on its own, the next one's audio
-                    // trails Soloist's first reports of it.
-                    let uri = state.track.as_ref().map(|track| track.uri.clone());
-                    if let (Some(previous), Some(uri)) = (&last_playing, &uri)
-                        && let Some(lag) = crate::soloist_link::handover_lag(previous, &state)
-                    {
+                    if let Some(lag) = handover.apply(&mut state) {
                         native::diagnostic(&format!("soloist holds the next song {lag} ms"));
-                        hold = Some((uri.clone(), lag));
-                    }
-                    // Only the handover's own reports wait; a later seek
-                    // back to the start plays at once.
-                    if let Some((song, lag)) = &hold {
-                        let held = uri.as_ref() == Some(song) && state.position_ms <= 1500;
-                        if held {
-                            state.measured_at += lag;
-                        }
-                        if !held || state.playing {
-                            hold = None;
-                        }
                     }
                     crate::soloist::set_playing(state.playing);
                     #[cfg(windows)]
                     crate::soloist_capture::observe(&state);
-                    if state.playing {
-                        last_playing = Some(state.clone());
-                    }
                     let observed_at = now_ms().max(state.measured_at.max(0) as u64);
                     let _ = events.send(Event::SoloistPlayback(
                         Box::new(soloist_playback(state)),

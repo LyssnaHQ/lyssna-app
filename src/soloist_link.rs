@@ -483,26 +483,66 @@ fn unix_ms() -> i64 {
 }
 
 /// Measured from a screen recording: when a song ends on its own, Soloist
-/// cuts it about three seconds short, reports the next song as playing, and
-/// that song's audio starts a second later. A picked song has no such gap.
+/// cuts it about three seconds short, names the next song as buffering, and
+/// that song's audio starts a second after that. It reports the song as
+/// playing about halfway through that second. A picked song has no such gap.
 const HANDOVER_DELAY_MS: i64 = 1_000;
 
-/// How long the next song's audio trails its first reports after a song
-/// ended on its own. Needs the ended song's length, which Soloist's
-/// reports can lack.
-pub fn handover_lag(previous: &State, next: &State) -> Option<i64> {
-    let ended = previous.track.as_ref()?;
-    let starting = next.track.as_ref()?;
+/// Holds a song that follows one that ended on its own until its audio starts.
+#[derive(Default)]
+pub struct Handover {
+    last_playing: Option<State>,
+    hold: Option<(String, i64)>,
+}
+
+impl Handover {
+    /// Moves the report to when its audio starts, and returns how long that
+    /// is from now if this report began the hold. Only the handover's own
+    /// reports wait; a later seek back to the start plays at once.
+    pub fn apply(&mut self, state: &mut State) -> Option<i64> {
+        let uri = state.track.as_ref().map(|track| track.uri.clone());
+        let mut began = None;
+        if let Some(uri) = &uri
+            && self.hold.as_ref().is_none_or(|(song, _)| song != uri)
+            && self
+                .last_playing
+                .as_ref()
+                .is_some_and(|previous| ended_on_its_own(previous, state))
+        {
+            self.hold = Some((uri.clone(), state.measured_at + HANDOVER_DELAY_MS));
+            began = Some(HANDOVER_DELAY_MS);
+        }
+        if let Some((song, starts_at)) = &self.hold {
+            let held = uri.as_ref() == Some(song) && state.position_ms <= 1500;
+            if held {
+                state.measured_at = state.measured_at.max(*starts_at);
+            }
+            if !held || state.playing {
+                self.hold = None;
+            }
+        }
+        if state.playing {
+            self.last_playing = Some(state.clone());
+        }
+        began
+    }
+}
+
+/// Needs the ended song's length, which Soloist's reports can lack.
+fn ended_on_its_own(previous: &State, next: &State) -> bool {
+    let (Some(ended), Some(starting)) = (&previous.track, &next.track) else {
+        return false;
+    };
     if !previous.playing
         || ended.uri == starting.uri
         || next.position_ms > 1000
         || ended.duration_ms == 0
     {
-        return None;
+        return false;
     }
     let heard = previous.position_ms as i64 + (next.measured_at - previous.measured_at).max(0);
     let left = ended.duration_ms as i64 - heard;
-    (left > 0 && left <= 5000).then_some(HANDOVER_DELAY_MS)
+    left > 0 && left <= 5000
 }
 
 /// One line per report, to line Soloist's timing up with what was heard.
@@ -1161,39 +1201,57 @@ mod tests {
         assert_eq!(asked.load(Ordering::Relaxed), 20);
     }
 
+    fn handover_state(id: &str, position_ms: u64, measured_at: i64, playing: bool) -> State {
+        State {
+            playing,
+            track: Some(Track {
+                uri: format!("spotify:track:{id}"),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            position_ms,
+            measured_at,
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn a_song_ending_on_its_own_holds_the_next_until_its_audio_ends() {
-        let song = |id: &str, duration_ms| Track {
-            uri: format!("spotify:track:{id}"),
-            duration_ms,
-            ..Default::default()
-        };
-        let ending = State {
-            playing: true,
-            track: Some(song("old", 257_800)),
-            position_ms: 255_352,
-            measured_at: 1_000_000,
-            ..Default::default()
-        };
-        let next = State {
-            track: Some(song("new", 200_000)),
-            measured_at: 1_000_400,
-            ..Default::default()
-        };
-        // Reported 400 ms after the old song's last report: 2 s of it left.
-        assert_eq!(handover_lag(&ending, &next), Some(HANDOVER_DELAY_MS));
-        let picked = next.clone();
-        // Picked a minute before the end: nothing was read ahead to wait on.
-        let early = State {
-            position_ms: 195_352,
-            ..ending.clone()
-        };
-        assert_eq!(handover_lag(&early, &picked), None);
-        let paused = State {
-            playing: false,
-            ..ending.clone()
-        };
-        assert_eq!(handover_lag(&paused, &next), None);
+    fn a_song_following_one_that_ended_waits_once_from_its_first_report() {
+        let mut handover = Handover::default();
+        handover.apply(&mut handover_state("old", 0, 1_000_000, true));
+        let mut buffering = handover_state("new", 0, 1_197_000, false);
+        assert_eq!(handover.apply(&mut buffering), Some(HANDOVER_DELAY_MS));
+        assert_eq!(buffering.measured_at, 1_198_000);
+        let mut playing = handover_state("new", 10, 1_197_505, true);
+        assert_eq!(handover.apply(&mut playing), None);
+        assert_eq!(playing.measured_at, 1_198_000);
+        let mut back_to_start = handover_state("new", 0, 1_205_000, true);
+        assert_eq!(handover.apply(&mut back_to_start), None);
+        assert_eq!(back_to_start.measured_at, 1_205_000);
+    }
+
+    #[test]
+    fn a_song_slow_to_start_is_not_held_past_its_own_report() {
+        let mut handover = Handover::default();
+        handover.apply(&mut handover_state("old", 0, 1_000_000, true));
+        handover.apply(&mut handover_state("new", 0, 1_197_000, false));
+        let mut playing = handover_state("new", 10, 1_199_500, true);
+        handover.apply(&mut playing);
+        assert_eq!(playing.measured_at, 1_199_500);
+    }
+
+    #[test]
+    fn a_picked_song_or_one_after_a_pause_plays_at_once() {
+        for previous in [
+            handover_state("old", 0, 1_100_000, true),
+            handover_state("old", 197_000, 1_196_900, false),
+        ] {
+            let mut handover = Handover::default();
+            handover.apply(&mut previous.clone());
+            let mut picked = handover_state("new", 0, 1_197_000, true);
+            assert_eq!(handover.apply(&mut picked), None);
+            assert_eq!(picked.measured_at, 1_197_000);
+        }
     }
 
     #[test]
