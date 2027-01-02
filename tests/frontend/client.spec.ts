@@ -6457,16 +6457,19 @@ test("the current section's heading stays at the top of the lyrics page", async 
   expect(Math.abs(rest.width - row.width)).toBeLessThan(1);
   // The next heading pushes it up, moving with the lyrics.
   await place(1, 45);
-  await expect(shown).toHaveCount(2);
-  expect((await shown.first().boundingBox())!.y).toBeLessThan(rest.y);
-  const [copy, original] = await Promise.all([
-    shown.nth(1).boundingBox(),
-    rows.nth(1).boundingBox(),
-  ]);
-  expect(Math.abs(copy!.y - original!.y)).toBeLessThan(1);
+  await expect(shown).toHaveText(["Verse 1·Kai West"]);
+  await expect
+    .poll(async () => (await shown.boundingBox())!.y)
+    .toBeLessThan(rest.y);
+  await expect(rows.nth(1)).toBeInViewport();
+  // Only the section being sung pins.
+  await place(1, -200);
+  await expect(shown).toHaveCount(0);
+  await sing(30500);
   await place(1, -200);
   await expect(shown).toHaveText(["Chorus·Dante"]);
   await expect(shown).toHaveCSS("text-align", "right");
+  await sing(18500);
   await place(0, 300);
   await expect(shown).toHaveCount(0);
   await expect(rows.first()).toHaveCSS("opacity", "1");
@@ -26191,11 +26194,22 @@ test(`a new TTML Creator draft gets sections, ${suggested ? "duet sides" : "no d
   ).not.toContainText("BPM");
 });
 
+const installSyllables = (page: Page, dictionary: Record<string, number | number[]>) =>
+  page.addInitScript(
+    (data) =>
+      localStorage.setItem(
+        "lyssna.syllables.en",
+        JSON.stringify({ etag: "fixture", data }),
+      ),
+    { ...syllableFixture, dictionary },
+  );
+
 for (const named of [false, true])
 test(`line-synced lyrics ${named ? "whose sections name no singers " : ""}start a TTML Creator draft with splits and sections`, async ({
   page,
 }) => {
   test.slow();
+  await installSyllables(page, { beautiful: [4, 2], morning: 3, yesterday: [2, 4] });
   await page.addInitScript(() => {
     const host = window as any;
     sessionStorage.setItem("auto-split-test", "1");
@@ -26307,6 +26321,7 @@ for (const glass of [false, true])
     page,
   }) => {
     test.slow();
+    await installSyllables(page, { beautiful: [4, 2], morning: 3 });
     await page.addInitScript(() => {
       const host = window as any;
       sessionStorage.setItem("auto-split-test", "1");
@@ -28423,7 +28438,7 @@ test("TTML Creator moves Ctrl or Shift picked words as a bunch", async ({
 
   await word("1").click();
   const box = card.locator(".ttml-chip-add");
-  await box.fill("Ooh-ooh-ooh");
+  await box.fill("Ooh-|ooh-|ooh");
   await box.press("Enter");
   await expect(word("Ooh-")).toBeVisible();
   await word("Ooh-").click();
@@ -28720,7 +28735,7 @@ test("TTML Creator lets moderators edit the shared syllable dictionary", async (
   const shared = page.getByRole("dialog", {
     name: "Shared syllable dictionary",
   });
-  await shared.getByRole("button", { name: "Split before letter 4" }).click();
+  await shared.getByRole("button", { name: "Split before letter 3" }).click();
   await shared.getByLabel("Reason (optional)").fill("Sung as ly-ric");
 
   await shared.getByRole("button", { name: /for everyone$/ }).click();
@@ -28729,7 +28744,7 @@ test("TTML Creator lets moderators edit the shared syllable dictionary", async (
     {
       method: "put",
       path: "/v1/admin/syllables/words/lyric",
-      body: { parts: ["ly", "r", "ic"], note: "Sung as ly-ric" },
+      body: { parts: ["ly", "ric"], note: "Sung as ly-ric" },
     },
   ]);
   await shared.getByRole("button", { name: "Back to split" }).click();
