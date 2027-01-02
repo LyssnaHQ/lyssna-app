@@ -31103,6 +31103,105 @@ test("the Now playing card keeps a line above the current one up to the end", as
   for (const top of tops) expect(top).toBeGreaterThanOrEqual(30);
 });
 
+for (const timed of [true, false])
+  test(`the Now playing card follows a tall ${timed ? "word" : "line"}-synced line down as it is sung`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await startClient(page);
+    const pieces = Array.from({ length: 40 }, (_, index) => `number${index} `);
+    const line = (start: number, end: number, text: string) => ({
+      text,
+      start_ms: start,
+      end_ms: end,
+      background: false,
+      opposite: false,
+      words: [] as object[],
+      translation: "",
+      romanization: "",
+    });
+    const tall = line(4000, 24000, pieces.join("").trim());
+    if (timed)
+      tall.words = pieces.map((text, index) => ({
+        text,
+        start_ms: 4000 + index * 500,
+        end_ms: 4500 + index * 500,
+      }));
+    const lines = [
+      line(1000, 3000, "Before"),
+      tall,
+      ...Array.from({ length: 8 }, (_, index) =>
+        line(25000 + index * 2000, 26900 + index * 2000, `After ${index}`),
+      ),
+    ];
+    const at = (progress: number, playing = false) =>
+      page.evaluate(
+        ({ track, playback, progress, playing }) =>
+          (window as any).__clientTest.emit({
+            type: "playback",
+            playback: {
+              ...playback,
+              item: { ...track, duration_ms: 60000 },
+              is_playing: playing,
+              progress_ms: progress,
+            },
+            observed_at: Date.now(),
+            changed: true,
+          }),
+        { track, playback: emptyState.playback, progress, playing },
+      );
+    await at(4100);
+    await page.evaluate(
+      ({ track, lines }) =>
+        (window as any).__clientTest.emit({
+          type: "lyrics",
+          uri: track.uri,
+          lyrics: {
+            source: "spotify",
+            synced: true,
+            instrumental: false,
+            lines,
+            songwriters: [],
+          },
+        }),
+      { track, lines },
+    );
+    const card = page.locator(".now-playing .lyric-preview .lyric-scroll");
+    await expect(card.locator(".lyric-line.active")).toHaveCount(1);
+    // Where word `index` sits in the card, from 0 at its top to 1 at its foot.
+    const word = (index: number) =>
+      card.evaluate((box, index) => {
+        const words = box
+          .querySelectorAll(".lyric-line")[1]
+          .querySelectorAll(".lyric-word, .review-plain-word");
+        const view = box.getBoundingClientRect();
+        const place = words[index].getBoundingClientRect();
+        return {
+          top: (place.top - view.top) / view.height,
+          bottom: (place.bottom - view.top) / view.height,
+        };
+      }, index);
+    expect((await word(0)).top).toBeGreaterThan(0);
+    expect((await word(39)).bottom).toBeGreaterThan(1);
+    // Paused seeks within the line move the view down and back.
+    for (const index of [20, 39, 0]) {
+      await at(4000 + index * 500 + 100);
+      await expect
+        .poll(async () => (await word(index)).bottom)
+        .toBeLessThan(0.84);
+      await expect.poll(async () => (await word(index)).top).toBeGreaterThan(0);
+    }
+    // Playing, rows arrive without a new line or position update.
+    const resting = await card.evaluate((box) => box.scrollTop);
+    await at(11500, true);
+    for (let check = 0; check < 20; check++) {
+      await page.waitForTimeout(200);
+      const now = Math.floor((11500 + (check + 1) * 200 - 4000) / 500);
+      if (check > 4) expect((await word(now)).bottom).toBeLessThan(0.9);
+    }
+    expect(await card.evaluate((box) => box.scrollTop)).toBeGreaterThan(resting);
+  });
+
 test("Now playing card credits let go when the lyrics scroll back up", async ({
   page,
 }) => {

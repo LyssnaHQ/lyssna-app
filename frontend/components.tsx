@@ -118,6 +118,7 @@ import {
 } from "./lyric-motion";
 import * as engine from "./lyric-engine";
 import { LyricAnimator } from "./lyric-animator";
+import { followSung, sungRows, type SungRow } from "./tall-line";
 import { HighlighterWords, markerColour } from "./highlighter";
 import { appleWordTiming, LyricWord } from "./lyric-word";
 import { presetOf } from "./animator-tuning";
@@ -1170,6 +1171,9 @@ export function LyricsDisplay({
   const intro = gaps.get(-1);
   const gap = found?.after === -1 ? intro : found;
   const follows = lyrics.synced && playing && !cueLine ? readTime : undefined;
+  const sungTime = useRef(() => lyricTime);
+  sungTime.current = () => follows?.() ?? lyricTime;
+  const followRows = useRef<() => void>(undefined);
   const waitingDots = (item: VocalGap) => {
     const visible = gap?.start === item.start;
     return (
@@ -1358,6 +1362,12 @@ export function LyricsDisplay({
     };
     let fitted = container.clientWidth,
       aimed = NaN;
+    let rows: SungRow[] = [],
+      room = Infinity,
+      rowTimer: ReturnType<typeof setTimeout> | undefined;
+    const sungNow = () =>
+      followSung(rows, sungTime.current(), line.offsetHeight, room);
+    let sung = sungNow();
     const retarget = () => {
       const stacked = container
         .closest(".lyrics-page")
@@ -1380,8 +1390,13 @@ export function LyricsDisplay({
       if (container.style.getPropertyValue("--lead-top") !== leadTopPx) {
         container.style.setProperty("--lead-top", leadTopPx);
       }
+      // A line too tall for the card follows its words down, staying clear
+      // of the bottom fade.
+      room = card ? container.clientHeight * 0.8 - focus : Infinity;
+      rows = line.offsetHeight > room ? sungRows(line) : [];
+      sung = sungNow();
       scroller.target = engine.scrollTarget(
-        line.offsetTop,
+        line.offsetTop + sung.offset,
         line.offsetHeight,
         centred,
         focus,
@@ -1401,7 +1416,7 @@ export function LyricsDisplay({
         [scroller.target, furthest] = engine.backingTarget(
           base,
           backingFloor.current ?? NaN,
-          lead?.offsetTop ?? NaN,
+          lead ? lead.offsetTop + (lead === line ? sung.singingTop : 0) : NaN,
           Float64Array.from(
             harmonies.flatMap((index) => {
               const row = lines.current[Number(index)];
@@ -1543,6 +1558,16 @@ export function LyricsDisplay({
         frame = requestAnimationFrame(tick);
       }
     };
+    followRows.current = () => {
+      clearTimeout(rowTimer);
+      if (sungNow().offset !== sung.offset) retarget();
+      const { next } = sungNow();
+      if (follows && next < Infinity)
+        rowTimer = setTimeout(
+          () => followRows.current?.(),
+          Math.max(16, next - sungTime.current()),
+        );
+    };
     retarget();
     const tops = reflow.current;
     reflow.current = null;
@@ -1576,6 +1601,8 @@ export function LyricsDisplay({
     if (album) observer.observe(album);
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(rowTimer);
+      followRows.current = undefined;
       observer.disconnect();
       container.ownerDocument.fonts?.removeEventListener("loadingdone", retarget);
     };
@@ -1595,6 +1622,9 @@ export function LyricsDisplay({
     footerMode,
     gap?.start,
   ]);
+  // After every render: a seek within a tall line changes its row alone, and
+  // rewrapped rows need a new time to check.
+  useLayoutEffect(() => followRows.current?.());
   useLayoutEffect(() => {
     // Held until follow mode resumes, so a jump while browsing still glides.
     if (following) jumped.current = false;
