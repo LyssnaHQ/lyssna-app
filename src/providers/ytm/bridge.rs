@@ -61,6 +61,8 @@ pub enum YtmBridgeEvent {
     VideoChanged(Box<YtmVideoDetails>),
     StoreChanged {
         queue: Box<YtmQueueSnapshot>,
+        /// The song `like_status` and `like_count` are about.
+        video_id: String,
         like_status: YtmLikeStatus,
         like_count: Option<u64>,
         volume: u8,
@@ -336,6 +338,7 @@ impl YtmBridge {
             }
             InboundMessage::StoreState {
                 queue,
+                video_id,
                 like_status,
                 like_count,
                 volume,
@@ -355,6 +358,7 @@ impl YtmBridge {
                 }
                 self.broadcast(YtmBridgeEvent::StoreChanged {
                     queue: Box::new(queue),
+                    video_id,
                     like_status,
                     like_count,
                     volume,
@@ -441,7 +445,7 @@ impl YtmBridge {
             .lock()
             .map_err(|_| anyhow!("YTM transport lock poisoned"))?
             .clone()
-            .context("YouTube Music WebView is not connected")?;
+            .context("YouTube Music is not connected. Connect it in Settings.")?;
         transport(payload)
     }
 

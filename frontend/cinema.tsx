@@ -1,4 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import "./styles.css";
 import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -18,8 +26,10 @@ import {
   LyricsToggles,
   RefreshLyrics,
   usePinnedEffects,
+  YtmVideoToggle,
   useSourcePicker,
 } from "./lyrics-toolbar";
+import { withVideoSetting } from "./youtube-embed";
 import { canMarkInstrumental } from "./review-api";
 import type { AppState } from "./state";
 import type { Album, Artist, Track } from "./types";
@@ -45,7 +55,8 @@ const askMain = (request: CinemaRequest) =>
  *  screen, following the same playback as the main window. Native here, so
  *  it needs no developer tools. */
 export function CinemaLyrics() {
-  const [state, dispatch] = useDesktopState();
+  const [rawState, dispatch] = useDesktopState();
+  const state = useMemo(() => withVideoSetting(rawState), [rawState]);
   const fonts = useAppFonts(state.settings);
   const track = state.playback.item;
   // Settings open over Cinema, full screen or not, as Spicy Lyrics' do.
@@ -159,6 +170,11 @@ export function CinemaLyrics() {
           >
             <div className="lyrics-toolbar" role="toolbar" aria-label="Lyrics">
               <LyricsToggles
+                settings={state.settings}
+                onSettings={updateSettings}
+              />
+              <YtmVideoToggle
+                uri={track?.uri}
                 settings={state.settings}
                 onSettings={updateSettings}
               />

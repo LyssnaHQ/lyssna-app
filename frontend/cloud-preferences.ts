@@ -41,7 +41,7 @@ const SHARED = new Set(
   settings_remember_place settings_allow_hiding settings_hide_buttons show_connection_status
   hidden_settings ttml_creator ttml_legacy_word_animations ttml_discord_presence ytm_discord_presence
   ttml_reviewer lyrics_translate lyrics_compact_snap lyrics_escape_to_cinema keep_playing_on_close
-  developer_mode spotify_plus`.split(/\s+/),
+  developer_mode spotify_plus ytm_music_videos ytm_video_button ytm_podcasts`.split(/\s+/),
 );
 /** Shared names this app stores under others, which the transfer code reads. */
 const FOREIGN = new Set([

@@ -115,7 +115,7 @@ import {
 import { AnimatorPresetRow } from "./animator-settings";
 import { SOLOIST_PLAYS, SoloistRows } from "./soloist-settings";
 import { SettingsTransferControls } from "./settings-transfer-controls";
-import { PinButton } from "./quick-effects";
+import { PinButton, PinToggle } from "./quick-effects";
 import { WORD_FILTERS } from "./word-filter";
 import { SettingsSections, SettingsTabs } from "./settings-frame";
 import { DISCORD_INVITE } from "./discord";
@@ -1446,6 +1446,25 @@ export function SettingsWindow({
       "video background",
     ),
     <SettingRow
+      key="ytm_music_videos"
+      label="YouTube Music videos"
+      help="Show a YouTube Music song's video in Now playing and on the lyrics page. Off, you see its cover."
+      keywords="youtube music video background canvas lyrics cover disable hide toolbar pin"
+    >
+      <span className="setting-pin-group">
+        <PinToggle
+          label="Music videos"
+          pinned={settings.ytm_video_button !== false}
+          onChange={(on) => onSettings({ ytm_video_button: on })}
+        />
+        <Toggle
+          label="YouTube Music videos"
+          checked={settings.ytm_music_videos !== false}
+          onChange={(on) => onSettings({ ytm_music_videos: on })}
+        />
+      </span>
+    </SettingRow>,
+    <SettingRow
       key="animated_covers"
       label="Animated covers"
       help="Canvas also plays them behind the lyrics. Apple sees which albums you play."
@@ -2170,6 +2189,18 @@ export function SettingsWindow({
           </SettingRow>
         ) : null,
         <SettingRow
+          key="ytm-podcasts"
+          label="YouTube Music podcasts"
+          help="Show podcasts from YouTube Music in search, on Home and in Your Library."
+          keywords="youtube music podcast podcasts episode episodes show shows"
+        >
+          <Toggle
+            label="YouTube Music podcasts"
+            checked={settings.ytm_podcasts === true}
+            onChange={(value) => onSettings({ ytm_podcasts: value })}
+          />
+        </SettingRow>,
+        <SettingRow
           key="ytm-discord-presence"
           label="YouTube Music Discord status"
           help="Show what you're listening to on YouTube Music in Discord. Uses the Discord app on this computer."
@@ -2777,7 +2808,11 @@ export function SettingsWindow({
       rowsFor("animated_covers", "cover_animation"),
       true,
     ],
-    ["Appearance", "Spotify Canvas", rowsFor("canvas_lyrics", "canvas-frame")],
+    [
+      "Appearance",
+      "Canvas and videos",
+      rowsFor("canvas_lyrics", "canvas-frame", "ytm_music_videos"),
+    ],
     [
       "Appearance",
       "Interface",

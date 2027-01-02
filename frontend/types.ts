@@ -200,6 +200,12 @@ export interface Settings {
   liquid_glass?: boolean;
   theme?: "dark" | "light" | "system";
   canvas_lyrics?: boolean;
+  /** YouTube Music songs show their music video in place of the cover. */
+  ytm_music_videos?: boolean;
+  /** The lyrics toolbar carries that switch while a YouTube Music song plays. */
+  ytm_video_button?: boolean;
+  /** YouTube Music's podcasts in search, on Home and in the library. */
+  ytm_podcasts?: boolean;
   animated_covers?: boolean;
   /** Play animated covers in the cover, never in place of a Canvas. */
   animated_covers_in_cover?: boolean;
@@ -478,6 +484,9 @@ export interface PlayingDetails {
   queue: Track[];
   /** How many songs at the front of `queue` the listener queued. */
   queued?: number;
+  /** How many songs at the front of `queue` can be taken out of it, where
+   *  that is more than `queued`. */
+  removable?: number;
   /** Songs played before this one, newest last, to predict Previous. */
   played?: Track[];
 }
@@ -783,6 +792,7 @@ export type AppEvent =
       lively?: boolean;
     }
   | { type: "saved"; uri: string; saved: boolean }
+  | { type: "disliked"; uri: string; disliked: boolean }
   | { type: "saved_many"; items: Record<string, boolean> }
   | { type: "update"; status: string; version?: string; notes?: string }
   | { type: "nightly"; report: NightlyReport };

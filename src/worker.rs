@@ -2098,6 +2098,7 @@ impl Backend {
                         artists,
                         queue,
                         queued,
+                        removable: 0,
                     }),
                 });
                 if let Some((_, queue)) = described.as_mut()
@@ -2112,6 +2113,7 @@ impl Backend {
                             artists,
                             queue,
                             queued,
+                            removable: 0,
                         }),
                     });
                 }

@@ -113,6 +113,8 @@ struct Inner {
     spotify_playlists: Mutex<Vec<Playlist>>,
     ytm_playlists: Mutex<Vec<Playlist>>,
     ytm_library_generation: std::sync::atomic::AtomicU64,
+    /// Held while a YouTube Music playlist is reordered.
+    ytm_playlist_moves: Arc<Mutex<()>>,
     search_merge: SearchMergeSlot,
     recent_merge: TrackMergeSlot,
     ytm_recent: Mutex<std::collections::VecDeque<Track>>,
@@ -757,6 +759,7 @@ fn sync_mixed_queue_in_snapshot(
             })
         })
         .collect();
+    snapshot.details.removable = resolved.len();
     snapshot.details.queue = resolved;
     snapshot.details.queued = queued;
     if let Some(uri) = snapshot.playback.item.as_ref().map(|t| t.uri.clone()) {
@@ -1204,7 +1207,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                     {
                         continue;
                     }
-                    let track = crate::providers::ytm::innertube::video_details_to_track(&details);
+                    let mut track =
+                        crate::providers::ytm::innertube::video_details_to_track(&details);
                     let mut recent_record: Option<(Track, Option<String>)> = None;
                     if let Ok(mut snapshot) = inner.snapshot.lock() {
                         let changed = snapshot
@@ -1212,6 +1216,14 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                             .item
                             .as_ref()
                             .is_none_or(|prev| prev.uri != track.uri);
+                        // The date is looked up once a song starts, and later reports
+                        // of the same song still lack it.
+                        if !changed
+                            && track.album.release_date.is_empty()
+                            && let Some(prev) = snapshot.playback.item.as_ref()
+                        {
+                            track.album.release_date = prev.album.release_date.clone();
+                        }
                         snapshot.playback.item = Some(track.clone());
                         snapshot.playback.device = Device {
                             id: Some("ytm".into()),
@@ -1244,8 +1256,21 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                     true,
                                 );
                             }
-                        } else if snapshot.details.artists.is_empty() && !track.artists.is_empty() {
+                        } else if snapshot.details.artists.len() < track.artists.len() {
+                            // A new song can be reported with its artists still joined
+                            // into one name.
                             snapshot.details.artists = track.artists.clone();
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({
+                                    "type": "playing_details",
+                                    "uri": track.uri,
+                                    "details": snapshot.details,
+                                }),
+                            );
+                            if snapshot.lyrics.is_none() {
+                                let _ = inner.commands.send(Command::FetchLyrics(track.clone()));
+                            }
                         }
                         let _ = app.emit(
                             "lyssna",
@@ -1510,6 +1535,7 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                 }
                 crate::providers::ytm::YtmBridgeEvent::StoreChanged {
                     queue,
+                    video_id,
                     like_status,
                     like_count,
                     volume,
@@ -1555,7 +1581,8 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 .map(crate::providers::ytm::innertube::queue_item_to_track)
                                 .collect();
                             snapshot.details.queue = upcoming;
-                            snapshot.details.queued = 0;
+                            snapshot.details.queued = queue.queued;
+                            snapshot.details.removable = queue.items.len().saturating_sub(start);
                             if let Some(uri) =
                                 snapshot.playback.item.as_ref().map(|t| t.uri.clone())
                             {
@@ -1569,19 +1596,33 @@ fn watch_ytm(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 );
                             }
                         }
+                        // The rating can arrive before the song it is about becomes
+                        // the playing one, or while a Spotify song plays.
+                        let rated = snapshot.playback.item.as_ref().filter(|track| {
+                            crate::providers::strip_ytm_track_uri(&track.uri)
+                                == Some(video_id.as_str())
+                        });
                         // Only hydrate positive Like state passively; never emit `saved: false`
                         // from an unhydrated overlay default (which would remove tracks from an
                         // open Liked Songs list when played).
                         if like_status == crate::providers::ytm::YtmLikeStatus::Like
-                            && let Some(track) = snapshot.playback.item.as_ref()
+                            && let Some(track) = rated
                         {
                             let _ = app.emit(
                                 "lyssna",
                                 json!({ "type": "saved", "uri": track.uri, "saved": true }),
                             );
                         }
+                        if like_status == crate::providers::ytm::YtmLikeStatus::Dislike
+                            && let Some(track) = rated
+                        {
+                            let _ = app.emit(
+                                "lyssna",
+                                json!({ "type": "disliked", "uri": track.uri, "disliked": true }),
+                            );
+                        }
                         if let Some(likes) = like_count.filter(|&v| v > 0)
-                            && let Some(track) = snapshot.playback.item.as_ref()
+                            && let Some(track) = rated
                         {
                             emit_ytm_single_fact(&app, &track.uri, None, Some(likes));
                         }
@@ -2014,6 +2055,7 @@ impl Desktop {
             settings.lyrics_display_uncurated,
             std::sync::atomic::Ordering::Relaxed,
         );
+        crate::providers::ytm::innertube::set_podcasts(settings.ytm_podcasts);
         crate::lyric_sources::forget_musixmatch_token();
         apply_quality(&settings);
         updater::set_channel(&settings.update_channel);
@@ -2062,6 +2104,7 @@ impl Desktop {
             spotify_playlists: Mutex::new(Vec::new()),
             ytm_playlists: Mutex::new(Vec::new()),
             ytm_library_generation: std::sync::atomic::AtomicU64::new(0),
+            ytm_playlist_moves: Arc::default(),
             search_merge: Mutex::new(None),
             recent_merge: Mutex::new(None),
             ytm_recent: Mutex::new(std::collections::VecDeque::new()),
@@ -4175,6 +4218,11 @@ fn set_preferred_provider(
         let mut snapshot = lock(&state.0.snapshot)?;
         snapshot.settings.preferred_provider = Some(provider);
         snapshot.settings.save()?;
+        // The windows send back whole settings, so they need the new choice.
+        let _ = app.emit(
+            "lyssna",
+            json!({"type":"settings","settings":&snapshot.settings}),
+        );
         apply_providers_snapshot(&mut snapshot, ps, &app);
         Ok(())
     };
@@ -4756,17 +4804,17 @@ fn browse(
                     return;
                 }
                 let loaded = match kind {
-                    "album" => {
-                        crate::providers::ytm::innertube::album_page(&inner.ytm_bridge, &raw_id)
-                            .map(|(info, tracks)| (info, tracks, None))
-                    }
+                    "album" => crate::providers::ytm::innertube::album_page_with_saved(
+                        &inner.ytm_bridge,
+                        &raw_id,
+                    ),
                     _ => crate::providers::ytm::innertube::artist_page_with_subscribed(
                         &inner.ytm_bridge,
                         &raw_id,
                     ),
                 };
                 match loaded {
-                    Ok((info, tracks, artist_subscribed)) => {
+                    Ok((info, tracks, in_library)) => {
                         let mut plays = std::collections::HashMap::new();
                         if let Some(details) = info.album_details.as_ref() {
                             plays.extend(details.streams.iter().map(|(k, &v)| (k.clone(), v)));
@@ -4778,7 +4826,11 @@ fn browse(
                                 }
                             }
                         }
-                        let artist_uri = info.artist.as_ref().map(|a| a.uri.clone());
+                        let page_uri = info
+                            .artist
+                            .as_ref()
+                            .map(|a| a.uri.clone())
+                            .or_else(|| info.album.as_ref().map(|a| a.uri.clone()));
                         if let Ok(mut snap) = inner.snapshot.lock() {
                             if snap.generation != generation || snap.route != route_key {
                                 return;
@@ -4806,7 +4858,7 @@ fn browse(
                                 }),
                             );
                         }
-                        if let (Some(uri), Some(saved)) = (artist_uri, artist_subscribed)
+                        if let (Some(uri), Some(saved)) = (page_uri, in_library)
                             && !uri.is_empty()
                         {
                             let _ = app.emit(
@@ -5271,6 +5323,20 @@ impl PlayerRequest {
                     PlayerAction::PlayContext { context, offset }
                 }
             }
+            "radio" => {
+                let context = self.context.clone().context("Playback context missing")?;
+                ensure!(
+                    ["ytm:artist:", "ytm:album:", "ytm:playlist:"]
+                        .iter()
+                        .filter_map(|kind| context.strip_prefix(kind))
+                        .any(crate::providers::is_valid_ytm_entity_id),
+                    "Only YouTube Music artists, albums and playlists have a radio"
+                );
+                PlayerAction::PlayContext {
+                    context,
+                    offset: None,
+                }
+            }
             "pause" => PlayerAction::Pause,
             "next" => PlayerAction::Next,
             "skip_to" => {
@@ -5321,6 +5387,11 @@ impl PlayerRequest {
                 let uri = self.uri.clone().context("Track URI missing")?;
                 validate_queue_uri(&uri)?;
                 PlayerAction::Enqueue(uri)
+            }
+            "play_next" => {
+                let uri = self.uri.clone().context("Track URI missing")?;
+                validate_queue_uri(&uri)?;
+                PlayerAction::PlayNext(uri)
             }
             "remove_from_queue" => {
                 let uri = self.uri.clone().context("Track URI missing")?;
@@ -5508,6 +5579,30 @@ fn player(
                 PlayerAction::Play(Some(track.uri.clone()))
             };
         }
+        if request.command == "radio"
+            && let PlayerAction::PlayContext { context, .. } = action
+        {
+            let inner = state.0.clone();
+            thread::spawn(move || {
+                let started =
+                    crate::providers::ytm::innertube::context_radio(&inner.ytm_bridge, &context)
+                        .and_then(|(playlist, video)| {
+                            let planned = lock(&inner.coordinator)?.play_radio(playlist, video);
+                            execute_ytm_plan_commands(&inner, &planned)
+                        });
+                if let Err(err) = started {
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't start the radio: {err}"),
+                            "error": true,
+                        }),
+                    );
+                }
+            });
+            return Ok(());
+        }
         // Resolve bare YTM album/artist context plays (`play_home`) into track URIs
         // because YTM's `watchEndpoint` takes a videoId/playlistId rather than `MPREb_`/`UC` browseIds.
         if let PlayerAction::PlayContext {
@@ -5591,12 +5686,30 @@ fn player(
             && matches!(
                 action,
                 PlayerAction::Enqueue(_)
+                    | PlayerAction::PlayNext(_)
                     | PlayerAction::RemoveFromQueue(_)
                     | PlayerAction::ClearQueue
             );
+        let queued_notice = match action {
+            PlayerAction::Enqueue(_) => Some("Added to queue"),
+            PlayerAction::PlayNext(_) => Some("Playing next"),
+            _ => None,
+        };
+        if (mixed_handled || has_ytm_cmd)
+            && let Some(message) = queued_notice
+        {
+            let _ = app.emit(
+                "lyssna",
+                json!({"type":"notice","message":message,"error":false}),
+            );
+        }
         if mixed_handled {
             sync_mixed_queue_in_snapshot(&state.0, &mut snapshot, &app, &[]);
             return Ok(());
+        }
+        // Spotify can only add to the end of its queue.
+        if !has_ytm_cmd && let PlayerAction::PlayNext(uri) = action {
+            action = PlayerAction::Enqueue(uri);
         }
         if has_ytm_cmd {
             // Execute handoff (pausing Spotify if active) + YTM transport command.
@@ -6902,31 +7015,13 @@ async fn track_spectrogram(
     if let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) {
         let bridge = state.0.ytm_bridge.clone();
         return tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>> {
-            use base64::Engine as _;
             let voice = scales.pitch == crate::waveform::PitchScale::Voice;
             let starts_ms = if voice {
                 (from_ms - crate::waveform::VOICE_LEAD_MS).max(0.0)
             } else {
                 from_ms
             };
-            let value = bridge.rpc(
-                "getTrackPcmSlice",
-                json!({ "videoId": video_id, "fromMs": starts_ms, "toMs": to_ms }),
-                Duration::from_secs(30),
-            )?;
-            let b64 = value
-                .get("pcmBase64")
-                .and_then(Value::as_str)
-                .context("YouTube Music spectrogram audio slice unavailable")?;
-            let raw = base64::engine::general_purpose::STANDARD
-                .decode(b64)
-                .context("Invalid YouTube Music audio slice")?;
-            let mono: Vec<f32> = raw
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
-                .collect();
+            let (mono, _) = ytm_pcm_slice(&bridge, &video_id, starts_ms, to_ms)?;
             let audio = if voice {
                 crate::waveform::TileAudio::Voice(crate::waveform::VoiceAudio::of_mono(
                     mono, starts_ms, from_ms, to_ms,
@@ -6988,6 +7083,57 @@ async fn video_meters(
 fn clear_video_meters() {
     crate::audio::clear_external_meters();
 }
+/// Part of a YouTube Music song's audio, as one channel, and its sample rate.
+/// The player hands over at most 60 seconds at a time.
+fn ytm_pcm_slice(
+    bridge: &crate::providers::ytm::YtmBridge,
+    video_id: &str,
+    from_ms: f64,
+    to_ms: f64,
+) -> Result<(Vec<f32>, u32)> {
+    use base64::Engine;
+    let value = bridge.rpc(
+        "getTrackPcmSlice",
+        json!({ "videoId": video_id, "fromMs": from_ms, "toMs": to_ms }),
+        Duration::from_secs(30),
+    )?;
+    let b64 = value
+        .get("pcmBase64")
+        .and_then(Value::as_str)
+        .context("YouTube Music's audio is unavailable")?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .context("Invalid YouTube Music audio slice")?;
+    let mono = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
+        .collect();
+    let rate = value
+        .get("sampleRate")
+        .and_then(Value::as_f64)
+        .filter(|rate| *rate >= 1.0)
+        .map_or(44_100, |rate| rate.round() as u32);
+    Ok((mono, rate))
+}
+/// A YouTube Music song's audio from the start, as much as Find BPM reads.
+fn ytm_pcm(bridge: &crate::providers::ytm::YtmBridge, video_id: &str) -> Result<(Vec<f32>, u32)> {
+    const SLICE_SECONDS: usize = 60;
+    let (mut mono, mut rate) = (Vec::new(), 44_100);
+    for from in (0..crate::beat::LONGEST_SECONDS).step_by(SLICE_SECONDS) {
+        let to = from + SLICE_SECONDS;
+        let (slice, slice_rate) =
+            ytm_pcm_slice(bridge, video_id, from as f64 * 1000.0, to as f64 * 1000.0)?;
+        rate = slice_rate;
+        let ended = slice.len() < SLICE_SECONDS * rate as usize;
+        mono.extend(slice);
+        if ended {
+            break;
+        }
+    }
+    Ok((mono, rate))
+}
 /// Note onsets for the TTML Creator's Find BPM.
 #[tauri::command]
 async fn track_onsets(
@@ -6999,16 +7145,25 @@ async fn track_onsets(
         .map(|id| state.0.creator_files.pcm(id))
         .transpose()
         .map_err(error)?;
-    if file.is_none() && crate::providers::strip_ytm_track_uri(&uri).is_some() {
-        return Err("Find BPM isn't available for YouTube Music songs yet".into());
-    }
+    let ytm = crate::providers::strip_ytm_track_uri(&uri)
+        .map(|video_id| (state.0.ytm_bridge.clone(), video_id.to_owned()));
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (onsets, audio_ms) = match file {
-            Some(pcm) => {
+        let (onsets, audio_ms) = match (file, ytm) {
+            (Some(pcm), _) => {
                 crate::waveform::with_pcm!(&pcm, |stereo| crate::waveform::pcm_onsets(stereo))
             }
-            None => on_session(&controls, |session| {
+            (None, Some((bridge, video_id))) => {
+                // The player holds what it has buffered, and only of songs
+                // played lately.
+                let (mono, rate) = ytm_pcm(&bridge, &video_id)
+                    .context("Play this song for a few seconds, then find its BPM")?;
+                (
+                    crate::beat::onsets(&mono, rate),
+                    crate::beat::read_ms(&mono, rate),
+                )
+            }
+            (None, None) => on_session(&controls, |session| {
                 crate::waveform::track_onsets(session, &uri)
             })?,
         };
@@ -9220,6 +9375,39 @@ fn refresh(app: tauri::AppHandle, state: State<'_, Desktop>) -> std::result::Res
     state.0.commands.send(Command::Refresh).map_err(error)
 }
 #[tauri::command]
+fn dislike_song(
+    app: tauri::AppHandle,
+    uri: String,
+    disliked: bool,
+    state: State<'_, Desktop>,
+) -> std::result::Result<(), String> {
+    let video_id = crate::providers::strip_ytm_track_uri(&uri)
+        .map(str::to_owned)
+        .ok_or("Only YouTube Music songs can be disliked")?;
+    let inner = state.0.clone();
+    thread::spawn(move || {
+        let outcome =
+            crate::providers::ytm::innertube::set_disliked(&inner.ytm_bridge, &video_id, disliked);
+        let _ = app.emit(
+            "lyssna",
+            json!({ "type": "disliked", "uri": uri, "disliked": disliked == outcome.is_ok() }),
+        );
+        let (message, failed) = match outcome {
+            Ok(()) if disliked => (
+                "YouTube Music will recommend this song less".to_owned(),
+                false,
+            ),
+            Ok(()) => ("Dislike removed".to_owned(), false),
+            Err(err) => (format!("Couldn't update the dislike: {err}"), true),
+        };
+        let _ = app.emit(
+            "lyssna",
+            json!({ "type": "notice", "message": message, "error": failed }),
+        );
+    });
+    Ok(())
+}
+#[tauri::command]
 fn save_item(
     app: tauri::AppHandle,
     uri: String,
@@ -9376,6 +9564,37 @@ fn save_item(
                     );
                 }
             }
+        });
+        return Ok(());
+    }
+    if let Some(raw_album) = uri
+        .strip_prefix("ytm:album:")
+        .filter(|raw| crate::providers::is_valid_ytm_entity_id(raw))
+        .map(str::to_owned)
+    {
+        let inner = state.0.clone();
+        thread::spawn(move || {
+            let outcome = crate::providers::ytm::innertube::set_album_saved(
+                &inner.ytm_bridge,
+                &raw_album,
+                saved,
+            );
+            let _ = app.emit(
+                "lyssna",
+                json!({ "type": "saved", "uri": uri, "saved": saved == outcome.is_ok() }),
+            );
+            let (message, failed) = match outcome {
+                Ok(()) if saved => ("Added to Your Library".to_owned(), false),
+                Ok(()) => ("Removed from Your Library".to_owned(), false),
+                Err(err) => {
+                    crate::native::diagnostic(&format!("ytm save album {uri} failed: {err:#}"));
+                    (format!("Couldn't update Your Library: {err}"), true)
+                }
+            };
+            let _ = app.emit(
+                "lyssna",
+                json!({ "type": "notice", "message": message, "error": failed }),
+            );
         });
         return Ok(());
     }
@@ -9608,6 +9827,20 @@ fn save_settings(
     apply_settings(settings, &state, &app)
 }
 
+/// Settings the native side changes by itself. A window that saves may hold
+/// old copies, so the current values stay.
+fn keep_native_settings(settings: &mut Settings, current: &Settings) {
+    settings.client_id = current.client_id.clone();
+    settings.volume_percent = current.volume_percent;
+    settings.webview_mixer_volume = current.webview_mixer_volume;
+    settings.offline_location = current.offline_location.clone();
+    settings.shuffle = current.shuffle;
+    settings.repeat = current.repeat.clone();
+    // Set when YouTube Music signs in, which no window is told about. Saving
+    // an old `false` kept the next launch from reconnecting.
+    settings.ytm_connected = current.ytm_connected;
+}
+
 fn apply_settings(
     settings: Settings,
     state: &Desktop,
@@ -9623,6 +9856,7 @@ fn apply_settings(
             settings.update_channel = "stable".into();
         }
         let channel_changed = settings.update_channel != snapshot.settings.update_channel;
+        let podcasts_changed = settings.ytm_podcasts != snapshot.settings.ytm_podcasts;
         let local_changed = settings.show_local_files != snapshot.settings.show_local_files
             || settings.local_sources != snapshot.settings.local_sources;
         let sources_changed = settings.lyrics_source_order != snapshot.settings.lyrics_source_order
@@ -9641,14 +9875,8 @@ fn apply_settings(
                 "Choose a valid audio output"
             );
         }
-        settings.client_id = snapshot.settings.client_id.clone();
+        keep_native_settings(&mut settings, &snapshot.settings);
         settings.last_view = snapshot.route.clone();
-        settings.volume_percent = snapshot.settings.volume_percent;
-        settings.webview_mixer_volume = snapshot.settings.webview_mixer_volume;
-        settings.offline_location = snapshot.settings.offline_location.clone();
-        // The player keeps these; the settings window may hold old ones.
-        settings.shuffle = snapshot.settings.shuffle;
-        settings.repeat = snapshot.settings.repeat.clone();
         settings.lyric_size = settings.lyric_size.clamp(18.0, 72.0);
         // 0 came from the earlier slider, where it meant off.
         settings.crossfade_seconds = match settings.crossfade_seconds {
@@ -9686,6 +9914,10 @@ fn apply_settings(
             std::sync::atomic::Ordering::Relaxed,
         );
         apply_quality(&settings);
+        crate::providers::ytm::innertube::set_podcasts(settings.ytm_podcasts);
+        if podcasts_changed {
+            refresh_ytm_library(state.0.clone(), app.clone());
+        }
         // Reload the playing song's lyrics so a source change shows at once;
         // each source keeps its own cache, so this is cheap.
         if sources_changed && let Some(track) = snapshot.playback.item.clone() {
@@ -11266,6 +11498,7 @@ async fn lyssna_playlist_cover(
 }
 #[tauri::command]
 fn move_playlist_song(
+    app: tauri::AppHandle,
     playlist: Playlist,
     from: usize,
     uri: String,
@@ -11275,8 +11508,64 @@ fn move_playlist_song(
     if lock(&state.0.snapshot).map_err(error)?.profile.is_none() {
         return Err("Sign in first".into());
     }
-    if playlist.id.starts_with("ytm:") {
-        return Err("Reordering YouTube Music playlists is not supported yet.".into());
+    if let Some(raw_playlist) = crate::providers::strip_ytm_id(&playlist.id).map(str::to_owned) {
+        let video_id = crate::providers::strip_ytm_track_uri(&uri)
+            .map(str::to_owned)
+            .ok_or("Invalid YouTube Music track URI")?;
+        let inner = state.0.clone();
+        let route = format!("playlist:{}", playlist.id);
+        let generation = lock(&inner.snapshot).map_err(error)?.generation;
+        // One at a time: each move counts places in the order the last one left.
+        let turn = inner.ytm_playlist_moves.clone();
+        thread::spawn(move || {
+            let _turn = turn
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let outcome = crate::providers::ytm::innertube::move_playlist_video(
+                &inner.ytm_bridge,
+                &raw_playlist,
+                &video_id,
+                from,
+                to,
+            );
+            let Ok(mut snapshot) = inner.snapshot.lock() else {
+                return;
+            };
+            let open = snapshot.route == route && snapshot.generation == generation;
+            match outcome {
+                Ok(()) => {
+                    if open && from < snapshot.tracks.len() && to < snapshot.tracks.len() {
+                        let track = snapshot.tracks.remove(from);
+                        snapshot.tracks.insert(to, track);
+                    }
+                }
+                Err(err) => {
+                    // The window already moved the row; put it back.
+                    if open {
+                        let _ = app.emit(
+                            "lyssna",
+                            json!({
+                                "type": "tracks",
+                                "key": route,
+                                "generation": generation,
+                                "offset": 0,
+                                "tracks": snapshot.tracks,
+                                "more": snapshot.more,
+                            }),
+                        );
+                    }
+                    let _ = app.emit(
+                        "lyssna",
+                        json!({
+                            "type": "notice",
+                            "message": format!("Couldn't move the song in {}: {err}", playlist.name),
+                            "error": true,
+                        }),
+                    );
+                }
+            }
+        });
+        return Ok(());
     }
     state
         .0
@@ -13860,6 +14149,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             test_audio_output,
             refresh,
             save_item,
+            dislike_song,
             default_settings,
             save_settings,
             export_settings_transfer,
@@ -13980,6 +14270,72 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_old_settings_keeps_the_youtube_music_sign_in() {
+        let current = Settings {
+            ytm_connected: true,
+            shuffle: true,
+            ..Settings::default()
+        };
+        let mut sent = Settings {
+            ytm_podcasts: true,
+            ..Settings::default()
+        };
+        super::keep_native_settings(&mut sent, &current);
+        assert!(sent.ytm_connected);
+        assert!(sent.shuffle);
+        assert!(sent.ytm_podcasts);
+
+        let mut sent = current;
+        super::keep_native_settings(&mut sent, &Settings::default());
+        assert!(!sent.ytm_connected);
+    }
+
+    #[test]
+    fn find_bpm_reads_a_whole_youtube_music_song_in_slices() {
+        use base64::Engine;
+        const RATE: usize = 8_000;
+        let bridge = crate::providers::ytm::YtmBridge::new();
+        let host = bridge.clone();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        // A 90 second song that clicks twice a second.
+        bridge.attach_transport(Arc::new(move |payload: String| {
+            let request: Value = serde_json::from_str(&payload)?;
+            let frame = |key: &str| {
+                let ms = request["params"][key].as_f64().unwrap() as usize;
+                (ms * RATE / 1000).min(90 * RATE)
+            };
+            let (from, to) = (frame("fromMs"), frame("toMs"));
+            log.lock().unwrap().push((from / RATE, to / RATE));
+            let pcm: Vec<u8> = (from..to)
+                .map(|at| if at % (RATE / 2) < 80 { 20_000i16 } else { 0 })
+                .flat_map(i16::to_le_bytes)
+                .collect();
+            let response = json!({
+                "type": "rpcResponse",
+                "id": request["id"],
+                "ok": true,
+                "data": {
+                    "pcmBase64": base64::engine::general_purpose::STANDARD.encode(pcm),
+                    "sampleRate": RATE,
+                },
+            });
+            host.on_message("https://music.youtube.com/", &response.to_string());
+            Ok(())
+        }));
+        let (mono, rate) = ytm_pcm(&bridge, "dQw4w9WgXcQ").unwrap();
+        assert_eq!(*asked.lock().unwrap(), [(0, 60), (60, 90)]);
+        assert_eq!(crate::beat::read_ms(&mono, rate), 90_000);
+        let onsets = crate::beat::onsets(&mono, rate);
+        assert!(onsets.len() > 150, "{} onsets", onsets.len());
+        assert!(
+            onsets
+                .windows(2)
+                .all(|pair| (pair[1].at - pair[0].at - 500.0).abs() < 25.0)
+        );
+    }
 
     #[test]
     fn ytm_startup_retries_failed_and_empty_playlist_responses() {

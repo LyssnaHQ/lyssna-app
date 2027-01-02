@@ -18,7 +18,7 @@ use crate::{
     api::PlayerAction,
     providers::{
         ProviderId, strip_ytm_track_uri,
-        ytm::{YtmBridge, YtmRepeatMode},
+        ytm::{YtmBridge, YtmRepeatMode, innertube::RADIO_PARAMS},
     },
 };
 
@@ -37,6 +37,11 @@ pub enum YtmCommand {
         video_id: String,
         playlist_id: Option<String>,
     },
+    /// A new mix, whatever is queued already.
+    PlayRadio {
+        video_id: String,
+        playlist_id: String,
+    },
     PlayQueueIndex(usize),
     PlayQueueVideo {
         video_id: String,
@@ -44,8 +49,12 @@ pub enum YtmCommand {
     QueueAdd {
         video_id: String,
         playlist_id: Option<String>,
+        next: bool,
     },
-    QueueRemove(usize),
+    QueueRemove {
+        video_id: String,
+    },
+    QueueClear,
 }
 
 /// Ordered side-effect plan produced by `PlaybackCoordinator::plan_action`.
@@ -93,6 +102,10 @@ impl MixedQueue {
 
     pub fn enqueue(&mut self, uri: String) {
         self.user_queued.push(uri);
+    }
+
+    pub fn enqueue_next(&mut self, uri: String) {
+        self.user_queued.insert(0, uri);
     }
 
     pub fn remove(&mut self, uri: &str) {
@@ -454,10 +467,15 @@ impl PlaybackCoordinator {
                     _ => vec![ProviderCommand::Spotify(action.clone())],
                 }
             }
-            PlayerAction::Enqueue(uri) => {
+            PlayerAction::Enqueue(uri) | PlayerAction::PlayNext(uri) => {
+                let next = matches!(action, PlayerAction::PlayNext(_));
                 let target = ProviderId::from_uri(uri).unwrap_or(ProviderId::Spotify);
                 if let Some(queue) = self.mixed_queue.as_mut() {
-                    queue.enqueue(uri.clone());
+                    if next {
+                        queue.enqueue_next(uri.clone());
+                    } else {
+                        queue.enqueue(uri.clone());
+                    }
                     return Vec::new();
                 }
                 if self.active_provider.is_some_and(|active| active != target) {
@@ -475,12 +493,15 @@ impl PlaybackCoordinator {
                             vec![ProviderCommand::Ytm(YtmCommand::QueueAdd {
                                 video_id: video_id.to_owned(),
                                 playlist_id: None,
+                                next,
                             })]
                         } else {
                             Vec::new()
                         }
                     }
-                    ProviderId::Spotify => vec![ProviderCommand::Spotify(action.clone())],
+                    ProviderId::Spotify => {
+                        vec![ProviderCommand::Spotify(PlayerAction::Enqueue(uri.clone()))]
+                    }
                 }
             }
             PlayerAction::RemoveFromQueue(uri) => {
@@ -488,12 +509,22 @@ impl PlaybackCoordinator {
                     queue.remove(uri);
                     return Vec::new();
                 }
+                if self.active_provider == Some(ProviderId::YouTubeMusic)
+                    && let Some(video_id) = strip_ytm_track_uri(uri)
+                {
+                    return vec![ProviderCommand::Ytm(YtmCommand::QueueRemove {
+                        video_id: video_id.to_owned(),
+                    })];
+                }
                 vec![ProviderCommand::Spotify(action.clone())]
             }
             PlayerAction::ClearQueue => {
                 if let Some(queue) = self.mixed_queue.as_mut() {
                     queue.clear_user_queue();
                     return Vec::new();
+                }
+                if self.active_provider == Some(ProviderId::YouTubeMusic) {
+                    return vec![ProviderCommand::Ytm(YtmCommand::QueueClear)];
                 }
                 vec![ProviderCommand::Spotify(PlayerAction::ClearQueue)]
             }
@@ -529,6 +560,18 @@ impl PlaybackCoordinator {
             }
             _ => vec![ProviderCommand::Spotify(action.clone())],
         }
+    }
+
+    /// Plays a YouTube Music radio, which replaces any queue.
+    pub fn play_radio(&mut self, playlist_id: String, video_id: String) -> Vec<ProviderCommand> {
+        self.mixed_queue = None;
+        self.handoff_to(
+            ProviderId::YouTubeMusic,
+            ProviderCommand::Ytm(YtmCommand::PlayRadio {
+                video_id,
+                playlist_id,
+            }),
+        )
     }
 
     /// Called when `provider` signals that its current track naturally finished.
@@ -587,6 +630,11 @@ impl PlaybackCoordinator {
     }
 }
 
+/// Whether `playlist_id` is the radio YouTube Music makes from `video_id`.
+fn is_song_radio(playlist_id: &str, video_id: &str) -> bool {
+    !video_id.is_empty() && playlist_id.strip_prefix("RDAMVM") == Some(video_id)
+}
+
 /// Executes a `YtmCommand` over a live `YtmBridge`.
 pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
     match cmd {
@@ -623,9 +671,23 @@ pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
             if let Some(pid) = playlist_id {
                 let norm = pid.strip_prefix("VL").unwrap_or(pid);
                 watch.insert("playlistId".into(), json!(norm));
+                if is_song_radio(norm, video_id) {
+                    watch.insert("params".into(), json!(RADIO_PARAMS));
+                }
             }
             bridge.send_command("navigate", vec![json!({ "watchEndpoint": watch })])
         }
+        YtmCommand::PlayRadio {
+            video_id,
+            playlist_id,
+        } => bridge.send_command(
+            "navigate",
+            vec![json!({ "watchEndpoint": {
+                "videoId": video_id,
+                "playlistId": playlist_id,
+                "params": RADIO_PARAMS,
+            } })],
+        ),
         YtmCommand::PlayQueueIndex(idx) => bridge.send_command("playQueueIndex", vec![json!(idx)]),
         YtmCommand::PlayQueueVideo { video_id } => {
             bridge.send_command("playQueueVideo", vec![json!(video_id)])
@@ -633,11 +695,15 @@ pub fn execute_ytm_command(bridge: &YtmBridge, cmd: &YtmCommand) -> Result<()> {
         YtmCommand::QueueAdd {
             video_id,
             playlist_id,
+            next,
         } => bridge.send_command(
             "queueAdd",
-            vec![json!({ "videoId": video_id, "playlistId": playlist_id })],
+            vec![json!({ "videoId": video_id, "playlistId": playlist_id, "next": next })],
         ),
-        YtmCommand::QueueRemove(idx) => bridge.send_command("queueRemove", vec![json!(idx)]),
+        YtmCommand::QueueRemove { video_id } => {
+            bridge.send_command("queueRemoveVideo", vec![json!(video_id)])
+        }
+        YtmCommand::QueueClear => bridge.send_command("queueClear", vec![]),
     }
 }
 
@@ -649,6 +715,77 @@ mod tests {
     const SP2: &str = "spotify:track:0000000000000000000002";
     const YTM1: &str = "ytm:track:dQw4w9WgXcQ";
     const YTM2: &str = "ytm:track:9bZkp7q19f0";
+
+    #[test]
+    fn song_radio_replaces_a_mixed_queue_and_asks_for_a_new_mix() {
+        let mut coord = PlaybackCoordinator::new(65, false, "off".into());
+        coord.plan_action(
+            &PlayerAction::PlayUris {
+                uris: vec![SP1.into(), YTM2.into()],
+                offset: 0,
+                context: None,
+            },
+            None,
+        );
+        assert!(coord.is_mixed_queue_active());
+
+        let plan = coord.plan_action(
+            &PlayerAction::PlayContext {
+                context: "ytm:playlist:RDAMVMdQw4w9WgXcQ".into(),
+                offset: Some(YTM1.into()),
+            },
+            Some(SP1),
+        );
+        assert!(!coord.is_mixed_queue_active());
+        assert!(matches!(
+            plan[0],
+            ProviderCommand::PauseProvider(ProviderId::Spotify)
+        ));
+        let Some(ProviderCommand::Ytm(command)) = plan.last() else {
+            panic!("the radio should play on YouTube Music");
+        };
+
+        let bridge = YtmBridge::new();
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = sent.clone();
+        bridge.attach_transport(std::sync::Arc::new(move |payload: String| {
+            log.lock().unwrap().push(payload);
+            Ok(())
+        }));
+        execute_ytm_command(&bridge, command).unwrap();
+        let sent = sent.lock().unwrap().join("\n");
+        assert!(
+            sent.contains(r#""playlistId":"RDAMVMdQw4w9WgXcQ""#),
+            "{sent}"
+        );
+        assert!(sent.contains(r#""params":"wAEB""#), "{sent}");
+    }
+
+    #[test]
+    fn a_radio_pauses_spotify_and_replaces_a_mixed_queue() {
+        let mut coord = PlaybackCoordinator::default();
+        coord.plan_action(&PlayerAction::Play(Some(SP1.into())), None);
+        coord.plan_action(&PlayerAction::Enqueue(YTM1.into()), Some(SP1));
+        let plan = coord.play_radio("RDAMPLPL1".into(), "9bZkp7q19f0".into());
+        assert!(!coord.is_mixed_queue_active());
+        assert!(matches!(
+            plan[0],
+            ProviderCommand::PauseProvider(ProviderId::Spotify)
+        ));
+        assert!(matches!(
+            plan.last(),
+            Some(ProviderCommand::Ytm(YtmCommand::PlayRadio { playlist_id, .. }))
+                if playlist_id == "RDAMPLPL1"
+        ));
+    }
+
+    #[test]
+    fn only_a_songs_own_radio_asks_for_a_new_mix() {
+        assert!(is_song_radio("RDAMVMdQw4w9WgXcQ", "dQw4w9WgXcQ"));
+        assert!(!is_song_radio("RDAMVMdQw4w9WgXcQ", "9bZkp7q19f0"));
+        assert!(!is_song_radio("PLabc", "dQw4w9WgXcQ"));
+        assert!(!is_song_radio("RDAMVM", ""));
+    }
 
     #[test]
     fn ytm_skip_to_preserves_queue_via_play_queue_video() {
@@ -666,6 +803,56 @@ mod tests {
             cmd,
             ProviderCommand::Ytm(YtmCommand::PlayQueueVideo { video_id }) if video_id == "9bZkp7q19f0"
         )));
+    }
+
+    #[test]
+    fn a_youtube_music_queue_takes_adds_removals_and_clears() {
+        let mut coord = PlaybackCoordinator::default();
+        coord.plan_action(
+            &PlayerAction::PlayContext {
+                context: "ytm:playlist:PL123".into(),
+                offset: Some(YTM1.into()),
+            },
+            None,
+        );
+        let mut only =
+            |action: PlayerAction| match coord.plan_action(&action, Some(YTM1)).as_slice() {
+                [ProviderCommand::Ytm(command)] => command.clone(),
+                _ => panic!("one YouTube Music command expected"),
+            };
+        let added = |next| YtmCommand::QueueAdd {
+            video_id: "9bZkp7q19f0".into(),
+            playlist_id: None,
+            next,
+        };
+        assert_eq!(only(PlayerAction::Enqueue(YTM2.into())), added(false));
+        assert_eq!(only(PlayerAction::PlayNext(YTM2.into())), added(true));
+        assert_eq!(
+            only(PlayerAction::RemoveFromQueue(YTM2.into())),
+            YtmCommand::QueueRemove {
+                video_id: "9bZkp7q19f0".into()
+            }
+        );
+        assert_eq!(only(PlayerAction::ClearQueue), YtmCommand::QueueClear);
+    }
+
+    #[test]
+    fn play_next_goes_ahead_of_a_mixed_queue_and_last_on_spotify() {
+        let mut coord = PlaybackCoordinator::default();
+        coord.plan_action(&PlayerAction::Play(Some(YTM1.into())), None);
+        coord.plan_action(&PlayerAction::Enqueue(SP1.into()), Some(YTM1));
+        coord.plan_action(&PlayerAction::PlayNext(YTM2.into()), Some(YTM1));
+        assert_eq!(
+            coord.mixed_queue_upcoming(),
+            Some((vec![YTM2.into(), SP1.into()], 2))
+        );
+
+        let mut spotify = PlaybackCoordinator::default();
+        spotify.plan_action(&PlayerAction::Play(Some(SP1.into())), None);
+        assert!(matches!(
+            spotify.plan_action(&PlayerAction::PlayNext(SP2.into()), Some(SP1)).as_slice(),
+            [ProviderCommand::Spotify(PlayerAction::Enqueue(uri))] if uri == SP2
+        ));
     }
 
     #[test]

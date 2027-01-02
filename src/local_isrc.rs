@@ -60,7 +60,7 @@ fn album_name(text: &str) -> String {
 /// What a candidate must agree with.
 struct Details {
     title: String,
-    artist: String,
+    artists: Vec<String>,
     album: String,
     length: u64,
     /// Changes when the file's details do, so a saved match is dropped.
@@ -84,7 +84,12 @@ impl Details {
         );
         Some(Self {
             title,
-            artist,
+            artists: track
+                .artists
+                .iter()
+                .map(|artist| comparable(&artist.name))
+                .filter(|name| !name.is_empty())
+                .collect(),
             album,
             length: track.duration_ms,
             key,
@@ -93,7 +98,9 @@ impl Details {
 
     fn fits(&self, title: &str, artists: &[&str], length: Option<u64>) -> bool {
         comparable(title) == self.title
-            && artists.iter().any(|name| comparable(name) == self.artist)
+            && artists
+                .iter()
+                .any(|name| self.artists.contains(&comparable(name)))
             && length.is_some_and(|length| length.abs_diff(self.length) <= LENGTH_SLACK_MS)
     }
 }
@@ -181,10 +188,43 @@ struct CatalogueTrack {
 
 /// Lyssna's catalogue: a Spotify link, an ISRC or words.
 fn catalogue(client: &Client, query: &str) -> Result<Vec<CatalogueTrack>> {
+    resolve(client, &[("q", query.to_owned())])
+}
+
+/// The catalogue takes no more artists than this.
+const MOST_ARTISTS: usize = 10;
+
+/// The fields that find a YouTube Music song in Lyssna's catalogue. A video
+/// can run longer than the song, so its length is left out.
+fn recording_fields(title: &str, artists: &[String], track: &Track) -> Vec<(&'static str, String)> {
+    let mut fields = vec![("title", title.to_owned())];
+    fields.extend(
+        artists
+            .iter()
+            .take(MOST_ARTISTS)
+            .map(|artist| ("artist", artist.clone())),
+    );
+    if !is_ytm_video(track) {
+        let album = track.album.name.trim();
+        if !album.is_empty() {
+            fields.push(("album", album.to_owned()));
+        }
+        if (1_000..=3_600_000).contains(&track.duration_ms) {
+            fields.push(("duration_ms", track.duration_ms.to_string()));
+        }
+    }
+    fields
+}
+
+fn is_ytm_video(track: &Track) -> bool {
+    track.ytm_video_type == Some(crate::providers::ytm::YtmVideoType::MusicVideo)
+}
+
+fn resolve(client: &Client, fields: &[(&str, String)]) -> Result<Vec<CatalogueTrack>> {
     let response = crate::lyssna_account::keyed(
         client.get(format!("{}/v1/tracks/resolve", crate::lyssna_account::API)),
     )
-    .query(&[("q", query)])
+    .query(fields)
     .send()
     .context("Cannot reach Lyssna")?;
     if response.status() == StatusCode::NOT_FOUND {
@@ -306,14 +346,25 @@ struct Release {
     title: String,
 }
 
-/// MusicBrainz's public search, for recordings that carry an ISRC.
-fn musicbrainz(client: &Client, title: &str, artist: &str) -> Result<Vec<Recording>> {
+/// Asks for each artist by name, since MusicBrainz may credit only some of
+/// them or join them differently.
+fn musicbrainz_query(title: &str, artists: &[String]) -> String {
     let quote = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
-    let query = format!(
-        "recording:\"{}\" AND artist:\"{}\" AND isrc:[* TO *]",
+    let artists: Vec<String> = artists
+        .iter()
+        .take(MOST_ARTISTS)
+        .map(|artist| format!("artist:\"{}\"", quote(artist)))
+        .collect();
+    format!(
+        "recording:\"{}\" AND ({}) AND isrc:[* TO *]",
         quote(title),
-        quote(artist)
-    );
+        artists.join(" OR ")
+    )
+}
+
+/// MusicBrainz's public search, for recordings that carry an ISRC.
+fn musicbrainz(client: &Client, title: &str, artists: &[String]) -> Result<Vec<Recording>> {
+    let query = musicbrainz_query(title, artists);
     let response = client
         .get("https://musicbrainz.org/ws/2/recording")
         .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "15")])
@@ -327,9 +378,19 @@ fn musicbrainz(client: &Client, title: &str, artist: &str) -> Result<Vec<Recordi
 }
 
 fn search(client: &Client, track: &Track, details: &Details) -> Option<String> {
-    let artist = track.artists.first()?.name.trim();
-    let query = format!("{} {artist}", track.name.trim());
-    let found: Vec<Candidate> = catalogue(client, &query)
+    let artists: Vec<String> = track
+        .artists
+        .iter()
+        .map(|artist| artist.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let title = track.name.trim();
+    let found = if track.uri.starts_with("ytm:track:") {
+        resolve(client, &recording_fields(title, &artists, track))
+    } else {
+        catalogue(client, &format!("{title} {}", artists.first()?))
+    };
+    let found: Vec<Candidate> = found
         .unwrap_or_default()
         .into_iter()
         .filter(|item| {
@@ -344,7 +405,7 @@ fn search(client: &Client, track: &Track, details: &Details) -> Option<String> {
     if found.iter().any(|candidate| !candidate.isrcs.is_empty()) {
         return agreed(details, found);
     }
-    let found: Vec<Candidate> = musicbrainz(client, track.name.trim(), artist)
+    let found: Vec<Candidate> = musicbrainz(client, title, &artists)
         .unwrap_or_default()
         .into_iter()
         .filter(|item| {
@@ -499,7 +560,7 @@ pub(crate) fn ytm_title_candidates(raw_title: &str, raw_artist: &str) -> Vec<Str
             let tail_clean = strip_quotes(tail);
             if !artist_norm.is_empty() && alnum_words(head_clean) == artist_norm {
                 push(tail_clean);
-            } else {
+            } else if !crate::providers::aggregate::names_another_version(tail) {
                 push(head_clean);
             }
         }
@@ -507,151 +568,331 @@ pub(crate) fn ytm_title_candidates(raw_title: &str, raw_artist: &str) -> Vec<Str
     out
 }
 
-fn ytm_artist_matches(candidate_artists: &[&str], target_artist: &str) -> bool {
-    let target = alnum_words(target_artist);
-    if target.is_empty() {
-        return false;
+/// A credit as written, and each name in it when it joins several.
+fn credited_names(credit: &str) -> Vec<String> {
+    let mut parts = vec![credit.to_lowercase()];
+    for separator in [
+        ",",
+        " & ",
+        " x ",
+        " and ",
+        " feat. ",
+        " ft. ",
+        " starring ",
+        " = ",
+        "(cv",
+        "（cv",
+        " cv ",
+    ] {
+        parts = parts
+            .iter()
+            .flat_map(|part| part.split(separator))
+            .map(str::to_owned)
+            .collect();
     }
-    candidate_artists.iter().any(|name| {
+    parts.push(credit.to_owned());
+    parts
+        .iter()
+        .map(|name| alnum_words(name))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// Names must be equal: "Nightcore" and "Nightcore Reality" are two artists.
+fn ytm_artist_matches(candidate_artists: &[&str], artists: &[String]) -> bool {
+    let wanted: Vec<String> = artists
+        .iter()
+        .flat_map(|name| credited_names(name))
+        .collect();
+    candidate_artists
+        .iter()
+        .flat_map(|name| credited_names(name))
+        .any(|name| wanted.contains(&name))
+}
+
+/// Whether every artist of a candidate is one of the song's.
+fn only_its_artists(candidate_artists: &[&str], artists: &[String]) -> bool {
+    candidate_artists.iter().all(|name| {
         let norm = alnum_words(name);
-        !norm.is_empty() && (norm == target || norm.contains(&target) || target.contains(&norm))
+        artists.iter().any(|artist| alnum_words(artist) == norm)
     })
 }
+
+/// A song is the recording itself, so another length is another version.
+const SONG_SLACK_MS: u64 = 3_000;
+/// Music videos with skits or outros can differ from studio cuts by 30-60s.
+const VIDEO_SLACK_MS: u64 = 90_000;
 
 fn pick_best_ytm_catalogue_isrcs(
     items: &[CatalogueTrack],
     title_norms: &[String],
-    artist: &str,
+    artists: &[String],
     duration_ms: u64,
+    slack_ms: u64,
 ) -> Vec<String> {
-    const STRICT_SLACK_MS: u64 = 3_000;
-    // Music videos (e.g. official videos with skits/outros) can differ from studio cuts by 30-60s.
-    const VIDEO_SLACK_MS: u64 = 90_000;
     const MAX_ISRCS: usize = 4;
 
-    let mut matches: Vec<(bool, bool, bool, u64, Vec<String>)> = Vec::new();
+    struct Match {
+        own: bool,
+        has_lyrics: bool,
+        lead: bool,
+        strict_len: bool,
+        diff: u64,
+        codes: Vec<String>,
+    }
+    let mut matches: Vec<Match> = Vec::new();
     for item in items {
         let title_norm = alnum_words(&item.title);
         if !title_norms.iter().any(|t| t == &title_norm) {
             continue;
         }
-        let artists: Vec<&str> = item.artists.iter().map(String::as_str).collect();
-        if !ytm_artist_matches(&artists, artist) {
+        let credited: Vec<&str> = item.artists.iter().map(String::as_str).collect();
+        if !ytm_artist_matches(&credited, artists) {
             continue;
         }
         let diff = match (duration_ms, item.duration_ms) {
             (d, Some(item_d)) if d > 0 && item_d > 0 => d.abs_diff(item_d),
             _ => 0,
         };
-        if duration_ms > 0 && item.duration_ms.is_some() && diff > VIDEO_SLACK_MS {
+        if diff > slack_ms {
             continue;
         }
-        let mut codes: Vec<String> = item.isrcs.iter().filter_map(|c| normalize(c)).collect();
-        codes.sort();
-        codes.dedup();
+        let codes = normalized(&item.isrcs);
         if codes.is_empty() {
             continue;
         }
-        let has_lyrics = item.song.as_ref().is_some_and(|s| s.has_lyrics);
-        let primary_artist_match = artists
-            .first()
-            .is_some_and(|first| ytm_artist_matches(&[*first], artist));
-        let strict_len = diff <= STRICT_SLACK_MS;
-        matches.push((has_lyrics, primary_artist_match, strict_len, diff, codes));
+        matches.push(Match {
+            own: only_its_artists(&credited, artists),
+            has_lyrics: item.song.as_ref().is_some_and(|s| s.has_lyrics),
+            lead: credited
+                .first()
+                .is_some_and(|first| ytm_artist_matches(&[*first], artists)),
+            strict_len: diff <= SONG_SLACK_MS,
+            diff,
+            codes,
+        });
+    }
+
+    // One shared name among several, such as Disney, also fits covers by
+    // other people. They are left out once a recording by the song's own
+    // artists is found.
+    if artists.len() > 1 && matches.iter().any(|found| found.own) {
+        matches.retain(|found| found.own);
     }
 
     // Prefer recordings that already have lyrics on Lyssna, then primary-artist matches
     // (avoiding remixes where the original artist is credited second), then exact duration,
     // then closest length.
-    matches.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| b.2.cmp(&a.2))
-            .then_with(|| a.3.cmp(&b.3))
+    matches.sort_by_key(|found| {
+        (
+            !found.has_lyrics,
+            !found.lead,
+            !found.strict_len,
+            found.diff,
+        )
     });
 
     // Collect up to 4 unique ISRCs across all matching candidates in ranked order so regional
     // releases and studio/video pairs are all tried.
     let mut out = Vec::new();
-    for (_, _, _, _, codes) in matches {
-        for code in codes {
-            if !out.contains(&code) {
-                out.push(code);
-                if out.len() >= MAX_ISRCS {
-                    return out;
-                }
+    for code in matches.into_iter().flat_map(|found| found.codes) {
+        if !out.contains(&code) {
+            out.push(code);
+            if out.len() >= MAX_ISRCS {
+                break;
             }
         }
     }
     out
 }
 
-fn search_ytm_isrcs(client: &Client, track: &Track) -> Vec<String> {
-    let Some(raw_artist) = track.artists.first().map(|a| a.name.trim()) else {
-        return Vec::new();
+fn normalized(isrcs: &[String]) -> Vec<String> {
+    let mut codes: Vec<String> = isrcs.iter().filter_map(|code| normalize(code)).collect();
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// The closest in length of MusicBrainz's recordings that fit.
+fn pick_best_musicbrainz_isrcs(
+    recordings: &[Recording],
+    title_norms: &[String],
+    artists: &[String],
+    duration_ms: u64,
+    slack_ms: u64,
+) -> Option<Vec<String>> {
+    recordings
+        .iter()
+        .filter_map(|rec| {
+            let title = alnum_words(&rec.title);
+            // A credit can name an artist differently from their own page.
+            let known = |credit: &Credit| {
+                [
+                    Some(credit.name.as_str()),
+                    credit.artist.as_ref().map(|artist| artist.name.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|name| only_its_artists(&[name], artists))
+            };
+            let credited: Vec<&str> = rec
+                .credit
+                .iter()
+                .flat_map(|credit| {
+                    [
+                        Some(credit.name.as_str()),
+                        credit.artist.as_ref().map(|artist| artist.name.as_str()),
+                    ]
+                })
+                .flatten()
+                .collect();
+            if !title_norms.contains(&title) || !ytm_artist_matches(&credited, artists) {
+                return None;
+            }
+            let diff = match (duration_ms, rec.length) {
+                (d, Some(len)) if d > 0 && len > 0 => d.abs_diff(len),
+                _ => 0,
+            };
+            let codes = normalized(&rec.isrcs);
+            let others = artists.len() > 1 && !rec.credit.iter().all(known);
+            (diff <= slack_ms && !codes.is_empty()).then_some((others, diff, codes))
+        })
+        .min_by_key(|(others, diff, _)| (*others, *diff))
+        .map(|(_, _, codes)| codes)
+}
+
+/// The names to search a YouTube Music song by.
+fn ytm_artists(track: &Track) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for artist in &track.artists {
+        let name = clean_ytm_artist(&artist.name);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The versions of a song's names to search by: YouTube Music's English ones,
+/// then the ones the app shows. One shown name where the English page lists
+/// several is those artists joined together, so it is not searched.
+fn ytm_searches(track: &Track, english: Option<Track>) -> Vec<Track> {
+    let Some(mut english) = english else {
+        return vec![track.clone()];
     };
-    let artist = clean_ytm_artist(raw_artist);
-    let titles = ytm_title_candidates(&track.name, &artist);
-    if titles.is_empty() || artist.is_empty() {
-        return Vec::new();
+    if track.duration_ms > 0 {
+        english.duration_ms = track.duration_ms;
     }
-    let title_norms: Vec<String> = titles.iter().map(|t| alnum_words(t)).collect();
+    if track
+        .ytm_video_type
+        .is_some_and(|kind| kind != crate::providers::ytm::YtmVideoType::Unknown)
+    {
+        english.ytm_video_type = track.ytm_video_type;
+    }
+    let mut shown = track.clone();
+    shown.ytm_video_type = english.ytm_video_type;
+    if english.artists.is_empty() {
+        return vec![shown];
+    }
+    let joined = english.artists.len() > 1 && track.artists.len() == 1;
+    let same = ytm_artists(&english) == ytm_artists(track) && english.name == track.name;
+    if joined || same {
+        return vec![english];
+    }
+    vec![english, shown]
+}
 
-    for title in &titles {
-        let query = format!("{title} {artist}");
-        if let Ok(items) = catalogue(client, &query) {
-            let codes =
-                pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, track.duration_ms);
-            if !codes.is_empty() {
+fn english_ytm_track(track: &Track) -> Option<Track> {
+    let video = crate::providers::strip_ytm_track_uri(&track.uri)?;
+    crate::providers::ytm::innertube::public_english_track(video)
+}
+
+fn search_ytm_isrcs(client: &Client, track: &Track) -> Vec<String> {
+    ytm_isrcs(
+        &ytm_searches(track, english_ytm_track(track)),
+        |fields| resolve(client, fields),
+        |title, artists| musicbrainz(client, title, artists),
+    )
+}
+
+fn ytm_isrcs(
+    searches: &[Track],
+    resolve: impl Fn(&[(&str, String)]) -> Result<Vec<CatalogueTrack>>,
+    musicbrainz: impl Fn(&str, &[String]) -> Result<Vec<Recording>>,
+) -> Vec<String> {
+    struct Search<'a> {
+        track: &'a Track,
+        artists: Vec<String>,
+        titles: Vec<String>,
+        norms: Vec<String>,
+        slack: u64,
+    }
+    let searches: Vec<Search> = searches
+        .iter()
+        .filter_map(|track| {
+            let artists = ytm_artists(track);
+            let titles = ytm_title_candidates(&track.name, artists.first()?);
+            let norms = titles.iter().map(|title| alnum_words(title)).collect();
+            Some(Search {
+                track,
+                artists,
+                titles,
+                norms,
+                slack: if track.ytm_video_type
+                    == Some(crate::providers::ytm::YtmVideoType::MusicAudio)
+                {
+                    SONG_SLACK_MS
+                } else {
+                    VIDEO_SLACK_MS
+                },
+            })
+        })
+        .collect();
+    for Search {
+        track,
+        artists,
+        titles,
+        norms,
+        slack,
+    } in &searches
+    {
+        for title in titles {
+            if let Ok(items) = resolve(&recording_fields(title, artists, track)) {
+                let codes = pick_best_ytm_catalogue_isrcs(
+                    &items,
+                    norms,
+                    artists,
+                    track.duration_ms,
+                    *slack,
+                );
+                if !codes.is_empty() {
+                    return codes;
+                }
+            }
+        }
+    }
+    for Search {
+        track,
+        artists,
+        titles,
+        norms,
+        slack,
+    } in &searches
+    {
+        for title in titles {
+            if let Ok(found) = musicbrainz(title, artists)
+                && let Some(codes) = pick_best_musicbrainz_isrcs(
+                    &found,
+                    norms,
+                    artists,
+                    track.duration_ms,
+                    (*slack).min(30_000),
+                )
+            {
                 return codes;
             }
         }
     }
-
-    // Fallback to MusicBrainz with cleaned title/artist.
-    for title in &titles {
-        if let Ok(recs) = musicbrainz(client, title, &artist) {
-            let mut best: Option<(u64, Vec<String>)> = None;
-            for rec in recs {
-                let rec_title = alnum_words(&rec.title);
-                if !title_norms.iter().any(|t| t == &rec_title) {
-                    continue;
-                }
-                let artists: Vec<&str> = rec
-                    .credit
-                    .iter()
-                    .flat_map(|c| {
-                        [
-                            Some(c.name.as_str()),
-                            c.artist.as_ref().map(|a| a.name.as_str()),
-                        ]
-                    })
-                    .flatten()
-                    .collect();
-                if !ytm_artist_matches(&artists, &artist) {
-                    continue;
-                }
-                let diff = match (track.duration_ms, rec.length) {
-                    (d, Some(len)) if d > 0 && len > 0 => d.abs_diff(len),
-                    _ => 0,
-                };
-                if track.duration_ms > 0 && rec.length.is_some() && diff > 30_000 {
-                    continue;
-                }
-                let mut codes: Vec<String> =
-                    rec.isrcs.iter().filter_map(|c| normalize(c)).collect();
-                codes.sort();
-                codes.dedup();
-                if !codes.is_empty() && best.as_ref().is_none_or(|(d, _)| diff < *d) {
-                    best = Some((diff, codes));
-                }
-            }
-            if let Some((_, codes)) = best {
-                return codes;
-            }
-        }
-    }
-
     Vec::new()
 }
 
@@ -665,28 +906,30 @@ pub(crate) fn match_recording(
     uri_prefix: &str,
     isrcs_of: impl Fn(&Track) -> Vec<String>,
 ) -> Option<String> {
-    let artist = recording
-        .artists
-        .first()
-        .map(|artist| alnum_words(&clean_ytm_artist(&artist.name)));
-    let candidates: Vec<&Track> = results
+    let artists: Vec<String> = ytm_artists(recording)
+        .iter()
+        .map(|name| alnum_words(name))
+        .collect();
+    let shared = |candidate: &Track| {
+        ytm_artists(candidate)
+            .iter()
+            .filter(|name| artists.contains(&alnum_words(name)))
+            .count()
+    };
+    let mut candidates: Vec<&Track> = results
         .iter()
         .filter(|candidate| {
             candidate.uri.starts_with(uri_prefix)
                 && crate::providers::aggregate::same_version(&recording.name, &candidate.name)
-                && artist.as_ref().is_none_or(|artist| {
-                    candidate
-                        .artists
-                        .iter()
-                        .any(|other| alnum_words(&clean_ytm_artist(&other.name)) == *artist)
-                })
+                && (artists.is_empty() || shared(candidate) > 0)
                 // YouTube Music search often leaves the length out.
                 && (recording.duration_ms == 0
                     || candidate.duration_ms == 0
                     || candidate.duration_ms.abs_diff(recording.duration_ms) <= 3_000)
         })
-        .take(3)
         .collect();
+    // Sharing more of the artists wins; otherwise the search's order stands.
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(shared(candidate)));
     if !isrcs.is_empty() {
         // Each check can be a network lookup; the match is nearly always first.
         for candidate in candidates.iter().take(2) {
@@ -712,15 +955,20 @@ pub(crate) fn ytm_submission_isrc(client: &Client, track: &Track) -> Option<Stri
     if let Some(code) = track.isrc.as_deref().and_then(normalize) {
         return Some(code);
     }
-    let mut recording = track.clone();
-    let artist = recording.artists.first_mut()?;
-    artist.name = clean_ytm_artist(&artist.name);
-    let title =
-        crate::providers::ytm::innertube::strip_artist_from_title(&track.name, &artist.name);
-    recording.name = ytm_title_candidates(&title, &artist.name)
+    ytm_searches(track, english_ytm_track(track))
         .into_iter()
-        .next()?;
-    resolve_for_track(client, &recording)
+        .find_map(|search| resolve_for_track(client, &submitted_recording(search)?))
+}
+
+/// The song as its catalogue entry would name it, without YouTube's additions.
+fn submitted_recording(mut recording: Track) -> Option<Track> {
+    for artist in &mut recording.artists {
+        artist.name = clean_ytm_artist(&artist.name);
+    }
+    let lead = recording.artists.first()?.name.clone();
+    let title = crate::providers::ytm::innertube::strip_artist_from_title(&recording.name, &lead);
+    recording.name = ytm_title_candidates(&title, &lead).into_iter().next()?;
+    Some(recording)
 }
 
 /// Resolves all matching ISRCs for any non-Spotify track (local files, YouTube Music, or future
@@ -737,9 +985,10 @@ pub fn resolve_non_spotify_all(client: &Client, track: &Track) -> Vec<String> {
         return resolve_for_track(client, track).into_iter().collect();
     }
     let cache_key = format!(
-        "ytm\u{1f}{}\u{1f}{}\u{1f}{}",
+        "ytm\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
         track.uri,
         comparable(&track.name),
+        ytm_artists(track).join("\u{1e}"),
         track.duration_ms / 1000
     );
     if let Ok(found) = FOUND_ALL.lock()
@@ -1216,7 +1465,8 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let codes = pick_best_ytm_catalogue_isrcs(&items, &title_norms, &artist, 265_000);
+        let codes =
+            pick_best_ytm_catalogue_isrcs(&items, &title_norms, &[artist], 265_000, VIDEO_SLACK_MS);
         assert_eq!(
             codes,
             vec![
@@ -1226,5 +1476,311 @@ mod tests {
                 "QZHN31912352"
             ]
         );
+    }
+
+    fn ytm_song(title: &str, artists: &[&str], duration_ms: u64) -> Track {
+        Track {
+            uri: "ytm:track:230sI_WxO7Y".into(),
+            name: title.into(),
+            artists: artists
+                .iter()
+                .map(|name| Artist {
+                    name: (*name).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            album: Album {
+                name: "Zootopia (Original Motion Picture Soundtrack)".into(),
+                ..Default::default()
+            },
+            duration_ms,
+            ytm_video_type: Some(crate::providers::ytm::YtmVideoType::MusicAudio),
+            ..Track::default()
+        }
+    }
+
+    /// What `/v1/tracks/resolve` answers for "Try Everything", without a
+    /// Spotify ID because its stored recordings came from MusicBrainz.
+    fn try_everything() -> Vec<CatalogueTrack> {
+        serde_json::from_value::<Resolved>(serde_json::json!({
+            "kind": "search",
+            "tracks": [
+                { "title": "Try Everything", "artists": ["Disney Peaceful Strings", "Disney"],
+                  "duration_ms": 196_840, "isrcs": ["USWD12539586"], "stale": true,
+                  "source": "musicbrainz", "song": { "has_lyrics": true } },
+                { "title": "Try Everything", "artists": ["Shakira"], "duration_ms": 196_880,
+                  "isrcs": ["USWD11575402"], "stale": true, "source": "musicbrainz" }
+            ]
+        }))
+        .unwrap()
+        .tracks
+    }
+
+    fn no_musicbrainz(_: &str, _: &[String]) -> Result<Vec<Recording>> {
+        panic!("the catalogue already answered")
+    }
+
+    #[test]
+    fn a_song_by_two_artists_resolves_by_each_of_them() {
+        let song = ytm_song("Try Everything", &["Shakira", "Disney"], 196_840);
+        let codes = ytm_isrcs(
+            &ytm_searches(&song, None),
+            |fields| {
+                let sent: Vec<(&str, &str)> = fields
+                    .iter()
+                    .map(|(name, value)| (*name, value.as_str()))
+                    .collect();
+                assert_eq!(
+                    sent,
+                    [
+                        ("title", "Try Everything"),
+                        ("artist", "Shakira"),
+                        ("artist", "Disney"),
+                        ("album", "Zootopia (Original Motion Picture Soundtrack)"),
+                        ("duration_ms", "196840"),
+                    ]
+                );
+                Ok(try_everything())
+            },
+            no_musicbrainz,
+        );
+        assert_eq!(codes, ["USWD11575402"]);
+    }
+
+    #[test]
+    fn joined_artists_are_never_searched_once_each_is_known() {
+        let shown = ytm_song("Try Everything", &["Shakira a\u{a0}Disney"], 197_000);
+        let english = ytm_song("Try Everything", &["Shakira", "Disney"], 197_000);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let codes = ytm_isrcs(
+            &ytm_searches(&shown, Some(english)),
+            |fields| {
+                seen.borrow_mut()
+                    .extend(fields.iter().map(|(_, value)| value.clone()));
+                bail!("HTTP 503")
+            },
+            |title, artists| {
+                seen.borrow_mut().push(musicbrainz_query(title, artists));
+                Ok(serde_json::from_value::<Recordings>(serde_json::json!({
+                    "recordings": [{ "title": "Try Everything", "length": 196_880,
+                        "isrcs": ["USWD11575402"], "artist-credit": [{ "name": "Shakira" }] }]
+                }))?
+                .recordings)
+            },
+        );
+        assert_eq!(codes, ["USWD11575402"]);
+        let seen = seen.into_inner();
+        assert!(
+            seen.iter().all(|text| !text.contains("a\u{a0}Disney")),
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen.last().unwrap(),
+            "recording:\"Try Everything\" AND (artist:\"Shakira\" OR artist:\"Disney\") \
+             AND isrc:[* TO *]"
+        );
+    }
+
+    #[test]
+    fn translated_names_are_searched_after_the_english_ones() {
+        let shown = ytm_song("トライ・エヴリシング", &["シャキーラ", "Disney"], 196_840);
+        let english = ytm_song("Try Everything", &["Shakira", "Disney"], 197_000);
+        let searches = ytm_searches(&shown, Some(english));
+        let names: Vec<_> = searches.iter().map(|track| track.name.as_str()).collect();
+        assert_eq!(names, ["Try Everything", "トライ・エヴリシング"]);
+        // The app's own length is the more exact one.
+        assert_eq!(searches[0].duration_ms, 196_840);
+    }
+
+    #[test]
+    fn a_video_is_searched_without_its_length_and_still_finds_the_song() {
+        let mut video = ytm_song("Try Everything (Official Video)", &["Shakira"], 202_285);
+        video.ytm_video_type = Some(crate::providers::ytm::YtmVideoType::MusicVideo);
+        let codes = ytm_isrcs(
+            &ytm_searches(&video, None),
+            |fields| {
+                assert_eq!(
+                    fields,
+                    [
+                        ("title", "Try Everything".to_owned()),
+                        ("artist", "Shakira".to_owned())
+                    ]
+                );
+                Ok(try_everything())
+            },
+            no_musicbrainz,
+        );
+        assert_eq!(codes, ["USWD11575402"]);
+    }
+
+    #[test]
+    fn an_upload_is_known_to_be_a_video_and_keeps_its_uploader() {
+        let mut shown = ytm_song("Try Everything", &["SILLYCOW"], 202_000);
+        shown.ytm_video_type = None;
+        let mut english = ytm_song("Try Everything", &[], 203_000);
+        english.ytm_video_type = Some(crate::providers::ytm::YtmVideoType::MusicVideo);
+        let searches = ytm_searches(&shown, Some(english));
+        assert_eq!(searches.len(), 1);
+        assert!(is_ytm_video(&searches[0]));
+        assert_eq!(ytm_artists(&searches[0]), ["SILLYCOW"]);
+        assert!(
+            pick_best_ytm_catalogue_isrcs(
+                &try_everything(),
+                &["try everything".into()],
+                &["SILLYCOW".into()],
+                202_000,
+                VIDEO_SLACK_MS
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_nightcore_song_never_takes_the_original() {
+        let found = |title: &str, artist: &str, length: u64, kind| {
+            let mut song = ytm_song(title, &[artist], length);
+            song.ytm_video_type = Some(kind);
+            ytm_isrcs(
+                &ytm_searches(&song, None),
+                |_| {
+                    Ok(serde_json::from_value::<Resolved>(serde_json::json!({
+                        "kind": "search",
+                        "tracks": [
+                            { "title": "Hometown Smile", "artists": ["Bahjat"],
+                              "duration_ms": 214_000, "isrcs": ["GBMJG1717304"] },
+                            { "title": "Truth or Dare", "artists": ["Nightcore Reality"],
+                              "duration_ms": 157_500, "isrcs": ["TCAEL1969381"] }
+                        ]
+                    }))?
+                    .tracks)
+                },
+                |_, _| Ok(Vec::new()),
+            )
+        };
+        use crate::providers::ytm::YtmVideoType::{MusicAudio, MusicVideo};
+        for kind in [MusicAudio, MusicVideo] {
+            assert!(found("Hometown Smile - Nightcore Edit", "Bahjat", 185_000, kind).is_empty());
+            assert!(found("Truth or Dare", "Nightcore", 156_000, kind).is_empty());
+        }
+        // Without the suffix, only a song's length gives another version away.
+        assert!(found("Hometown Smile", "Bahjat", 185_000, MusicAudio).is_empty());
+        assert_eq!(
+            found("Hometown Smile", "Bahjat", 185_000, MusicVideo),
+            ["GBMJG1717304"]
+        );
+    }
+
+    #[test]
+    fn a_joined_credit_matches_each_name_in_it() {
+        let matches = |credit: &str, name: &str| ytm_artist_matches(&[name], &[credit.to_owned()]);
+        assert!(matches("fran (CV:Lynn)", "Lynn"));
+        assert!(matches("Sheryl Nome starring May'n", "May’n"));
+        assert!(matches("Kurt Hugo Schneider, Blake Rose", "Blake Rose"));
+        assert!(!matches("Nightcore", "Nightcore Reality"));
+        assert!(!matches("Nightcore Reality", "Nightcore"));
+    }
+
+    #[test]
+    fn a_match_on_the_other_service_can_share_any_artist() {
+        let other = |uri: &str, artists: &[&str]| Track {
+            uri: uri.into(),
+            ..ytm_song("Try Everything", artists, 196_880)
+        };
+        let song = ytm_song("Try Everything", &["Disney", "Shakira"], 196_840);
+        let results = [
+            other("spotify:track:none", &["Jonathan Young"]),
+            other("spotify:track:one", &["Shakira"]),
+            other("spotify:track:both", &["Shakira", "Disney"]),
+        ];
+        let found =
+            |results| match_recording(&song, &[], results, "spotify:track:", |_| Vec::new());
+        assert_eq!(found(&results[..2]).as_deref(), Some("spotify:track:one"));
+        assert_eq!(found(&results).as_deref(), Some("spotify:track:both"));
+        assert_eq!(found(&results[..1]), None);
+        assert!(
+            Details::of(&song)
+                .unwrap()
+                .fits("Try Everything", &["Shakira"], Some(196_880))
+        );
+    }
+
+    #[test]
+    #[ignore = "asks Lyssna and YouTube Music"]
+    fn live_youtube_music_songs_resolve() {
+        let client = crate::auth::http_client().unwrap();
+        let song = |video: &str, title: &str, artist: &str, duration_ms| Track {
+            uri: format!("ytm:track:{video}"),
+            ytm_video_type: None,
+            album: Album::default(),
+            ..ytm_song(title, &[artist], duration_ms)
+        };
+        for track in [
+            song(
+                "230sI_WxO7Y",
+                "Try Everything",
+                "Shakira a\u{a0}Disney",
+                197_000,
+            ),
+            song(
+                "230sI_WxO7Y",
+                "トライ・エヴリシング",
+                "シャキーラ、Disney",
+                197_000,
+            ),
+            song(
+                "c6rP-YP4c5I",
+                "Try Everything (Official Video)",
+                "Shakira",
+                202_000,
+            ),
+        ] {
+            let codes = resolve_non_spotify_all(&client, &track);
+            assert_eq!(
+                codes.first().map(String::as_str),
+                Some("USWD11575402"),
+                "{}",
+                track.name
+            );
+            println!("{} by {}: {codes:?}", track.name, track.artists[0].name);
+        }
+        for track in [
+            song(
+                "XWCPbRsMb0Q",
+                "One Kiss",
+                "Calvin Harris a\u{a0}Dua Lipa",
+                215_000,
+            ),
+            song(
+                "J7p4bzqLvCw",
+                "ブラインディング・ライツ",
+                "ザ・ウィークエンド",
+                202_000,
+            ),
+            song(
+                "BaxnrepwXck",
+                "Under Pressure (feat. David Bowie)",
+                "Queen",
+                248_000,
+            ),
+            song(
+                "nHlzLv_a6bs",
+                "Disney's Zootopia - 01 - Shakira - Try Everything",
+                "SILLYCOW",
+                203_000,
+            ),
+        ] {
+            println!(
+                "{}: {:?}",
+                track.name,
+                resolve_non_spotify_all(&client, &track)
+            );
+        }
+        let shown = song(
+            "230sI_WxO7Y",
+            "Try Everything",
+            "Shakira a\u{a0}Disney",
+            197_000,
+        );
+        println!("upload: {:?}", ytm_submission_isrc(&client, &shown));
     }
 }

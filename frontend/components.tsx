@@ -62,6 +62,8 @@ import {
   CircleCheck,
   ChevronUp,
   ChevronDown,
+  ThumbsDown,
+  ThumbsUp,
   X,
   PanelLeftOpen,
   UnfoldVertical,
@@ -675,7 +677,9 @@ export const TrackTitle = memo(function TrackTitle({
 
 export function usePosition(
   state: Pick<AppState, "playback" | "observed_at" | "clock_revision"> &
-    Partial<Pick<AppState, "local_device_id" | "local_device_name" | "playback_rate">>,
+    Partial<
+      Pick<AppState, "local_device_id" | "local_device_name" | "playback_rate">
+    >,
   stepMs = 0,
 ) {
   return usePlaybackClock(state, stepMs).position;
@@ -714,7 +718,9 @@ function AdFrame({ poster, alt }: { poster?: string; alt: string }) {
 
 export function usePlaybackClock(
   state: Pick<AppState, "playback" | "observed_at" | "clock_revision"> &
-    Partial<Pick<AppState, "local_device_id" | "local_device_name" | "playback_rate">>,
+    Partial<
+      Pick<AppState, "local_device_id" | "local_device_name" | "playback_rate">
+    >,
   stepMs = 0,
   /** Renders again only when this changes with song time, instead of on
    *  every frame. */
@@ -903,11 +909,7 @@ export function useLyricClock(
   const moments = useMemo(
     () => lyricMoments(lyrics, settings),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      lyrics,
-      settings.lyrics_early_scroll,
-      settings.lyrics_early_scroll_ms,
-    ],
+    [lyrics, settings.lyrics_early_scroll, settings.lyrics_early_scroll_ms],
   );
   const { position, wait, read } = usePlaybackClock(
     state,
@@ -998,7 +1000,9 @@ export function LyricsDisplay({
         const style = first && getComputedStyle(first);
         const above =
           lead.offsetHeight +
-          (style ? parseFloat(style.marginTop) + parseFloat(style.paddingTop) : 0);
+          (style
+            ? parseFloat(style.marginTop) + parseFloat(style.paddingTop)
+            : 0);
         const below = gap + parseFloat(getComputedStyle(credits).paddingBottom);
         shift = Math.min(gap, (below - above) / 2);
       }
@@ -2213,8 +2217,7 @@ const LyricCredits = memo(function LyricCredits({
     const top = credits.reduce((best, person) =>
       person.share > best.share ? person : best,
     );
-    const provider =
-      top.source === "apple_music" ? "Apple Music" : "Lyssna";
+    const provider = top.source === "apple_music" ? "Apple Music" : "Lyssna";
     return (
       <div
         className={`lyric-source community-credits lyssna-credits ${expanded ? "expanded" : ""}`}
@@ -4031,6 +4034,50 @@ function SongVideoSwitch() {
   );
 }
 
+/** Likes a YouTube Music song, which also adds it to Liked Songs. */
+export function LikeButton({
+  liked,
+  size,
+  onClick,
+}: {
+  liked: boolean;
+  size: number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={`icon-button like-track ${liked ? "is-saved" : ""}`}
+      title={liked ? "Remove like" : "Like"}
+      aria-pressed={liked}
+      onClick={onClick}
+    >
+      <ThumbsUp size={size} fill={liked ? "currentColor" : "none"} />
+    </button>
+  );
+}
+
+/** Tells YouTube Music to recommend a song less. */
+export function DislikeButton({
+  disliked,
+  size,
+  onClick,
+}: {
+  disliked: boolean;
+  size: number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={`icon-button dislike-track ${disliked ? "active" : ""}`}
+      title={disliked ? "Remove dislike" : "Dislike"}
+      aria-pressed={disliked}
+      onClick={onClick}
+    >
+      <ThumbsDown size={size} fill={disliked ? "currentColor" : "none"} />
+    </button>
+  );
+}
+
 function SyncedEmbed({
   id,
   poster,
@@ -4074,7 +4121,11 @@ function CanvasArtwork({
   onOpen: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
-  const { src, retry } = useCanvasSource(video, playing, reduceMotion ? undefined : url);
+  const { src, retry } = useCanvasSource(
+    video,
+    playing,
+    reduceMotion ? undefined : url,
+  );
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const element = video.current;
@@ -4138,7 +4189,9 @@ function CanvasArtwork({
         autoPlay={playing && !reduceMotion}
         preload="auto"
         poster={imageOf(track.album.images)}
-        onError={() => { if (!retry()) setFailed(true); }}
+        onError={() => {
+          if (!retry()) setFailed(true);
+        }}
       />
     </button>
   );
@@ -4153,6 +4206,7 @@ export function NowPlaying({
   onQueue,
   onFollow,
   onSave,
+  onDislike,
   showLyricsPreview,
   foldLyrics,
   canvasInLyrics = false,
@@ -4163,6 +4217,7 @@ export function NowPlaying({
   onQueue: () => void;
   onFollow: (artist: Artist) => void;
   onSave: (track: Track) => void;
+  onDislike: (track: Track) => void;
   showLyricsPreview: boolean;
   foldLyrics?: boolean;
   canvasInLyrics?: boolean;
@@ -4345,17 +4400,32 @@ export function NowPlaying({
                   return <p className="now-track-stats">{parts.join(" · ")}</p>;
                 })()}
               </div>
-              <button
-                className={`icon-button save-track ${saved ? "is-saved" : ""}`}
-                title={saved ? "Saved to Liked Songs" : "Save to Liked Songs"}
-                onClick={() => onSave(track)}
-              >
-                {saved ? (
-                  <CircleCheck size={24} fill="currentColor" stroke="#000" />
-                ) : (
-                  <CirclePlus size={24} />
-                )}
-              </button>
+              {track.uri.startsWith("ytm:") ? (
+                <>
+                  <LikeButton
+                    liked={!!saved}
+                    size={20}
+                    onClick={() => onSave(track)}
+                  />
+                  <DislikeButton
+                    disliked={!!state.disliked[track.uri]}
+                    size={20}
+                    onClick={() => onDislike(track)}
+                  />
+                </>
+              ) : (
+                <button
+                  className={`icon-button save-track ${saved ? "is-saved" : ""}`}
+                  title={saved ? "Saved to Liked Songs" : "Save to Liked Songs"}
+                  onClick={() => onSave(track)}
+                >
+                  {saved ? (
+                    <CircleCheck size={24} fill="currentColor" stroke="#000" />
+                  ) : (
+                    <CirclePlus size={24} />
+                  )}
+                </button>
+              )}
             </div>
             {!track.uri.startsWith("ytm:") && !track.is_local && (
               <SongVideoSwitch />
@@ -4681,6 +4751,7 @@ export function QueuePanel({
     queue.length,
     early ? held.queued : (state.details.queued ?? 0),
   );
+  const removable = Math.max(queued, state.details.removable ?? 0);
   const dj = !!state.dj_context;
   const from =
     contextName(state.playback.context, {
@@ -4778,13 +4849,17 @@ export function QueuePanel({
       }
     tops.current = next;
   }, [order, state.settings.reduce_motion]);
-  const row = (item: Track, key: string, current = false, added = false) => (
+  const row = (
+    item: Track,
+    key: string,
+    current = false,
+    removable = false,
+  ) => (
     <button
       key={key}
-      // Right-click opens the song menu; songs the listener queued can be
-      // removed from it.
+      // Right-click opens the song menu, which can take these songs out.
       data-context-route={item.id ? `track:${item.id}` : undefined}
-      data-queued={added || undefined}
+      data-removable={removable || undefined}
       ref={(element) => {
         if (element) rows.current.set(key, element);
         else rows.current.delete(key);
@@ -4881,7 +4956,14 @@ export function QueuePanel({
             {queue.length ? (
               queue
                 .slice(queued)
-                .map((item, index) => row(item, queueKeys[queued + index]))
+                .map((item, index) =>
+                  row(
+                    item,
+                    queueKeys[queued + index],
+                    false,
+                    queued + index < removable,
+                  ),
+                )
             ) : (
               <p className="queue-empty">Nothing is queued yet.</p>
             )}

@@ -111,6 +111,8 @@ export interface AppState extends Snapshot {
   booted: boolean;
   devices: Device[];
   saved: Record<string, boolean>;
+  /** YouTube Music songs the listener disliked, as far as seen. */
+  disliked: Record<string, boolean>;
   /** A lively one celebrates good news and shakes bad news. */
   toast?: { message: string; error: boolean; serial: number; lively?: boolean };
   pending?: { uri: string; at: number };
@@ -178,6 +180,9 @@ export const emptyState: AppState = {
     liquid_glass: false,
     theme: "dark",
     canvas_lyrics: true,
+    ytm_music_videos: true,
+    ytm_video_button: true,
+    ytm_podcasts: false,
     animated_covers: true,
     animated_covers_in_cover: false,
     npv_ambience: true,
@@ -303,6 +308,7 @@ export const emptyState: AppState = {
   observed_at: Date.now(),
   devices: [],
   saved: {},
+  disliked: {},
   pageError: "",
   clock_revision: 0,
   pages: {},
@@ -346,6 +352,7 @@ export function advanceDetails(
 ): PlayingDetails {
   const played = details.played ?? [];
   const queued = details.queued ?? 0;
+  const removable = details.removable ?? 0;
   if (!to) return { artists: [], queue: [], played: [], queued: 0 };
   // Previous returns the old song to the playlist, after the songs the
   // listener queued, as in Spotify.
@@ -362,6 +369,7 @@ export function advanceDetails(
           : details.queue,
       played: played.slice(0, -1),
       queued,
+      removable,
     };
   const at = details.queue.findIndex((track) => track.uri === to.uri);
   return {
@@ -369,6 +377,8 @@ export function advanceDetails(
     queue: at >= 0 ? details.queue.slice(at + 1) : keep ? details.queue : [],
     played: from ? [...played, from].slice(-20) : played,
     queued: at >= 0 ? Math.max(0, queued - at - 1) : keep ? queued : 0,
+    removable:
+      at >= 0 ? Math.max(0, removable - at - 1) : keep ? removable : 0,
   };
 }
 export function browseService(state: AppState): ProviderId {
@@ -934,6 +944,12 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, devices: action.devices };
     case "saved": {
       const saved = { ...state.saved, [action.uri]: action.saved };
+      // A song is liked or disliked, never both.
+      if (action.saved && state.disliked[action.uri])
+        state = {
+          ...state,
+          disliked: { ...state.disliked, [action.uri]: false },
+        };
       // An unliked song leaves the open Liked Songs list at once.
       if (
         action.saved ||
@@ -950,6 +966,15 @@ export function reducer(state: AppState, action: Action): AppState {
           more: state.more,
         }),
       };
+    }
+    case "disliked": {
+      const { uri, disliked } = action;
+      if (!!state.disliked[uri] === disliked) return state;
+      const next =
+        disliked && state.saved[uri]
+          ? reducer(state, { type: "saved", uri, saved: false })
+          : state;
+      return { ...next, disliked: { ...state.disliked, [uri]: disliked } };
     }
     case "track_moved": {
       const { from, to } = action;

@@ -396,6 +396,15 @@ pub struct YtmAlbumRef {
     pub text: String,
 }
 
+/// One of a song's artists. Those without a YouTube Music page have no ID.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtmArtistRef {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtmVideoDetails {
@@ -406,6 +415,9 @@ pub struct YtmVideoDetails {
     pub author: String,
     #[serde(default)]
     pub channel_id: Option<String>,
+    /// Empty when only `author` is known, such as an upload's channel.
+    #[serde(default)]
+    pub artists: Vec<YtmArtistRef>,
     #[serde(default)]
     pub album: Option<YtmAlbumRef>,
     #[serde(default)]
@@ -438,6 +450,9 @@ pub struct YtmQueueItem {
     pub title: String,
     #[serde(default)]
     pub author: String,
+    /// Empty when only `author` is known, such as an upload's channel.
+    #[serde(default)]
+    pub artists: Vec<YtmArtistRef>,
     #[serde(default)]
     pub duration: String,
     #[serde(default)]
@@ -461,6 +476,9 @@ pub struct YtmQueueSnapshot {
     pub automix_items: Vec<YtmQueueItem>,
     #[serde(default)]
     pub selected_index: Option<usize>,
+    /// How many of the next items the listener queued.
+    #[serde(default)]
+    pub queued: usize,
     #[serde(default)]
     pub autoplay: bool,
     #[serde(default)]
@@ -502,6 +520,9 @@ pub enum InboundMessage {
     StoreState {
         #[serde(default)]
         queue: YtmQueueSnapshot,
+        /// The song `like_status` and `like_count` are about.
+        #[serde(default, rename = "videoId")]
+        video_id: String,
         #[serde(default, rename = "likeStatus")]
         like_status: YtmLikeStatus,
         #[serde(default, rename = "likeCount")]

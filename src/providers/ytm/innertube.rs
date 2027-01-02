@@ -3,7 +3,7 @@
 //! All undocumented YTM schema extraction is isolated here with fixture-based unit tests
 //! so any upstream YouTube Music format drift is trivial to diagnose and patch.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
         ProviderId,
         ytm::{
             YtmBridge,
-            protocol::{YtmQueueItem, YtmThumbnail, YtmVideoDetails},
+            protocol::{YtmAlbumRef, YtmArtistRef, YtmQueueItem, YtmThumbnail, YtmVideoDetails},
         },
         ytm_entity_id, ytm_track_uri,
     },
@@ -179,20 +179,45 @@ pub fn strip_artist_from_title(title: &str, artist: &str) -> String {
     title.to_owned()
 }
 
-/// Converts live `YtmVideoDetails` from the YTM WebView player into a Lyssna `Track`.
-pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
-    let images = map_proto_thumbs(&details.thumbnails);
-    let artist = Artist {
-        id: details.channel_id.as_deref().map(ytm_entity_id),
-        uri: details
-            .channel_id
-            .as_deref()
-            .map(|id| format!("ytm:artist:{id}"))
-            .unwrap_or_default(),
-        name: details.author.clone(),
+/// A song's artists. With none known, `author` is the one name there is: an
+/// uploader, or several artists joined in the UI language.
+fn listed_artists(artists: &[YtmArtistRef], author: &str, channel_id: Option<&str>) -> Vec<Artist> {
+    let artist = |name: &str, id: Option<&str>| Artist {
+        id: id.map(ytm_entity_id),
+        uri: id.map(|id| format!("ytm:artist:{id}")).unwrap_or_default(),
+        name: name.to_owned(),
         provider: Some(ProviderId::YouTubeMusic),
         ..Default::default()
     };
+    if !artists.is_empty() {
+        artists
+            .iter()
+            .map(|one| artist(&one.name, one.id.as_deref()))
+            .collect()
+    } else if author.is_empty() {
+        Vec::new()
+    } else {
+        vec![artist(author, channel_id)]
+    }
+}
+
+/// The title without whichever of its artists it starts or ends with.
+fn title_without_artists(title: &str, artists: &[Artist]) -> String {
+    artists
+        .iter()
+        .map(|artist| strip_artist_from_title(title, &artist.name))
+        .find(|stripped| stripped != title.trim())
+        .unwrap_or_else(|| title.trim().to_owned())
+}
+
+/// Converts live `YtmVideoDetails` from the YTM WebView player into a Lyssna `Track`.
+pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
+    let images = map_proto_thumbs(&details.thumbnails);
+    let artists = listed_artists(
+        &details.artists,
+        &details.author,
+        details.channel_id.as_deref(),
+    );
     let album = Album {
         id: details.album.as_ref().map(|a| ytm_entity_id(&a.id)),
         uri: details
@@ -206,7 +231,7 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
             .map(|a| a.text.clone())
             .unwrap_or_default(),
         images: images.clone(),
-        artists: vec![artist.clone()],
+        artists: artists.clone(),
         release_date: details.release_date.clone().unwrap_or_default(),
         provider: Some(ProviderId::YouTubeMusic),
         ..Default::default()
@@ -214,12 +239,8 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
     Track {
         id: Some(ytm_entity_id(&details.video_id)),
         uri: ytm_track_uri(&details.video_id),
-        name: strip_artist_from_title(&details.title, &details.author),
-        artists: if details.author.is_empty() {
-            Vec::new()
-        } else {
-            vec![artist]
-        },
+        name: title_without_artists(&details.title, &artists),
+        artists,
         album,
         duration_ms: (details.length_seconds.max(0.0) * 1000.0).round() as u64,
         provider: Some(ProviderId::YouTubeMusic),
@@ -231,11 +252,7 @@ pub fn video_details_to_track(details: &YtmVideoDetails) -> Track {
 /// Converts a YTM queue entry into a Lyssna `Track` for the Queue panel.
 pub fn queue_item_to_track(item: &YtmQueueItem) -> Track {
     let images = map_proto_thumbs(&item.thumbnails);
-    let artist = Artist {
-        name: item.author.clone(),
-        provider: Some(ProviderId::YouTubeMusic),
-        ..Default::default()
-    };
+    let artists = listed_artists(&item.artists, &item.author, None);
     let album = Album {
         id: item.album.as_ref().map(|a| ytm_entity_id(&a.id)),
         uri: item
@@ -255,12 +272,8 @@ pub fn queue_item_to_track(item: &YtmQueueItem) -> Track {
     Track {
         id: Some(ytm_entity_id(&item.video_id)),
         uri: ytm_track_uri(&item.video_id),
-        name: strip_artist_from_title(&item.title, &item.author),
-        artists: if item.author.is_empty() {
-            Vec::new()
-        } else {
-            vec![artist]
-        },
+        name: title_without_artists(&item.title, &artists),
+        artists,
         album,
         duration_ms: if item.duration_ms > 0 {
             item.duration_ms
@@ -437,7 +450,7 @@ pub fn parse_list_item_track(item: &Value) -> Option<Track> {
             if fallback_artist.is_none()
                 && !matches!(
                     text,
-                    "Song" | "Video" | "Single" | "Album" | "EP" | "Podcast"
+                    "Song" | "Video" | "Single" | "Album" | "EP" | "Podcast" | "Episode"
                 )
                 && !text.ends_with("plays")
                 && !text.ends_with("views")
@@ -446,6 +459,17 @@ pub fn parse_list_item_track(item: &Value) -> Option<Track> {
             }
         }
     }
+
+    // An episode found by search reads "Episode • 5d ago • Show".
+    let second =
+        |at: fn(&[Value]) -> Option<&Value>| at(flex_column_runs(item, 1)?)?.get("text")?.as_str();
+    if second(<[Value]>::first) == Some("Episode") {
+        fallback_artist = second(<[Value]>::last).map(str::to_owned);
+    }
+    let episode = item
+        .pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
+        .and_then(Value::as_str)
+        == Some("MUSIC_VIDEO_TYPE_PODCAST_EPISODE");
 
     if artists.is_empty()
         && let Some(name) = fallback_artist
@@ -467,6 +491,7 @@ pub fn parse_list_item_track(item: &Value) -> Option<Track> {
         duration_ms,
         explicit: is_explicit_badge(item),
         provider: Some(ProviderId::YouTubeMusic),
+        ytm_video_type: episode.then_some(crate::providers::ytm::YtmVideoType::PodcastEpisode),
         ..Default::default()
     })
 }
@@ -556,15 +581,52 @@ fn parse_list_item_artist(item: &Value) -> Option<Artist> {
     })
 }
 
+/// The playlist behind a browse ID: `VL` opens a playlist, and `MPSP` the
+/// podcast show that plays one.
 fn normalize_playlist_id(raw: &str) -> &str {
-    raw.strip_prefix("VL").unwrap_or(raw)
+    raw.strip_prefix("VL")
+        .or_else(|| raw.strip_prefix("MPSP"))
+        .unwrap_or(raw)
+}
+
+#[cfg(not(test))]
+static PODCASTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+thread_local!(static PODCASTS: std::sync::atomic::AtomicBool = const {
+    std::sync::atomic::AtomicBool::new(false)
+});
+
+/// Shows podcasts in search, Home and the library, or leaves them out.
+pub fn set_podcasts(on: bool) {
+    #[cfg(not(test))]
+    PODCASTS.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    PODCASTS.with(|flag| flag.store(on, std::sync::atomic::Ordering::Relaxed));
+}
+
+fn podcasts() -> bool {
+    #[cfg(not(test))]
+    return PODCASTS.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    PODCASTS.with(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn hides_shelf(title: &str) -> bool {
+    !podcasts() && (title.contains("episode") || title.contains("podcast"))
+}
+
+fn is_podcast_show(browse_id: &str) -> bool {
+    browse_id.starts_with("MPSP")
 }
 
 fn parse_list_item_playlist(item: &Value) -> Option<Playlist> {
     let nav = item.get("navigationEndpoint")?;
     let raw_browse = browse_id(nav)?;
     let page_type = browse_page_type(nav);
-    if page_type != Some("MUSIC_PAGE_TYPE_PLAYLIST") && !raw_browse.starts_with("VL") {
+    if page_type != Some("MUSIC_PAGE_TYPE_PLAYLIST")
+        && !raw_browse.starts_with("VL")
+        && !(podcasts() && is_podcast_show(raw_browse))
+    {
         return None;
     }
     let raw_id = normalize_playlist_id(raw_browse);
@@ -586,7 +648,10 @@ fn parse_list_item_playlist(item: &Value) -> Option<Playlist> {
             .map(str::trim)
             .find(|t| {
                 !t.is_empty()
-                    && !matches!(*t, "•" | "·" | "Playlist" | "Community playlist")
+                    && !matches!(
+                        *t,
+                        "•" | "·" | "Playlist" | "Community playlist" | "Podcast"
+                    )
                     && !t.ends_with("views")
                     && !t.ends_with("songs")
             })
@@ -612,6 +677,9 @@ fn parse_list_item_playlist(item: &Value) -> Option<Playlist> {
 pub fn parse_two_row_playlist(item: &Value) -> Option<Playlist> {
     let nav = item.get("navigationEndpoint")?;
     let raw_browse = browse_id(nav)?;
+    if is_podcast_show(raw_browse) && !podcasts() {
+        return None;
+    }
     let raw_id = normalize_playlist_id(raw_browse);
     // Skip YouTube Music's built-in Liked Music ("LM") and New Episodes ("SE") pseudo-playlists
     // because Lyssna has a dedicated unified Liked Songs view.
@@ -628,7 +696,7 @@ pub fn parse_two_row_playlist(item: &Value) -> Option<Playlist> {
         .map(str::trim)
         .find(|part| {
             !part.is_empty()
-                && !matches!(*part, "Playlist" | "Auto playlist")
+                && !matches!(*part, "Playlist" | "Auto playlist" | "Podcast")
                 && !part.ends_with("songs")
                 && !part.ends_with("tracks")
         })
@@ -658,7 +726,7 @@ fn push_search_list_item(
         .and_then(|runs| runs.first())
         .and_then(|run| run.get("text"))
         .and_then(Value::as_str);
-    if matches!(kind, Some("Episode" | "Podcast")) {
+    if matches!(kind, Some("Episode" | "Podcast")) && !podcasts() {
         return;
     }
     if heading.contains("song") || heading.contains("video") {
@@ -755,6 +823,10 @@ pub fn parse_search_response_with_plays(
             {
                 let title = text_runs(&card["title"]);
                 let subtitle = text_runs(&card["subtitle"]);
+                let episode = subtitle.starts_with("Episode");
+                if episode && !podcasts() {
+                    continue;
+                }
                 let mut artists = Vec::new();
                 if let Some(runs) = card.pointer("/subtitle/runs").and_then(Value::as_array) {
                     for run in runs {
@@ -778,11 +850,16 @@ pub fn parse_search_response_with_plays(
                     }
                 }
                 if artists.is_empty() {
-                    let artist_name = subtitle
+                    let mut parts = subtitle
                         .split('•')
                         .map(str::trim)
-                        .find(|p| !p.is_empty() && !matches!(*p, "Song" | "Video"))
-                        .unwrap_or_default();
+                        .filter(|p| !p.is_empty() && !matches!(*p, "Song" | "Video"));
+                    let artist_name = if episode {
+                        parts.next_back()
+                    } else {
+                        parts.next()
+                    }
+                    .unwrap_or_default();
                     if !artist_name.is_empty() {
                         artists.push(Artist {
                             name: artist_name.to_owned(),
@@ -840,6 +917,27 @@ pub fn parse_search_response_with_plays(
                             images,
                             provider: Some(ProviderId::YouTubeMusic),
                             ..Default::default()
+                        });
+                    }
+                    _ if podcasts() && is_podcast_show(bid) => {
+                        let raw = normalize_playlist_id(bid);
+                        results.top_results.push(format!("ytm:playlist:{raw}"));
+                        results.playlists.push(Playlist {
+                            id: ytm_entity_id(raw),
+                            name: title,
+                            images,
+                            owner: Owner {
+                                id: "ytm".into(),
+                                display_name: text_runs(&card["subtitle"])
+                                    .split('•')
+                                    .map(str::trim)
+                                    .find(|part| !part.is_empty() && *part != "Podcast")
+                                    .map(str::to_owned),
+                            },
+                            collaborative: false,
+                            folders: Vec::new(),
+                            added_at: 0,
+                            provider: Some(ProviderId::YouTubeMusic),
                         });
                     }
                     _ => {}
@@ -1347,6 +1445,63 @@ fn public_next(video_id: &str) -> Option<std::sync::Arc<Value>> {
     Some(next)
 }
 
+/// The song as YouTube Music's public English page names it. The signed-in page
+/// translates names, and joins several artists with the word for "and". An
+/// upload has no artists here, only its uploader.
+pub(crate) fn public_english_track(video_id: &str) -> Option<Track> {
+    english_track_from_next(&*public_next(video_id)?, video_id)
+}
+
+fn english_track_from_next(next: &Value, video_id: &str) -> Option<Track> {
+    let item = next
+        .pointer(
+            "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents",
+        )?
+        .as_array()?
+        .iter()
+        .filter_map(|item| {
+            item.get("playlistPanelVideoRenderer").or_else(|| {
+                item.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer")
+            })
+        })
+        .find(|item| item.get("videoId").and_then(Value::as_str) == Some(video_id))?;
+    let kind = item
+        .pointer("/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let byline = item.pointer("/longBylineText/runs")?.as_array()?;
+    let text = |run: &Value| run["text"].as_str().unwrap_or_default().trim().to_owned();
+    let mut artists = Vec::new();
+    let mut album = None;
+    let mut past_artists = false;
+    for (index, run) in byline.iter().enumerate() {
+        let name = text(run);
+        let link = run.get("navigationEndpoint");
+        let page = link.and_then(browse_page_type);
+        let id = link.and_then(browse_id).map(str::to_owned);
+        past_artists |= name == "•";
+        if page == Some("MUSIC_PAGE_TYPE_ALBUM") {
+            album = id.map(|id| YtmAlbumRef { id, text: name });
+        } else if !past_artists
+            && !name.is_empty()
+            && (page == Some("MUSIC_PAGE_TYPE_ARTIST")
+                || (page.is_none() && index % 2 == 0 && kind == "MUSIC_VIDEO_TYPE_ATV"))
+        {
+            artists.push(YtmArtistRef { id, name });
+        }
+    }
+    let mut track = queue_item_to_track(&YtmQueueItem {
+        video_id: video_id.to_owned(),
+        title: text_runs(&item["title"]),
+        artists,
+        album,
+        duration: text_runs(&item["lengthText"]),
+        ..Default::default()
+    });
+    track.ytm_video_type = Some(super::YtmVideoType::from_ytm_str(kind));
+    (!track.name.is_empty()).then_some(track)
+}
+
 fn music_video_type_from_next<'a>(next: &'a Value, video_id: &str) -> Option<&'a str> {
     let contents = next
         .pointer(
@@ -1485,7 +1640,22 @@ pub fn library_playlists(bridge: &YtmBridge) -> Result<Vec<Playlist>> {
         "/youtubei/v1/browse",
         json!({ "browseId": "FEmusic_liked_playlists" }),
     )?;
-    parse_library_playlists(&response)
+    let mut playlists = parse_library_playlists(&response)?;
+    if podcasts()
+        && let Ok(shows) = bridge
+            .innertube(
+                "/youtubei/v1/browse",
+                json!({ "browseId": "FEmusic_library_non_music_audio_list" }),
+            )
+            .and_then(|page| parse_library_playlists(&page))
+    {
+        for show in shows {
+            if !playlists.iter().any(|playlist| playlist.id == show.id) {
+                playlists.push(show);
+            }
+        }
+    }
+    Ok(playlists)
 }
 
 pub fn liked_tracks(bridge: &YtmBridge) -> Result<Vec<Track>> {
@@ -1552,7 +1722,18 @@ where
     let first = bridge
         .innertube("/youtubei/v1/browse", json!({ "browseId": browse_id }))
         .context("Failed to load YouTube Music playlist")?;
-    let (info, tracks, plays, mut next) = parse_playlist_page_with_plays(key, &first);
+    let (mut info, tracks, plays, mut next) = parse_playlist_page_with_plays(key, &first);
+    // A podcast opened as a playlist lists every episode with its length, but
+    // comes without the show's name and cover.
+    if info.title.is_empty()
+        && let Some(raw) = browse_id.strip_prefix("VL")
+        && let Ok(show) = bridge.innertube(
+            "/youtubei/v1/browse",
+            json!({ "browseId": format!("MPSP{raw}") }),
+        )
+    {
+        info = parse_playlist_page_with_plays(key, &show).0;
+    }
     if !on_batch(Some(info), tracks, plays, next.is_some()) {
         return Ok(());
     }
@@ -1609,11 +1790,21 @@ fn browse_playlist_all(
 }
 
 pub fn set_like_status(bridge: &YtmBridge, video_id: &str, saved: bool) -> Result<()> {
+    rate_video(bridge, video_id, if saved { "LIKE" } else { "INDIFFERENT" })
+}
+
+/// Dislikes a song, so YouTube Music recommends it less, or takes that back.
+pub fn set_disliked(bridge: &YtmBridge, video_id: &str, disliked: bool) -> Result<()> {
+    let status = if disliked { "DISLIKE" } else { "INDIFFERENT" };
+    rate_video(bridge, video_id, status)
+}
+
+fn rate_video(bridge: &YtmBridge, video_id: &str, status: &str) -> Result<()> {
     bridge.rpc(
         "setLikeStatus",
         json!({
             "videoId": video_id,
-            "status": if saved { "LIKE" } else { "INDIFFERENT" },
+            "status": status,
         }),
         crate::providers::ytm::bridge::DEFAULT_RPC_TIMEOUT,
     )?;
@@ -1688,7 +1879,7 @@ pub fn add_playlist_videos(
         .collect();
     bridge
         .innertube(
-            "/youtubei/v1/playlist/edit_playlist",
+            "/youtubei/v1/browse/edit_playlist",
             json!({ "playlistId": raw, "actions": actions }),
         )
         .context("Failed to add songs to YouTube Music playlist")?;
@@ -1814,7 +2005,7 @@ pub fn remove_playlist_video(
         found.context("Could not find that song inside the YouTube Music playlist")?;
     bridge
         .innertube(
-            "/youtubei/v1/playlist/edit_playlist",
+            "/youtubei/v1/browse/edit_playlist",
             json!({
                 "playlistId": raw,
                 "actions": [{
@@ -1828,6 +2019,129 @@ pub fn remove_playlist_video(
     Ok(())
 }
 
+/// The songs on one playlist page, as (videoId, setVideoId), and the token for
+/// the next page. Rows the song list skips are skipped here too, so an index
+/// means the same song in both.
+fn playlist_page_entries(value: &Value) -> (Vec<(String, Option<String>)>, Option<String>) {
+    let shelf = [
+        "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0",
+        "/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0",
+    ]
+    .iter()
+    .filter_map(|path| value.pointer(path))
+    .find_map(|section| {
+        section
+            .get("musicPlaylistShelfRenderer")
+            .or_else(|| section.get("musicShelfRenderer"))
+    })
+    .or_else(|| value.pointer("/continuationContents/musicPlaylistShelfContinuation"))
+    .or_else(|| value.pointer("/continuationContents/musicShelfContinuation"));
+    let mut next = shelf.and_then(find_continuation_token);
+    let appended = value
+        .get("onResponseReceivedActions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action.pointer("/appendContinuationItemsAction/continuationItems"));
+    let mut songs = Vec::new();
+    for rows in shelf
+        .and_then(|shelf| shelf.get("contents"))
+        .into_iter()
+        .chain(appended)
+        .filter_map(Value::as_array)
+    {
+        if next.is_none() {
+            next = find_item_continuation_token(rows);
+        }
+        for item in rows
+            .iter()
+            .filter_map(|row| row.get("musicResponsiveListItemRenderer"))
+        {
+            let Some(track) = parse_list_item_track(item) else {
+                continue;
+            };
+            let Some(video_id) = crate::providers::strip_ytm_track_uri(&track.uri) else {
+                continue;
+            };
+            let set_id = item
+                .pointer("/playlistItemData/playlistSetVideoId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            songs.push((video_id.to_owned(), set_id.map(str::to_owned)));
+        }
+    }
+    (songs, next)
+}
+
+/// Moves one song of an owned playlist from index `from` to index `to`.
+pub fn move_playlist_video(
+    bridge: &YtmBridge,
+    raw_playlist_id: &str,
+    video_id: &str,
+    from: usize,
+    to: usize,
+) -> Result<()> {
+    let raw = normalize_playlist_id(raw_playlist_id);
+    let first = bridge
+        .innertube(
+            "/youtubei/v1/browse",
+            json!({ "browseId": format!("VL{raw}") }),
+        )
+        .context("Failed to inspect YouTube Music playlist")?;
+    let (mut songs, mut next) = playlist_page_entries(&first);
+    // One song past both places names what the moved song goes before.
+    for _ in 0..MAX_CONTINUATION_PAGES {
+        if songs.len() > from.max(to) + 1 {
+            break;
+        }
+        let Some(token) = next.take() else {
+            break;
+        };
+        let page = bridge
+            .innertube("/youtubei/v1/browse", json!({ "continuation": token }))
+            .context("Failed to read the rest of the YouTube Music playlist")?;
+        let (more, token) = playlist_page_entries(&page);
+        if more.is_empty() {
+            break;
+        }
+        songs.extend(more);
+        next = token;
+    }
+    let action = move_action(songs, video_id, from, to)?;
+    bridge
+        .innertube(
+            "/youtubei/v1/browse/edit_playlist",
+            json!({ "playlistId": raw, "actions": [action] }),
+        )
+        .context("Failed to move the song in the YouTube Music playlist")?;
+    Ok(())
+}
+
+/// The playlist edit that moves a song. Without a successor YouTube Music
+/// moves it to the end.
+fn move_action(
+    mut songs: Vec<(String, Option<String>)>,
+    video_id: &str,
+    from: usize,
+    to: usize,
+) -> Result<Value> {
+    ensure!(
+        songs.get(from).is_some_and(|(id, _)| id == video_id) && to < songs.len(),
+        "The playlist has changed. Open it again, then move the song"
+    );
+    let (_, moved) = songs.remove(from);
+    let moved = moved.context("YouTube Music does not let this playlist be reordered")?;
+    let mut action = json!({ "action": "ACTION_MOVE_VIDEO_BEFORE", "setVideoId": moved });
+    if let Some((_, successor)) = songs.get(to) {
+        action["movedSetVideoIdSuccessor"] = json!(
+            successor
+                .as_ref()
+                .context("YouTube Music does not let this playlist be reordered")?
+        );
+    }
+    Ok(action)
+}
+
 /// Renames or updates the description of an owned YouTube Music playlist.
 pub fn edit_playlist_metadata(
     bridge: &YtmBridge,
@@ -1838,7 +2152,7 @@ pub fn edit_playlist_metadata(
     let raw = normalize_playlist_id(raw_playlist_id);
     bridge
         .innertube(
-            "/youtubei/v1/playlist/edit_playlist",
+            "/youtubei/v1/browse/edit_playlist",
             json!({
                 "playlistId": raw,
                 "actions": [
@@ -2412,6 +2726,22 @@ fn parse_two_row_home_item(item: &Value) -> Option<crate::home::HomeItem> {
                 format: String::new(),
             });
         }
+        if is_podcast_show(browse_id) && !podcasts() {
+            return None;
+        }
+        // An episode's own page, which holds its description.
+        if let Some(video_id) = browse_id.strip_prefix("MPED") {
+            return podcasts().then(|| crate::home::HomeItem {
+                uri: ytm_track_uri(video_id),
+                route: format!("search:{name}"),
+                name,
+                subtitle,
+                images,
+                kind: "track".into(),
+                playable: true,
+                format: String::new(),
+            });
+        }
         let norm = normalize_playlist_id(browse_id);
         if !norm.is_empty() {
             let id = ytm_entity_id(norm);
@@ -2561,6 +2891,40 @@ fn parse_two_row_album(item: &Value) -> Option<Album> {
     })
 }
 
+/// An episode on Home's podcast shelves. It opens its show.
+fn parse_episode_home_item(item: &Value) -> Option<crate::home::HomeItem> {
+    let row = item
+        .get("musicMultiRowListItemRenderer")
+        .filter(|_| podcasts())?;
+    let video_id = row
+        .pointer("/onTap/watchEndpoint/videoId")
+        .and_then(Value::as_str)
+        .filter(|id| crate::providers::is_valid_ytm_video_id(id))?;
+    let name = text_runs(&row["title"]);
+    let show = row
+        .pointer("/secondTitle/runs/0/navigationEndpoint")
+        .and_then(browse_id)
+        .filter(|id| is_podcast_show(id));
+    let subtitle = [text_runs(&row["secondTitle"]), text_runs(&row["subtitle"])]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" • ");
+    Some(crate::home::HomeItem {
+        uri: ytm_track_uri(video_id),
+        route: show.map_or_else(
+            || format!("search:{name}"),
+            |id| format!("playlist:{}", ytm_entity_id(normalize_playlist_id(id))),
+        ),
+        name,
+        subtitle,
+        images: thumbnails(&row["thumbnail"]),
+        kind: "track".into(),
+        playable: true,
+        format: String::new(),
+    })
+}
+
 fn parse_carousel_section(carousel: &Value, index: usize) -> Option<crate::home::HomeSection> {
     let header = carousel
         .pointer("/header/musicCarouselShelfBasicHeaderRenderer")
@@ -2574,7 +2938,9 @@ fn parse_carousel_section(carousel: &Value, index: usize) -> Option<crate::home:
     let mut items = Vec::new();
     if let Some(contents) = carousel.get("contents").and_then(Value::as_array) {
         for entry in contents {
-            if let Some(card) = parse_two_row_home_item(entry) {
+            if let Some(card) =
+                parse_two_row_home_item(entry).or_else(|| parse_episode_home_item(entry))
+            {
                 if !items
                     .iter()
                     .any(|old: &crate::home::HomeItem| old.uri == card.uri)
@@ -2643,7 +3009,7 @@ fn parse_home_section_entry(entry: &Value, index: usize) -> Option<crate::home::
             .map(text_runs)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if title_lower.contains("episode") || title_lower.contains("podcast") {
+        if hides_shelf(&title_lower) {
             return None;
         }
         return parse_carousel_section(carousel, index);
@@ -2651,7 +3017,7 @@ fn parse_home_section_entry(entry: &Value, index: usize) -> Option<crate::home::
     if let Some(shelf) = entry.get("musicShelfRenderer") {
         let title = text_runs(&shelf["title"]);
         let lower = title.to_ascii_lowercase();
-        if title.is_empty() || lower.contains("episode") || lower.contains("podcast") {
+        if title.is_empty() || hides_shelf(&lower) {
             return None;
         }
         let mut items = Vec::new();
@@ -2711,7 +3077,7 @@ fn parse_home_section_entry(entry: &Value, index: usize) -> Option<crate::home::
             .map(text_runs)
             .unwrap_or_default();
         let lower = title.to_ascii_lowercase();
-        if title.is_empty() || lower.contains("episode") || lower.contains("podcast") {
+        if title.is_empty() || hides_shelf(&lower) {
             return None;
         }
         let mut items = Vec::new();
@@ -2838,7 +3204,7 @@ pub fn parse_explore_sections(value: &Value) -> Vec<crate::home::HomeSection> {
                 .map(text_runs)
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            if title_lower.contains("episode") || title_lower.contains("podcast") {
+            if hides_shelf(&title_lower) {
                 continue;
             }
             if let Some(mut section) = parse_carousel_section(carousel, idx) {
@@ -3031,6 +3397,34 @@ pub fn browse_category_page(bridge: &YtmBridge, params: &str) -> Result<crate::b
     Ok(parse_category_page(&value, color.as_deref()))
 }
 
+/// The browse request behind Home's Podcasts filter.
+fn podcast_chip(home: &Value) -> Option<Value> {
+    let endpoint = home
+        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/header/chipCloudRenderer/chips")?
+        .as_array()?
+        .iter()
+        .filter_map(|chip| chip.get("chipCloudChipRenderer"))
+        .find(|chip| text_runs(&chip["text"]) == "Podcasts")?
+        .pointer("/navigationEndpoint/browseEndpoint")?;
+    Some(json!({
+        "browseId": endpoint.get("browseId")?,
+        "params": endpoint.get("params")?,
+    }))
+}
+
+/// These shelves are named for their topic alone, such as "News", which among
+/// music shelves does not say what they hold.
+fn name_podcast_shelf(mut section: crate::home::HomeSection) -> crate::home::HomeSection {
+    let title = section.title.to_ascii_lowercase();
+    if !["podcast", "episode", "show"]
+        .iter()
+        .any(|word| title.contains(word))
+    {
+        section.title += " podcasts";
+    }
+    section
+}
+
 pub fn home_feed(bridge: &YtmBridge, account: &str) -> Result<crate::home::HomePage> {
     let value = bridge
         .innertube("/youtubei/v1/browse", json!({ "browseId": "FEmusic_home" }))
@@ -3067,6 +3461,14 @@ pub fn home_feed(bridge: &YtmBridge, account: &str) -> Result<crate::home::HomeP
         sections,
         cached: false,
     };
+    if podcasts()
+        && let Some(chip) = podcast_chip(&value)
+        && let Ok(shelves) = bridge.innertube("/youtubei/v1/browse", chip)
+    {
+        let (shelves, _) = parse_home_sections_page(&shelves, page.sections.len());
+        page.sections
+            .extend(shelves.into_iter().map(name_podcast_shelf));
+    }
     if let Ok(explore) = bridge.innertube(
         "/youtubei/v1/browse",
         json!({ "browseId": "FEmusic_explore" }),
@@ -3250,10 +3652,120 @@ pub fn parse_album_page(raw_browse_id: &str, value: &Value) -> (BrowseInfo, Vec<
 }
 
 pub fn album_page(bridge: &YtmBridge, raw_browse_id: &str) -> Result<(BrowseInfo, Vec<Track>)> {
-    let value = bridge
+    album_page_with_saved(bridge, raw_browse_id).map(|(info, tracks, _)| (info, tracks))
+}
+
+/// The album, its songs, and whether it is in the listener's library.
+pub fn album_page_with_saved(
+    bridge: &YtmBridge,
+    raw_browse_id: &str,
+) -> Result<(BrowseInfo, Vec<Track>, Option<bool>)> {
+    let value = browse_album(bridge, raw_browse_id)?;
+    let (info, tracks) = parse_album_page(raw_browse_id, &value);
+    Ok((info, tracks, parse_album_saved(&value)))
+}
+
+fn browse_album(bridge: &YtmBridge, raw_browse_id: &str) -> Result<Value> {
+    bridge
         .innertube("/youtubei/v1/browse", json!({ "browseId": raw_browse_id }))
-        .context("Failed to load YouTube Music album")?;
-    Ok(parse_album_page(raw_browse_id, &value))
+        .context("Failed to load YouTube Music album")
+}
+
+/// Reads the album header's library button, a bookmark that is filled in
+/// once the album is saved.
+fn parse_album_saved(value: &Value) -> Option<bool> {
+    value
+        .pointer(
+            "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer/buttons",
+        )?
+        .as_array()?
+        .iter()
+        .filter_map(|button| button.get("toggleButtonRenderer"))
+        .find(|button| {
+            button.pointer("/defaultIcon/iconType").and_then(Value::as_str)
+                == Some("BOOKMARK_BORDER")
+        })?
+        .get("isToggled")?
+        .as_bool()
+}
+
+/// The `OLAK5uy_` playlist that holds an album's songs. YouTube Music saves
+/// albums and makes radios from them by this ID, not the page's `MPREb_` one.
+fn parse_album_playlist_id(value: &Value) -> Option<String> {
+    value
+        .pointer("/microformat/microformatDataRenderer/urlCanonical")
+        .and_then(Value::as_str)
+        .and_then(|url| url.split_once("list=")?.1.split('&').next())
+        .filter(|id| id.starts_with("OLAK5uy_"))
+        .map(str::to_owned)
+}
+
+/// What YouTube Music's own "Start radio" sends to ask for a new mix.
+pub const RADIO_PARAMS: &str = "wAEB";
+
+/// Finds the radio of a `ytm:` artist, album or playlist, as the playlist ID
+/// and first song to play.
+pub fn context_radio(bridge: &YtmBridge, context: &str) -> Result<(String, String)> {
+    let radio = if let Some(channel) = context.strip_prefix("ytm:artist:") {
+        let page = bridge
+            .innertube("/youtubei/v1/browse", json!({ "browseId": channel }))
+            .context("Failed to load YouTube Music artist")?;
+        return parse_artist_radio(&page).context("YouTube Music has no radio for this artist");
+    } else if let Some(album) = context.strip_prefix("ytm:album:") {
+        parse_album_playlist_id(&browse_album(bridge, album)?)
+            .context("YouTube Music lists no playlist for this album")?
+    } else {
+        let raw = context
+            .strip_prefix("ytm:playlist:")
+            .context("Only YouTube Music artists, albums and playlists have a radio")?;
+        normalize_playlist_id(raw).to_owned()
+    };
+    let radio = format!("RDAMPL{radio}");
+    let mix = bridge
+        .innertube(
+            "/youtubei/v1/next",
+            json!({ "playlistId": radio, "params": RADIO_PARAMS, "isAudioOnly": true }),
+        )
+        .context("Failed to load the YouTube Music radio")?;
+    let first = first_queued_video(&mix).context("YouTube Music has no radio for this")?;
+    Ok((radio, first))
+}
+
+/// The artist header's Start radio button.
+fn parse_artist_radio(page: &Value) -> Option<(String, String)> {
+    let watch = page.pointer(
+        "/header/musicImmersiveHeaderRenderer/startRadioButton/buttonRenderer/navigationEndpoint/watchEndpoint",
+    )?;
+    let id = |key: &str| watch.get(key).and_then(Value::as_str).map(str::to_owned);
+    Some((id("playlistId")?, id("videoId")?))
+}
+
+/// The first song of a `/youtubei/v1/next` queue.
+fn first_queued_video(value: &Value) -> Option<String> {
+    value
+        .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents")?
+        .as_array()?
+        .iter()
+        .find_map(|entry| {
+            entry
+                .get("playlistPanelVideoRenderer")
+                .or_else(|| {
+                    entry.pointer(
+                        "/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer",
+                    )
+                })?
+                .get("videoId")?
+                .as_str()
+                .filter(|id| crate::providers::is_valid_ytm_video_id(id))
+                .map(str::to_owned)
+        })
+}
+
+/// Adds an album to the listener's library or takes it out.
+pub fn set_album_saved(bridge: &YtmBridge, raw_browse_id: &str, saved: bool) -> Result<()> {
+    let playlist = parse_album_playlist_id(&browse_album(bridge, raw_browse_id)?)
+        .context("YouTube Music lists no playlist for this album")?;
+    set_playlist_saved(bridge, &playlist, saved)
 }
 
 /// Parses compact YouTube Music audience/subscriber counts like `"6.33M monthly audience"`,
@@ -3675,6 +4187,291 @@ pub fn ytm_embed_url(video_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn album_with_library_button(toggled: bool) -> Value {
+        json!({
+            "contents": { "twoColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
+                "content": { "sectionListRenderer": { "contents": [{
+                    "musicResponsiveHeaderRenderer": { "buttons": [
+                        { "buttonRenderer": { "icon": { "iconType": "SHARE" } } },
+                        { "toggleButtonRenderer": {
+                            "isToggled": toggled,
+                            "defaultIcon": { "iconType": "BOOKMARK_BORDER" },
+                        } },
+                    ] },
+                }] } },
+            } }] } },
+            "microformat": { "microformatDataRenderer": {
+                "urlCanonical": "https://music.youtube.com/playlist?list=OLAK5uy_abc123",
+            } },
+        })
+    }
+
+    #[test]
+    fn albums_are_saved_through_their_playlist() {
+        assert_eq!(
+            parse_album_saved(&album_with_library_button(true)),
+            Some(true)
+        );
+        let album = album_with_library_button(false);
+        assert_eq!(parse_album_saved(&album), Some(false));
+        assert_eq!(parse_album_saved(&json!({})), None);
+        assert_eq!(
+            parse_album_playlist_id(&album).as_deref(),
+            Some("OLAK5uy_abc123")
+        );
+
+        let bridge = YtmBridge::new();
+        let sent = answering(&bridge, move |endpoint, _| match endpoint {
+            "/youtubei/v1/browse" => album.clone(),
+            _ => json!({}),
+        });
+        set_album_saved(&bridge, "MPREb_x", true).unwrap();
+        set_album_saved(&bridge, "MPREb_x", false).unwrap();
+        let target = json!({ "target": { "playlistId": "OLAK5uy_abc123" } });
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent[1], ("/youtubei/v1/like/like".into(), target.clone()));
+        assert_eq!(sent[3], ("/youtubei/v1/like/removelike".into(), target));
+    }
+
+    fn list_row(id: Value, second: &[&str]) -> Value {
+        let mut row = json!({ "flexColumns": [
+            { "musicResponsiveListItemFlexColumnRenderer": {
+                "text": { "runs": [{ "text": "Row" }] },
+            } },
+            { "musicResponsiveListItemFlexColumnRenderer": {
+                "text": { "runs": second.iter().map(|text| json!({ "text": text })).collect::<Vec<_>>() },
+            } },
+        ] });
+        row.as_object_mut()
+            .unwrap()
+            .extend(id.as_object().unwrap().clone());
+        json!({ "musicResponsiveListItemRenderer": row })
+    }
+
+    #[test]
+    fn podcasts_show_only_when_turned_on() {
+        let search = json!({ "contents": { "sectionListRenderer": { "contents": [
+            { "itemSectionRenderer": { "contents": [
+                list_row(
+                    json!({ "playlistItemData": { "videoId": "Ghu6Od2nCuA" } }),
+                    &["Episode", " • ", "5d ago", " • ", "Lex Fridman Podcast"],
+                ),
+                list_row(
+                    json!({ "navigationEndpoint": { "browseEndpoint": { "browseId": "MPSPPLshow" } } }),
+                    &["Podcast", " • ", "Lex Fridman"],
+                ),
+            ] } },
+        ] } } });
+        let home = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{
+            "tabRenderer": { "content": { "sectionListRenderer": { "contents": [{
+                "musicCarouselShelfRenderer": {
+                    "header": { "musicCarouselShelfBasicHeaderRenderer": {
+                        "title": { "runs": [{ "text": "News" }] },
+                    } },
+                    "contents": [{ "musicMultiRowListItemRenderer": {
+                        "title": { "runs": [{ "text": "Today" }] },
+                        "subtitle": { "runs": [{ "text": "2d ago" }] },
+                        "secondTitle": { "runs": [{
+                            "text": "The Show",
+                            "navigationEndpoint": { "browseEndpoint": { "browseId": "MPSPPLshow" } },
+                        }] },
+                        "onTap": { "watchEndpoint": { "videoId": "PWUfb3jAAaA" } },
+                    } }],
+                },
+            }] } } },
+        }] } } });
+
+        let results = parse_search_response(&search);
+        assert!(results.tracks.is_empty() && results.playlists.is_empty());
+        assert!(parse_home_sections_page(&home, 0).0.is_empty());
+
+        set_podcasts(true);
+        let results = parse_search_response(&search);
+        assert_eq!(results.tracks[0].uri, "ytm:track:Ghu6Od2nCuA");
+        assert_eq!(results.tracks[0].artists[0].name, "Lex Fridman Podcast");
+        assert_eq!(results.playlists[0].id, "ytm:PLshow");
+        assert_eq!(
+            results.playlists[0].owner.display_name.as_deref(),
+            Some("Lex Fridman")
+        );
+        let shelf = name_podcast_shelf(parse_home_sections_page(&home, 0).0.remove(0));
+        assert_eq!(shelf.title, "News podcasts");
+        assert_eq!(shelf.items[0].uri, "ytm:track:PWUfb3jAAaA");
+        assert_eq!(shelf.items[0].route, "playlist:ytm:PLshow");
+        assert_eq!(shelf.items[0].subtitle, "The Show • 2d ago");
+    }
+
+    #[test]
+    fn a_show_opens_as_a_playlist_with_its_own_header() {
+        let bridge = YtmBridge::new();
+        answering(&bridge, |_, body| {
+            if body["browseId"] == "MPSPPLshow" {
+                return json!({ "contents": { "twoColumnBrowseResultsRenderer": { "tabs": [{
+                    "tabRenderer": { "content": { "sectionListRenderer": { "contents": [{
+                        "musicResponsiveHeaderRenderer": {
+                            "title": { "runs": [{ "text": "The Show" }] },
+                            "straplineTextOne": { "runs": [{ "text": "The Host" }] },
+                        },
+                    }] } } },
+                }] } } });
+            }
+            assert_eq!(body["browseId"], "VLPLshow");
+            json!({ "contents": { "twoColumnBrowseResultsRenderer": { "secondaryContents": {
+                "sectionListRenderer": { "contents": [{
+                    "musicPlaylistShelfRenderer": { "contents": playlist_rows(0..2) },
+                }] },
+            } } } })
+        });
+        let mut opened = None;
+        browse_playlist_streaming(&bridge, "PLshow", |info, tracks, _, more| {
+            opened = Some((info.unwrap(), tracks.len(), more));
+            true
+        })
+        .unwrap();
+        let (info, episodes, more) = opened.unwrap();
+        assert_eq!(
+            (info.title.as_str(), episodes, more),
+            ("The Show", 2, false)
+        );
+        assert_eq!(info.playlist.unwrap().owner, "The Host");
+    }
+
+    #[test]
+    fn albums_playlists_and_artists_have_radios() {
+        let bridge = YtmBridge::new();
+        let sent = answering(&bridge, |endpoint, body| {
+            if endpoint == "/youtubei/v1/next" {
+                return json!({ "contents": { "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": { "watchNextTabbedResultsRenderer": { "tabs": [{
+                        "tabRenderer": { "content": { "musicQueueRenderer": { "content": {
+                            "playlistPanelRenderer": { "contents": [
+                                { "playlistPanelVideoRenderer": { "videoId": "mqgEYRtWMJU" } },
+                            ] },
+                        } } } },
+                    }] } },
+                } } });
+            }
+            if body["browseId"] == "UCartist" {
+                return json!({ "header": { "musicImmersiveHeaderRenderer": {
+                    "startRadioButton": { "buttonRenderer": { "navigationEndpoint": {
+                        "watchEndpoint": { "videoId": "NOMa56y_Was", "playlistId": "RDEMxyz" },
+                    } } },
+                } } });
+            }
+            album_with_library_button(false)
+        });
+        let radio = |context| context_radio(&bridge, context).unwrap();
+        assert_eq!(
+            radio("ytm:album:MPREb_x"),
+            ("RDAMPLOLAK5uy_abc123".into(), "mqgEYRtWMJU".into())
+        );
+        assert_eq!(
+            radio("ytm:playlist:VLPLx"),
+            ("RDAMPLPLx".into(), "mqgEYRtWMJU".into())
+        );
+        assert_eq!(
+            sent.lock().unwrap().last().unwrap().1,
+            json!({ "playlistId": "RDAMPLPLx", "params": "wAEB", "isAudioOnly": true })
+        );
+        assert_eq!(
+            radio("ytm:artist:UCartist"),
+            ("RDEMxyz".into(), "NOMa56y_Was".into())
+        );
+        assert!(context_radio(&bridge, "spotify:album:x").is_err());
+    }
+
+    fn playlist_rows(range: std::ops::Range<usize>) -> Vec<Value> {
+        range
+            .map(|n| {
+                json!({ "musicResponsiveListItemRenderer": {
+                    "playlistItemData": {
+                        "videoId": format!("video{n:06}"),
+                        "playlistSetVideoId": format!("SET{n}"),
+                    },
+                    "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": {
+                        "text": { "runs": [{ "text": format!("Song {n}") }] },
+                    } }],
+                } })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_playlist_song_moves_before_the_one_at_its_new_place() {
+        let bridge = YtmBridge::new();
+        let sent = answering(&bridge, |endpoint, body| {
+            if endpoint != "/youtubei/v1/browse" {
+                return json!({});
+            }
+            if body["continuation"] == "page2" {
+                return json!({ "onResponseReceivedActions": [{
+                    "appendContinuationItemsAction": { "continuationItems": playlist_rows(3..5) },
+                }] });
+            }
+            let mut rows = playlist_rows(0..3);
+            rows.push(
+                json!({ "continuationItemRenderer": { "continuationEndpoint": {
+                "continuationCommand": { "token": "page2" },
+            } } }),
+            );
+            json!({ "contents": { "twoColumnBrowseResultsRenderer": { "secondaryContents": {
+                "sectionListRenderer": { "contents": [{
+                    "musicPlaylistShelfRenderer": { "contents": rows },
+                }] },
+            } } } })
+        });
+        let edits = || {
+            sent.lock()
+                .unwrap()
+                .iter()
+                .filter(|(endpoint, _)| endpoint.ends_with("edit_playlist"))
+                .map(|(_, body)| body["actions"][0].clone())
+                .collect::<Vec<_>>()
+        };
+        // Down the list, up it, and to the end.
+        move_playlist_video(&bridge, "VLPLx", "video000000", 0, 2).unwrap();
+        move_playlist_video(&bridge, "PLx", "video000004", 4, 1).unwrap();
+        move_playlist_video(&bridge, "PLx", "video000001", 1, 4).unwrap();
+        let step = "ACTION_MOVE_VIDEO_BEFORE";
+        assert_eq!(
+            edits(),
+            [
+                json!({ "action": step, "setVideoId": "SET0", "movedSetVideoIdSuccessor": "SET3" }),
+                json!({ "action": step, "setVideoId": "SET4", "movedSetVideoIdSuccessor": "SET1" }),
+                json!({ "action": step, "setVideoId": "SET1" }),
+            ]
+        );
+        // The list on screen is out of date.
+        assert!(move_playlist_video(&bridge, "PLx", "video000001", 0, 2).is_err());
+        assert_eq!(edits().len(), 3);
+    }
+
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+    /// Answers each InnerTube request with `answer` and records it.
+    fn answering(
+        bridge: &YtmBridge,
+        answer: impl Fn(&str, &Value) -> Value + Send + Sync + 'static,
+    ) -> Sent {
+        let sent = Sent::default();
+        let (log, host) = (sent.clone(), bridge.clone());
+        bridge.attach_transport(std::sync::Arc::new(move |payload: String| {
+            let request: Value = serde_json::from_str(&payload)?;
+            let endpoint = request["params"]["endpoint"].as_str().unwrap_or_default();
+            let body = &request["params"]["body"];
+            log.lock().unwrap().push((endpoint.into(), body.clone()));
+            let response = json!({
+                "type": "rpcResponse",
+                "id": request["id"],
+                "ok": true,
+                "data": answer(endpoint, body),
+            });
+            host.on_message("https://music.youtube.com/", &response.to_string());
+            Ok(())
+        }));
+        sent
+    }
     use serde_json::json;
 
     #[test]
@@ -4908,6 +5705,93 @@ mod tests {
         assert!(
             ts0 > ts1,
             "Today timestamp should sort newer than Yesterday"
+        );
+    }
+
+    #[test]
+    fn a_track_lists_each_of_its_artists() {
+        let details: YtmVideoDetails = serde_json::from_value(json!({
+            "videoId": "230sI_WxO7Y", "title": "Try Everything", "author": "Shakira",
+            "channelId": "UCshakira", "videoType": "MUSIC_AUDIO",
+            "artists": [{ "id": "UCshakira", "name": "Shakira" }, { "id": null, "name": "Disney" }]
+        }))
+        .unwrap();
+        let item: YtmQueueItem = serde_json::from_value(json!({
+            "videoId": "230sI_WxO7Y", "title": "Try Everything",
+            "author": "Shakira a\u{a0}Disney",
+            "artists": [{ "id": "UCshakira", "name": "Shakira" }, { "id": null, "name": "Disney" }]
+        }))
+        .unwrap();
+        for track in [video_details_to_track(&details), queue_item_to_track(&item)] {
+            let names: Vec<_> = track.artists.iter().map(|one| one.name.as_str()).collect();
+            assert_eq!(names, ["Shakira", "Disney"]);
+            assert_eq!(track.artists[0].uri, "ytm:artist:UCshakira");
+            assert_eq!(track.artists[1].id, None);
+        }
+
+        let upload = YtmVideoDetails {
+            video_id: "nHlzLv_a6bs".into(),
+            title: "SILLYCOW - Try Everything".into(),
+            author: "SILLYCOW".into(),
+            channel_id: Some("UCuploader".into()),
+            ..Default::default()
+        };
+        let track = video_details_to_track(&upload);
+        assert_eq!(track.name, "Try Everything");
+        assert_eq!(track.artists.len(), 1);
+        assert_eq!(track.artists[0].uri, "ytm:artist:UCuploader");
+    }
+
+    #[test]
+    fn the_english_page_names_each_artist() {
+        let link = |page: &str, id: &str| {
+            json!({ "browseEndpoint": { "browseId": id, "browseEndpointContextSupportedConfigs": {
+                "browseEndpointContextMusicConfig": { "pageType": page } } } })
+        };
+        let next = |kind: &str, byline: Value| {
+            json!({ "contents": { "singleColumnMusicWatchNextResultsRenderer": { "tabbedRenderer": {
+                "watchNextTabbedResultsRenderer": { "tabs": [{ "tabRenderer": { "content": {
+                "musicQueueRenderer": { "content": { "playlistPanelRenderer": { "contents": [{
+                "playlistPanelVideoRenderer": {
+                    "videoId": "230sI_WxO7Y",
+                    "title": { "runs": [{ "text": "Try Everything" }] },
+                    "lengthText": { "runs": [{ "text": "3:17" }] },
+                    "longBylineText": { "runs": byline },
+                    "navigationEndpoint": { "watchEndpoint": { "watchEndpointMusicSupportedConfigs": {
+                        "watchEndpointMusicConfig": { "musicVideoType": kind } } } }
+                } }] } } } } } }] } } } } })
+        };
+        let song = next(
+            "MUSIC_VIDEO_TYPE_ATV",
+            json!([
+                { "text": "Shakira", "navigationEndpoint": link("MUSIC_PAGE_TYPE_ARTIST", "UCshakira") },
+                { "text": " & " },
+                { "text": "Disney" },
+                { "text": " • " },
+                { "text": "Zootopia", "navigationEndpoint": link("MUSIC_PAGE_TYPE_ALBUM", "MPREb_z") },
+                { "text": " • " },
+                { "text": "2016" }
+            ]),
+        );
+        let track = english_track_from_next(&song, "230sI_WxO7Y").unwrap();
+        let names: Vec<_> = track.artists.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Shakira", "Disney"]);
+        assert_eq!(track.album.name, "Zootopia");
+        assert_eq!(track.duration_ms, 197_000);
+
+        let upload = next(
+            "MUSIC_VIDEO_TYPE_UGC",
+            json!([
+                { "text": "SILLYCOW", "navigationEndpoint": link("MUSIC_PAGE_TYPE_USER_CHANNEL", "UCup") },
+                { "text": " • " },
+                { "text": "823K views" }
+            ]),
+        );
+        let track = english_track_from_next(&upload, "230sI_WxO7Y").unwrap();
+        assert!(track.artists.is_empty());
+        assert_eq!(
+            track.ytm_video_type,
+            Some(super::super::YtmVideoType::MusicVideo)
         );
     }
 }

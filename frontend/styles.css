@@ -3035,6 +3035,9 @@ small {
   font-weight: 780;
   letter-spacing: -0.5px;
 }
+.now-track > .like-track {
+  margin-right: -6px;
+}
 .now-track .song-title {
   font-size: 28px;
   line-height: 1.3;
@@ -4913,6 +4916,11 @@ small {
     translate: 2px 0;
   }
   .lyrics-toolbar:not(.reduce-motion *)
+    [data-icon="ytm_music_videos"]:is(:hover, :focus-visible)
+    .part-lens {
+    translate: 1.5px 0;
+  }
+  .lyrics-toolbar:not(.reduce-motion *)
     [data-icon="source"]:is(:hover, :focus-visible)
     .part-note {
     translate: 0 -2px;
@@ -5302,6 +5310,9 @@ small {
   min-width: 0;
   flex: 0 1 auto;
   max-width: calc(100% - 104px);
+}
+.player-song:has(> .dislike-track) > div:nth-child(2) {
+  max-width: calc(100% - 144px);
 }
 .player-song > .cover {
   flex-shrink: 0;

@@ -1,4 +1,4 @@
-import type { Track, TrackFacts } from "./types";
+import type { PlayerRequest, Track, TrackFacts } from "./types";
 export interface SongFilters {
   query: string;
   genre: string;
@@ -18,6 +18,28 @@ export function playable(track: Track) {
 }
 /** What plays for a row: the song, or the local file standing in for it. */
 export const playedUri = (track: Track) => track.stand_in?.uri ?? track.uri;
+/** The radio YouTube Music makes from a song, or nothing for Spotify songs
+ * and the uploads and podcasts it makes none for. */
+export function songRadio(track: Track): PlayerRequest | undefined {
+  const uri = playedUri(track);
+  const id = uri.match(/^ytm:track:([A-Za-z0-9_-]{11})$/)?.[1];
+  if (
+    !id ||
+    track.ytm_video_type === "MUSIC_UPLOADED" ||
+    track.ytm_video_type === "PODCAST_EPISODE"
+  )
+    return;
+  return { command: "play_context", context: `ytm:playlist:RDAMVM${id}`, uri };
+}
+/** The radio YouTube Music makes from an artist, album or playlist. Its mixes
+ * (RD) are radios already, and Liked Music and saved episodes have none. */
+export function contextRadio(context: string): PlayerRequest | undefined {
+  if (
+    /^ytm:(artist|album):./.test(context) ||
+    /^ytm:playlist:(?!RD|LM$|SE$)./.test(context)
+  )
+    return { command: "radio", context };
+}
 export function collectionQueue(
   tracks: Track[],
   selected: Track,

@@ -196,6 +196,12 @@ fn same_isrc(a: &Track, b: &Track) -> bool {
         if !a.is_empty() && a.eq_ignore_ascii_case(b))
 }
 
+/// Whether words added to a title tell another version of the song apart. A
+/// cover does not: the singer's own release often carries the plain title.
+pub(crate) fn names_another_version(text: &str) -> bool {
+    normalize_title(text).1.iter().any(|&word| word != "cover")
+}
+
 /// Same song and the same version of it: remixes, edits and slowed cuts
 /// stay apart, while "Title - Remastered 2011" still meets "Title".
 pub(crate) fn same_version(a: &str, b: &str) -> bool {

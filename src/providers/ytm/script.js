@@ -455,6 +455,102 @@
     return null;
   }
 
+  // The song's artists, each with a channel ID when they have a page. The names
+  // sit before the first bullet, with separators in the UI language between
+  // them. Empty when they aren't known: an upload names its uploader there and
+  // an episode its show.
+  function extractArtists(renderer) {
+    const byline = renderer?.longBylineText?.runs || renderer?.shortBylineText?.runs;
+    const videoType =
+      renderer?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs
+        ?.watchEndpointMusicConfig?.musicVideoType;
+    if (!Array.isArray(byline)) return [];
+    if (videoType === "MUSIC_VIDEO_TYPE_PODCAST_EPISODE") return [];
+    const bullet = byline.findIndex((run) => String(run?.text || "").trim() === "•");
+    const artists = [];
+    for (const [index, run] of (bullet < 0 ? byline : byline.slice(0, bullet)).entries()) {
+      const name = String(run?.text || "").trim();
+      const browse = run?.navigationEndpoint?.browseEndpoint;
+      const pageType =
+        browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+      if (pageType && pageType !== "MUSIC_PAGE_TYPE_ARTIST") return [];
+      // Names and separators alternate, so an unlinked name is at an even place.
+      const unlinked = index % 2 === 0 && videoType !== "MUSIC_VIDEO_TYPE_UGC";
+      if (name && (pageType || unlinked)) {
+        artists.push({ id: pageType && browse.browseId ? String(browse.browseId) : null, name });
+      }
+    }
+    return artists;
+  }
+
+  // The songs the listener queued, in order. YouTube Music keeps them in its
+  // one list with the rest, so they are found again by their videoIds.
+  let userQueued = [];
+  let queueAdds = Promise.resolve();
+
+  function upcomingInQueue(queue) {
+    const items = (Array.isArray(queue?.items) ? queue.items : []).map(unwrapQueueRenderer);
+    const start = items.findIndex((r) => r && r.selected) + 1;
+    return { start, ids: items.slice(start).map((r) => (r && r.videoId) || "") };
+  }
+
+  // Where the queued songs start among the upcoming ones, or -1. Those that
+  // played or were skipped past are forgotten.
+  function userQueuedAt(ids) {
+    while (userQueued.length) {
+      for (let at = 0; at + userQueued.length <= ids.length; at++) {
+        if (userQueued.every((id, i) => ids[at + i] === id)) return at;
+      }
+      userQueued.shift();
+    }
+    return -1;
+  }
+
+  function addToQueue(ytmStore, app, target) {
+    const ret = dispatchYtAction("yt-service-request", [
+      app,
+      {
+        queueAddEndpoint: {
+          queueTarget: {
+            videoId: target.videoId,
+            playlistId: target.playlistId,
+          },
+        },
+      },
+    ]);
+    const request = ret[0] && ret[0].ajaxPromise;
+    if (!request) return Promise.resolve();
+    const added = request.then(
+      (response) => {
+        const items = ((response && response.data && response.data.queueDatas) || []).map((d) => d.content);
+        const ids = items.map((item) => unwrapQueueRenderer(item)?.videoId || "");
+        const q = ytmStore.getState().queue;
+        const { start, ids: upcoming } = upcomingInQueue(q);
+        const block = userQueuedAt(upcoming);
+        const index = start + (target.next || block < 0 ? 0 : block + userQueued.length);
+        // Known before the store reports the longer list.
+        userQueued = target.next
+          ? block === 0
+            ? [...ids, ...userQueued]
+            : ids
+          : [...userQueued, ...ids];
+        ytmStore.dispatch({
+          type: "ADD_ITEMS",
+          payload: {
+            nextQueueItemId: q.nextQueueItemId,
+            index,
+            items,
+            shuffleEnabled: q.shuffleEnabled,
+            shouldAssignIds: true,
+          },
+        });
+      },
+      (error) => logHost("warn", "queueAdd failed: " + error),
+    );
+    // A request that never answers must not hold up the songs after it.
+    return Promise.race([added, new Promise((resolve) => window.setTimeout(resolve, 10000))]);
+  }
+
   function mapQueueItem(item) {
     const renderer = unwrapQueueRenderer(item);
     if (!renderer || !renderer.videoId) return null;
@@ -463,6 +559,7 @@
       videoId: String(renderer.videoId),
       title: textRuns(renderer.title),
       author: textRuns(renderer.shortBylineText),
+      artists: extractArtists(renderer),
       duration,
       durationMs: parseDurationMs(duration),
       selected: Boolean(renderer.selected),
@@ -623,6 +720,7 @@
         client: {
           clientName: params.clientOverride.clientName,
           clientVersion: params.clientOverride.clientVersion || "7.12.5",
+          ...(params.clientOverride.hl ? { hl: params.clientOverride.hl } : {}),
         },
       };
     } else if (!body.context && baseContext) {
@@ -801,7 +899,9 @@
       we.videoId &&
       typeof we.playlistId === "string" &&
       we.playlistId &&
-      !we.playlistSetVideoId
+      !we.playlistSetVideoId &&
+      // A radio asks for a new mix, not the matching song already queued.
+      we.params !== "wAEB"
     ) {
       try {
         const ytmStore = getStore();
@@ -1007,42 +1107,31 @@
       case "queueAdd": {
         const target = args[0] || {};
         const app = document.querySelector("ytmusic-app");
-        const ret = dispatchYtAction("yt-service-request", [
-          app,
-          {
-            queueAddEndpoint: {
-              queueTarget: {
-                videoId: target.videoId,
-                playlistId: target.playlistId,
-              },
-            },
-          },
-        ]);
-        if (ret[0] && ret[0].ajaxPromise) {
-          ret[0].ajaxPromise.then(
-            (response) => {
-              const items = (response && response.data && response.data.queueDatas || []).map((d) => d.content);
-              const q = ytmStore.getState().queue;
-              ytmStore.dispatch({
-                type: "ADD_ITEMS",
-                payload: {
-                  nextQueueItemId: q.nextQueueItemId,
-                  index: typeof target.index === "number" ? target.index : (q.items ? q.items.length : 0),
-                  items,
-                  shuffleEnabled: q.shuffleEnabled,
-                  shouldAssignIds: true,
-                },
-              });
-            },
-            () => {},
-          );
-        }
+        // One at a time, so songs added together keep their order.
+        queueAdds = queueAdds.then(() => addToQueue(ytmStore, app, target)).catch((error) => {
+          logHost("warn", "queueAdd failed: " + error);
+        });
         break;
       }
-      case "queueRemove": {
-        const index = Number.parseInt(args[0], 10);
-        if (Number.isInteger(index) && index >= 0) {
-          ytmStore.dispatch({ type: "REMOVE_ITEM", payload: index });
+      case "queueRemoveVideo": {
+        const { start, ids } = upcomingInQueue(ytmStore.getState().queue);
+        const at = ids.indexOf(args[0]);
+        if (at < 0) break;
+        const block = userQueuedAt(ids);
+        if (block >= 0 && at >= block && at < block + userQueued.length) {
+          userQueued.splice(at - block, 1);
+        }
+        ytmStore.dispatch({ type: "REMOVE_ITEM", payload: start + at });
+        break;
+      }
+      case "queueClear": {
+        const { start, ids } = upcomingInQueue(ytmStore.getState().queue);
+        const block = userQueuedAt(ids);
+        const count = userQueued.length;
+        userQueued = [];
+        if (block < 0) break;
+        for (let i = count - 1; i >= 0; i--) {
+          ytmStore.dispatch({ type: "REMOVE_ITEM", payload: start + block + i });
         }
         break;
       }
@@ -1104,7 +1193,11 @@
           const status = params && typeof params.status === "string" ? params.status : "LIKE";
           if (!videoId) throw new Error("Missing videoId");
           const endpoint =
-            status === "LIKE" ? "/youtubei/v1/like/like" : "/youtubei/v1/like/removelike";
+            status === "LIKE"
+              ? "/youtubei/v1/like/like"
+              : status === "DISLIKE"
+                ? "/youtubei/v1/like/dislike"
+                : "/youtubei/v1/like/removelike";
           const app = document.querySelector("ytmusic-app");
           let dispatched = false;
           if (app) {
@@ -1220,12 +1313,25 @@
           }
           const vd = resp?.videoDetails || {};
           const mf = resp?.microformat?.microformatDataRenderer || {};
+          let description = String(mf.description || vd.shortDescription || "");
+          // YouTube Music describes a song by its artists alone. YouTube's own
+          // page has the label, credits and release date.
+          if (vd.musicVideoType === "MUSIC_VIDEO_TYPE_ATV" && !/^Released on:/im.test(description)) {
+            try {
+              const web = await callInnerTube({
+                endpoint: "/youtubei/v1/player",
+                body: { videoId: requestedVideoId },
+                clientOverride: { clientName: "WEB", clientVersion: "2.20250401.01.00", hl: "en" },
+              });
+              description = String(web?.videoDetails?.shortDescription || description);
+            } catch (_err) {}
+          }
           data = {
             videoId: requestedVideoId,
             title: String(vd.title || ""),
             author: String(vd.author || ""),
             channelId: vd.channelId ? String(vd.channelId) : null,
-            description: String(mf.description || vd.shortDescription || ""),
+            description,
             publishDate: mf.publishDate ? String(mf.publishDate) : null,
           };
           break;
@@ -1371,6 +1477,8 @@
         const items = rawItems.map(mapQueueItem).filter(Boolean);
         const automixItems = rawAutomix.map(mapQueueItem).filter(Boolean);
         const selectedIdx = items.findIndex((it) => it.selected);
+        const queuedNext =
+          userQueuedAt(upcomingInQueue(state.queue).ids) === 0 ? userQueued.length : 0;
 
         const payload = {
           type: "storeState",
@@ -1378,11 +1486,13 @@
             items,
             automixItems,
             selectedIndex: selectedIdx >= 0 ? selectedIdx : null,
+            queued: queuedNext,
             autoplay: Boolean(state.queue?.autoplay),
             isInfinite: Boolean(state.queue?.isInfinite),
             repeatMode: state.queue?.repeatMode || "NONE",
             shuffleEnabled: Boolean(state.queue?.shuffleEnabled),
           },
+          videoId,
           likeStatus,
           likeCount,
           volume,
@@ -1457,30 +1567,23 @@
         let hasFullMetadata = false;
 
         const rawItems = Array.isArray(state.queue?.items) ? state.queue.items : [];
-        const selectedItem = rawItems.map(unwrapQueueRenderer).find((r) => r && r.selected);
-        if (selectedItem && selectedItem.videoId === vd.videoId) {
+        // A new song can be reported before the queue marks it as selected.
+        const matching = rawItems
+          .map(unwrapQueueRenderer)
+          .filter((r) => r && r.videoId === vd.videoId);
+        const selectedItem = matching.find((r) => r.selected) || matching[0];
+        let artists = [];
+        if (selectedItem) {
           hasFullMetadata = true;
           const fullTitle = textRuns(selectedItem.title);
           if (fullTitle) title = fullTitle;
           const fullThumbs = mapThumbnails(selectedItem.thumbnail);
           if (fullThumbs.length > 0) thumbnails = fullThumbs;
           album = extractAlbumFromByline(selectedItem);
-          const runs =
-            (selectedItem.longBylineText && selectedItem.longBylineText.runs) ||
-            (selectedItem.shortBylineText && selectedItem.shortBylineText.runs) ||
-            [];
-          for (const run of runs) {
-            const browse = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint;
-            const pageType =
-              browse &&
-              browse.browseEndpointContextSupportedConfigs &&
-              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig &&
-              browse.browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType;
-            if (pageType === "MUSIC_PAGE_TYPE_ARTIST" && browse.browseId) {
-              channelId = String(browse.browseId);
-              if (run.text && run.text.trim()) author = run.text.trim();
-              break;
-            }
+          artists = extractArtists(selectedItem);
+          if (artists.length > 0) {
+            author = artists[0].name;
+            channelId = artists[0].id;
           }
         }
 
@@ -1493,9 +1596,12 @@
         );
         const releasedMatch = desc.match(/^Released on:\s*(\d{4}(?:-\d{2}-\d{2})?)/im);
         const pubDate = String(response.microformat?.microformatDataRenderer?.publishDate || "").slice(0, 10);
+        // A song's publish date is when YouTube got it, not its release. Without
+        // the release date here, the host asks getTrackMeta for it.
+        const isSong = vd.musicVideoType === "MUSIC_VIDEO_TYPE_ATV";
         const releaseDate =
           (releasedMatch && releasedMatch[1]) ||
-          (/^\d{4}/.test(pubDate) ? pubDate : null);
+          (!isSong && /^\d{4}/.test(pubDate) ? pubDate : null);
         postToHost({
           type: "videoDetails",
           details: {
@@ -1503,6 +1609,7 @@
             title,
             author,
             channelId,
+            artists,
             album,
             lengthSeconds: Number(vd.lengthSeconds) || 0,
             thumbnails,

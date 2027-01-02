@@ -66,14 +66,18 @@ import {
   VolumeX,
   X,
   ListMusic,
+  ListStart,
   ExternalLink,
   Pin,
   ChevronRight,
   ChevronLeft,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Folder,
   Copy,
   Plus,
+  Radio,
   Users,
   FilePenLine,
 } from "lucide-react";
@@ -94,8 +98,10 @@ import { rowsScrolled, scrollToRows, useRowWindow } from "./track-window";
 import { animateLayout, slideSidePanel } from "./layout-transition";
 import { YtmTimingPopover } from "./ytm-timing";
 import { controlSongVideo, useSongVideo } from "./song-video";
+import { withVideoSetting } from "./youtube-embed";
 import {
   LyricsToggles,
+  YtmVideoToggle,
   RefreshLyrics,
   usePinnedEffects,
   useSourcePicker,
@@ -168,6 +174,8 @@ import {
   ArtistLinks,
   Cover,
   titleSize,
+  DislikeButton,
+  LikeButton,
   LyricsPage,
   Marquee,
   NowPlaying,
@@ -293,6 +301,8 @@ import {
   type SortColumn,
   playable,
   playedUri,
+  contextRadio,
+  songRadio,
 } from "./collection";
 import {
   albumKind,
@@ -469,7 +479,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   // In video mode a Spotify song shows its music video, uses its duration and
   // native audio clock, and shifts lyrics to YouTube Music's offset.
   const state = useMemo(() => {
-    if (!songVideoUrl) return rawState;
+    if (!songVideoUrl) return withVideoSetting(rawState);
     const item =
       rawState.playback.item && songVideoDuration > 0
         ? { ...rawState.playback.item, duration_ms: songVideoDuration }
@@ -828,8 +838,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     track: Track;
     /** The selected songs, when the menu opened on a multi-song selection. */
     tracks?: Track[];
-    /** Opened on a song the listener queued, which it can remove. */
-    queued?: boolean;
+    /** Opened on a song in the queue that can be taken out of it. */
+    removable?: boolean;
     fromList?: boolean;
     x: number;
     y: number;
@@ -947,8 +957,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
   const spotifyAccount =
     (state.connected_providers?.some(
       (provider) => provider.id === "spotify" && provider.state === "connected",
-    ) ??
-      true)
+    ) ?? true)
       ? state.profile?.id
       : undefined;
   useEffect(
@@ -995,8 +1004,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           if (!live) return;
           setLyssnaRole(account?.role ?? null);
           setLyssnaTier(account?.tier ?? 0);
-          if (!account || !canReview(account.role))
-            return setWaitingIds([]);
+          if (!account || !canReview(account.role)) return setWaitingIds([]);
           return Promise.all([
             reviewQueue("priority", 200),
             reviewQueue("backlog", 200),
@@ -1758,6 +1766,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     // Spotify's Home is asked for only once Spotify itself reports connected,
     // which can come after playback is ready.
     spotifyProviderConnected,
+    // Podcast shelves come and go with their setting.
+    state.settings.ytm_podcasts,
     center,
     state.route,
     refreshHome,
@@ -2767,9 +2777,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     // Checked while capturing, before a dialog's own Escape removes it.
     const exitFully = !!state.settings.lyrics_escape_exits;
     const toCinema =
-      !!state.settings.lyrics_escape_to_cinema &&
-      !exitFully &&
-      !__LYSSNA_WEB__;
+      !!state.settings.lyrics_escape_to_cinema && !exitFully && !__LYSSNA_WEB__;
     const handler = (event: KeyboardEvent) => {
       if (event.key === "F12" && state.settings.developer_mode) {
         event.preventDefault();
@@ -2935,6 +2943,14 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       live = false;
     };
   }, [durationKey, state.profile]);
+  const dislike = useCallback(
+    (track: Track) => {
+      const disliked = !stateRef.current.disliked[track.uri];
+      dispatch({ type: "disliked", uri: track.uri, disliked });
+      void call("dislike_song", { uri: track.uri, disliked });
+    },
+    [call],
+  );
   const [artistLiked, setArtistLiked] = useState<{
     id: string;
     count: number;
@@ -3147,7 +3163,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       !state.tracks.some((track) => !!track.added_at)
     );
   const columns = usePlaylistColumns(
-    ["album", ...(dated ? ["added" as const] : []), ...(showPlays ? ["plays" as const] : [])],
+    [
+      "album",
+      ...(dated ? ["added" as const] : []),
+      ...(showPlays ? ["plays" as const] : []),
+    ],
     !!collection && !entity?.artist,
   );
   const filtering = !!(
@@ -3167,7 +3187,6 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     state.playlists.some(
       (item) =>
         `playlist:${item.id}` === state.route &&
-        !item.id.startsWith("ytm:") &&
         (isOwnedPlaylist(item, state) || item.collaborative),
     );
   // Spotify's offline mode: only downloaded songs (and local files) play.
@@ -3216,9 +3235,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         ? pageTracks.map((track) => {
             const stand_in = track.unavailable && standIns.get(track.uri);
             if (stand_in) return { ...track, stand_in };
-            return offline &&
-              !track.is_local &&
-              !downloads.songs.has(track.uri)
+            return offline && !track.is_local && !downloads.songs.has(track.uri)
               ? { ...track, unavailable: true }
               : track;
           })
@@ -3267,11 +3284,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       setPickedRow((count) => count + 1);
       // Random is already shuffled: playing it shuffled again would not
       // follow the order shown.
-      if (
-        collection &&
-        songSort === "random" &&
-        current.playback.shuffle_state
-      )
+      if (collection && songSort === "random" && current.playback.shuffle_state)
         play({ command: "shuffle", enabled: false });
       if (
         current.route.startsWith("album:") ||
@@ -3343,6 +3356,9 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       ),
     );
   const hideDJ = soloistOn || !spotifyConnected;
+  // Jams are Spotify's; a YouTube Music song starts a radio instead.
+  const menuRadio =
+    songMenu && !songMenu.tracks ? songRadio(songMenu.track) : undefined;
   // With both services connected, Home and Your Library show one at a time.
   const bothServices =
     (state.connected_providers?.filter(
@@ -3416,7 +3432,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     () =>
       Object.keys(state.saved)
         .filter(
-          (uri) => state.saved[uri] && /^spotify:(album|artist):/.test(uri),
+          (uri) =>
+            state.saved[uri] && /^(spotify|ytm):(album|artist):/.test(uri),
         )
         .sort()
         .join(),
@@ -3427,6 +3444,30 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
     [hideDJ, state.home],
   );
   const openWrapped = useCallback(() => setCenter("wrapped"), [setCenter]);
+  const isAlbum = (album: Album, uri: string) =>
+    [album, ...(album.alternates ?? [])].some(
+      (item) => (item.uri || `spotify:album:${item.id}`) === uri,
+    );
+  /** Whether an album is in the library: as last saved or opened here, or
+   *  else as the library lists it. */
+  const albumSaved = (uri: string) =>
+    state.saved[uri] ??
+    !!savedCollection?.albums.some((album) => isAlbum(album, uri));
+  const saveAlbum = (uri: string) => {
+    const saved = !albumSaved(uri);
+    // YouTube Music answers once it is done, and the library is read again
+    // then; asking sooner would list it as it was.
+    if (!uri.startsWith("ytm:")) dispatch({ type: "saved", uri, saved });
+    if (!saved)
+      setSavedCollection(
+        (items) =>
+          items && {
+            ...items,
+            albums: items.albums.filter((album) => !isAlbum(album, uri)),
+          },
+      );
+    void call("save_item", { uri, saved });
+  };
   const handleHomeSave = useCallback(
     (item: { uri: string }) => {
       const saved = !stateRef.current.saved[item.uri];
@@ -4489,7 +4530,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             setEntityMenu(null);
             setSongMenu({
               track,
-              queued: element.dataset.queued === "true",
+              removable: element.dataset.removable === "true",
               x: event.clientX,
               y: event.clientY,
             });
@@ -5210,10 +5251,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
             </div>
           )}
           {(center === "browse" || center === "profile") && (
-            <WrappedResume
-              account={state.profile?.id}
-              onResume={openWrapped}
-            />
+            <WrappedResume account={state.profile?.id} onResume={openWrapped} />
           )}
           {center === "wrapped" && state.profile ? (
             <Suspense fallback={null}>
@@ -5444,6 +5482,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                         state.settings.reduce_motion,
                       )
                     }
+                  />
+                  <YtmVideoToggle
+                    uri={playingUri}
+                    settings={state.settings}
+                    onSettings={updateSettings}
                   />
                   {pinnedEffects.buttons}
                   <span className="toolbar-divider" aria-hidden="true" />
@@ -5941,7 +5984,33 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                               </button>
                             );
                           })()}
-                        {/^(playlist|album):/.test(state.route) && (
+                        {state.route.startsWith("album:") &&
+                          (() => {
+                            const uri = routeToContextUri(state.route);
+                            const inLibrary = albumSaved(uri);
+                            const label = inLibrary
+                              ? "Remove from Your Library"
+                              : "Add to Your Library";
+                            return (
+                              <button
+                                className={`icon-button action-icon save-track ${inLibrary ? "is-saved" : ""}`}
+                                title={label}
+                                aria-pressed={inLibrary}
+                                onClick={() => saveAlbum(uri)}
+                              >
+                                {inLibrary ? (
+                                  <CircleCheck
+                                    size={26}
+                                    fill="currentColor"
+                                    stroke="#000"
+                                  />
+                                ) : (
+                                  <CirclePlus size={26} />
+                                )}
+                              </button>
+                            );
+                          })()}
+                        {/^(playlist|album|artist):/.test(state.route) && (
                           <button
                             className="icon-button action-icon"
                             title="More options"
@@ -6126,7 +6195,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                                       ? "Plays from your Local Files"
                                       : track.unavailable
                                         ? "This song is not available on Spotify"
-                                      : undefined
+                                        : undefined
                                 }
                                 aria-selected={selected.has(track.uri)}
                                 data-uri={track.uri}
@@ -6707,7 +6776,8 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                         .map(shelf)}
                       {aboutOpen && (
                         <div
-                          className="modal-backdrop" {...dismissOnBackdrop(() => setAboutOpen(false))}
+                          className="modal-backdrop"
+                          {...dismissOnBackdrop(() => setAboutOpen(false))}
                         >
                           <section
                             className="dialog artist-about-dialog"
@@ -6984,17 +7054,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 jam={jam}
                 jamInvite={jamInvite}
                 onJamInvite={setJamInvite}
-                onJamJoin={() =>
-                  rpc<string>("read_clipboard")
-                    .catch(() => "")
-                    .then((text) =>
-                      isJamLink(text)
-                        ? joinJam(text)
-                        : notify(
-                            "Copy a Jam link from Spotify or Lyssna, then press Join a Jam.",
-                            true,
-                          ),
-                    )
+                onJamJoin={
+                  spotifyConnected
+                    ? () =>
+                        rpc<string>("read_clipboard")
+                          .catch(() => "")
+                          .then((text) =>
+                            isJamLink(text)
+                              ? joinJam(text)
+                              : notify(
+                                  "Copy a Jam link from Spotify or Lyssna, then press Join a Jam.",
+                                  true,
+                                ),
+                          )
+                    : undefined
                 }
                 onJamCopy={() =>
                   jam && copyText(jam.invite_url, "Jam link copied.")
@@ -7033,6 +7106,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                 onQueue={() => setPanel("queue")}
                 onFollow={follow}
                 onSave={save}
+                onDislike={dislike}
                 foldLyrics={center === "ttml"}
                 showLyricsPreview={
                   center !== "lyrics" &&
@@ -7080,6 +7154,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         onAlbum={openAlbum}
         onArtist={openArtist}
         onSave={save}
+        onDislike={dislike}
         onLyrics={() => setCenter(center === "lyrics" ? "browse" : "lyrics")}
         onTtml={
           state.settings.ttml_creator
@@ -7197,13 +7272,51 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                         track: songMenu.track,
                       }),
               ],
-              [
-                state.saved[songMenu.track.uri]
-                  ? "Remove from Liked Songs"
-                  : "Save to Liked Songs",
-                Heart,
-                () => save(songMenu.track),
-              ],
+              ...(!songMenu.track.uri.startsWith("ytm:")
+                ? [
+                    [
+                      state.saved[songMenu.track.uri]
+                        ? "Remove from Liked Songs"
+                        : "Save to Liked Songs",
+                      Heart,
+                      () => save(songMenu.track),
+                    ],
+                  ]
+                : [
+                    [
+                      state.saved[songMenu.track.uri] ? "Remove like" : "Like",
+                      ThumbsUp,
+                      () => save(songMenu.track),
+                    ],
+                    [
+                      state.disliked[songMenu.track.uri]
+                        ? "Remove dislike"
+                        : "Dislike",
+                      ThumbsDown,
+                      () => dislike(songMenu.track),
+                    ],
+                  ]),
+              // Spotify's own queue takes songs only at its end.
+              ...(playingUri?.startsWith("ytm:")
+                ? [
+                    [
+                      "Play next",
+                      ListStart,
+                      () => {
+                        // Each goes right after the playing song, so the
+                        // last one sent plays first.
+                        for (const track of [
+                          ...(songMenu.tracks ?? [songMenu.track]),
+                        ].reverse())
+                          if (playable(track))
+                            play({
+                              command: "play_next",
+                              uri: playedUri(track),
+                            });
+                      },
+                    ],
+                  ]
+                : []),
               [
                 "Add to queue",
                 ListMusic,
@@ -7213,6 +7326,20 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       play({ command: "enqueue", uri: playedUri(track) });
                 },
               ],
+              ...(menuRadio
+                ? [
+                    [
+                      "Start radio",
+                      Radio,
+                      () =>
+                        play(
+                          state.playback.item?.uri === menuRadio.uri
+                            ? menuRadio
+                            : { ...menuRadio, track: songMenu.track },
+                        ),
+                    ],
+                  ]
+                : []),
               ...(jam
                 ? [
                     [
@@ -7226,34 +7353,37 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       },
                     ],
                   ]
-                : [
-                    [
-                      "Start a Jam",
-                      Users,
-                      () => {
-                        // Like Spotify, the Jam starts on this song.
-                        if (state.playback.item?.uri !== songMenu.track.uri) {
-                          if (songMenu.fromList) playTrack(songMenu.track);
-                          else
-                            play({
-                              command: "play",
-                              uri: songMenu.track.uri,
-                              track: songMenu.track,
-                            });
-                        }
-                        rpc<Jam>("jam", { action: "start" })
-                          .then((started) => {
-                            setJam(started);
-                            setJamInvite(true);
-                            setPanel("queue");
-                            setSidebar(true);
-                            copyText(started.invite_url, "Jam link copied.");
-                          })
-                          .catch((error) => notify(String(error), true));
-                      },
-                    ],
-                  ]),
-              ...(songMenu.queued
+                : !spotifyConnected ||
+                    playedUri(songMenu.track).startsWith("ytm:")
+                  ? []
+                  : [
+                      [
+                        "Start a Jam",
+                        Users,
+                        () => {
+                          // Like Spotify, the Jam starts on this song.
+                          if (state.playback.item?.uri !== songMenu.track.uri) {
+                            if (songMenu.fromList) playTrack(songMenu.track);
+                            else
+                              play({
+                                command: "play",
+                                uri: songMenu.track.uri,
+                                track: songMenu.track,
+                              });
+                          }
+                          rpc<Jam>("jam", { action: "start" })
+                            .then((started) => {
+                              setJam(started);
+                              setJamInvite(true);
+                              setPanel("queue");
+                              setSidebar(true);
+                              copyText(started.invite_url, "Jam link copied.");
+                            })
+                            .catch((error) => notify(String(error), true));
+                        },
+                      ],
+                    ]),
+              ...(songMenu.removable
                 ? [
                     [
                       "Remove from queue",
@@ -7295,7 +7425,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                     [
                       "Copy clean link",
                       Copy,
-                      () => copyText(cleanSongLink(songMenu.track)!, "Song link copied."),
+                      () =>
+                        copyText(
+                          cleanSongLink(songMenu.track)!,
+                          "Song link copied.",
+                        ),
                     ],
                   ]
                 : []),
@@ -7327,7 +7461,9 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
               ...(songMenu.tracks
                 ? []
                 : [["Copy ISRC", Copy, () => void copyIsrc(songMenu.track)]]),
-              ...(cleanSongLink(songMenu.track)?.startsWith("https://open.spotify.com/")
+              ...(cleanSongLink(songMenu.track)?.startsWith(
+                "https://open.spotify.com/",
+              )
                 ? [
                     [
                       "Copy embed code",
@@ -7465,6 +7601,11 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                       },
                 ),
             });
+            const radio = contextRadio(
+              routeToContextUri(`${menu.kind}:${menu.id}`),
+            );
+            if (radio)
+              actions.push({ label: "Start radio", run: () => play(radio) });
             if (playlist)
               actions.push({
                 label: accountOrder(current).pinned.includes(playlist.id)
@@ -7537,6 +7678,15 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
                     uri: routeToContextUri(`playlist:${menu.id}`),
                     saved: true,
                   }),
+              });
+            }
+            if (menu.kind === "album") {
+              const albumUri = routeToContextUri(`album:${menu.id}`);
+              actions.push({
+                label: albumSaved(albumUri)
+                  ? "Remove from Your Library"
+                  : "Add to Your Library",
+                run: () => saveAlbum(albumUri),
               });
             }
             if (menu.kind === "artist") {
@@ -7701,7 +7851,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </>
       )}
       {duplicate && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setDuplicate(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setDuplicate(null))}
+        >
           <section
             className="dialog"
             role="alertdialog"
@@ -7762,7 +7915,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </div>
       )}
       {state.profile && deleteFolder && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setDeleteFolder(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setDeleteFolder(null))}
+        >
           <section
             className="dialog"
             role="alertdialog"
@@ -7871,7 +8027,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </>
       )}
       {renameFolder && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setRenameFolder(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setRenameFolder(null))}
+        >
           <form
             className="dialog edit-playlist"
             aria-labelledby="rename-folder-title"
@@ -8086,7 +8245,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       )}
       </Suspense>
       {editDialog && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setEditDialog(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setEditDialog(null))}
+        >
           <form
             className="dialog edit-playlist"
             aria-labelledby="edit-playlist-title"
@@ -8202,7 +8364,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </div>
       )}
       {removeDialog && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setRemoveDialog(null))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setRemoveDialog(null))}
+        >
           <section
             className="dialog"
             role="alertdialog"
@@ -8252,7 +8417,10 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
         </div>
       )}
       {folderDialog && (
-        <div className="modal-backdrop" {...dismissOnBackdrop(() => setFolderDialog(false))}>
+        <div
+          className="modal-backdrop"
+          {...dismissOnBackdrop(() => setFolderDialog(false))}
+        >
           <section
             className="dialog"
             onClick={(event) => event.stopPropagation()}
@@ -8591,6 +8759,7 @@ function PlayerBar({
   onAlbum,
   onArtist,
   onSave,
+  onDislike,
   onLyrics,
   onTtml,
   ttmlActive,
@@ -8614,6 +8783,7 @@ function PlayerBar({
   onAlbum: (album: Album) => void;
   onArtist: (artist: Artist) => void;
   onSave: (track: Track) => void;
+  onDislike: (track: Track) => void;
   onLyrics: () => void;
   onTtml?: () => void;
   ttmlActive: boolean;
@@ -8750,17 +8920,32 @@ function PlayerBar({
                 <ArtistLinks artists={track.artists} onArtist={onArtist} />
               </Marquee>
             </div>
-            <button
-              className={`icon-button ${saved ? "is-saved" : ""}`}
-              title="Save to Liked Songs"
-              onClick={() => onSave(track)}
-            >
-              {saved ? (
-                <CircleCheck size={20} fill="currentColor" stroke="#000" />
-              ) : (
-                <CirclePlus size={20} />
-              )}
-            </button>
+            {track.uri.startsWith("ytm:") ? (
+              <>
+                <LikeButton
+                  liked={!!saved}
+                  size={18}
+                  onClick={() => onSave(track)}
+                />
+                <DislikeButton
+                  disliked={!!state.disliked[track.uri]}
+                  size={18}
+                  onClick={() => onDislike(track)}
+                />
+              </>
+            ) : (
+              <button
+                className={`icon-button ${saved ? "is-saved" : ""}`}
+                title="Save to Liked Songs"
+                onClick={() => onSave(track)}
+              >
+                {saved ? (
+                  <CircleCheck size={20} fill="currentColor" stroke="#000" />
+                ) : (
+                  <CirclePlus size={20} />
+                )}
+              </button>
+            )}
           </>
         ) : (
           <div className="player-placeholder">
