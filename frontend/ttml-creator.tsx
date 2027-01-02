@@ -4544,7 +4544,7 @@ export function TtmlCreator({
     );
     // Include the whole word even when only one of its syllables is selected.
     const selected = new Set<string>();
-    const gaps = [];
+    const gaps: { line: number; unit: number }[] = [];
     if (chosen) {
       for (const each of group) {
         const units = lines[each.line]?.units;
