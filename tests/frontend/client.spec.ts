@@ -13499,21 +13499,20 @@ test("closing and opening Now playing keeps the current lyric in place", async (
         height = line.offsetHeight;
       let furthest = 0,
         rewrapped = false;
+      // Created after the app's observers, so it reads what the frame paints.
+      // Reading between frames can move the width ahead of the scroll.
+      const painted = new ResizeObserver(() => {
+        furthest = Math.max(furthest, Math.abs(centre() - start));
+        rewrapped ||= line.offsetHeight !== height;
+      });
+      painted.observe(line.closest(".lyric-scroll")!);
+      painted.observe(line);
       document
         .querySelector<HTMLElement>('.player-bar [title="Now playing"]')!
         .click();
-      const until = performance.now() + 1200;
-      while (performance.now() < until) {
-        await new Promise(requestAnimationFrame);
-        // After this frame's layout and resize callbacks.
-        await new Promise((done) => {
-          const channel = new MessageChannel();
-          channel.port1.onmessage = done;
-          channel.port2.postMessage(0);
-        });
-        furthest = Math.max(furthest, Math.abs(centre() - start));
-        rewrapped ||= line.offsetHeight !== height;
-      }
+      await new Promise((done) => setTimeout(done, 1200));
+      painted.disconnect();
+      furthest = Math.max(furthest, Math.abs(centre() - start));
       return { furthest, rewrapped };
     });
   for (let toggle = 0; toggle < 2; toggle++) {
