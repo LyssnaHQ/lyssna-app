@@ -5,6 +5,8 @@ pub mod api_backoff;
 pub mod app;
 #[path = "ui/icon_pixels.rs"]
 pub mod app_icon;
+#[cfg(target_os = "linux")]
+pub mod appimage_media;
 pub mod artist;
 mod audio;
 pub mod audio_cache;

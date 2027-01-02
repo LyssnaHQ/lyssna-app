@@ -31,6 +31,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     lyssna::rename::migrate();
+    // After the previous copy has quit and released its mount, and after old data has
+    // moved into the cache folder this writes to.
+    // SAFETY: nothing has started a thread yet.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        lyssna::appimage_media::use_stable_plugin_path()
+    };
     #[cfg(windows)]
     lyssna::rename::remove_former_install();
     if std::env::args().any(|argument| argument == "--set-lyrics-host") {
