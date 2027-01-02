@@ -6738,6 +6738,11 @@ fn ttml_presence(
 static YTM_METERS_ON: AtomicBool = AtomicBool::new(false);
 
 fn ensure_ytm_meters_on(state: &Desktop) {
+    // The meters route the player's sound through Web Audio, and the
+    // AppImage's WebKitGTK then outputs silence.
+    if cfg!(target_os = "linux") {
+        return;
+    }
     if state
         .0
         .providers
