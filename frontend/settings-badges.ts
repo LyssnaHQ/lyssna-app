@@ -23,6 +23,7 @@ const revisions: Record<string, { revision: number; label?: "Updated" }> = {
   lyrics_new_year_lower_music: { revision: 3, label: "Updated" },
   lyrics_new_year_every_midnight: { revision: 2, label: "Updated" },
   seasonal_offset_minutes: { revision: 1 },
+  offset: { revision: 1, label: "Updated" },
   lyrics_compact_snap: { revision: 1 },
   lyrics_interactive_menu: { revision: 1 },
   lyrics_text_blur: { revision: 1 },

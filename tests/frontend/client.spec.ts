@@ -30510,7 +30510,7 @@ test("per-song offsets add to the offset for all songs", async ({ page }) => {
   await expect.poll(saved).toEqual({ all: 100, songs: {} });
 });
 
-test("TTML Creator follows the lyrics timing offset", async ({ page }) => {
+test("TTML Creator ignores the listener's timing offset", async ({ page }) => {
   await startClient(page);
   await page.evaluate(() => {
     const host = (window as any).__clientTest;
@@ -30544,7 +30544,7 @@ test("TTML Creator follows the lyrics timing offset", async ({ page }) => {
   });
   await expect(
     page.getByRole("region", { name: "TTML Creator" }).locator(".ttml-time"),
-  ).toHaveText("00:10.500");
+  ).toHaveText("00:10.000");
 });
 
 test("TTML Creator moves selected words to a new line", async ({ page }) => {

@@ -1077,9 +1077,33 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
       ),
     [state.settings, playingUri, lyricsSource, draftLyrics, draftReviewer],
   );
+  // Times made in the creator are for everyone, so the listener's own timing
+  // offsets stay out of it and its preview. A music video's shift is part of
+  // the song, so it stays.
+  const creatorState = useMemo(
+    () => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        lyric_offset_ms: songVideoLyricShift,
+        lyric_song_offsets: {},
+      },
+    }),
+    [state, songVideoLyricShift],
+  );
   const draftSettings = useMemo(
-    () => reviewerSettings(state.settings, playingUri, undefined, true),
-    [state.settings, playingUri],
+    () =>
+      reviewerSettings(
+        {
+          ...state.settings,
+          lyric_offset_ms: songVideoLyricShift,
+          lyric_song_offsets: {},
+        },
+        playingUri,
+        undefined,
+        true,
+      ),
+    [state.settings, songVideoLyricShift, playingUri],
   );
   // The Lyssna settings window and the tab it opened on.
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
@@ -5286,7 +5310,7 @@ function App({ dataReset }: { dataReset?: Promise<boolean> }) {
           ) : center === "ttml" ? (
             <Suspense fallback={null}>
               <TtmlCreator
-              state={state}
+              state={creatorState}
               onPlayer={play}
               onToggle={toggle}
               onSpeed={setSpeed}

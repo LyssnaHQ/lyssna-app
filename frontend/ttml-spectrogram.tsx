@@ -793,7 +793,7 @@ export const TtmlSpectrogram = memo(function TtmlSpectrogram({
   assistance: TimingAssistance;
   /** Missing while the spectrogram assistant is chosen instead. */
   onSnap?: (on: boolean) => void;
-  /** The listener's lyric offset; the beat grid sits in song time. */
+  /** How far a music video runs from the song; the beat grid sits in song time. */
   heard: number;
   read: (at?: number) => number;
   rate: number;

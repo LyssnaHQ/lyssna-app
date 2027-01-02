@@ -1641,8 +1641,7 @@ export function TtmlCreator({
     (id: CreatorButton) => unpinned.has(id) && !showsAll && !touring,
     [unpinned, showsAll, touring],
   );
-  // The Lyrics page shifts by the listener's timing offset to match what
-  // they hear; the creator follows suit so taps and its preview agree.
+  // How far a music video runs from the song; never the listener's own offset.
   const heard = state.settings.lyric_offset_ms ?? 0;
   const heardRef = useRef(heard);
   heardRef.current = heard;

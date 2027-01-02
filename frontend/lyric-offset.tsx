@@ -47,11 +47,12 @@ export function OffsetSetting({
   const total = lyricOffset(settings, uri);
   return (
     <SettingRow
+      settingId="offset"
       label="Timing offset"
       help={
         song
           ? `Shifts lyrics for ${title || "this song"} only, on top of the offset for all songs.`
-          : "Shift lyrics earlier or later to match what you hear. A song's own offset adds to this one."
+          : "Shift lyrics earlier or later to match what you hear. A song's own offset adds to this one. The TTML Creator ignores both."
       }
       keywords="lyrics sync delay offset milliseconds per song this song all songs"
       stacked
