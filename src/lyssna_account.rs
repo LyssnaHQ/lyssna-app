@@ -1728,9 +1728,17 @@ pub fn review(
     let body = body.unwrap_or_else(|| serde_json::json!({}));
     let mut body = body;
     if url.path() == "/v1/admin/format-check/rules/line_capital" {
-        ensure!(act_as().is_none(), "Stop acting as another user before changing formatting");
-        let exceptions = body["params"]["exceptions"].as_array().context("Missing exceptions")?;
-        ensure!(!exceptions.is_empty() && exceptions.iter().all(|item| item.is_string()), "Invalid exceptions");
+        ensure!(
+            act_as().is_none(),
+            "Stop acting as another user before changing formatting"
+        );
+        let exceptions = body["params"]["exceptions"]
+            .as_array()
+            .context("Missing exceptions")?;
+        ensure!(
+            !exceptions.is_empty() && exceptions.iter().all(|item| item.is_string()),
+            "Invalid exceptions"
+        );
         body = serde_json::json!({ "params": { "exceptions": exceptions } });
     }
     if body["assist"].is_object() {

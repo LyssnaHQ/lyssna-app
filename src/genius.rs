@@ -65,15 +65,23 @@ fn search_title(title: &str, artists: &[String]) -> String {
             continue;
         }
         let rest = &title[at + 1..];
-        let Some(end) = rest.find([')', ']']) else { continue };
+        let Some(end) = rest.find([')', ']']) else {
+            continue;
+        };
         let credit = rest[..end].trim().to_lowercase();
-        let Some((kind, names)) = credit.split_once(char::is_whitespace) else { continue };
+        let Some((kind, names)) = credit.split_once(char::is_whitespace) else {
+            continue;
+        };
         if !matches!(kind, "with" | "feat" | "feat." | "ft" | "ft." | "featuring") {
             continue;
         }
         let names = names.trim();
         let list = names.replace(" and ", ",");
-        let mut guests = list.split([',', '&']).map(str::trim).filter(|s| !s.is_empty()).peekable();
+        let mut guests = list
+            .split([',', '&'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .peekable();
         if known(names) || (guests.peek().is_some() && guests.all(known)) {
             result.push_str(title[start..at].trim_end());
             start = at + end + 2;
@@ -101,13 +109,16 @@ fn other_version(title: &str, page: &Value) -> bool {
     }
     let found = page["title"].as_str().unwrap_or_default();
     let result = words(found);
-    let suffix = page["url"].as_str()
+    let suffix = page["url"]
+        .as_str()
         .and_then(|url| url.trim_end_matches('/').strip_suffix("-lyrics"))
         .and_then(|slug| slug.rsplit('-').next())
         .map(str::to_lowercase);
     result.iter().chain(suffix.iter()).any(|word| {
-        matches!(word.as_str(), "mix" | "mixed" | "remix" | "mashup" | "medley")
-            && !wanted.contains(word)
+        matches!(
+            word.as_str(),
+            "mix" | "mixed" | "remix" | "mashup" | "medley"
+        ) && !wanted.contains(word)
     }) || (!title.contains('/')
         && found.contains('/')
         && result != wanted
@@ -174,21 +185,26 @@ fn find(client: &Client, track: &Track, link: Option<&Link>, route: GeniusRoute)
     if let Some(code) = &isrc
         && (wanted != track.name || !matches!(route, GeniusRoute::Lyrics))
         && let Some(page) = stored(code)?
-        && page["source"] == "search" && other_version(&wanted, &page)
+        && page["source"] == "search"
+        && other_version(&wanted, &page)
     {
         isrc = None;
     }
     let mut checked = false;
     for _ in 0..MOST_TRIES {
-        let Some((title, artist)) = attempts.pop_front() else { break };
+        let Some((title, artist)) = attempts.pop_front() else {
+            break;
+        };
         if began.elapsed() > LOOKUP_TIME {
             break;
         }
         let mut query = vec![("title", title.clone()), ("artist", artist.clone())];
         query.extend(isrc.clone().map(|isrc| ("isrc", isrc)));
         match genius_lookup(client, route, &query) {
-            Ok(answer) if !matches!(route, GeniusRoute::Romanized)
-                && other_version(&wanted, &answer["song"]) => {
+            Ok(answer)
+                if !matches!(route, GeniusRoute::Romanized)
+                    && other_version(&wanted, &answer["song"]) =>
+            {
                 if let Some(code) = &isrc {
                     if stored(code)?.is_some_and(|p| p["source"] != "search") {
                         return Ok(answer);

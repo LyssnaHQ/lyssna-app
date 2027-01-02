@@ -768,7 +768,9 @@ impl Settings {
         self.lyrics_snow_wind = self.lyrics_snow_wind.clamp(-100, 100);
         self.lyrics_new_year_firework_volume = self.lyrics_new_year_firework_volume.min(100);
         self.lyrics_background_blur = self.lyrics_background_blur.min(48);
-        self.seasonal_offset_minutes = self.seasonal_offset_minutes.filter(|minutes| (-720..=840).contains(minutes));
+        self.seasonal_offset_minutes = self
+            .seasonal_offset_minutes
+            .filter(|minutes| (-720..=840).contains(minutes));
         self.lyrics_background_brightness = self.lyrics_background_brightness.min(150);
         if !matches!(self.ttml_reviewer.as_str(), "off" | "temporary" | "always") {
             self.ttml_reviewer = "off".into();
