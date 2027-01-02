@@ -9,7 +9,6 @@ const KEPT = [
   "beats",
   "format-disputes",
   "song-versions",
-  "splits",
   "tour-done",
 ].map((name) => `lyssna.ttml-${name}`);
 

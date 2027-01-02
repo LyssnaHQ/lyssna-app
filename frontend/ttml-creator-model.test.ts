@@ -2757,7 +2757,7 @@ describe("group 3 creator fixes", () => {
   });
 
   it("starts a new word after a hyphen is changed to a comma", () => {
-    const lines = parseText("ooh-ooh");
+    const lines = parseText("ooh-|ooh");
     expect(lines[0].units[1].joined).toBe(true);
     const next = editUnit(lines, { line: 0, unit: 0 }, "ooh,");
     expect(next[0].units[1].joined).toBe(false);
