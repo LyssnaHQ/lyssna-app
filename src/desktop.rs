@@ -3991,8 +3991,7 @@ async fn disconnect_provider(
                 state.0.commands.send(Command::Logout)?;
             }
             crate::providers::ProviderId::YouTubeMusic => {
-                state.0.ytm_webview.shutdown();
-                let _ = crate::providers::ytm::webview::clear_ytm_data_dir();
+                state.0.ytm_webview.forget_session();
                 let ps = state
                     .0
                     .providers
@@ -4231,8 +4230,7 @@ async fn sign_out(
     if let Ok(cancelled) = state.0.login_cancelled.lock() {
         cancelled.store(true, Ordering::Relaxed);
     }
-    state.0.ytm_webview.shutdown();
-    let _ = crate::providers::ytm::webview::clear_ytm_data_dir();
+    state.0.ytm_webview.forget_session();
     if let Ok(mut ytm) = state.0.ytm_playlists.lock() {
         ytm.clear();
     }
